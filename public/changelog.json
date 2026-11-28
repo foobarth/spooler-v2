@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.4.0-beta.26",
+    "date": "2026-11-28",
+    "changes": [
+      "Printer offline/online notices now arm even when the printer is already down while Spooler starts — they used to stay silent around a Spooler restart",
+      "The hot-idle warning stays silent for 15 minutes after a print ends — it used to fire seconds after print_complete with a 224 °C nozzle, exactly when the hot nozzle is expected",
+      "The cooled-down notifications no longer double-fire when the temperature hovers at the set threshold (a second Bed cooled down 10 minutes after the first)"
+    ]
+  },
+  {
     "version": "2.4.0-beta.25",
     "date": "2026-11-28",
     "changes": [
