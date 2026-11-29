@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.4.0-beta.27",
+    "date": "2026-11-29",
+    "changes": [
+      "MQTT integration: the camera rests between prints. A picture rides every status change (rapid bursts coalesce into one), a running print refreshes at a configurable cadence (default 10 s), and an idle printer's camera no longer streams around the clock",
+      "MQTT integration: TLS connections (mqtts://, port 8883) with the system CAs or your own CA bundle file",
+      "Webhook notifications: paused/error/runout/fault payloads keep the flat code, category and initiated_by keys in details, with the full reason alongside — receivers written against the old shape keep working"
+    ]
+  },
+  {
     "version": "2.3.9",
     "date": "2026-11-26",
     "changes": [
