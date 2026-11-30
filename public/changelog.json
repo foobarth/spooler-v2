@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.30",
+    "date": "2026-11-30",
+    "changes": [
+      "Notifications: a print started right after a cancel is now always announced. The 10-minute spam guard was treating the restart as a repeat of the first print's \"Print started\""
+    ]
+  },
+  {
     "version": "2.4.0-beta.29",
     "date": "2026-11-30",
     "changes": [
