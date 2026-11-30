@@ -1,5 +1,20 @@
 [
   {
+    "version": "2.4.0-beta.29",
+    "date": "2026-11-30",
+    "changes": [
+      "MQTT integration: a second Spooler on the same broker no longer knocks the first one off. Each instance now keeps its own broker session — before, the shared connection name made two instances (a test install next to a live one) take the session from each other in a crash loop"
+    ]
+  },
+  {
+    "version": "2.4.0-beta.28",
+    "date": "2026-11-29",
+    "changes": [
+      "MQTT integration: the channel settings under Notifications render switches and number fields properly — a boolean like the Home Assistant discovery toggle showed up as a text box with \"true\" in it",
+      "MQTT integration: the settings are grouped logically — broker address, credentials and TLS first, then the Home Assistant entities toggle and the camera cadence"
+    ]
+  },
+  {
     "version": "2.3.9",
     "date": "2026-11-26",
     "changes": [
