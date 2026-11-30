@@ -28,7 +28,7 @@ tray_map: dict = {}
 
 
 # ── event bus ────────────────────────────────────────────────────────────────
-# Printers publish; channels subscribe (docs/adr-event-bus.md). Fire-and-
+# Printers publish; channels subscribe. Fire-and-
 # forget: every subscriber runs in its own task, a subscriber's exception is
 # logged and never reaches the publisher or other subscribers, there is no
 # ordering guarantee between subscribers, and nothing is retained. Channels
@@ -55,6 +55,15 @@ def remember_loop() -> None:
     Called once from server startup, inside the running loop."""
     global _main_loop
     _main_loop = asyncio.get_running_loop()
+
+
+def main_loop() -> asyncio.AbstractEventLoop | None:
+    """The loop publish() dispatches on, or None before startup / after
+    shutdown. Lets background jobs schedule work on the main loop from sync
+    or thread contexts."""
+    if _main_loop is not None and _main_loop.is_closed():
+        return None
+    return _main_loop
 
 
 def publish(event: str, printer_id: str = "", printer: dict | None = None,
@@ -97,7 +106,7 @@ async def publish_now(event: str, printer_id: str = "", printer: dict | None = N
 
     For machine-coupled consumers — where the state machine's next
     observable step depends on the subscriber having completed. Everything
-    else uses publish() (ADR-0002: two dispatch modes)."""
+    else uses publish() (the fire-and-forget mode; publish_now() is the awaited one)."""
     payload = {"printer_id": printer_id, "event": event, "printer": printer,
                "data": data or {}}
     for cb in list(_subscriptions.get(event, [])):

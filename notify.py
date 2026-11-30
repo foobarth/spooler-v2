@@ -11,8 +11,10 @@ import concurrent.futures
 import threading
 import uuid
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, UTC
+from typing import TypedDict
 
 import notifiers
 import push
@@ -33,17 +35,24 @@ EVENT_SETTING = {
     "printer_online":  "offline",
     "firmware_changed": "firmware",
     "nozzle_hot_idle": "nozzle_idle",
+    "nozzle_cooled":   "nozzle_cooled",
+    "bed_cooled":      "bed_cooled",
     "nozzle_overheat": "nozzle_printing",
     "layer_reached":   "layer",
     "spool_low":       "spool_low",
     "service_due":     "service",
     "spaghetti":       "spaghetti",
+    "request_new":     "requests",
 }
 # Events that may carry a camera picture (when their setting asks for one).
 IMAGE_EVENTS = {"print_started", "print_complete", "print_cancelled", "print_paused",
                 "print_error", "printer_fault", "filament_runout", "layer_reached", "spaghetti"}
 # Never suppressed by the spam guard: each one is a distinct, important moment.
-ALWAYS_SEND = {"print_complete", "print_cancelled", "print_error", "printer_fault", "spaghetti", "test"}
+# print_started belongs here because it is one-shot per print (published only on
+# the transition into a genuine new print), so a cancel-and-restart must announce
+# the restart — the guard had been dropping it as if it were a condition re-firing.
+ALWAYS_SEND = {"print_started", "print_complete", "print_cancelled", "print_error",
+               "printer_fault", "spaghetti", "test", "request_new"}
 MIN_INTERVAL_S = 10 * 60
 
 _executor = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="notify")
@@ -51,7 +60,7 @@ _last_sent: dict = {}
 _lock = threading.Lock()
 
 
-# ── message registry (ADR-0002) ──────────────────────────────────────────────
+# ── message registry ─────────────────────────────────────────────────────────
 # The only place prose exists for printer events. Templates are data: a
 # future translation is a second dict plus a language selector, nothing
 # else. {printer} is the printer's name; other fields are the event's data
@@ -70,7 +79,14 @@ def _reason_text(reason: dict) -> str:
     return " ".join(parts)
 
 
-MESSAGES = {
+class _Message(TypedDict):
+    """One prose-registry entry: title is a format string, body either a
+    format string or a callable of the event data."""
+    title: str
+    body: "str | Callable[[dict], str]"
+
+
+MESSAGES: dict[str, _Message] = {
     "print_started":   {"title": "{printer} — Print started",
                         "body": lambda d: d.get("filename") or "A print has started."},
     "print_complete":  {"title": "{printer} — Print complete",
@@ -93,6 +109,10 @@ MESSAGES = {
                         "body": "No contact with the printer for {minutes:g} minutes."},
     "nozzle_hot_idle": {"title": "{printer} — Nozzle hot",
                         "body": lambda d: f"Nozzle is {round(d['temp'])}°C while idle."},
+    "nozzle_cooled":   {"title": "{printer} — Nozzle cooled down",
+                        "body": lambda d: f"Nozzle is down to {round(d['temp'])}°C."},
+    "bed_cooled":      {"title": "{printer} — Bed cooled down",
+                        "body": lambda d: f"Bed is down to {round(d['temp'])}°C."},
     "nozzle_overheat": {"title": "{printer} — Nozzle overheat",
                         "body": lambda d: f"Nozzle is {round(d['temp'])}°C during print."},
     "layer_reached":   {"title": "{printer} — Layer {target} reached",
@@ -116,7 +136,22 @@ def _render(event: str, printer_name: str, data: dict) -> tuple[str, str]:
     return title, body
 
 
-# ── bus subscriber (ADR-0002): the notification channel reads the events ─────
+# ── bus subscriber: the notification channel reads the events ────────────────
+
+def _details(event: str, data: dict) -> dict:
+    """What receivers see as `details` (schema_version 1: fields may be added,
+    never removed or renamed). The bus carries the whole reason dict as one
+    fact, but the legacy flat keys stay at the top level — existing receivers
+    read details["code"] — with the reason dict alongside as the richer form.
+    A standalone fault has no "initiated_by" (there's no print to attribute)."""
+    reason = data.get("reason")
+    if not isinstance(reason, dict):
+        return data
+    details = {"category": reason.get("category"), "code": reason.get("code")}
+    if event != "printer_fault":
+        details["initiated_by"] = reason.get("initiated_by")
+    return {**details, "reason": reason}
+
 
 async def _on_event(payload: dict) -> None:
     event = payload["event"]
@@ -131,7 +166,7 @@ async def _on_event(payload: dict) -> None:
         image = await pr._camera_picture()
     title, body = _render(event, name, data)
     notify(Notification(event, payload["printer_id"], title, body, image,
-                        data.pop("priority", "default"), name, data))
+                        data.pop("priority", "default"), name, _details(event, data)))
 
 
 def wire() -> None:
@@ -155,6 +190,11 @@ class Notification:
     # One id per event (not per channel), so a receiver can spot the same event twice.
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
     timestamp: str = field(default_factory=lambda: datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    # Only users with this permission get it on their own devices/channels
+    # (e.g. new print requests go to those who manage them). "" = anyone.
+    audience: str = ""
+    # Only this user's devices get it (notify_user). "" = everyone who wants it.
+    only_user: str = ""
 
 
 def event_settings(event: str) -> dict:
@@ -164,7 +204,7 @@ def event_settings(event: str) -> dict:
 
 def shared_on(event: str) -> bool:
     """Switched on in the shared settings, which drive the shared channels
-    (ntfy, Telegram, Discord, webhook) and devices of users without own choices."""
+    (ntfy, Telegram, Discord, webhook, MQTT) and devices of users without own choices."""
     return bool(event_settings(event).get("enabled"))
 
 
@@ -177,7 +217,7 @@ def is_event_on(event: str) -> bool:
     """Cheap pre-check (before a camera picture is taken): master switch on and
     someone wants this event. Doesn't touch the spam guard."""
     key = EVENT_SETTING.get(event)
-    return is_enabled("notifications") and bool(key) and key_wanted(key)
+    return is_enabled("notifications") and key is not None and key_wanted(key)
 
 
 def wants_image(event: str) -> bool:
@@ -227,6 +267,8 @@ def _user_channels(n: Notification) -> list:
     for user in user_channels.users_with_channels():
         if not users.has_permission(user, user_channels.PERMISSION):
             continue
+        if n.audience and not users.has_permission(user, n.audience):
+            continue
         if not push._may_receive(user, key, n.printer_id, shared):
             continue
         out += [(f"{user}/{name}", name, get) for name, get in user_channels.active(user)]
@@ -248,6 +290,25 @@ def notify(n: Notification) -> bool:
         return False
     names = [c[0] if isinstance(c, tuple) else c for c in channels]
     print(f"[Notify] {n.event} ({n.printer_name or n.printer_id}) -> {', '.join(names)}")
+    _executor.submit(_deliver, n, channels)
+    return True
+
+
+def notify_user(user: str, n: Notification) -> bool:
+    """Send `n` to one user only: their own devices and own channels, whatever
+    the shared event settings say (they asked for it, e.g. on a print request).
+    Still nothing when notifications are switched off altogether."""
+    import user_channels
+    import users
+    if not is_enabled("notifications") or not user:
+        return False
+    n.only_user = user
+    channels: list = ["webpush"] if "webpush" in notifiers.active_channels() else []
+    if users.has_permission(user, user_channels.PERMISSION):
+        channels += [(f"{user}/{name}", name, get) for name, get in user_channels.active(user)]
+    if not channels:
+        return False
+    print(f"[Notify] {n.event} -> {user}")
     _executor.submit(_deliver, n, channels)
     return True
 

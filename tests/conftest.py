@@ -45,6 +45,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(push, "NOTIF_PREFS_FILE", tmp_path / "notification_prefs.json")
     monkeypatch.setattr(push, "PUSH_SUBS_FILE", tmp_path / "push_subscriptions.json")
     monkeypatch.setattr(push, "_push_subs", [])
+    monkeypatch.setattr(buttons, "BUTTONS_FILE", tmp_path / "buttons.json")
     monkeypatch.setattr(features, "FEATURES_FILE", tmp_path / "features.json")
     # _FORCE_DISABLED and _on_change_callbacks are plain module-level globals,
     # not file-backed -- without resetting them, a callback registered (or a
@@ -59,7 +60,6 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(gcode, "GCODE_META_FILE", tmp_path / "gcode_meta.json")
     monkeypatch.setattr(job_queue, "QUEUE_DIR", tmp_path / "queue")
     monkeypatch.setattr(job_queue, "QUEUE_FILE", tmp_path / "queue" / "queue.json")
-    monkeypatch.setattr(buttons, "BUTTONS_FILE", tmp_path / "buttons.json")
     # Event bus: reset subscriptions, then wire the real channels the way
     # server startup does, so every test exercises the wired system.
     monkeypatch.setattr(state, "_subscriptions", {})
