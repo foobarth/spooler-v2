@@ -373,7 +373,7 @@ class AdminMixin:
 
     @requires_feature("job_queue")
     def _handle_queue_upload(self):
-        """POST /api/queue/upload?name=<file>&printer_type=&printer_id=&material=&colour=&quantity=&priority=&note=&project=&reference=
+        """POST /api/queue/upload?name=<file>&printer_type=&printer_id=&material=&colour=&quantity=&priority=&note=&project=&reference=&due=
         with the raw file as the request body -- same streaming pattern as
         _handle_upload, but the file goes into the queue instead of straight
         to a printer."""
@@ -390,7 +390,7 @@ class AdminMixin:
                 self._json({"error": str(e)}, 413 if "too large" in str(e) else 400)
                 return
             requirements = {k: params.get(k, [""])[0] for k in
-                             ("printer_type", "printer_id", "material", "colour", "quantity", "priority", "note", "project", "reference")}
+                             ("printer_type", "printer_id", "material", "colour", "quantity", "priority", "note", "project", "reference", "due")}
             pid = (requirements.get("printer_id") or "").strip()
             if pid and not self._can_see_printer(pid):
                 self._json({"error": "Printer not found"}, 404)
@@ -533,27 +533,31 @@ class AdminMixin:
         qs = urllib.parse.urlparse(self.path).query
         params = urllib.parse.parse_qs(qs)
         include_secrets = params.get("include_secrets", ["0"])[0].lower() in ("1", "true", "yes")
+        include_files = params.get("include_files", ["0"])[0].lower() in ("1", "true", "yes")
         tmp_fd, tmp_name = tempfile.mkstemp(suffix=".zip")
         os.close(tmp_fd)
         try:
-            manifest = create_backup_zip(Path(tmp_name), include_secrets=include_secrets)
-            data = Path(tmp_name).read_bytes()
-        except Exception as e:
-            self._json({"error": f"Backup failed: {e}"}, 500)
-            return
+            try:
+                manifest = create_backup_zip(Path(tmp_name), include_secrets=include_secrets,
+                                             include_files=include_files)
+            except Exception as e:
+                self._json({"error": f"Backup failed: {e}"}, 500)
+                return
+            date = time.strftime("%Y-%m-%d")
+            filename = f"spooler-backup-{manifest['spooler_version']}-{date}.zip"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(os.path.getsize(tmp_name)))
+            self.end_headers()
+            with open(tmp_name, "rb") as f:       # streamed: with the g-code files it can be large
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    self.wfile.write(chunk)
         finally:
             try:
                 os.unlink(tmp_name)
             except OSError:
                 pass
-        date = time.strftime("%Y-%m-%d")
-        filename = f"spooler-backup-{manifest['spooler_version']}-{date}.zip"
-        self.send_response(200)
-        self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
 
     @requires_feature("backup")
     def _handle_backup_file_download(self):

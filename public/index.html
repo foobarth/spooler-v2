@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Spooler" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <link rel="stylesheet" href="style.css?v=144" />
+  <link rel="stylesheet" href="style.css?v=152" />
 </head>
 <body>
   <header>
@@ -863,10 +863,16 @@
 
         <div class="backup-section">
           <h4>Download backup</h4>
-          <p class="backup-desc">Printers, history, spool-tray links and notification settings.</p>
+          <p class="backup-desc">Printers, history, spool links, users, settings, notifications, the print queue's
+            jobs and print requests.</p>
           <label class="backup-checkbox-row">
             <input type="checkbox" id="backup-include-secrets" />
             <span>Include secrets (printer access codes) — off by default; without them, codes must be re-entered after restoring</span>
+          </label>
+          <label class="backup-checkbox-row">
+            <input type="checkbox" id="backup-include-files" />
+            <span>Include files — the queue's g-code files and previews, files sent with print requests and pictures of
+              finished prints. Can make the backup large. Automatic backups leave them out.</span>
           </label>
           <button id="btn-backup-download" class="btn btn-primary">Download backup</button>
         </div>
@@ -954,6 +960,7 @@
           <select id="api-key-scope">
             <option value="read">Read only</option>
             <option value="write">Read + change reference numbers</option>
+            <option value="upload">Upload to the queue (for a slicer)</option>
           </select>
           <button id="btn-api-create" class="btn btn-primary btn-sm">Create</button>
         </div>
@@ -1026,16 +1033,16 @@
 
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="/config.js"></script>
-  <script src="app-core.js?v=103"></script>
-  <script src="app-render.js?v=99"></script>
-  <script src="app-settings.js?v=111"></script>
+  <script src="app-core.js?v=105"></script>
+  <script src="app-render.js?v=102"></script>
+  <script src="app-settings.js?v=112"></script>
   <script src="app-files.js?v=91"></script>
-  <script src="app-integrations.js?v=106"></script>
+  <script src="app-integrations.js?v=107"></script>
   <script src="app-stats.js?v=92"></script>
   <script src="app-spools.js?v=87"></script>
   <script src="app-control.js?v=20"></script>
   <script src="app-service.js?v=93"></script>
-  <script src="app-queue.js?v=27"></script>
+  <script src="app-queue.js?v=35"></script>
   <script src="app-requests.js?v=1"></script>
   <script src="app-users.js?v=1"></script>
   <script src="app-me.js?v=2"></script>
