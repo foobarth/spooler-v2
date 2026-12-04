@@ -154,8 +154,25 @@ def _discovery_topic(component: str, pid: str, key: str) -> str:
 
 def _template(key: str, nullable: bool) -> str:
     if nullable:
-        return f"{{{{ value_json.{key} if value_json.{key} is not none else 'unknown' }}}}"
+        # HA's MQTT sensor maps the literal payload None to its own `unknown`
+        # state. A numeric sensor (device_class/state_class) rejects a value
+        # like 'unknown' and stays unavailable, logging one error per state
+        # message, so the template has to render None — Jinja prints Python
+        # None as the string HA is waiting for.
+        return f"{{{{ value_json.{key} if value_json.{key} is not none else none }}}}"
     return f"{{{{ value_json.{key} }}}}"
+
+
+def _json_attributes_template(attrs: dict[str, str]) -> str:
+    """Template for `json_attributes_template` selecting a few state keys.
+
+    HA deprecated the `json_attributes` list in 0.85 in favour of this pair,
+    and current discovery drops unknown keys (REMOVE_EXTRA), so the old list
+    silently exposes the whole state payload instead. The template has to
+    render a JSON object.
+    """
+    pairs = ", ".join(f"'{name}': value_json.{key}" for name, key in attrs.items())
+    return "{{ {" + pairs + "} | tojson }}"
 
 
 def _device(pid: str, d: dict) -> dict:
@@ -216,7 +233,8 @@ def _discovery_messages(pid: str, d: dict):
         if key == "filament_planned_g":
             # "the file on the bed" as the why-unknown context
             payload["json_attributes_topic"] = _state_topic(pid)
-            payload["json_attributes"] = ["filename"]
+            payload["json_attributes_template"] = _json_attributes_template(
+                {"filename": "filename"})
         yield _discovery_topic(component, pid, key), json.dumps(payload)
     for key, name, extra in BINARY_SENSORS:
         payload = _entity_payload(pid, d, "binary_sensor", key, name, binary=True, **extra)
@@ -312,13 +330,13 @@ def _spool_tray_entities(pid: str, d: dict):
     "unknown" while its keys stay published (the link can come back)."""
     for tid in range(d.get("tray_slots") or 0):
         name_key = f"spool_tray{tid}_name"
-        attrs = [f"spool_tray{tid}_{s}" for s in
+        attrs = {s: f"spool_tray{tid}_{s}" for s in
                  ("vendor", "material", "color", "spool_id", "archived",
-                  "total_g", "link_status", "stale")]
+                  "total_g", "link_status", "stale")}
         yield _discovery_topic("sensor", pid, name_key), json.dumps(_entity_payload(
             pid, d, "sensor", name_key, f"Tray {tid + 1} spool", icon="mdi:tag",
             nullable=True, json_attributes_topic=_state_topic(pid),
-            json_attributes=attrs))
+            json_attributes_template=_json_attributes_template(attrs)))
         weight_key = f"spool_tray{tid}_remaining_g"
         yield _discovery_topic("sensor", pid, weight_key), json.dumps(_entity_payload(
             pid, d, "sensor", weight_key, f"Tray {tid + 1} spool remaining",

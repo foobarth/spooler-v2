@@ -774,7 +774,11 @@ async def test_planned_filament_sensor_is_announced(broker, monkeypatch):
     assert payload["unit_of_measurement"] == "g"
     assert payload["device_class"] == "weight"
     assert payload["state_class"] == "measurement"
-    assert payload["json_attributes"] == ["filename"]
+    # HA 0.85 deprecated the json_attributes list and current discovery drops
+    # unknown keys, so only the template form selects attributes.
+    assert "json_attributes" not in payload
+    assert "value_json.filename" in payload["json_attributes_template"]
+    assert "| tojson" in payload["json_attributes_template"]
     assert "value_json.filament_planned_g" in payload["value_template"]
 
     state_msg = await broker.wait_for_publish("spooler/p1/state")
@@ -784,6 +788,37 @@ async def test_planned_filament_sensor_is_announced(broker, monkeypatch):
 def test_superset_sweeps_the_planned_filament_topic():
     assert ("homeassistant/sensor/p1/filament_planned_g/config"
             in set(mqtt_bridge._superset_discovery_topics("p1")))
+
+
+def test_nullable_templates_render_the_none_sentinel():
+    """A numeric MQTT sensor rejects the string 'unknown' (device_class or
+    state_class make it strict) and stays unavailable, logging an error per
+    message. HA only maps null to `unknown` when the template renders the
+    literal None payload, so 'unknown' must never appear in one."""
+    template = mqtt_bridge._template("progress", True)
+    assert template == "{{ value_json.progress if value_json.progress is not none else none }}"
+    for key in ("eta", "firmware_version", "filament_planned_g"):
+        assert "unknown" not in mqtt_bridge._template(key, True), key
+
+
+def test_discovery_never_uses_the_removed_json_attributes_key():
+    """HA deprecated the json_attributes list in 0.85 and current discovery
+    drops keys it doesn't know (REMOVE_EXTRA), which silently exposes the whole
+    state payload as attributes. Anything selecting attributes has to use
+    json_attributes_template."""
+    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr.tray_slots = 4
+    pr.status = {"canvas_info": CANVAS_INFO}
+    d = pr.to_dict()
+    d["tray_spools"] = TRAY_SPOOLS
+    seen = 0
+    for topic, raw in mqtt_bridge._discovery_messages("p1", d):
+        payload = json.loads(raw)
+        seen += 1
+        assert "json_attributes" not in payload, topic
+        if "json_attributes_topic" in payload:
+            assert "json_attributes_template" in payload, topic
+    assert seen > 20
 
 
 async def test_spool_tray_entities_are_announced_when_a_tray_is_linked(broker, monkeypatch):
@@ -797,10 +832,12 @@ async def test_spool_tray_entities_are_announced_when_a_tray_is_linked(broker, m
     assert payload["unique_id"] == "spooler-p1-spool_tray0_name"
     assert "value_json.spool_tray0_name" in payload["value_template"]
     assert payload["json_attributes_topic"] == "spooler/p1/state"
-    for attr in ("spool_tray0_vendor", "spool_tray0_material", "spool_tray0_color",
-                 "spool_tray0_spool_id", "spool_tray0_archived", "spool_tray0_total_g",
-                 "spool_tray0_link_status", "spool_tray0_stale"):
-        assert attr in payload["json_attributes"], attr
+    assert "json_attributes" not in payload
+    attrs = payload["json_attributes_template"]
+    assert "| tojson" in attrs
+    for name in ("vendor", "material", "color", "spool_id", "archived",
+                 "total_g", "link_status", "stale"):
+        assert f"'{name}': value_json.spool_tray0_{name}" in attrs, name
 
     weight = json.loads((await broker.wait_for_publish(
         "homeassistant/sensor/p1/spool_tray0_remaining_g/config")).payload)
