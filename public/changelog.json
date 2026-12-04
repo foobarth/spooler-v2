@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.4.0-beta.36",
+    "date": "2026-12-04",
+    "changes": [
+      "Printer card: each linked spool is shown as a reel with its remaining filament, and every known slot is visible with unlinked ones muted, so a spool that isn't linked is never hidden behind a single-spool row.",
+      "Spoolman: linking a tray sets the spool's location, and unlinking releases it only when no other tray on that printer still uses it; changing the active tray no longer rewrites locations.",
+      "Queue: files can be dropped onto the board, with filters, priorities and due dates, and the slicer can upload straight into an inbox.",
+      "Backup: a full backup including the queue's files, with a test that the archive stays complete.",
+      "Home Assistant: tray spool sensors plus the planned-filament figure, including prints started straight from the printer's file list."
+    ]
+  },
+  {
     "version": "2.4.0-beta.35",
     "date": "2026-12-04",
     "changes": [
