@@ -344,7 +344,7 @@ def _spool_tray_entities(pid: str, d: dict):
             nullable=True, icon="mdi:weight"))
         pct_key = f"spool_tray{tid}_remaining_pct"
         yield _discovery_topic("sensor", pid, pct_key), json.dumps(_entity_payload(
-            pid, d, "sensor", pct_key, f"Tray {tid + 1} spool remaining %",
+            pid, d, "sensor", pct_key, f"Tray {tid + 1} spool level",
             unit="%", state_class="measurement", nullable=True, icon="mdi:gauge"))
 
 

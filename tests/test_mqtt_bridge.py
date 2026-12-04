@@ -850,6 +850,9 @@ async def test_spool_tray_entities_are_announced_when_a_tray_is_linked(broker, m
         "homeassistant/sensor/p1/spool_tray0_remaining_pct/config")).payload)
     assert pct["unit_of_measurement"] == "%"
     assert pct["state_class"] == "measurement"
+    # "level", not "remaining %": HA slugifies the % away, which would collide
+    # with the grams entity and give this one an _2 entity id.
+    assert pct["name"] == "Tray 1 spool level"
 
     # the stable set: all four slots, not just the linked one
     topics = {p.topic for p in broker.topics("homeassistant")}
