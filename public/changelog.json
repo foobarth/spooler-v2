@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.35",
+    "date": "2026-12-04",
+    "changes": [
+      "Home Assistant: \"Filament planned\" now also has a value for prints started straight from the printer's file list — Spooler reads the g-code metadata during the upload instead of only for queue jobs."
+    ]
+  },
+  {
     "version": "2.4.0-beta.34",
     "date": "2026-12-04",
     "changes": [
