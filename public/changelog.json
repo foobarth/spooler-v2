@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.4.0-beta.32",
+    "date": "2026-12-04",
+    "changes": [
+      "Spoolman: each Canvas tray now reports its linked spool and remaining filament in Home Assistant — the spool name with vendor, material, colour, link status and total, plus remaining grams and percentage per tray. The entities are announced once and stay, so automations survive an unlink and relink.",
+      "Spoolman: a new \"Filament planned\" sensor reports what the slicer says the file on the bed needs in total, with the filename as an attribute, next to the live filament counter.",
+      "External API: printer items gain a trays list with the linked spool, its material, vendor, colour and remaining amount."
+    ]
+  },
+  {
     "version": "2.4.0-beta.31",
     "date": "2026-12-04",
     "changes": [
