@@ -47,6 +47,7 @@ _END_STATUSES     = {9, 8, 14, 0}
 # shot. A guess, not measured against real hardware -- raise it if the
 # picture still shows the toolhead blocking the model.
 PRINT_PICTURE_DELAY_S = 6.0
+LIGHT_SETTLE_S = 2.0          # after switching the light on for a picture, before taking it
 # Printer-lifecycle log rate limit: a printer that is deliberately powered
 # down for hours must not log its attempt lines every 5 s. Identical messages
 # re-log at most once per heartbeat (see PrinterConnection._plog).
@@ -55,6 +56,9 @@ _PLOG_HEARTBEAT_S = 600.0
 # nozzle is SUPPOSED to be hot right then, and the cooled event tells the
 # rest of the story. Still hot after the grace: warn as usual.
 HOT_IDLE_AFTER_PRINT_END_S = 15 * 60
+# A hot nozzle must have been idle this long before the warning: a CC1 starting
+# a print reports "no print" for a moment between auto-leveling and homing.
+HOT_IDLE_SETTLE_S = 60
 
 
 def classify_print_transition(prev_status, cur_status) -> str | None:
@@ -147,11 +151,16 @@ def _first_num(d: dict, *keys, default=None):
 
 def _progress_percent(pi: dict):
     """Port of the frontend's getProgress(): TotalTicks == 100 means
-    CurrentTicks IS the percentage (CC2/Moonraker/PrusaLink); layers come
-    next, raw tick fractions last (layers understate, issue #56). Layers
+    CurrentTicks IS the percentage (CC2/Moonraker/PrusaLink); a CC1's own
+    Progress next; then layers, raw tick fractions last (layers understate, issue #56). Layers
     apply as soon as TotalLayer > 0 — layer 0 of 200 is 0 %, like the card."""
     if pi.get("TotalTicks") == 100:
         return max(0, min(100, round(pi.get("CurrentTicks") or 0)))
+    # CC1 sends its own percentage, the one on its screen, as Progress (its ticks
+    # are seconds). 0 is skipped: a finished CC1 print reads 0 again, layers then decide.
+    own = pi.get("Progress")
+    if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0:
+        return max(0, min(100, round(own)))
     if (pi.get("TotalLayer") or 0) > 0:
         return min(100, round((pi.get("CurrentLayer") or 0) / pi["TotalLayer"] * 100))
     if (pi.get("TotalTicks") or 0) > 0 and pi.get("CurrentTicks") is not None:
@@ -389,6 +398,16 @@ class PrinterConnection:
             return False
         mode = arr[1] if arr[0] == 2 and len(arr) > 1 else arr[0]
         return mode in (4, 5, 6, 7, 8, 9, 10, 11)
+
+    def _machine_idle(self) -> bool:
+        """The machine-level mode (CC1's CurrentStatus) says idle, or the
+        protocol doesn't report one. 1 (printing) counts as not idle here, so
+        a print that is starting isn't taken for an idle printer."""
+        arr = self.status.get("CurrentStatus")
+        if not isinstance(arr, list) or not arr:
+            return True
+        mode = arr[1] if arr[0] == 2 and len(arr) > 1 else arr[0]
+        return mode == 0
 
     def _decoded_printinfo(self) -> dict:
         """Decode PrintInfo hex keys and normalise CC1 time fields.
@@ -736,6 +755,29 @@ class PrinterConnection:
             self._picture_cache = (time.monotonic(), jpeg)
         return jpeg
 
+    async def picture_with_light(self, settle_s: float = LIGHT_SETTLE_S) -> bytes | None:
+        """A fresh camera picture for someone who asked for one: if the light
+        is off, it is switched on for the picture and off again afterwards.
+        A light that was already on is left alone."""
+        if not self.camera_url or not self.connected:
+            return None
+        we_turned_it_on = False
+        try:
+            if self.supports_light and self._light_state() is False:
+                we_turned_it_on = True
+                try:
+                    await self.set_light(True)
+                    await asyncio.sleep(settle_s)     # let the camera adjust to the light
+                except Exception as e:
+                    print(f"[Printer {self.name}] Could not turn the light on for the picture: {type(e).__name__}")
+            return await self._camera_picture(force=we_turned_it_on, max_age_s=5)
+        finally:
+            if we_turned_it_on:
+                try:
+                    await self.set_light(False)
+                except Exception as e:
+                    print(f"[Printer {self.name}] Could not turn the light back off after the picture: {type(e).__name__}")
+
     async def _save_print_picture(self, entry_id: str) -> None:
         """Keep a picture of the finished print with its history entry. Runs
         beside, never inside, history writing and filament deduction.
@@ -872,11 +914,19 @@ class PrinterConnection:
             else:
                 state.publish("print_complete", printer_id=self.id, printer=self.to_dict(), data={"filename": fname})
 
+        # Idle for the hot-nozzle warning: no print, the machine itself idle too,
+        # and that for a while (a print starting passes through "no print").
+        idle_now = is_idle and self._machine_idle()
+        if not idle_now:
+            ns["idle_since"] = None
+        elif ns.get("idle_since") is None:
+            ns["idle_since"] = time.time()
+        settled = idle_now and time.time() - ns["idle_since"] >= HOT_IDLE_SETTLE_S
         if is_idle and wanted("nozzle_idle"):
             thr = s.get("nozzle_idle", {}).get("threshold", 50)
             ended_at = ns.get("print_ended_at") or 0
             just_ended = time.time() - ended_at < HOT_IDLE_AFTER_PRINT_END_S
-            if nozzle > thr and not ns["nozzle_idle_fired"] and not just_ended:
+            if nozzle > thr and not ns["nozzle_idle_fired"] and not just_ended and settled:
                 state.publish("nozzle_hot_idle", printer_id=self.id, printer=self.to_dict(), data={"temp": nozzle})
                 ns["nozzle_idle_fired"] = True
             elif nozzle <= thr - 5:          # a few degrees of margin so a reading hovering at the limit can't repeat it
@@ -1097,6 +1147,15 @@ class PrinterConnection:
     async def _check_print_transition(self) -> None:
         pi = self._decoded_printinfo()
         cur_status = pi.get("Status")
+        # A CC1 starting a print with auto-leveling reports "no print" (0) for a
+        # moment between leveling and homing, while its machine mode (CurrentStatus)
+        # is still busy. That is not the end of the print (it once logged a
+        # cancelled print, stopped the queue job and switched the light off): skip
+        # the sample and keep the status from before, so the next one isn't taken
+        # for a new start either. A real stop sets the machine idle as well.
+        if (cur_status == 0 and self._last_print_status in ACTIVE_STATUSES - PRINTING_STATUSES
+                and not self._machine_idle()):
+            return
         event = classify_print_transition(self._last_print_status, cur_status)
 
         # Safety net: a print that had been extruding but whose last status was some other
@@ -1253,6 +1312,8 @@ class PrinterConnection:
                     entry["material"] = info["material"]
                 if info.get("vendor"):
                     entry["vendor"] = info["vendor"]
+                # Last word before it's saved: a queue job adds its reference, project and note.
+                await state.publish_now("print_logging", printer_id=self.id, data={"entry": entry})
                 await loop.run_in_executor(None, append_history, entry)
                 service.add_print_time(self.id, print_time)
                 self._announce_service_due()

@@ -79,6 +79,7 @@ function printerLocation(printerId) {
 
 let currentPickerPrinterId = null;
 let currentPickerTrayId    = null; // non-null → picker is in tray-link mode
+let currentPickerMaterial  = null; // the material picked in the spool picker's first step
 let _currentFilePrinterId  = null;
 let _currentFileList       = []; // cached file objects for the open file browser
 let _materialDensityMap = {}; // material name → density g/cm³
@@ -150,7 +151,7 @@ function connect() {
     // whatever happened while disconnected (printer events we never saw)
     // must not linger as stale data once the connection is back.
     send({ action: "list_printers" });
-    send({ action: "list_buttons" });
+    if (featureEnabled("webhook_buttons")) send({ action: "list_buttons" });
     loadHistory();
     loadLedger();
     if (featureEnabled("service_log")) loadService();
@@ -196,7 +197,7 @@ document.addEventListener("visibilitychange", () => {
     connect();
   } else if (ws.readyState === WebSocket.OPEN) {
     send({ action: "list_printers" });
-    send({ action: "list_buttons" });
+    if (featureEnabled("webhook_buttons")) send({ action: "list_buttons" });
     loadHistory();
     fetchSpools();
   }
@@ -209,6 +210,7 @@ function handleMessage(msg) {
       _noteServerTime(msg.printer.server_time);
       printers[msg.printer.id] = msg.printer;
       renderPrinter(msg.printer);
+      if (typeof updateQueueProgress === "function") updateQueueProgress(msg.printer);
       if (msg.printer.id === _currentFilePrinterId) updateUploadUi();
       syncEmptyState();
       _checkActiveTrayChange(msg.printer);
@@ -284,11 +286,23 @@ function handleMessage(msg) {
       buttons = msg.buttons || [];
       renderSidebarButtons();
       Object.values(printers).forEach(p => renderPrinter(p));
+      // The settings list reads the same array; refresh it in place so a save
+      // or delete shows without a page reload (app-settings loads after this
+      // script, so the handler is resolved at message time).
+      if (typeof _renderSettingsButtons === "function") _renderSettingsButtons();
+      break;
+    case "buttons_changed":
+      // The server sent no payload on purpose (permission-aware redaction):
+      // ask for this client's view of the list.
+      if (featureEnabled("webhook_buttons")) send({ action: "list_buttons" });
       break;
     case "buttons_saved":
+      if (!msg.button) break;             // unknown id: the server sends an error instead
       buttons = buttons.filter(b => b.id !== msg.button.id).concat([msg.button]);
       renderSidebarButtons();
       Object.values(printers).forEach(p => renderPrinter(p));
+      if (typeof _onButtonSaved === "function") _onButtonSaved(msg.button);
+      else if (typeof _renderSettingsButtons === "function") _renderSettingsButtons();
       break;
     case "button_result":
       if (msg.ok) toast(`${msg.label}: sent (HTTP ${msg.status})`);
@@ -302,7 +316,7 @@ function handleMessage(msg) {
 
 // ─── Webhook buttons ──────────────────────────────────────────────────────────
 function buttonAppliesTo(b, printerId) {
-  return b.printers === "*" || (Array.isArray(b.printers) && b.printers.includes(printerId));
+  return b.placement != null && b.placement === printerId;
 }
 
 function runButton(id, printerId) {
@@ -315,7 +329,8 @@ function runButton(id, printerId) {
 function renderSidebarButtons() {
   const box = document.getElementById("sidebar-buttons");
   if (!box) return;
-  const unscoped = buttons.filter(b => b.printers === "*");
+  if (!featureEnabled("webhook_buttons")) { box.innerHTML = ""; return; }
+  const unscoped = buttons.filter(b => b.placement == null);
   box.innerHTML = unscoped.map(b =>
     `<button class="sidenav-item" onclick="runButton('${escAttr(b.id)}')">
        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -552,6 +567,10 @@ function getProgress(printer) {
   // understate it, as the first layers take longest (issue #56). CC1 ticks are seconds.
   if (pi.TotalTicks === 100)
     return Math.max(0, Math.min(100, Math.round(pi.CurrentTicks ?? 0)));
+  // CC1 sends its own percentage as Progress (its ticks are seconds): the one on
+  // its screen. 0 is skipped, as a finished CC1 print reads 0 again.
+  if (typeof pi.Progress === "number" && pi.Progress > 0)
+    return Math.max(0, Math.min(100, Math.round(pi.Progress)));
   if ((pi.TotalLayer ?? 0) > 0)
     return Math.min(100, Math.round((pi.CurrentLayer / pi.TotalLayer) * 100));
   if ((pi.TotalTicks ?? 0) > 0)

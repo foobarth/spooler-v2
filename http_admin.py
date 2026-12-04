@@ -10,6 +10,7 @@ import config
 import diagnostics
 import job_queue
 import json
+import re
 import notifiers
 import notify
 import service
@@ -340,11 +341,39 @@ class AdminMixin:
 
     @requires_feature("job_queue")
     def _handle_queue_list(self):
-        self._json({"jobs": job_queue.list_jobs()})
+        jobs = job_queue.list_jobs()
+        try:
+            warnings = job_queue.filament_warnings(jobs)
+        except Exception as e:      # a check that can't be made is no reason to hide the queue
+            print(f"[Queue] filament check failed: {e}")
+            warnings = {}
+        for job in jobs:
+            if job["id"] in warnings:
+                job["filament_warning"] = warnings[job["id"]]
+        self._json({"jobs": jobs})
+
+    @requires_feature("job_queue")
+    def _handle_queue_thumbnail(self):
+        """GET /api/queue/<job id>/thumbnail -- the slicer's preview picture of a
+        queued file, for anyone who may see the queue."""
+        job_id = urllib.parse.unquote(self.path.split("?")[0][len("/api/queue/"):-len("/thumbnail")])
+        found = job_queue.thumbnail(job_id) if re.fullmatch(r"[0-9a-f]{32}", job_id) else None
+        if found is None:
+            self._json({"error": "No picture"}, 404)
+            return
+        path, mime = found
+        data = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.end_headers()
+        self.wfile.write(data)
 
     @requires_feature("job_queue")
     def _handle_queue_upload(self):
-        """POST /api/queue/upload?name=<file>&printer_type=&printer_id=&material=&colour=&quantity=&priority=
+        """POST /api/queue/upload?name=<file>&printer_type=&printer_id=&material=&colour=&quantity=&priority=&note=&project=&reference=
         with the raw file as the request body -- same streaming pattern as
         _handle_upload, but the file goes into the queue instead of straight
         to a printer."""
@@ -361,7 +390,7 @@ class AdminMixin:
                 self._json({"error": str(e)}, 413 if "too large" in str(e) else 400)
                 return
             requirements = {k: params.get(k, [""])[0] for k in
-                             ("printer_type", "printer_id", "material", "colour", "quantity", "priority")}
+                             ("printer_type", "printer_id", "material", "colour", "quantity", "priority", "note", "project", "reference")}
             pid = (requirements.get("printer_id") or "").strip()
             if pid and not self._can_see_printer(pid):
                 self._json({"error": "Printer not found"}, 404)
@@ -382,7 +411,7 @@ class AdminMixin:
     @requires_feature("job_queue")
     def _handle_queue_from_printer(self):
         """POST /api/queue/from-printer {printer_id, filename, quantity?, priority?,
-        material?, colour?} -- queue a file that's already on that printer."""
+        material?, colour?, note?, project?, reference?} -- queue a file that's already on that printer."""
         try:
             body = json.loads(self._read_body() or b"{}")
             printer_id = (body.get("printer_id") or "").strip()
@@ -403,11 +432,12 @@ class AdminMixin:
 
     @requires_feature("job_queue")
     def _handle_queue_update(self):
-        """PATCH /api/queue/<job id> {priority?, quantity?, move: "up"|"down"?, status: "cancelled"?}"""
+        """PATCH /api/queue/<job id> {priority?, quantity?, move: "up"|"down"?, status: "cancelled"?, note?, project?, reference?, result: "ok"|"failed"|null?}"""
         job_id = urllib.parse.unquote(self.path[len("/api/queue/"):])
         try:
             changes = json.loads(self._read_body() or b"{}")
-            if not self._may_touch_job(job_id, cancelling=changes.get("status") == "cancelled"):
+            if not self._may_touch_job(job_id, cancelling=changes.get("status") == "cancelled",
+                                       note=bool(changes) and set(changes) <= set(job_queue.LABEL_FIELDS)):
                 return
             job = job_queue.update_job(job_id, changes)
             self._json({"ok": True, "job": job})
@@ -415,6 +445,26 @@ class AdminMixin:
             self._json({"error": str(e)}, 404 if "not found" in str(e).lower() else 400)
         except Exception as e:
             self._json({"error": f"Could not update the job: {e}"}, 500)
+
+    @requires_feature("job_queue")
+    def _handle_queue_again(self):
+        """POST /api/queue/<job id>/again -- queue a finished job's file once more,
+        as the person asking."""
+        job_id = urllib.parse.unquote(self.path[len("/api/queue/"):-len("/again")])
+        try:
+            old = job_queue.get_job(job_id)
+            if old is None:
+                self._json({"error": "Job not found"}, 404)
+                return
+            if old.get("printer_id") and not self._can_see_printer(old["printer_id"]):
+                self._json({"error": "Printer not found"}, 404)
+                return
+            job = job_queue.print_again(job_id, owner=current_user(self))
+            self._json({"ok": True, "job": job})
+        except job_queue.QueueError as e:
+            self._json({"error": str(e)}, 400)
+        except Exception as e:
+            self._json({"error": f"Could not queue it again: {e}"}, 500)
 
     @requires_feature("job_queue")
     def _handle_queue_delete(self):
@@ -427,10 +477,11 @@ class AdminMixin:
         except job_queue.QueueError as e:
             self._json({"error": str(e)}, 404)
 
-    def _may_touch_job(self, job_id: str, cancelling: bool) -> bool:
+    def _may_touch_job(self, job_id: str, cancelling: bool, note: bool = False) -> bool:
         """Authorise cancelling/removing a queued job by its owner. Reordering or
         re-prioritising (not cancelling) needs the general queue.manage permission;
-        cancelling needs job.cancel_own (for your own) or job.cancel_any. Sends the
+        cancelling needs job.cancel_own (for your own) or job.cancel_any. Writing
+        the job's note, project, reference or result (note=True) is allowed to whoever may cancel it or manage the queue. Sends the
         error response and returns False when not allowed. No-ops (returns True)
         when login is off or the request carries no identity (single-admin/tests)."""
         from auth import AUTH_ENABLED
@@ -441,10 +492,9 @@ class AdminMixin:
         if job is None:
             self._json({"error": "Job not found"}, 404)
             return False
-        if cancelling:
-            if users.can_cancel_job(user, job.get("owner")):
-                return True
-        elif users.has_permission(user, "queue.manage"):
+        if (cancelling or note) and users.can_cancel_job(user, job.get("owner")):
+            return True
+        if not cancelling and users.has_permission(user, "queue.manage"):
             return True
         self._json({"error": "forbidden",
                     "need": "job.cancel_any" if cancelling else "queue.manage"}, 403)

@@ -22,6 +22,7 @@ queue.json (the job list, in the same shape list_jobs() returns).
 import asyncio
 import json
 import re
+import shutil
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -29,9 +30,10 @@ import uuid
 from pathlib import Path
 
 import state
+import stats
 from features import is_enabled
-from persistence import DATA_DIR, _atomic_write
-from gcode import first_value, meta_for_file
+from persistence import DATA_DIR, _atomic_write, update_history_entry
+from gcode import first_value, meta_for_file, thumbnail_for_file
 from uploads import UploadError, sanitize_filename
 
 if TYPE_CHECKING:
@@ -47,7 +49,19 @@ FINISHED = ("done", "error", "stopped", "cancelled")
 _LIST_RANK = {"printing": 0, "assigned": 1, "queued": 2}
 # A job sent to a printer that hasn't started printing it after this long is given up on.
 START_TIMEOUT_S = 10 * 60
+# A note on a job ("support in the tunnel, start after the flow test"): plain text, this long at most.
+NOTE_MAX = 500
+# A project the job belongs to ("Calibration", "Drill guide"), for colour and filtering.
+PROJECT_MAX = 40
+# What can be changed on a job whatever state it is in, also after it has printed.
+# They follow the print into its history entry (reference is the history's own
+# "Reference number", e.g. an order number; result is the person's own verdict
+# on the print, "ok" or "failed", whatever the printer said).
+LABEL_FIELDS = ("note", "project", "reference", "result")
+RESULTS = ("ok", "failed")
 _lock = threading.Lock()
+# printer id -> the job whose print just ended there, until its history entry is written
+_just_ended: dict[str, str] = {}
 
 
 class QueueError(Exception):
@@ -71,12 +85,54 @@ def print_info(meta: dict) -> dict:
     tool in the slice ("color_map" as the CC2 reports it for its own files)."""
     colours = [c.strip() for c in (meta.get("filament_colour") or "").split(";")]
     types = [t.strip() for t in (meta.get("filament_type") or "").split(";")]
+    grams = meta.get("filament_used_g_tools") or []
+    per_tool = len(grams) == len(colours) and len(grams) > 1
     tools = [{"t": i, "color": c if re.fullmatch(r"#[0-9A-Fa-f]{6}", c) else "",
-              "name": types[i] if i < len(types) else ""}
+              "name": types[i] if i < len(types) else "",
+              **({"g": grams[i]} if per_tool else {})}      # 0 g: a project filament the slice doesn't use
              for i, c in enumerate(colours) if c or (i < len(types) and types[i])]
-    return {"print_time": _seconds(meta.get("estimated_time")),
+    filament_m = meta.get("filament_used_m")
+    if filament_m is None and meta.get("filament_used_mm") is not None:
+        filament_m = meta["filament_used_mm"] / 1000
+    print_time = _seconds(meta.get("estimated_time"))
+    if print_time is None and meta.get("time_s") is not None:
+        print_time = int(meta["time_s"])
+    return {"version": PRINT_INFO_VERSION,
+            "print_time": print_time,
             "filament_g": meta.get("filament_used_g"),
+            "filament_m": round(filament_m, 2) if filament_m is not None else None,
+            "layers": meta.get("layers"),
+            "layer_height": meta.get("layer_height"),
+            "height_mm": meta.get("max_z"),
             "color_map": tools}
+
+
+# Bumped when print_info() gains fields; older queued jobs are read again (list_jobs).
+PRINT_INFO_VERSION = 3
+_THUMB_EXT = {"image/png": "png", "image/jpeg": "jpg"}
+
+
+def _save_thumbnail(job_id: str, gcode_path: Path) -> str | None:
+    """Keep the slicer's preview picture next to the queued file. Returns its
+    mime type, or None when the file has none (or it can't be read)."""
+    try:
+        found = thumbnail_for_file(gcode_path)
+    except Exception:
+        return None
+    if not found:
+        return None
+    mime, data = found
+    _atomic_write(QUEUE_DIR / f"{job_id}.thumb.{_THUMB_EXT[mime]}", data)
+    return mime
+
+
+def thumbnail(job_id: str) -> tuple[Path, str] | None:
+    """(path, mime type) of a queued job's preview picture, or None."""
+    for mime, ext in _THUMB_EXT.items():
+        path = QUEUE_DIR / f"{job_id}.thumb.{ext}"
+        if path.exists():
+            return path, mime
+    return None
 
 
 def _seconds(text) -> int | None:
@@ -112,13 +168,16 @@ def list_jobs() -> list:
     was kept get it now."""
     with _lock:
         jobs = _load()
-        missing = [j for j in jobs if j.get("source") == "upload" and "print_info" not in j]
+        missing = [j for j in jobs if j.get("source") == "upload"
+                   and (j.get("print_info") or {}).get("version") != PRINT_INFO_VERSION]
         for j in missing:
             path = QUEUE_DIR / f"{j['id']}.gcode"
             try:
                 j["print_info"] = print_info(meta_for_file(path, j["filename"])) if path.exists() else {}
             except Exception:
                 j["print_info"] = {}
+            j["print_info"]["version"] = PRINT_INFO_VERSION        # not again, even when unreadable
+            j["thumbnail"] = _save_thumbnail(j["id"], path) if path.exists() else None
         if missing:
             _save(jobs)
     queued = {j["id"]: i for i, j in enumerate(_queue_order(jobs))}
@@ -151,9 +210,122 @@ def _spool_material(printer) -> str | None:
         return None
 
 
+# A spool needs this much more than the slicer's figure before the queue calls it enough.
+FILAMENT_MARGIN = 1.05
+
+
+def _same_material(a: str | None, b: str | None) -> bool:
+    """PETG and PETG HF, PLA and PLA+ are the same here: one name starts with the other."""
+    a, b = (a or "").strip().upper(), (b or "").strip().upper()
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
+def _job_materials(job: dict) -> list:
+    """The materials a job asks for: its own requirement, else what the slicer wrote."""
+    if job.get("material"):
+        return [job["material"]]
+    used = [t for t in (job.get("print_info") or {}).get("color_map") or [] if t.get("g") is None or t["g"] > 0]
+    names = [t.get("name") for t in used if t.get("name")]
+    return list(dict.fromkeys(names)) or ([job["gcode_filament_type"]] if job.get("gcode_filament_type") else [])
+
+
+def filament_problem(job: dict, printer_name: str, spools: list) -> str | None:
+    """Why the spools in a printer can't take this job, or None when they can or
+    it can't be told (no spools known). spools: [{name, material, remaining_g}].
+    Pure: no Spoolman or printer access."""
+    if not spools:
+        return None
+    wanted = _job_materials(job)
+    for material in wanted:
+        if not any(_same_material(sp.get("material"), material) for sp in spools):
+            loaded = ", ".join(dict.fromkeys(sp.get("material") or "?" for sp in spools))
+            return f"{printer_name} has {loaded} loaded, the job needs {material}."
+    need = (job.get("print_info") or {}).get("filament_g")
+    if not need or len(wanted) > 1:
+        return None      # several filaments: which slot feeds which tool is the start dialog's business
+    fitting = [sp for sp in spools if not wanted or _same_material(sp.get("material"), wanted[0])]
+    known = [sp for sp in fitting if sp.get("remaining_g") is not None]
+    if fitting and len(known) == len(fitting) and all(sp["remaining_g"] < need * FILAMENT_MARGIN for sp in known):
+        best = max(known, key=lambda sp: sp["remaining_g"])
+        return (f"Too little filament: {best.get('name') or 'the spool'} in {printer_name} has "
+                f"{best['remaining_g']:.0f} g left, the job needs {need:.0f} g.")
+    return None
+
+
+def loaded_spools(printer) -> list:
+    """The spools in this printer now, from Spoolman: the ones linked to its
+    Canvas/AMS slots, else the one whose location is the printer's name. []
+    when Spoolman is off, unreachable or knows of none. Blocking."""
+    if not is_enabled("spoolman"):
+        return []
+    from spoolman import get_spool_index
+    index = get_spool_index()
+    ids = [sid for sid in (state.tray_map.get(printer.id) or {}).values() if sid is not None]
+    if not ids:
+        ids = [sid for sid, sp in index.items() if sp.get("location") == printer.name and not sp.get("archived")]
+    return [dict(index[sid], id=sid) for sid in ids if sid in index]
+
+
+def filament_warnings(jobs: list) -> dict:
+    """{job id: warning} for the jobs still in the queue whose printer, or every
+    printer that could take them, doesn't have the filament they need loaded.
+    Blocking (Spoolman, cached a minute)."""
+    out: dict = {}
+    spools_of: dict = {}
+    for job in jobs:
+        if job["status"] not in ("queued", "assigned"):
+            continue
+        target = job.get("assigned_printer_id") or job.get("printer_id")
+        printers = ([state.printers[target]] if target in state.printers
+                    else [p for p in state.printers.values() if _matches(job, p)])
+        problems = []
+        for p in printers:
+            if p.id not in spools_of:
+                spools_of[p.id] = loaded_spools(p)
+            problems.append(filament_problem(job, p.name, spools_of[p.id]))
+        if problems and all(problems):
+            out[job["id"]] = problems[0]
+    return out
+
+
+def clean_note(text) -> str | None:
+    """A job's note as stored: trimmed, cut to NOTE_MAX characters, None when empty."""
+    text = str(text or "").replace("\r\n", "\n").strip()
+    return text[:NOTE_MAX].rstrip() or None
+
+
+def clean_project(text) -> str | None:
+    """A project name as stored: one line, single spaces, PROJECT_MAX characters, None when empty."""
+    text = " ".join(str(text or "").split())
+    return text[:PROJECT_MAX].rstrip() or None
+
+
+def clean_reference(value) -> str | None:
+    """An order or reference number as stored: the history's own rules, None when empty."""
+    try:
+        return stats.clean_reference(value) or None
+    except ValueError as e:
+        raise QueueError(str(e))
+
+
+def _history_labels(job: dict) -> dict:
+    """The job's labels as they go into its print's history entry."""
+    return {"reference": job.get("reference") or "", "project": job.get("project"), "note": job.get("note"),
+            "verdict": job.get("result")}
+
+
+def clean_result(value) -> str | None:
+    """The person's verdict on a finished print: "ok", "failed", or None to clear it."""
+    if value in (None, ""):
+        return None
+    if value not in RESULTS:
+        raise QueueError("The result must be ok or failed.")
+    return value
+
+
 def add_job(local_path: Path, filename: str, requirements: dict) -> dict:
     """Validate, move the file into the queue folder and append a job record.
-    requirements: printer_type, printer_id, material, colour (all optional/None),
+    requirements: printer_type, printer_id, material, colour, note, project, reference (all optional/None),
     quantity (default 1), priority (default 0, higher = sooner)."""
     name = sanitize_filename(filename)
     quantity = max(1, int(requirements.get("quantity") or 1))
@@ -171,6 +343,7 @@ def add_job(local_path: Path, filename: str, requirements: dict) -> dict:
     dest = QUEUE_DIR / f"{job_id}.gcode"
     QUEUE_DIR.mkdir(parents=True, exist_ok=True)
     local_path.replace(dest)
+    thumb = _save_thumbnail(job_id, dest)
     job = {
         "id": job_id,
         "source": "upload",
@@ -187,7 +360,11 @@ def add_job(local_path: Path, filename: str, requirements: dict) -> dict:
         "gcode_printer_model": gcode_model,
         "gcode_filament_type": first_value(meta, "filament_type"),
         "print_info": print_info(meta),
+        "thumbnail": thumb,
         "owner": (requirements.get("owner") or "").strip() or None,
+        "note": clean_note(requirements.get("note")),
+        "project": clean_project(requirements.get("project")),
+        "reference": clean_reference(requirements.get("reference")),
         "error": None,
     }
     with _lock:
@@ -224,6 +401,9 @@ def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict
         "gcode_printer_model": None,   # already on this exact printer -- nothing to validate
         "gcode_filament_type": None,
         "owner": (requirements.get("owner") or "").strip() or None,
+        "note": clean_note(requirements.get("note")),
+        "project": clean_project(requirements.get("project")),
+        "reference": clean_reference(requirements.get("reference")),
         "error": None,
     }
     with _lock:
@@ -236,11 +416,17 @@ def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict
 def update_job(job_id: str, changes: dict) -> dict:
     """Priority and quantity can be edited any time; a job still in the queue
     can also be moved one place up or down ({"move": "up"|"down"}, see _move)
-    or cancelled. Nothing else is editable once a job exists (re-add instead)."""
-    if "move" in changes:
+    or to a place ({"move_to": n}), tied to a printer ({"printer_id": id or ""})
+    or cancelled. The note, project and reference can be changed whatever state
+    the job is in, also after it has printed; a job already in the history
+    takes its print's history entry along. Nothing else is editable once a job exists (re-add instead)."""
+    if "move" in changes or "move_to" in changes:
         with _lock:
             jobs = _load()
-            job = _move(jobs, job_id, changes["move"])
+            if "move_to" in changes:
+                job = _move_to(jobs, job_id, changes["move_to"])
+            else:
+                job = _move(jobs, job_id, changes["move"])
             _save(jobs)
         assign_ready_jobs()     # a printer whose job was moved away gets the new first one
         return get_job(job["id"]) or job
@@ -248,8 +434,25 @@ def update_job(job_id: str, changes: dict) -> dict:
         jobs = _load()
         for job in jobs:
             if job["id"] == job_id:
+                if "note" in changes:
+                    job["note"] = clean_note(changes["note"])
+                if "project" in changes:
+                    job["project"] = clean_project(changes["project"])
+                if "reference" in changes:
+                    job["reference"] = clean_reference(changes["reference"])
+                if "result" in changes:
+                    if job["status"] not in FINISHED:
+                        raise QueueError("Only a finished print can be marked OK or failed.")
+                    job["result"] = clean_result(changes["result"])
+                if changes and set(changes) <= set(LABEL_FIELDS):
+                    _save(jobs)
+                    if job.get("history_id"):
+                        update_history_entry(job["history_id"], _history_labels(job))
+                    return job
                 if job["status"] not in ("queued", "assigned") and changes.get("status") != "cancelled":
                     raise QueueError("That job is no longer in the queue.")
+                if "printer_id" in changes:
+                    _set_printer(job, changes["printer_id"])
                 if "priority" in changes:
                     job["priority"] = int(changes["priority"])
                 if "quantity" in changes:
@@ -259,8 +462,13 @@ def update_job(job_id: str, changes: dict) -> dict:
                     job["assigned_printer_id"] = None
                     job["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
                 _save(jobs)
-                return job
-    raise QueueError("Job not found.")
+                break
+        else:
+            raise QueueError("Job not found.")
+    if "printer_id" in changes:
+        assign_ready_jobs()     # its new printer may be free for it, its old one gets the next job
+        return get_job(job_id) or job
+    return job
 
 
 def _active_order(jobs: list) -> list:
@@ -307,6 +515,65 @@ def _move(jobs: list, job_id: str, direction) -> dict:
     return order[k]
 
 
+def _move_to(jobs: list, job_id: str, place) -> dict:
+    """Move a job to this place (0 = first) in the list of jobs still in the
+    queue, one swap at a time, so it follows the same rules as _move."""
+    try:
+        place = int(place)
+    except (TypeError, ValueError):
+        raise QueueError("move_to must be a number.")
+    order = _active_order(jobs)
+    i = next((n for n, j in enumerate(order) if j["id"] == job_id), None)
+    if i is None:
+        return _move(jobs, job_id, "up")          # same errors as a one-step move
+    place = max(0, min(place, len(order) - 1))
+    job = order[i]
+    for _ in range(abs(place - i)):
+        job = _move(jobs, job_id, "up" if place < i else "down")
+    return job
+
+
+def _set_printer(job: dict, printer_id) -> None:
+    """Tie a job still in the queue to one printer, or to none (""/None: any
+    matching printer). A job ready on another printer goes back to waiting."""
+    printer_id = (printer_id or "").strip() or None
+    if printer_id and printer_id not in state.printers:
+        raise QueueError("No such printer.")
+    if job.get("source") == "printer_file" and printer_id != job["printer_id"]:
+        raise QueueError("This file is on the printer's own storage and can only print there.")
+    job["printer_id"] = printer_id
+    if job["status"] == "assigned" and printer_id and job["assigned_printer_id"] != printer_id:
+        job["status"] = "queued"
+        job["assigned_printer_id"] = None
+
+
+def print_again(job_id: str, owner: str | None = None) -> dict:
+    """Queue a finished job's file once more, with its requirements, project,
+    reference and note, at the end of the queue. The old job stays as it is."""
+    with _lock:
+        jobs = _load()
+        old = next((j for j in jobs if j["id"] == job_id), None)
+    if old is None:
+        raise QueueError("Job not found.")
+    if old["status"] not in FINISHED:
+        raise QueueError("That job is still in the queue.")
+    requirements = {k: old.get(k) for k in ("printer_type", "printer_id", "material", "colour",
+                                              "note", "project", "reference")}
+    requirements.update(quantity=1, priority=old.get("priority", 0), owner=owner or old.get("owner"))
+    if old.get("source") == "printer_file":
+        return add_existing_job(old["printer_id"], old["filename"], requirements)
+    src = QUEUE_DIR / f"{old.get('run_of') or old['id']}.gcode"
+    if not src.exists():
+        raise QueueError("The file is no longer kept: add it to the queue again.")
+    QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+    copy = QUEUE_DIR / f"again-{uuid.uuid4().hex}.gcode"
+    shutil.copyfile(src, copy)
+    try:
+        return add_job(copy, old["filename"], requirements)
+    finally:
+        copy.unlink(missing_ok=True)      # add_job moved it in; this only cleans up after a failure
+
+
 def delete_job(job_id: str) -> None:
     with _lock:
         jobs = _load()
@@ -315,6 +582,8 @@ def delete_job(job_id: str) -> None:
             raise QueueError("Job not found.")
         _save(remaining)
     (QUEUE_DIR / f"{job_id}.gcode").unlink(missing_ok=True)
+    for ext in _THUMB_EXT.values():
+        (QUEUE_DIR / f"{job_id}.thumb.{ext}").unlink(missing_ok=True)
 
 
 # What the slicer is believed to write into printer_model, per printer_type.
@@ -518,6 +787,25 @@ def print_ended(printer_id: str, end_state: str, message: str | None = None) -> 
         job["error"] = message if job["status"] == "error" else None
         job["finished_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         _save(jobs)
+        _just_ended[printer_id] = job["id"]
+
+
+def label_history_entry(printer_id: str, entry: dict) -> None:
+    """The print that just ended on this printer is being written to the history:
+    if it was a queue job, the entry gets the job's reference, project and note
+    (and the job remembers the entry, so later changes to them follow)."""
+    job_id = _just_ended.pop(printer_id, None)
+    if job_id is None:
+        return
+    with _lock:
+        jobs = _load()
+        job = next((j for j in jobs if j["id"] == job_id), None)
+        if job is None:
+            return
+        job["history_id"] = entry["id"]
+        _save(jobs)
+    entry["queue_job_id"] = job_id
+    entry.update({k: v for k, v in _history_labels(job).items() if v})
 
 
 def expire_unstarted(now: float | None = None) -> None:

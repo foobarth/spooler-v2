@@ -119,7 +119,7 @@ if (new URLSearchParams(location.search).get("demo") === "states") {
         const b = document.getElementById("btn-settings-goto-users");
         if (b) b.style.display = "";
       }
-      if (window.SPOOLER_PERMS.includes("settings.manage")) {
+      if (window.SPOOLER_PERMS.includes("settings.manage") && featureEnabled("webhook_buttons")) {
         const b = document.getElementById("btn-settings-goto-buttons");
         if (b) b.style.display = "";
       }

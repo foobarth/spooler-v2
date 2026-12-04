@@ -172,9 +172,15 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
 
     if action == "list_buttons":
         full = _ws_has(ws, "settings.manage")
-        payload = buttons.list_buttons()
-        await ws.send(json.dumps({"type": "buttons", "buttons": [
-            (b if full else buttons.public_view(b)) for b in payload]}))
+        listing = []
+        for b in buttons.list_buttons():
+            placement = b.get("placement")
+            # A button on a printer this client cannot see must not leak that
+            # printer (or the button) through the list.
+            if placement is not None and not _ws_can_see(ws, placement):
+                continue
+            listing.append(b if full else buttons.public_view(b))
+        await ws.send(json.dumps({"type": "buttons", "buttons": listing}))
         return
 
     if action == "save_button":
@@ -182,29 +188,42 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
             fields = {
                 "label": msg.get("label"), "url": msg.get("url"),
                 "method": msg.get("method") or "POST",
-                "body": msg.get("body"), "headers": msg.get("headers"),
+                "body": msg.get("body"),
                 "when": msg.get("when") or "any",
+                "kind": msg.get("kind") or "webhook",
                 "confirm": bool(msg.get("confirm")),
-                "printers": msg.get("printers") or "*",
+                "placement": msg.get("placement") or None,
             }
+            placement = fields["placement"]
+            if placement is not None and placement not in state.printers:
+                await ws.send(json.dumps({"type": "error", "message": "Unknown printer"}))
+                return
             if msg.get("id"):
                 b = buttons.update_button(msg["id"], **fields)
+                if b is None:
+                    await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+                    return
             else:
                 b = buttons.add_button(**fields)
         except ValueError as e:
             await ws.send(json.dumps({"type": "error", "message": str(e)}))
             return
         await ws.send(json.dumps({"type": "buttons_saved", "button": b}))
-        await state.broadcast_to_browsers({"type": "buttons", "buttons": buttons.list_buttons()})
+        # No button data in the broadcast: it reaches every browser, including
+        # clients without settings.manage, and webhook URLs can carry tokens.
+        await state.broadcast_to_browsers({"type": "buttons_changed"})
         return
 
     if action == "delete_button":
         buttons.remove_button(msg.get("button_id") or "")
         await ws.send(json.dumps({"type": "info", "message": "Button removed"}))
-        await state.broadcast_to_browsers({"type": "buttons", "buttons": buttons.list_buttons()})
+        # No button data in the broadcast: it reaches every browser, including
+        # clients without settings.manage, and webhook URLs can carry tokens.
+        await state.broadcast_to_browsers({"type": "buttons_changed"})
         return
 
-    # run_button
+    # run_button — a button has exactly one placement: the menu (fired without
+    # a printer) or one printer's card (fired with that printer).
     b = buttons.get_button(msg.get("button_id") or "")
     if not b:
         await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
@@ -214,9 +233,16 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         if not printer or not _ws_can_see(ws, printer.id):
             await ws.send(json.dumps({"type": "error", "message": "Printer not found"}))
             return
-        if b.get("printers") != "*" and printer_id not in b["printers"]:
+        if b.get("placement") is None:
+            await ws.send(json.dumps({"type": "error", "message": "This button is for the menu, not a printer"}))
+            return
+        if b["placement"] != printer_id:
             await ws.send(json.dumps({"type": "error", "message": "This button is not for this printer"}))
             return
+    elif b.get("placement") is not None:
+        await ws.send(json.dumps({"type": "error",
+                                  "message": "This button is for a printer, not the menu"}))
+        return
     elif b.get("when") == "idle":
         await ws.send(json.dumps({"type": "error",
                                   "message": "This button needs a printer context to check the idle guard"}))
@@ -309,8 +335,15 @@ async def handle_browser_message(ws, raw: str) -> None:
         p = state.printers.pop(printer_id, None)
         if p:
             p.stop()
+        # Its buttons go with it: a button placed on a removed printer would be
+        # invisible, un-fireable and still count against the caps.
+        orphans = [b["id"] for b in buttons.list_buttons() if b.get("placement") == printer_id]
+        for button_id in orphans:
+            buttons.remove_button(button_id)
         await loop.run_in_executor(None, save_printers, state.printers)
         await state.broadcast_to_browsers({"type": "printer_removed", "printer_id": printer_id})
+        if orphans:
+            await state.broadcast_to_browsers({"type": "buttons_changed"})
         return
 
     if action == "update_printer":

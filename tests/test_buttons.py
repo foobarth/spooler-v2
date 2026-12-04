@@ -82,13 +82,23 @@ class TestFiring:
         res = buttons.fire_button(b, _StatePrinter(), user="ralf")
         assert res["ok"] is False and res["status"] == 500
 
+    def test_fire_error_never_echoes_the_url(self):
+        b = {"id": "x", "label": "X", "confirm": False, "method": "POST", "body": None,
+             "when": "any", "placement": None,
+             "url": "http://example.com/x?token=supersecret with space"}
+        res = buttons.fire_button(b, None)
+        assert res["ok"] is False
+        assert "supersecret" not in json.dumps(res)
+        entry = control.read_log()[0]
+        assert "supersecret" not in json.dumps(entry)
+
     def test_fire_dead_target_is_reported(self):
         b = buttons.add_button("X", "http://127.0.0.1:1/nope")
         res = buttons.fire_button(b, _StatePrinter(), user="ralf")
         assert res["ok"] is False and "error" in res
 
     def test_idle_guard_blocks_while_printing(self, loopback):
-        b = buttons.add_button("Power", loopback, when="idle")
+        b = buttons.add_button("Power", loopback, when="idle", placement="p1")
         printing = _StatePrinter(status_code=2)   # 2 = printing per base.py
         res = buttons.fire_button(b, printing, user="ralf")
         assert res["ok"] is False and "idle" in res["error"].lower()
@@ -101,13 +111,19 @@ class TestFiring:
 
     def test_fire_offline_printer_is_fine_for_idle_buttons(self, loopback):
         # powering the plug ON while the printer is off is exactly the use case
-        b = buttons.add_button("Power on", loopback, when="idle")
+        b = buttons.add_button("Power on", loopback, when="idle", placement="p1")
         off = _StatePrinter(connected=False)
         res = buttons.fire_button(b, off, user="ralf")
         assert res["ok"] is True
 
 
 class TestAudit:
+    def test_global_press_appears_in_a_filtered_log(self, loopback):
+        b = buttons.add_button("Global", loopback)
+        buttons.fire_button(b, None)
+        entries = control.read_log(printer_ids={"p1"}, name_of={"p1": "Workshop"})
+        assert any(e["params"].get("button") == "Global" for e in entries)
+
     def test_press_is_logged_without_the_url(self, loopback):
         secret_url = loopback + "?token=supersecret"
         b = buttons.add_button("Power", secret_url)
@@ -174,7 +190,7 @@ class TestWsPermissions:
         assert any("permission" in m.get("message", "") for m in ws.sent)
 
     async def test_admin_can_run_a_button(self, ws_env, loopback):
-        b = buttons.add_button("X", loopback)
+        b = buttons.add_button("X", loopback, placement="a")
         ws = await _do("boss", action="run_button", button_id=b["id"])
         result = next(m for m in ws.sent if m.get("type") == "button_result")
         assert result["ok"] is True and result["status"] == 200
@@ -184,21 +200,31 @@ class TestWsPermissions:
         assert any("Unknown button" in m.get("message", "") for m in ws.sent)
 
     async def test_scoped_button_refuses_other_printer(self, ws_env, loopback):
-        b = buttons.add_button("X", loopback, printers=["other"])
+        b = buttons.add_button("X", loopback, placement="other")
         ws = await _do("boss", action="run_button", button_id=b["id"], printer_id="a")
         assert any("not for this printer" in m.get("message", "") for m in ws.sent)
+
+    async def test_global_button_cannot_be_fired_with_a_printer(self, ws_env, loopback):
+        b = buttons.add_button("Global", loopback)
+        ws = await _do("boss", action="run_button", button_id=b["id"], printer_id="a")
+        assert any("menu" in m.get("message", "") for m in ws.sent)
+
+    async def test_card_button_cannot_run_from_the_menu(self, ws_env, loopback):
+        b = buttons.add_button("X", loopback, placement="a")
+        ws = await _do("boss", action="run_button", button_id=b["id"], printer_id=None)
+        assert any("for a printer" in m.get("message", "") for m in ws.sent)
+
+    async def test_global_button_runs_from_the_menu(self, ws_env, loopback):
+        b = buttons.add_button("X", loopback, placement=None)
+        ws = await _do("boss", action="run_button", button_id=b["id"], printer_id=None)
+        result = next(m for m in ws.sent if m.get("type") == "button_result")
+        assert result["ok"] is True and result["status"] == 200
 
     async def test_feature_off_refuses_firing(self, ws_env, monkeypatch, loopback):
         b = buttons.add_button("X", loopback)
         monkeypatch.setattr(features, "is_enabled", lambda key: False)
         ws = await _do("boss", action="run_button", button_id=b["id"])
         assert any("turned off" in m.get("message", "") for m in ws.sent)
-
-    async def test_idle_button_without_printer_context_refuses(self, ws_env, loopback):
-        b = buttons.add_button("X", loopback, when="idle", printers=["a"])
-        ws = await _do("boss", action="run_button", button_id=b["id"], printer_id=None)
-        assert any("printer context" in m.get("message", "") for m in ws.sent)
-
 
 class TestWsConfig:
     async def test_viewer_sees_buttons_without_their_urls(self, ws_env, loopback):
@@ -225,6 +251,25 @@ class TestWsConfig:
         ws = await _do("boss", action="save_button", label="Bad", url="ftp://nope")
         assert any("URL must be" in m.get("message", "") for m in ws.sent)
 
+    async def test_save_button_persists_the_power_kind(self, ws_env, loopback):
+        ws = await _do("boss", action="save_button", label="Power", url=loopback,
+                       kind="power", placement="a")
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["kind"] == "power" and saved["placement"] == "a"
+
+    async def test_save_button_persists_the_chosen_placement(self, ws_env, loopback):
+        """The editor sends one placement; the saved button must keep it
+        (regression for a stale dev server that ignored the field and always
+        saved the global placement)."""
+        ws = await _do("boss", action="save_button", label="Power", url=loopback, placement="a")
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["placement"] == "a"
+        assert buttons.get_button(saved["id"])["placement"] == "a"
+        # switching back to the menu is explicit too
+        await _do("boss", action="save_button", id=saved["id"], label="Power",
+                  url=loopback, placement=None)
+        assert buttons.get_button(saved["id"])["placement"] is None
+
     async def test_save_adds_when_no_id_updates_with_id(self, ws_env, loopback):
         b = buttons.add_button("Old", loopback)
         ws = await _do("boss", action="save_button", id=b["id"], label="New", url=loopback)
@@ -232,11 +277,40 @@ class TestWsConfig:
         assert saved["id"] == b["id"] and saved["label"] == "New"
         assert buttons.get_button(b["id"])["label"] == "New"
 
+    async def test_save_with_unknown_id_is_an_error(self, ws_env, loopback):
+        ws = await _do("boss", action="save_button", id="nope", label="X", url=loopback)
+        assert any("Unknown button" in m.get("message", "") for m in ws.sent)
+
+    async def test_save_rejects_an_unknown_printer_placement(self, ws_env, loopback):
+        ws = await _do("boss", action="save_button", label="X", url=loopback, placement="nope")
+        assert any("Unknown printer" in m.get("message", "") for m in ws.sent)
+
+    async def test_list_buttons_hides_a_placement_the_user_cannot_see(self, ws_env, monkeypatch, loopback):
+        buttons.add_button("Mine", loopback, placement="a")
+        buttons.add_button("Theirs", loopback, placement="b")
+        monkeypatch.setattr(ws_handler, "_ws_can_see", lambda ws, pid: pid == "a")
+        ws = await _do("watcher", action="list_buttons")
+        listing = next(m for m in ws.sent if m.get("type") == "buttons")["buttons"]
+        assert [b["label"] for b in listing] == ["Mine"]
+
     async def test_delete_button(self, ws_env, loopback):
         b = buttons.add_button("X", loopback)
         ws = await _do("boss", action="delete_button", button_id=b["id"])
         assert buttons.get_button(b["id"]) is None
         assert any(m.get("type") == "info" and m.get("message") == "Button removed" for m in ws.sent)
+
+    async def test_save_broadcast_carries_no_button_details(self, ws_env, monkeypatch, loopback):
+        """A save must tell other browsers to refresh, not hand them the button:
+        the broadcast reaches every client, including ones without
+        settings.manage, and webhook URLs can carry tokens."""
+        seen = []
+
+        async def record(msg):
+            seen.append(msg)
+        monkeypatch.setattr(state, "broadcast_to_browsers", record)
+        await _do("boss", action="save_button", label="Power", url=loopback + "?token=secret")
+        assert seen == [{"type": "buttons_changed"}]
+        assert "token=secret" not in json.dumps(seen)
 
 
 class TestValidation:
@@ -247,12 +321,36 @@ class TestValidation:
         assert got[0]["label"] == "Power printer"
         assert got[0]["method"] == "POST"
         assert got[0]["when"] == "any"
-        assert got[0]["printers"] == "*"
+        assert got[0]["placement"] is None
 
     def test_add_button_assigns_stable_ids(self):
         a = buttons.add_button("One", "http://example.com/a")
         b = buttons.add_button("Two", "http://example.com/b")
         assert a["id"] and b["id"] and a["id"] != b["id"]
+
+    def test_power_button_requires_a_printer(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("Power", "http://example.com/x", kind="power")
+
+    def test_one_power_button_per_printer(self):
+        buttons.add_button("Power", "http://example.com/x", kind="power", placement="a")
+        with pytest.raises(ValueError):
+            buttons.add_button("Second", "http://example.com/x", kind="power", placement="a")
+        buttons.add_button("Other", "http://example.com/x", kind="power", placement="b")
+
+    def test_power_button_does_not_count_toward_the_webhook_cap(self):
+        buttons.add_button("Power", "http://example.com/x", kind="power", placement="a")
+        for i in range(buttons.MAX_BUTTONS_PER_PRINTER):
+            buttons.add_button(f"P{i}", "http://example.com/x", placement="a")
+        with pytest.raises(ValueError):
+            buttons.add_button("Overflow", "http://example.com/x", placement="a")
+
+    def test_default_kind_is_webhook(self):
+        assert buttons.add_button("X", "http://example.com/x")["kind"] == "webhook"
+
+    def test_add_button_rejects_a_url_with_spaces(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("X", "http://example.com/a b")
 
     @pytest.mark.parametrize("url", [
         "ftp://example.com/x",           # wrong scheme
@@ -282,26 +380,63 @@ class TestValidation:
         with pytest.raises(ValueError):
             buttons.add_button("X", "http://example.com/x", method="GET", body='{"a":1}')
 
+    def test_add_button_accepts_a_json_body(self):
+        b = buttons.add_button("X", "http://example.com/x", body='{"on": true}')
+        assert b["body"] == '{"on": true}'
+
+    def test_add_button_rejects_an_invalid_json_body(self):
+        """The body is sent with Content-Type: application/json, so invalid
+        JSON makes the receiver (Home Assistant's webhook trigger) error out."""
+        with pytest.raises(ValueError):
+            buttons.add_button("X", "http://example.com/x", body="Le post!")
+
     def test_add_button_rejects_bad_when(self):
         with pytest.raises(ValueError):
             buttons.add_button("X", "http://example.com/x", when="sometimes")
 
-    def test_add_button_rejects_bad_printers_value(self):
+    def test_global_button_rejects_the_idle_guard(self):
         with pytest.raises(ValueError):
-            buttons.add_button("X", "http://example.com/x", printers=["not-a-dict", 42])
+            buttons.add_button("X", "http://example.com/x", when="idle", placement=None)
 
-    def test_add_button_rejects_non_dict_headers(self):
+    def test_add_button_rejects_more_than_one_placement(self):
+        """A button has exactly one placement: the menu or one printer's card."""
         with pytest.raises(ValueError):
-            buttons.add_button("X", "http://example.com/x", headers=["a", "b"])
+            buttons.add_button("X", "http://example.com/x", placement=["a", "b"])
+
+    def test_add_button_rejects_an_empty_placement_value(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("X", "http://example.com/x", placement="")
 
     def test_button_count_is_capped(self):
-        for i in range(buttons.MAX_BUTTONS):
-            buttons.add_button(f"B{i}", "http://example.com/x")
+        for i in range(buttons.MAX_GLOBAL_BUTTONS):
+            buttons.add_button(f"G{i}", "http://example.com/x")
         with pytest.raises(ValueError):
             buttons.add_button("Overflow", "http://example.com/x")
 
+    def test_buttons_per_printer_are_capped_at_three(self):
+        for i in range(buttons.MAX_BUTTONS_PER_PRINTER):
+            buttons.add_button(f"P{i}", "http://example.com/x", placement="a")
+        with pytest.raises(ValueError):
+            buttons.add_button("Overflow", "http://example.com/x", placement="a")
+        # another printer has its own allowance
+        buttons.add_button("Other", "http://example.com/x", placement="b")
+
+    def test_moving_a_button_to_a_full_placement_is_refused(self):
+        for i in range(buttons.MAX_BUTTONS_PER_PRINTER):
+            buttons.add_button(f"P{i}", "http://example.com/x", placement="a")
+        g = buttons.add_button("Global", "http://example.com/x")
+        with pytest.raises(ValueError):
+            buttons.update_button(g["id"], placement="a")
+        assert buttons.get_button(g["id"])["placement"] is None    # unchanged
+
+    def test_updating_a_button_in_place_does_not_count_against_itself(self):
+        ids = [buttons.add_button(f"P{i}", "http://example.com/x", placement="a")["id"]
+               for i in range(buttons.MAX_BUTTONS_PER_PRINTER)]
+        buttons.update_button(ids[0], label="Renamed")
+        assert buttons.get_button(ids[0])["label"] == "Renamed"
+
     def test_update_and_remove(self):
-        b = buttons.add_button("Old", "http://example.com/x")
+        b = buttons.add_button("Old", "http://example.com/x", placement="a")
         buttons.update_button(b["id"], label="New", when="idle")
         got = buttons.list_buttons()[0]
         assert got["label"] == "New" and got["when"] == "idle"

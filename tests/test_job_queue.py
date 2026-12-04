@@ -209,6 +209,106 @@ def test_update_job_can_cancel_a_queued_job(tmp_path):
     assert cancelled["status"] == "cancelled"
 
 
+def test_a_job_keeps_its_note_trimmed_and_cut_to_length(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"note": "  support in the tunnel\r\nstart after the flow test  "})
+    assert job["note"] == "support in the tunnel\nstart after the flow test"
+    long = job_queue.add_job(_gcode(tmp_path, "b.gcode"), "b.gcode", {"note": "x" * 900})
+    assert len(long["note"]) == job_queue.NOTE_MAX
+    assert job_queue.add_job(_gcode(tmp_path, "c.gcode"), "c.gcode", {"note": "   "})["note"] is None
+
+
+def test_a_note_can_be_written_also_after_the_job_has_printed(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    assert job_queue.update_job(job["id"], {"note": "printed fine at 250 °C"})["note"] == "printed fine at 250 °C"
+    assert job_queue.update_job(job["id"], {"note": ""})["note"] is None
+    with pytest.raises(job_queue.QueueError):          # anything else still needs the job in the queue
+        job_queue.update_job(job["id"], {"note": "x", "priority": 3})
+
+
+def test_a_job_keeps_its_project_on_one_line(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"project": "  Kalibrering\n  CC1  "})
+    assert job["project"] == "Kalibrering CC1"
+    assert len(job_queue.clean_project("p" * 99)) == job_queue.PROJECT_MAX
+    assert job_queue.clean_project(" ") is None
+
+
+def test_project_and_note_can_be_changed_together_after_printing(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"project": "Borreguide"})
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    changed = job_queue.update_job(job["id"], {"project": "Kalibrering", "note": "ok"})
+    assert changed["project"] == "Kalibrering" and changed["note"] == "ok"
+    assert job_queue.list_jobs()[0]["project"] == "Kalibrering"
+
+
+def test_a_job_takes_an_order_number_by_the_historys_rules(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"reference": " 4711 "})
+    assert job["reference"] == "4711"
+    assert job_queue.update_job(job["id"], {"reference": ""})["reference"] is None
+    with pytest.raises(job_queue.QueueError):
+        job_queue.update_job(job["id"], {"reference": "x" * 41})
+
+
+def test_a_finished_print_can_be_marked_ok_or_failed(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    with pytest.raises(job_queue.QueueError):              # not printed yet
+        job_queue.update_job(job["id"], {"result": "ok"})
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    assert job_queue.update_job(job["id"], {"result": "failed"})["result"] == "failed"
+    assert job_queue.update_job(job["id"], {"result": None})["result"] is None
+    with pytest.raises(job_queue.QueueError):
+        job_queue.update_job(job["id"], {"result": "meh"})
+
+
+def test_print_again_queues_the_same_file_with_its_labels(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode",
+                             {"material": "PETG", "project": "Garmin", "reference": "ORD-7", "note": "tree", "owner": "anna"})
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    again = job_queue.print_again(job["id"], owner="bob")
+    assert again["id"] != job["id"] and again["status"] == "queued" and again["filename"] == "a.gcode"
+    assert (again["material"], again["project"], again["reference"], again["note"]) == ("PETG", "Garmin", "ORD-7", "tree")
+    assert again["owner"] == "bob" and again.get("result") is None
+    assert (job_queue.QUEUE_DIR / f"{again['id']}.gcode").read_bytes() == (job_queue.QUEUE_DIR / f"{job['id']}.gcode").read_bytes()
+    assert not list(job_queue.QUEUE_DIR.glob("again-*"))
+    assert job_queue.get_job(job["id"])["status"] == "cancelled"       # the old one is left as it was
+
+
+def test_print_again_refuses_a_job_still_in_the_queue_or_without_its_file(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    with pytest.raises(job_queue.QueueError):
+        job_queue.print_again(job["id"])
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    (job_queue.QUEUE_DIR / f"{job['id']}.gcode").unlink()
+    with pytest.raises(job_queue.QueueError, match="no longer kept"):
+        job_queue.print_again(job["id"])
+
+
+def test_a_job_can_be_moved_straight_to_a_place(tmp_path):
+    ids = [job_queue.add_job(_gcode(tmp_path, f"{n}.gcode"), f"{n}.gcode", {})["id"] for n in "abcd"]
+    job_queue.update_job(ids[3], {"move_to": 0})
+    assert [j["id"] for j in job_queue.list_jobs()] == [ids[3], ids[0], ids[1], ids[2]]
+    job_queue.update_job(ids[3], {"move_to": 99})                      # past the end: last
+    assert [j["id"] for j in job_queue.list_jobs()] == [ids[0], ids[1], ids[2], ids[3]]
+    job_queue.update_job(ids[0], {"move_to": 2})
+    assert [j["id"] for j in job_queue.list_jobs()] == [ids[1], ids[2], ids[0], ids[3]]
+    with pytest.raises(job_queue.QueueError):
+        job_queue.update_job(ids[0], {"move_to": "top"})
+
+
+def test_a_waiting_job_can_be_tied_to_a_printer_and_back(tmp_path):
+    state.printers["a"] = FakePrinter("a", "cc1", state_="printing")
+    state.printers["b"] = FakePrinter("b", "cc1")
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"printer_type": "cc1"})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(job["id"])["assigned_printer_id"] == "b"
+    moved = job_queue.update_job(job["id"], {"printer_id": "a"})        # a is busy: it waits for a
+    assert moved["printer_id"] == "a" and moved["status"] == "queued" and moved["assigned_printer_id"] is None
+    again = job_queue.update_job(job["id"], {"printer_id": ""})          # any printer again: b takes it
+    assert again["printer_id"] is None and again["assigned_printer_id"] == "b"
+    with pytest.raises(job_queue.QueueError):
+        job_queue.update_job(job["id"], {"printer_id": "nope"})
+
+
 def test_update_job_refuses_unknown_job():
     with pytest.raises(job_queue.QueueError):
         job_queue.update_job("nope", {"priority": 1})
@@ -413,8 +513,10 @@ def test_queued_file_keeps_its_print_info_for_the_start_dialog(tmp_path):
                      b"; filament_colour = #F2754E;#000000\n; filament_type = PETG;PLA\n" + b"x" * 100)
     job_queue.add_job(path, "two.gcode", {})
     info = job_queue.list_jobs()[0]["print_info"]
-    assert info == {"print_time": 4124, "filament_g": 36.21, "color_map": [
-        {"t": 0, "color": "#F2754E", "name": "PETG"}, {"t": 1, "color": "#000000", "name": "PLA"}]}
+    assert info == {"version": job_queue.PRINT_INFO_VERSION, "print_time": 4124, "filament_g": 36.21,
+                    "filament_m": None, "layers": None, "layer_height": None, "height_mm": None,
+                    "color_map": [{"t": 0, "color": "#F2754E", "name": "PETG"},
+                                  {"t": 1, "color": "#000000", "name": "PLA"}]}
 
 
 def test_jobs_queued_before_print_info_get_it_when_listed(tmp_path):
@@ -422,7 +524,9 @@ def test_jobs_queued_before_print_info_get_it_when_listed(tmp_path):
     jobs = job_queue._load()
     del jobs[0]["print_info"]
     job_queue._save(jobs)
-    assert job_queue.list_jobs()[0]["print_info"] == {"print_time": None, "filament_g": None, "color_map": []}
+    info = job_queue.list_jobs()[0]["print_info"]
+    assert info["print_time"] is None and info["color_map"] == []
+    assert info["version"] == job_queue.PRINT_INFO_VERSION
     assert "print_info" in job_queue._load()[0]
 
 
@@ -481,8 +585,8 @@ def test_queue_upload_route_takes_its_query():
     assert calls == ["print.queue", "upload"]
 
 
-def _run_queue_js(script: str) -> str:
-    """Run _jobAddedText from public/app-queue.js under node."""
+def _run_queue_js(script: str, fn_name: str = "_jobAddedText") -> str:
+    """Run one function from public/app-queue.js under node."""
     import re
     import shutil
     import subprocess
@@ -491,7 +595,7 @@ def _run_queue_js(script: str) -> str:
     if not node:
         pytest.skip("node is not installed")
     src = (Path(__file__).resolve().parent.parent / "public" / "app-queue.js").read_text()
-    fn = re.search(r"function _jobAddedText\(j\) \{.*?\n\}\n", src, re.S).group(0)
+    fn = re.search(rf"function {fn_name}\(.*?\n\}}\n", src, re.S).group(0)
     out = subprocess.run([node, "-e", fn + script], capture_output=True, text=True, timeout=20)
     assert out.returncode == 0, out.stderr
     return out.stdout.strip()
@@ -533,7 +637,7 @@ def test_list_jobs_survives_an_unreadable_gcode_meta(tmp_path, monkeypatch):
         j.pop("print_info", None)
     qf.write_text(json.dumps(jobs))
     monkeypatch.setattr(job_queue, "meta_for_file", lambda path, name: (_ for _ in ()).throw(RuntimeError("boom")))
-    assert job_queue.list_jobs()[0]["print_info"] == {}
+    assert job_queue.list_jobs()[0]["print_info"] == {"version": job_queue.PRINT_INFO_VERSION}   # not read again
 
 
 def test_the_spool_material_is_none_when_spoolman_is_off():
@@ -687,3 +791,185 @@ def test_assigned_job_for_returns_the_printer_one():
     job_queue.QUEUE_FILE.write_text(json.dumps([job]))
     assert job_queue.assigned_job_for("p1")["id"] == "abc"
     assert job_queue.assigned_job_for("p2") is None
+
+
+# ── what the queue page shows: more slicer figures and the preview picture ──
+
+_PNG = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 40)
+
+
+def _with_picture(tmp_path, name="pic.gcode", png=_PNG):
+    import base64
+    b64 = base64.b64encode(png).decode()
+    lines = "\n".join(f"; {b64[i:i + 78]}" for i in range(0, len(b64), 78))
+    path = tmp_path / name
+    path.write_text("; HEADER_BLOCK_START\n; total layer number: 200\n; HEADER_BLOCK_END\n\n"
+                    f"; THUMBNAIL_BLOCK_START\n; thumbnail begin 144x144 {len(b64)}\n{lines}\n"
+                    "; thumbnail end\n; THUMBNAIL_BLOCK_END\nG28\n"
+                    "; filament used [mm] = 9020.5\n; layer_height = 0.2\n; max_z_height: 40.00\n")
+    return path
+
+
+def test_a_queued_file_keeps_its_picture_and_figures(tmp_path):
+    job = job_queue.add_job(_with_picture(tmp_path), "pic.gcode", {})
+    assert job["thumbnail"] == "image/png"
+    path, mime = job_queue.thumbnail(job["id"])
+    assert mime == "image/png" and path.read_bytes() == _PNG
+    info = job["print_info"]
+    assert info["layers"] == 200 and info["layer_height"] == 0.2
+    assert info["filament_m"] == 9.02 and info["height_mm"] == 40.0
+
+
+def test_a_file_without_a_picture_has_none(tmp_path):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    assert job["thumbnail"] is None and job_queue.thumbnail(job["id"]) is None
+
+
+def test_deleting_a_job_removes_its_picture(tmp_path):
+    job = job_queue.add_job(_with_picture(tmp_path), "pic.gcode", {})
+    job_queue.delete_job(job["id"])
+    assert job_queue.thumbnail(job["id"]) is None
+    assert not list(job_queue.QUEUE_DIR.glob(f"{job['id']}*"))
+
+
+def test_jobs_from_before_get_figures_and_picture_once(tmp_path, monkeypatch):
+    job = job_queue.add_job(_with_picture(tmp_path), "pic.gcode", {})
+    for p in job_queue.QUEUE_DIR.glob("*.thumb.*"):
+        p.unlink()
+    jobs = job_queue._load()
+    jobs[0]["print_info"] = {"print_time": None, "filament_g": None, "color_map": []}   # the old shape
+    jobs[0].pop("thumbnail")
+    job_queue._save(jobs)
+    listed = job_queue.list_jobs()[0]
+    assert listed["thumbnail"] == "image/png" and listed["print_info"]["layers"] == 200
+    assert job_queue.thumbnail(job["id"]) is not None
+    reads = []
+    monkeypatch.setattr(job_queue, "meta_for_file", lambda *a: reads.append(a) or {})
+    job_queue.list_jobs()
+    assert reads == []                                                    # only once
+
+
+def test_a_multicolour_file_keeps_grams_per_filament(tmp_path):
+    path = tmp_path / "multi.gcode"
+    path.write_bytes(b"; filament used [g] = 40.10, 22.30, 0.00\n; total filament used [g] = 62.40\n"
+                     b"; filament_colour = #F2754E;#FFFFFF;#000000\n; filament_type = PLA;PLA;PETG\n")
+    info = job_queue.add_job(path, "multi.gcode", {})["print_info"]
+    assert info["filament_g"] == 62.4
+    assert [(t["color"], t["name"], t["g"]) for t in info["color_map"]] == [
+        ("#F2754E", "PLA", 40.1), ("#FFFFFF", "PLA", 22.3), ("#000000", "PETG", 0.0)]   # all kept for the start dialog
+
+
+def test_one_filament_gets_no_grams_per_tool(tmp_path):
+    path = tmp_path / "one.gcode"
+    path.write_bytes(b"; filament used [g] = 12.3\n; filament_colour = #F2754E\n; filament_type = PETG\n")
+    assert "g" not in job_queue.add_job(path, "one.gcode", {})["print_info"]["color_map"][0]
+
+
+# ── filament check ───────────────────────────────────────────────────────────
+
+def _job(material=None, g=46.0, tools=None, gcode_type="PETG"):
+    return {"id": "j", "status": "queued", "material": material, "gcode_filament_type": gcode_type,
+            "printer_id": None, "printer_type": None, "assigned_printer_id": None, "gcode_printer_model": None,
+            "print_info": {"filament_g": g, "color_map": tools or []}}
+
+
+def test_filament_problem_names_the_wrong_material():
+    msg = job_queue.filament_problem(_job(), "CC1", [{"name": "Elegoo PLA", "material": "PLA", "remaining_g": 900}])
+    assert msg == "CC1 has PLA loaded, the job needs PETG."
+
+
+def test_filament_problem_treats_variants_as_the_same_material():
+    spools = [{"name": "Elegoo RAPID PETG", "material": "PETG HF", "remaining_g": 500}]
+    assert job_queue.filament_problem(_job(material="PETG"), "CC1", spools) is None
+
+
+def test_filament_problem_says_when_the_spool_is_too_light():
+    spools = [{"name": "Elegoo PETG", "material": "PETG", "remaining_g": 40}]
+    assert job_queue.filament_problem(_job(g=46), "CC1", spools) == (
+        "Too little filament: Elegoo PETG in CC1 has 40 g left, the job needs 46 g.")
+    # within the margin is still too little; a second spool with enough is fine
+    assert job_queue.filament_problem(_job(g=39), "CC1", spools) is not None
+    spools.append({"name": "Elegoo PETG", "material": "PETG", "remaining_g": 300})
+    assert job_queue.filament_problem(_job(g=46), "CC2", spools) is None
+
+
+def test_filament_problem_cannot_tell_without_spools_or_weights():
+    assert job_queue.filament_problem(_job(), "CC1", []) is None
+    assert job_queue.filament_problem(_job(), "CC1", [{"material": "PETG", "remaining_g": None}]) is None
+
+
+def test_filament_problem_checks_each_material_of_a_multicolour_print():
+    tools = [{"name": "PLA", "g": 10}, {"name": "TPU", "g": 2}, {"name": "PETG", "g": 0}]
+    spools = [{"material": "PLA", "remaining_g": 5}]
+    assert job_queue.filament_problem(_job(tools=tools), "CC2", spools) == "CC2 has PLA loaded, the job needs TPU."
+    spools.append({"material": "TPU", "remaining_g": 1})
+    assert job_queue.filament_problem(_job(tools=tools), "CC2", spools) is None   # amounts: the start dialog's job
+
+
+def test_filament_warnings_warn_only_when_no_possible_printer_has_it(tmp_path, monkeypatch):
+    state.printers["a"] = FakePrinter("a", "cc1")
+    state.printers["b"] = FakePrinter("b", "cc1")
+    loaded = {"a": [{"material": "PLA", "remaining_g": 900}], "b": [{"material": "PETG", "remaining_g": 900}]}
+    monkeypatch.setattr(job_queue, "loaded_spools", lambda p: loaded[p.id])
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"printer_type": "cc1", "material": "PETG"})
+    assert job_queue.filament_warnings(job_queue.list_jobs()) == {}
+    loaded["b"] = [{"material": "PLA", "remaining_g": 900}]
+    assert job_queue.filament_warnings(job_queue.list_jobs()) == {job["id"]: "Printer a has PLA loaded, the job needs PETG."}
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    assert job_queue.filament_warnings(job_queue.list_jobs()) == {}       # finished jobs aren't checked
+
+
+def test_loaded_spools_uses_the_slots_or_else_the_spools_location(monkeypatch):
+    import spoolman
+    index = {5: {"name": "Black PETG", "material": "PETG", "remaining_g": 508, "location": "Printer a", "archived": False},
+             6: {"name": "Grey PETG", "material": "PETG", "remaining_g": 74, "location": None, "archived": False}}
+    monkeypatch.setattr(spoolman, "get_spool_index", lambda: index)
+    features.set_enabled("spoolman", True)
+    monkeypatch.setattr(state, "tray_map", {"b": {"0": 6, "1": None}})
+    assert [s["id"] for s in job_queue.loaded_spools(FakePrinter("a"))] == [5]
+    assert [s["id"] for s in job_queue.loaded_spools(FakePrinter("b"))] == [6]
+
+
+# ── when the jobs should be done (queueSchedule in app-queue.js) ─────────────
+
+def _schedule(jobs, printers, now=0):
+    import json
+    out = _run_queue_js(f"""
+      const r = queueSchedule({json.dumps(jobs)}, {json.dumps(printers)}, {now});
+      console.log(JSON.stringify(r));""", "queueSchedule")
+    return json.loads(out)
+
+
+def _qjob(id, secs, status="queued", printer_type="cc1", printer_id=None, assigned=None, quantity=1):
+    return {"id": id, "status": status, "printer_type": printer_type, "printer_id": printer_id,
+            "assigned_printer_id": assigned, "quantity": quantity, "print_info": {"print_time": secs}}
+
+
+def test_the_schedule_runs_the_queue_after_the_print_on_now():
+    printers = {"cc1": {"id": "cc1", "printer_type": "cc1", "state": "printing", "time_remaining": 600}}
+    jobs = [_qjob("p", 3600, "printing", assigned="cc1"), _qjob("a", 1000), _qjob("b", 2000, quantity=2)]
+    r = _schedule(jobs, printers)
+    assert r["jobs"]["p"]["end"] == 600_000
+    assert r["jobs"]["a"]["end"] == 1_600_000 and r["jobs"]["b"]["end"] == 5_600_000
+    assert r["printers"]["cc1"] == {"count": 2, "secs": 5000, "end": 5_600_000, "unsure": False}
+
+
+def test_a_job_any_printer_can_take_goes_to_the_one_free_first():
+    printers = {"x": {"id": "x", "printer_type": "cc1", "state": "printing", "time_remaining": 3000},
+                "y": {"id": "y", "printer_type": "cc1", "state": "idle"},
+                "z": {"id": "z", "printer_type": "cc2", "state": "idle"},
+                "off": {"id": "off", "printer_type": "cc1", "state": "offline", "connected": False}}
+    jobs = [_qjob("a", 1000), _qjob("b", 1000), _qjob("c", 1000, printer_id="off"), _qjob("d", 500, printer_type="cc2")]
+    r = _schedule(jobs, printers)
+    assert r["jobs"]["a"] == {"printer": "y", "end": 1_000_000}
+    assert r["jobs"]["b"] == {"printer": "y", "end": 2_000_000}       # y is still free before x
+    assert "c" not in r["jobs"]                                         # its printer is offline
+    assert r["jobs"]["d"] == {"printer": "z", "end": 500_000}
+
+
+def test_a_job_without_a_print_time_makes_the_rest_unsure():
+    printers = {"cc1": {"id": "cc1", "printer_type": "cc1", "state": "idle"}}
+    r = _schedule([_qjob("a", 0), _qjob("b", 100)], printers)
+    assert r["jobs"]["a"]["end"] is None and r["jobs"]["b"]["end"] is None
+    assert r["printers"]["cc1"]["unsure"] is True and r["printers"]["cc1"]["secs"] == 100
+

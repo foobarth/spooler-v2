@@ -122,7 +122,7 @@ function renderPrinter(printer) {
     ${printing ? datasetRowHtml(printer) : ""}
 
     <!-- Spool (hidden for canvas printers — tray linking handles assignment) -->
-    ${!printer.status?.canvas_info?.canvas_list?.length ? (() => {
+    ${!printer.status?.canvas_info?.canvas_list?.length && !_offlineCanvasSlots(printer) ? (() => {
       const s = spools.find(sp => printerByLocation(spoolAssignedTo(sp))?.id === printer.id);
       const pct = s ? spoolPct(s) : 0;
       const isEmpty = s && spoolRemaining(s) === 0;
@@ -147,6 +147,7 @@ function renderPrinter(printer) {
     })() : ""}
 
     <!-- Canvas / multi-material trays (CC2 with canvas unit) -->
+    ${_offlineCanvasHtml(printer)}
     ${(() => {
       const ci = printer.status?.canvas_info;
       if (!ci || !ci.canvas_list?.length) return "";
@@ -223,6 +224,7 @@ function renderPrinter(printer) {
           Stop
         </button>
       ` : ""}
+      ${printerPowerButtonHtml(printer)}
       <div class="controls-spacer"></div>
       <button class="btn btn-sm btn-secondary${lightOn ? " btn-light-on" : ""}"
               onclick="printerAction('${escAttr(printer.id)}','${lightOn ? "light_off" : "light_on"}')"
@@ -258,8 +260,8 @@ function renderPrinter(printer) {
                  onchange="setSpeed('${escAttr(printer.id)}',+this.value)">
         </div>`;
       })() : ""}
-      ${printerButtonsHtml(printer)}
     </div>
+    ${printerButtonsHtml(printer)}
   `;
 
   const cameraDiv = card.querySelector('.card-camera');
@@ -327,9 +329,28 @@ function renderPrinter(printer) {
 }
 
 // ─── Webhook buttons on the printer card ─────────────────────────────────────
+// Plain buttons in the card's control row: they must line up with Pause/Stop
+// and the light/advanced controls, not sit in a padded row of their own.
+const _POWER_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>`;
+
+// The dedicated power button: icon-only, next to Stop (or alone while idle).
+// It stays clickable while the printer is offline — powering it on is the use.
+function printerPowerButtonHtml(printer) {
+  if (!featureEnabled("webhook_buttons")) return "";
+  const b = buttons.find(x => x.kind === "power" && x.placement === printer.id);
+  if (!b) return "";
+  const label = b.label || "Power";
+  return `<button class="btn btn-sm btn-secondary card-power-btn"
+            onclick="runButton('${escAttr(b.id)}','${escAttr(printer.id)}')"
+            title="${escAttr(label)}" aria-label="${escAttr(label)}">${_POWER_ICON}</button>`;
+}
+
 function printerButtonsHtml(printer) {
-  const list = buttons.filter(b => buttonAppliesTo(b, printer.id));
+  if (!featureEnabled("webhook_buttons")) return "";
+  const list = buttons.filter(b => (b.kind || "webhook") !== "power" && buttonAppliesTo(b, printer.id));
   if (!list.length) return "";
+  // Their own row: mixed into the control row they pushed Pause/Stop aside
+  // while printing (the speed selector makes that row tall).
   return `<div class="card-buttons">${list.map(b =>
     `<button class="btn btn-sm btn-secondary" onclick="runButton('${escAttr(b.id)}','${escAttr(printer.id)}')"
              title="${b.confirm ? "Asks for confirmation" : ""}">${escHtml(b.label)}</button>`).join("")}</div>`;
@@ -414,3 +435,43 @@ function openPrinterSettings(id) {
   document.getElementById("input-name").focus();
 }
 
+
+
+// A Canvas printer that is offline (its trays aren't reported then) still has spools linked to its slots. Show those slots
+// instead of the single-spool row, which would show at most one of them.
+// Returns the number of slots to show, or 0 when there is nothing to show.
+function _offlineCanvasSlots(printer) {
+  // Online without Canvas data means no Canvas (or none attached now): the single-spool row.
+  if (printer.connected || printer.status?.canvas_info?.canvas_list?.length) return 0;
+  const linked = Object.keys(trayMap[printer.id] || {}).map(Number).filter(n => Number.isInteger(n) && n >= 0);
+  if (!linked.length) return 0;
+  return Math.max(4, Math.max(...linked) + 1);         // a Canvas unit has four slots
+}
+
+function _offlineCanvasHtml(printer) {
+  const count = _offlineCanvasSlots(printer);
+  if (!count) return "";
+  const pid = printer.id;
+  const slots = Array.from({ length: count }, (_, trayId) => {
+    const linkedId    = (trayMap[pid] || {})[String(trayId)];
+    const linkedSpool = linkedId != null ? spools.find(s => s.id === linkedId) : null;
+    const chip = linkedSpool
+      ? `<div class="canvas-tray-spool" title="${escAttr(spoolName(linkedSpool))}">
+           <div class="canvas-tray-spool-dot" style="background:${escAttr(spoolColorHex(linkedSpool))}"></div>
+           <span>${escHtml(spoolName(linkedSpool))}</span>
+         </div>`
+      : `<div class="canvas-tray-spool canvas-tray-spool-empty">No spool</div>`;
+    const dot = linkedSpool ? spoolColorHex(linkedSpool) : "var(--border)";
+    const label = linkedSpool?.filament?.material || "–";
+    return `<div class="canvas-tray canvas-tray-offline" onclick="openTrayPicker('${escAttr(pid)}', ${trayId})">
+      <div class="canvas-tray-num">${trayId + 1}</div>
+      <div class="canvas-tray-dot" style="background:${escAttr(dot)}"></div>
+      <div class="canvas-tray-label">${escHtml(label)}</div>
+      ${chip}
+    </div>`;
+  }).join("");
+  return `<div class="card-canvas canvas-offline">
+    <div class="canvas-header">Canvas <span class="canvas-tray-count">linked spools · printer not reporting</span></div>
+    <div class="canvas-trays">${slots}</div>
+  </div>`;
+}
