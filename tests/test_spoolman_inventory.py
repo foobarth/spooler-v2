@@ -177,3 +177,23 @@ def test_refresher_runs_in_the_background_and_stops(monkeypatch):
     finally:
         spoolman.stop_refresher()
     assert not spoolman.refresher_running()
+
+
+# ── assembly: the wired channels rebuild the join ───────────────────────────
+
+async def test_tray_map_changed_rebuilds_the_join_through_channels_wire(monkeypatch):
+    """The production wiring (channels.wire, called by the server) rebuilds the
+    join on the bus event — not a direct call from ws_handler."""
+    import channels
+    monkeypatch.setattr(state, "tray_map", {"p1": {"0": 7}})
+    monkeypatch.setattr(spoolman, "_spool_snapshot", FAKE_INDEX)
+    monkeypatch.setattr(spoolman, "_spool_snapshot_at", 1.0)
+    monkeypatch.setattr(spoolman, "_spool_snapshot_stale", False)
+
+    channels.wire()
+    await state.publish_now("tray_map_changed", printer_id="p1")
+
+    tray = state.tray_spools["p1"][0]
+    assert tray["tray_id"] == 0
+    assert tray["spool_id"] == 7
+    assert tray["name"] == "Elegoo PETG Pro"

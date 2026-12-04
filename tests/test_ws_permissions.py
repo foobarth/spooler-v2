@@ -103,9 +103,8 @@ async def test_link_tray_needs_to_see_the_printer(setup):
 
 
 async def test_link_tray_rebuilds_the_inventory_and_announces_it(setup, monkeypatch):
-    """The joined inventory is rebuilt synchronously (memory only) and the bus
-    event tells consumers; the MQTT channel is just one subscriber."""
-    import asyncio
+    """The wired spoolman subscriber rebuilds the join, then the bridge
+    republishes: publish_now() runs them in subscription order."""
     import spoolman
     p, _calls = setup
     monkeypatch.setattr(p, "_update_filament_density", lambda: None)
@@ -116,12 +115,10 @@ async def test_link_tray_rebuilds_the_inventory_and_announces_it(setup, monkeypa
     state.subscribe("tray_map_changed", lambda payload: seen.append(payload))
 
     await _do("boss", action="link_tray", tray_id=0, spool_id=3)
-    await asyncio.sleep(0)
 
     assert state.tray_map == {"a": {"0": 3}}
     assert rebuilt == [True]
     assert seen and seen[0]["printer_id"] == "a"
-    assert seen[0]["data"] == {"tray_id": 0, "spool_id": 3}
 
 
 async def test_unknown_actions_need_printer_control():

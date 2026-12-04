@@ -58,7 +58,6 @@ DEFAULT_ACTION_PERMISSION = "printer.control"
 from discovery import discover_cc2_printers, discover_printers
 from persistence import save_printers, save_tray_map
 from printers import PRINTER_TYPES, make_printer
-import spoolman
 from spoolman import spoolman_set_location
 
 MAX_WS_MSG = 1 * 1024 * 1024  # 1 MB
@@ -390,12 +389,10 @@ async def handle_browser_message(ws, raw: str) -> None:
             state.tray_map[pid][key] = spool_id
         await loop.run_in_executor(None, save_tray_map, state.tray_map)
         await state.broadcast_to_browsers({"type": "tray_map", "tray_map": state.tray_map})
-        # Rebuild the joined inventory synchronously (memory only, no Spoolman
-        # fetch), then tell consumers; the MQTT bridge is one subscriber and
-        # republishes even while the printer is offline.
-        spoolman.rebuild_tray_spools()
-        state.publish("tray_map_changed", printer_id=pid,
-                      data={"tray_id": tray_id, "spool_id": spool_id})
+        # Tell the wired channels; spoolman rebuilds the join first, then the
+        # bridge republishes (works while the printer is offline). publish_now
+        # awaits them in subscription order, so the bridge sees the new join.
+        await state.publish_now("tray_map_changed", printer_id=pid)
         p = state.printers.get(pid)
         if p:
             loop.run_in_executor(None, p._update_filament_density)

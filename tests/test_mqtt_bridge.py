@@ -228,6 +228,7 @@ def _register_printer(monkeypatch, **status):
     import state
     from printers.base import PrinterConnection
     pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr.tray_slots = 4          # the base class has none; test printers model a CC
     pr.attrs = {"FirmwareVersion": "1.2.3"}
     pr.status = {"PrintInfo": {"CurrentLayer": 12, "TotalLayer": 100, "RemainTime": 300}, **status}
     monkeypatch.setattr(state, "printers", {"p1": pr})
@@ -715,6 +716,7 @@ def test_bridge_state_projects_the_tray_spool_inventory():
     pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
     pr.connected = True
     d = pr.to_dict()
+    d["tray_slots"] = 4
     d["tray_spools"] = TRAY_SPOOLS
 
     out = mqtt_bridge.bridge_state(d)
@@ -735,7 +737,7 @@ def test_bridge_state_projects_the_tray_spool_inventory():
 def test_bridge_state_publishes_null_spool_keys_for_unlinked_cc_trays():
     """The entity set is stable: every Canvas slot has well-defined keys even
     when nothing is linked, so a retained config never reads a missing key."""
-    out = mqtt_bridge.bridge_state({"printer_type": "cc2"})
+    out = mqtt_bridge.bridge_state({"tray_slots": 4})
     for tid in range(4):
         assert out[f"spool_tray{tid}_name"] is None
         assert out[f"spool_tray{tid}_remaining_g"] is None
@@ -743,7 +745,7 @@ def test_bridge_state_publishes_null_spool_keys_for_unlinked_cc_trays():
 
 
 def test_bridge_state_has_no_spool_keys_for_a_printer_without_canvas_slots():
-    out = mqtt_bridge.bridge_state({"printer_type": "prusa"})
+    out = mqtt_bridge.bridge_state({"tray_slots": 0})
     assert not [k for k in out if k.startswith("spool_tray")]
 
 
@@ -835,6 +837,31 @@ async def test_spool_entities_arrive_with_a_late_link(broker, monkeypatch):
     await broker.wait_for_publish("homeassistant/sensor/p1/spool_tray0_name/config")
 
 
+async def test_spool_entities_stay_announced_after_unlink(broker, monkeypatch):
+    """Unlinking a tray must not remove or blank the announced entities: they
+    stay retained and read "unknown" from the state topic, so user automations
+    survive an unlink/relink."""
+    _register_printer(monkeypatch)
+    monkeypatch.setattr(state, "tray_spools", {"p1": TRAY_SPOOLS})
+    await mqtt_bridge.sync_lifecycle()
+    await broker.wait_for_publish("homeassistant/sensor/p1/spool_tray0_name/config")
+    before = len(broker.topics("homeassistant"))
+
+    monkeypatch.setattr(state, "tray_spools", {"p1": []})
+    await mqtt_bridge.on_tray_map_changed({"printer_id": "p1"})
+
+    # nothing re-announced, nothing cleared on the discovery topics
+    assert len(broker.topics("homeassistant")) == before
+
+    async def _state_unlinked():
+        while json.loads(broker.payloads("spooler/p1/state")[-1]).get("spool_tray0_name") is not None:
+            await asyncio.sleep(0.01)
+    await asyncio.wait_for(_state_unlinked(), 2.0)
+    last = json.loads(broker.payloads("spooler/p1/state")[-1])
+    assert last["spool_tray0_name"] is None
+    assert last["spool_tray0_link_status"] == "unlinked"
+
+
 def test_superset_sweeps_the_spool_tray_topics():
     topics = set(mqtt_bridge._superset_discovery_topics("p1"))
     for tid in range(8):
@@ -851,9 +878,16 @@ async def test_a_tray_link_change_republishes_state_and_discovery_through_the_bu
     await broker.wait_for_publish("spooler/p1/state")
     assert not [p for p in broker.topics("homeassistant") if "spool_tray" in p.topic]
 
-    monkeypatch.setattr(state, "tray_spools", {"p1": TRAY_SPOOLS})
-    state.publish("tray_map_changed", printer_id="p1",
-                  data={"tray_id": 0, "spool_id": 7})
+    # the bus path: ws_handler edits state.tray_map, then publishes the event;
+    # the wired spoolman subscriber rebuilds the join from the snapshot.
+    import spoolman
+    monkeypatch.setattr(state, "tray_map", {"p1": {"0": 7}})
+    monkeypatch.setattr(spoolman, "_spool_snapshot", {
+        7: {"name": "Elegoo PETG Pro", "vendor": "Elegoo", "material": "PETG",
+            "color_hex": "FF0000", "remaining_g": 250.0, "total_g": 1000.0,
+            "location": None, "archived": False}})
+    monkeypatch.setattr(spoolman, "_spool_snapshot_at", 1.0)
+    await state.publish_now("tray_map_changed", printer_id="p1")
 
     await broker.wait_for_publish("homeassistant/sensor/p1/spool_tray0_name/config")
 

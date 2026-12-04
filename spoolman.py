@@ -174,16 +174,6 @@ _spool_snapshot_at: float = 0.0
 _spool_snapshot_stale: bool = False
 
 
-def spool_snapshot() -> dict:
-    """The last successfully fetched index (never blocks; {} before the first)."""
-    return _spool_snapshot
-
-
-def spool_snapshot_stale() -> bool:
-    """True when the last refresh failed; last-known data is still served."""
-    return _spool_snapshot_stale
-
-
 def _remaining_pct(remaining, total) -> int | None:
     try:
         r, t = float(remaining), float(total)
@@ -211,10 +201,16 @@ def rebuild_tray_spools() -> None:
     index = _spool_snapshot if enabled else {}
     stale = _spool_snapshot_stale if enabled else False
     fetched = _spool_snapshot_at > 0
+    # Snapshot the link table before iterating: the refresher thread calls this
+    # while the event loop edits state.tray_map, and iterating a dict another
+    # thread mutates raises RuntimeError. A copied view is a consistent read.
+    links_by_printer = {
+        pid: dict(links)
+        for pid, links in list((_state.tray_map or {}).items())
+        if isinstance(links, dict)
+    }
     out: dict = {}
-    for pid, links in (_state.tray_map or {}).items():
-        if not isinstance(links, dict):
-            continue
+    for pid, links in links_by_printer.items():
         trays = []
         for key, spool_id in links.items():
             try:
@@ -265,7 +261,7 @@ def refresh_spool_snapshot() -> None:
     """Fetch the index and rebuild the joined tray inventory. Blocking; the
     background refresher runs this, and tests call it directly. A failed fetch
     keeps the last-known snapshot and marks it stale instead of blanking it."""
-    global _spool_snapshot, _spool_snapshot_at, _spool_snapshot_stale
+    global _spool_snapshot, _spool_snapshot_at, _spool_snapshot_stale, _spool_index_cache
     if not features.is_enabled("spoolman"):
         _spool_snapshot = {}
         _spool_snapshot_at = 0.0
@@ -281,6 +277,9 @@ def refresh_spool_snapshot() -> None:
     _spool_snapshot = index
     _spool_snapshot_at = time.time()
     _spool_snapshot_stale = False
+    # One fetch feeds both views: keep get_spool_index()'s cache in step so a
+    # request in the next minute reuses this data instead of fetching again.
+    _spool_index_cache = (_spool_snapshot_at, index)
     rebuild_tray_spools()
 
 

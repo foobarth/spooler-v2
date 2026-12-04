@@ -249,6 +249,10 @@ class PrinterConnection:
     # Subclasses that can switch the chamber light from Spooler set this True
     # and implement set_light(); the auto-light option is only offered then.
     supports_light: bool = False
+    # Filament slots in the printer's tray unit (Canvas/AMS); 0 when it has
+    # none. The adapters that do override it — consumers read the canonical
+    # key instead of checking the printer brand.
+    tray_slots: int = 0
     # Advanced control (T12). Empty until the protocol commands are verified on
     # a real printer; see control.py for how they are checked.
     capabilities: frozenset = frozenset()   # temp_nozzle, temp_bed, temp_chamber, fan_part, fan_aux, fan_chamber, move, home, home_axes (per-axis homing)
@@ -481,7 +485,8 @@ class PrinterConnection:
             # The file on the bed and what the slicer says it needs in total
             # (None when Spooler never saw it, e.g. a slicer-direct print).
             "filename":           filename,
-            "filament_planned_g": self._planned_grams(filename),            # Canonical numeric state: protocol key differences end here.
+            "filament_planned_g": self._planned_grams(filename),
+            # Canonical numeric state: protocol key differences end here.
             # Consumers (bridge now, future channels) read these keys and
             # own no per-protocol logic; the browser still reads the raw
             # keys and can migrate when convenient. An offline printer's
@@ -504,7 +509,9 @@ class PrinterConnection:
             "speed_factor":    _speed_factor(status, pi),
             # Canonical Canvas: protocol key differences end here, same rule
             # as the numeric keys above. None when the printer reports no
-            # tray data at all.
+            # tray data at all. tray_slots is the hardware slot count, so a
+            # consumer needs no per-brand check.
+            "tray_slots":      self.tray_slots,
             "canvas":          _canonical_canvas(self.status.get("canvas_info")),
             # The joined tray→Spoolman inventory (state.tray_spools, computed
             # by spoolman.rebuild_tray_spools). A memory read: the printer

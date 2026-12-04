@@ -112,11 +112,11 @@ SENSORS = [
 ]
 _FAN_KEYS = {"fan_part", "fan_aux", "fan_chamber"}
 
-# Canvas hardware truth: four slots per unit. Spool-tray entities are a stable
-# set for CC printers — announced when the printer has canvas trays or tray
-# links, then never removed while the integration is on, so user automations
-# keep their entities across unlink/relink. (Superset clear still sweeps 0-7.)
-SPOOL_TRAY_SLOTS = 4
+# Spool-tray entities are a stable set for printers with a tray unit — announced
+# when the printer has canvas trays or tray links, then never removed while the
+# integration is on, so user automations keep their entities across
+# unlink/relink. The slot count is canonical state (`tray_slots`), never a brand
+# check here. (Superset clear still sweeps 0-7.)
 
 # (key, friendly name, extra discovery fields) — device_class gives the icon
 # and the on/off wording in HA; plain icons where no class fits.
@@ -224,7 +224,7 @@ def _discovery_messages(pid: str, d: dict):
     canvas = d.get("canvas")
     if isinstance(canvas, dict) and canvas.get("trays"):
         yield from _canvas_entities(pid, d, canvas)
-    if d.get("printer_type") in ("cc1", "cc2") and (
+    if d.get("tray_slots") and (
             (isinstance(canvas, dict) and canvas.get("trays"))
             or d.get("tray_spools")):
         yield from _spool_tray_entities(pid, d)
@@ -310,7 +310,7 @@ def _spool_tray_entities(pid: str, d: dict):
     Spoolman spool's name (with the rest as attributes), remaining grams and
     remaining percent. The name sensor is nullable so an unlinked slot reads
     "unknown" while its keys stay published (the link can come back)."""
-    for tid in range(SPOOL_TRAY_SLOTS):
+    for tid in range(d.get("tray_slots") or 0):
         name_key = f"spool_tray{tid}_name"
         attrs = [f"spool_tray{tid}_{s}" for s in
                  ("vendor", "material", "color", "spool_id", "archived",
@@ -403,12 +403,12 @@ def bridge_state(printer: dict) -> dict:
     # Tray→Spoolman inventory: a stable key set per Canvas slot (the entities
     # are never removed), null until a tray is linked. Only the canonical
     # tray_spools data is read — the bridge owns no Spoolman logic.
-    if printer.get("printer_type") in ("cc1", "cc2"):
+    if printer.get("tray_slots"):
         linked = {}
         for e in printer.get("tray_spools") or []:
             if isinstance(e, dict) and isinstance(e.get("tray_id"), int):
                 linked[e["tray_id"]] = e
-        for tid in range(SPOOL_TRAY_SLOTS):
+        for tid in range(printer.get("tray_slots") or 0):
             e = linked.get(tid) or {}
             out[f"spool_tray{tid}_name"]          = e.get("name")
             out[f"spool_tray{tid}_vendor"]        = e.get("vendor")

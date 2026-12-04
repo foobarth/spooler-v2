@@ -84,6 +84,15 @@ def test_canonical_tray_spools_is_empty_without_links(monkeypatch):
     assert _p({}).to_dict()["tray_spools"] == []
 
 
+def test_canonical_tray_slots_report_the_hardware_count():
+    """Consumers gate tray entities on this, so they need no brand check."""
+    from printers.cc1 import CC1Connection
+    from printers.cc2 import CC2Connection
+    assert _p({}).to_dict()["tray_slots"] == 0
+    assert CC1Connection.tray_slots == 4
+    assert CC2Connection.tray_slots == 4
+
+
 # ── planned filament: the slicer's total for the file on the bed ────────────
 
 def test_canonical_filename_comes_from_the_print_info():

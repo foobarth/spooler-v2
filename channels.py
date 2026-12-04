@@ -13,6 +13,7 @@ import dataset
 import features
 import job_queue
 import mqtt_bridge
+import spoolman
 import state
 
 
@@ -86,11 +87,17 @@ def _wire_mqtt_bridge() -> None:
 
 def _wire_tray_inventory() -> None:
     """A tray link changed (the link table is edited while the printer may be
-    offline, so there is no status_update to ride): the bridge republishes the
-    canonical state and announces any spool entities that just became due."""
+    offline, so there is no status_update to ride). The spoolman subscriber
+    rebuilds the join first; the bridge then republishes the canonical state
+    and announces any spool entities that just became due. publish_now()
+    dispatches in subscription order, so the bridge always sees the new join."""
+    async def rebuild(payload: dict) -> None:
+        spoolman.rebuild_tray_spools()
+
     async def changed(payload: dict) -> None:
         await mqtt_bridge.on_tray_map_changed(payload)
 
+    state.subscribe("tray_map_changed", rebuild)
     state.subscribe("tray_map_changed", changed)
 
 
