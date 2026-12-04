@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.34",
+    "date": "2026-12-04",
+    "changes": [
+      "Home Assistant: the tray percentage sensor is called \"Tray N spool level\" so its entity id no longer collides with the remaining-grams sensor."
+    ]
+  },
+  {
     "version": "2.4.0-beta.33",
     "date": "2026-12-04",
     "changes": [
