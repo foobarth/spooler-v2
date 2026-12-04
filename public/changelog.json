@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.33",
+    "date": "2026-12-04",
+    "changes": [
+      "Home Assistant: the new tray spool sensors carry their own attributes instead of the whole printer state, and empty values (planned filament, progress, ETA) show as unknown instead of logging an error on every update."
+    ]
+  },
+  {
     "version": "2.4.0-beta.32",
     "date": "2026-12-04",
     "changes": [
