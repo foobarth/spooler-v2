@@ -318,6 +318,9 @@ class PrinterConnection:
         # Filament bookkeeping for the print in progress (None between prints);
         # saved to disk so a Spooler restart mid-print neither loses nor repeats it.
         self._acct: PrintAccounting | None = None
+        # (filename, monotonic_at, grams) — one small metadata read per new
+        # filename / minute, never one per browser broadcast.
+        self._planned_memo: tuple | None = None
         self._acct_saved_at = 0.0
         self._acct_saved_mm = 0.0
         # Per-message outage-log rate limiting (see _plog).
@@ -429,6 +432,7 @@ class PrinterConnection:
     def to_dict(self) -> dict:
         pi = self._decoded_printinfo()
         filament_mm = pi.get("TotalExtrusion", 0) or 0
+        filename = pi.get("Filename") or (self._acct.filename if self._acct is not None else "") or ""
         # Replace raw PrintInfo (may have hex-encoded SDCP keys) with decoded version
         # so the browser can read plain field names like Filename directly.
         status = {**self.status, "PrintInfo": pi} if "PrintInfo" in self.status else self.status
@@ -474,7 +478,10 @@ class PrinterConnection:
             "dataset":         dataset.status_for(self.id),
             "filament_mm":     round(filament_mm, 1),
             "filament_g":      filament_mm_to_grams(filament_mm, self.filament_density),
-            # Canonical numeric state: protocol key differences end here.
+            # The file on the bed and what the slicer says it needs in total
+            # (None when Spooler never saw it, e.g. a slicer-direct print).
+            "filename":           filename,
+            "filament_planned_g": self._planned_grams(filename),            # Canonical numeric state: protocol key differences end here.
             # Consumers (bridge now, future channels) read these keys and
             # own no per-protocol logic; the browser still reads the raw
             # keys and can migrate when convenient. An offline printer's
@@ -499,6 +506,10 @@ class PrinterConnection:
             # as the numeric keys above. None when the printer reports no
             # tray data at all.
             "canvas":          _canonical_canvas(self.status.get("canvas_info")),
+            # The joined tray→Spoolman inventory (state.tray_spools, computed
+            # by spoolman.rebuild_tray_spools). A memory read: the printer
+            # layer never talks to Spoolman. [] when no tray is linked.
+            "tray_spools":     list(state.tray_spools.get(self.id) or []),
         }
 
     def save_accounting_now(self) -> None:
@@ -588,6 +599,33 @@ class PrinterConnection:
         adapter reset it here; the default is nothing, because protocols whose
         filament figure comes straight from the printer's status have no
         per-print state to leak."""
+
+    PLANNED_MEMO_TTL_S = 60.0
+
+    def _planned_grams(self, filename: str) -> float | None:
+        """The slicer's total filament for `filename` in grams, or None when
+        Spooler never saw the file (a slicer-direct print) or the metadata
+        carries no filament figure. g first; millimetres/metres are converted
+        with this printer's density (kept fresh from Spoolman), so Cura-style
+        files work too. Memoized per filename for a minute: to_dict() runs on
+        every browser broadcast, the metadata read is a small JSON file."""
+        if not filename:
+            return None
+        now = time.monotonic()
+        memo = self._planned_memo
+        if memo and memo[0] == filename and now - memo[1] < self.PLANNED_MEMO_TTL_S:
+            return memo[2]
+        meta = gcode.cached_meta(filename)
+        grams = meta.get("filament_used_g")
+        if not grams:
+            mm = meta.get("filament_used_mm")
+            if not mm and meta.get("filament_used_m"):
+                mm = float(meta["filament_used_m"]) * 1000
+            if mm:
+                grams = filament_mm_to_grams(float(mm), self.filament_density)
+        value = round(float(grams), 1) if grams and float(grams) > 0 else None
+        self._planned_memo = (filename, now, value)
+        return value
 
     def _estimated_file_mm(self, filename: str, completed: bool) -> float:
         """The slicer's filament estimate for `filename` in mm (0 if Spooler never

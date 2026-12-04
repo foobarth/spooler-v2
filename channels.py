@@ -30,6 +30,7 @@ def wire() -> None:
     _wire_auto_light()
     _wire_notify()
     _wire_mqtt_bridge()
+    _wire_tray_inventory()
 
 
 _bridge_hook_removers: list = []     # this channel's listeners, taken back on re-wire
@@ -81,6 +82,16 @@ def _wire_mqtt_bridge() -> None:
     _bridge_hook_removers.append(features.on_change("notify_mqtt", lambda enabled: schedule()))
     _bridge_hook_removers.append(config.on_change("mqtt.", lambda key, value: schedule()))
     schedule()      # startup
+
+
+def _wire_tray_inventory() -> None:
+    """A tray link changed (the link table is edited while the printer may be
+    offline, so there is no status_update to ride): the bridge republishes the
+    canonical state and announces any spool entities that just became due."""
+    async def changed(payload: dict) -> None:
+        await mqtt_bridge.on_tray_map_changed(payload)
+
+    state.subscribe("tray_map_changed", changed)
 
 
 def _wire_dataset() -> None:

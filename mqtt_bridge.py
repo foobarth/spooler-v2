@@ -98,6 +98,7 @@ SENSORS = [
     ("eta",              "sensor", "ETA",                None, "timestamp",   None,          True,  None,        None),
     ("filament_mm",      "sensor", "Filament used",      "mm", None,          "total_increasing", False, None,   "mdi:tape-measure"),
     ("filament_g",       "sensor", "Filament used",      "g",  "weight",      "total_increasing", False, None,    "mdi:weight"),
+    ("filament_planned_g", "sensor", "Filament planned", "g",  "weight",      "measurement",      True,  None,    "mdi:weight"),
     ("speed_factor",     "sensor", "Speed factor",       "%",  None,          "measurement", False, None,        "mdi:speedometer"),
     ("firmware_version", "sensor", "Firmware",           None, None,          None,          True,  "diagnostic", "mdi:chip"),
 ] + [
@@ -110,6 +111,12 @@ SENSORS = [
                             ("fan_chamber", "Chamber fan", "mdi:fan"))
 ]
 _FAN_KEYS = {"fan_part", "fan_aux", "fan_chamber"}
+
+# Canvas hardware truth: four slots per unit. Spool-tray entities are a stable
+# set for CC printers — announced when the printer has canvas trays or tray
+# links, then never removed while the integration is on, so user automations
+# keep their entities across unlink/relink. (Superset clear still sweeps 0-7.)
+SPOOL_TRAY_SLOTS = 4
 
 # (key, friendly name, extra discovery fields) — device_class gives the icon
 # and the on/off wording in HA; plain icons where no class fits.
@@ -206,6 +213,10 @@ def _discovery_messages(pid: str, d: dict):
                                   state_class, nullable, category, icon)
         if key == "state":
             payload["options"] = list(STATE_OPTIONS)
+        if key == "filament_planned_g":
+            # "the file on the bed" as the why-unknown context
+            payload["json_attributes_topic"] = _state_topic(pid)
+            payload["json_attributes"] = ["filename"]
         yield _discovery_topic(component, pid, key), json.dumps(payload)
     for key, name, extra in BINARY_SENSORS:
         payload = _entity_payload(pid, d, "binary_sensor", key, name, binary=True, **extra)
@@ -213,6 +224,10 @@ def _discovery_messages(pid: str, d: dict):
     canvas = d.get("canvas")
     if isinstance(canvas, dict) and canvas.get("trays"):
         yield from _canvas_entities(pid, d, canvas)
+    if d.get("printer_type") in ("cc1", "cc2") and (
+            (isinstance(canvas, dict) and canvas.get("trays"))
+            or d.get("tray_spools")):
+        yield from _spool_tray_entities(pid, d)
     if d.get("camera_url"):
         yield _discovery_topic("camera", pid, "camera"), json.dumps({
             "name": "Camera",
@@ -242,6 +257,9 @@ def _superset_discovery_topics(pid: str):
     for tid in range(8):
         for suffix in ("status", "material", "brand", "color"):
             yield _discovery_topic("sensor", pid, f"canvas_tray{tid}_{suffix}")
+    for tid in range(8):
+        for suffix in ("name", "remaining_g", "remaining_pct"):
+            yield _discovery_topic("sensor", pid, f"spool_tray{tid}_{suffix}")
 
 
 def _notification_sensor_config() -> dict:
@@ -285,6 +303,31 @@ def _canvas_entities(pid: str, d: dict, canvas: dict):
             payload = _entity_payload(pid, d, "sensor", key,
                                       f"Tray {tid + 1} {suffix}", icon=icons[suffix])
             yield _discovery_topic("sensor", pid, key), json.dumps(payload)
+
+
+def _spool_tray_entities(pid: str, d: dict):
+    """The stable spool inventory entities: for every Canvas slot, the linked
+    Spoolman spool's name (with the rest as attributes), remaining grams and
+    remaining percent. The name sensor is nullable so an unlinked slot reads
+    "unknown" while its keys stay published (the link can come back)."""
+    for tid in range(SPOOL_TRAY_SLOTS):
+        name_key = f"spool_tray{tid}_name"
+        attrs = [f"spool_tray{tid}_{s}" for s in
+                 ("vendor", "material", "color", "spool_id", "archived",
+                  "total_g", "link_status", "stale")]
+        yield _discovery_topic("sensor", pid, name_key), json.dumps(_entity_payload(
+            pid, d, "sensor", name_key, f"Tray {tid + 1} spool", icon="mdi:tag",
+            nullable=True, json_attributes_topic=_state_topic(pid),
+            json_attributes=attrs))
+        weight_key = f"spool_tray{tid}_remaining_g"
+        yield _discovery_topic("sensor", pid, weight_key), json.dumps(_entity_payload(
+            pid, d, "sensor", weight_key, f"Tray {tid + 1} spool remaining",
+            unit="g", device_class="weight", state_class="measurement",
+            nullable=True, icon="mdi:weight"))
+        pct_key = f"spool_tray{tid}_remaining_pct"
+        yield _discovery_topic("sensor", pid, pct_key), json.dumps(_entity_payload(
+            pid, d, "sensor", pct_key, f"Tray {tid + 1} spool remaining %",
+            unit="%", state_class="measurement", nullable=True, icon="mdi:gauge"))
 
 
 # ── state projection ─────────────────────────────────────────────────────────
@@ -333,6 +376,8 @@ def bridge_state(printer: dict) -> dict:
         "eta":              _eta_iso(printer.get("time_remaining")),
         "filament_mm":      printer.get("filament_mm"),
         "filament_g":       printer.get("filament_g"),
+        "filename":         printer.get("filename") or "",
+        "filament_planned_g": printer.get("filament_planned_g"),
         "speed_factor":     printer.get("speed_factor"),
         "firmware_version": printer.get("firmware_version"),
     }
@@ -355,6 +400,27 @@ def bridge_state(printer: dict) -> dict:
             out[f"canvas_tray{tid}_material"] = t.get("material")
             out[f"canvas_tray{tid}_brand"]    = t.get("brand")
             out[f"canvas_tray{tid}_color"]    = t.get("color")
+    # Tray→Spoolman inventory: a stable key set per Canvas slot (the entities
+    # are never removed), null until a tray is linked. Only the canonical
+    # tray_spools data is read — the bridge owns no Spoolman logic.
+    if printer.get("printer_type") in ("cc1", "cc2"):
+        linked = {}
+        for e in printer.get("tray_spools") or []:
+            if isinstance(e, dict) and isinstance(e.get("tray_id"), int):
+                linked[e["tray_id"]] = e
+        for tid in range(SPOOL_TRAY_SLOTS):
+            e = linked.get(tid) or {}
+            out[f"spool_tray{tid}_name"]          = e.get("name")
+            out[f"spool_tray{tid}_vendor"]        = e.get("vendor")
+            out[f"spool_tray{tid}_material"]      = e.get("material")
+            out[f"spool_tray{tid}_color"]         = e.get("color_hex")
+            out[f"spool_tray{tid}_spool_id"]      = e.get("spool_id")
+            out[f"spool_tray{tid}_remaining_g"]   = e.get("remaining_g")
+            out[f"spool_tray{tid}_remaining_pct"] = e.get("remaining_pct")
+            out[f"spool_tray{tid}_total_g"]       = e.get("total_g")
+            out[f"spool_tray{tid}_archived"]      = e.get("archived")
+            out[f"spool_tray{tid}_link_status"]   = e.get("link_status") or "unlinked"
+            out[f"spool_tray{tid}_stale"]         = bool(e.get("stale", False))
     return out
 
 
@@ -748,6 +814,22 @@ async def _sync_discovery(pid: str, d: dict) -> bool:
         return False
     await _publish_discovery(pid, msgs)
     return True
+
+
+async def on_tray_map_changed(payload: dict) -> None:
+    """A tray link changed: republish this printer's state and announce any
+    spool entities that just became due. Works while the printer is offline —
+    exactly when the link table tends to be edited."""
+    pid = payload.get("printer_id")
+    pr = state.printers.get(pid)
+    if not pid or pr is None or _client is None:
+        return
+    d = _printer_dict(pr)
+    try:
+        await _sync_discovery(pid, d)
+        await _publish_state(pid, bridge_state(d))
+    except (aiomqtt.MqttError, TimeoutError) as e:
+        print(f"[Bridge] Tray-link update failed ({type(e).__name__}: {e}) — dropping it")
 
 
 async def on_status(payload: dict) -> None:
