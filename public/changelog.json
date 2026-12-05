@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.43",
+    "date": "2026-12-05",
+    "changes": [
+      "Printer card: the pause estimate now reads \"Pause at layer 27 \u00b7 ~8 min \u00b7 z 5.2\", using the same tilde as the other estimates."
+    ]
+  },
+  {
     "version": "2.4.0-beta.42",
     "date": "2026-12-05",
     "changes": [
