@@ -87,12 +87,9 @@ async def browser_handler(websocket) -> None:
         token = _parse_sid(cookie_header)
         valid = _validate_session(token)
         if not valid:
-            log.warning(
-                "[Browser][Auth] Rejected WS connection — "
-                f"cookie_header_present={bool(cookie_header)} "
-                f"token_found={bool(token)} "
-                f"token_prefix={token[:8] if token else None!r}"
-            )
+            # No token material here: even an 8-character prefix is a secret
+            # fragment, and a stale cookie after a restart is routine.
+            log.info("[Browser][Auth] Rejected WS connection — no valid session")
             await websocket.close(1008, "Unauthorized")
             return
 
