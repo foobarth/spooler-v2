@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.46",
+    "date": "2026-12-05",
+    "changes": [
+      "Notifications: every pause in a print is announced. A second pause in the same file (another insert) was being dropped by the ten-minute repeat guard, which is meant for conditions that keep re-firing \u2014 a pause is a one-shot moment."
+    ]
+  },
+  {
     "version": "2.4.0-beta.45",
     "date": "2026-12-05",
     "changes": [
