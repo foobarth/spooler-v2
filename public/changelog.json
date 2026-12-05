@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.47",
+    "date": "2026-12-05",
+    "changes": [
+      "Maintenance: the slicer pause marks, the tray refresh right after a Spoolman booking and the time-left jump log are now part of upstream; this build is otherwise beta.46 (which added the fixed pause notification)."
+    ]
+  },
+  {
     "version": "2.4.0-beta.46",
     "date": "2026-12-05",
     "changes": [
