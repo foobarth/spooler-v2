@@ -1,16 +1,23 @@
 [
   {
+    "version": "2.4.0-beta.40",
+    "date": "2026-12-05",
+    "changes": [
+      "Printer card: the Canvas block shows the printer's own trays and the spool linked to each again \u2014 a helper-name collision between two frontend files made the card fall back to \"no tray data\" for a printer whose Canvas was reporting fine. The filament line now always uses one decimal for used and planned (\"15.6 / 23.1 g\")."
+    ]
+  },
+  {
     "version": "2.4.0-beta.39",
     "date": "2026-12-05",
     "changes": [
-      "Logging: a rejected browser session no longer writes part of its token to the log, and the line is informational instead of a warning — a stale cookie right after a restart is routine."
+      "Logging: a rejected browser session no longer writes part of its token to the log, and the line is informational instead of a warning \u2014 a stale cookie right after a restart is routine."
     ]
   },
   {
     "version": "2.4.0-beta.38",
     "date": "2026-12-05",
     "changes": [
-      "Logging: every line now carries a timestamp and a level, and Settings → .env style configuration gets SPOOLER_LOG_LEVEL (DEBUG, INFO, WARNING, ERROR — the default is INFO) plus an optional SPOOLER_LOG_FORMAT. DEBUG=1 still works and means DEBUG. At DEBUG the log shows the per-message picture — every HTTP request with its status, MQTT publish sizes, printer messages, event-bus dispatches with their subscriber counts, Spoolman fetch times, ledger attempts — which makes a misbehaving print or integration traceable without a rebuild."
+      "Logging: every line now carries a timestamp and a level, and Settings \u2192 .env style configuration gets SPOOLER_LOG_LEVEL (DEBUG, INFO, WARNING, ERROR \u2014 the default is INFO) plus an optional SPOOLER_LOG_FORMAT. DEBUG=1 still works and means DEBUG. At DEBUG the log shows the per-message picture \u2014 every HTTP request with its status, MQTT publish sizes, printer messages, event-bus dispatches with their subscriber counts, Spoolman fetch times, ledger attempts \u2014 which makes a misbehaving print or integration traceable without a rebuild."
     ]
   },
   {
