@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.38",
+    "date": "2026-12-05",
+    "changes": [
+      "Logging: every line now carries a timestamp and a level, and Settings → .env style configuration gets SPOOLER_LOG_LEVEL (DEBUG, INFO, WARNING, ERROR — the default is INFO) plus an optional SPOOLER_LOG_FORMAT. DEBUG=1 still works and means DEBUG. At DEBUG the log shows the per-message picture — every HTTP request with its status, MQTT publish sizes, printer messages, event-bus dispatches with their subscriber counts, Spoolman fetch times, ledger attempts — which makes a misbehaving print or integration traceable without a rebuild."
+    ]
+  },
+  {
     "version": "2.4.0-beta.37",
     "date": "2026-12-05",
     "changes": [
