@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.45",
+    "date": "2026-12-05",
+    "changes": [
+      "Printers: a large revision of the printer's time-left estimate (five minutes or more in one update) is logged with the layer it happened at, so a jump like \"1 min left\" to \"22 min left\" can be traced instead of guessed about. Also carries the immediate tray refresh after a Spoolman booking from beta.44."
+    ]
+  },
+  {
     "version": "2.4.0-beta.44",
     "date": "2026-12-05",
     "changes": [
