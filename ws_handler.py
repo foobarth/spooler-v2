@@ -5,6 +5,7 @@ Browser WebSocket handler: connection management and action dispatch.
 import asyncio
 import ipaddress
 import json
+import logging
 import uuid
 
 import printer_actions
@@ -60,6 +61,8 @@ from persistence import save_printers, save_tray_map
 from printers import PRINTER_TYPES, make_printer
 from spoolman import spoolman_release, spoolman_set_location
 
+log = logging.getLogger(__name__)
+
 MAX_WS_MSG = 1 * 1024 * 1024  # 1 MB
 
 
@@ -84,7 +87,7 @@ async def browser_handler(websocket) -> None:
         token = _parse_sid(cookie_header)
         valid = _validate_session(token)
         if not valid:
-            print(
+            log.warning(
                 "[Browser][Auth] Rejected WS connection — "
                 f"cookie_header_present={bool(cookie_header)} "
                 f"token_found={bool(token)} "
@@ -95,7 +98,7 @@ async def browser_handler(websocket) -> None:
 
     websocket._spooler_user = _session_user(token) if AUTH_ENABLED else ""
     state.browser_clients.add(websocket)
-    print(f"[Browser] Client connected ({len(state.browser_clients)} total)")
+    log.info(f"[Browser] Client connected ({len(state.browser_clients)} total)")
 
     for p in state.printers.values():
         if _ws_can_see(websocket, p.id):
@@ -112,7 +115,7 @@ async def browser_handler(websocket) -> None:
         pass
     finally:
         state.browser_clients.discard(websocket)
-        print(f"[Browser] Client disconnected ({len(state.browser_clients)} total)")
+        log.info(f"[Browser] Client disconnected ({len(state.browser_clients)} total)")
 
 
 async def _dispatch_printer_action(action, printer, msg) -> str | None:
