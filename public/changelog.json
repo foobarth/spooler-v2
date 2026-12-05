@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.42",
+    "date": "2026-12-05",
+    "changes": [
+      "Printer card: pauses the slicer put in a file are marked on the progress bar, and the card names the next one with an estimate \u2014 \"Pause at layer 27 \u00b7 about 8 min \u00b7 z 5.2\". Detected from the g-code at upload time (Orca/Elegoo's ;PAUSE_PRINT + M600, M0/M1, Klipper's M400 U1); prints the slicer sent straight to the printer have no pause data, like the planned filament figure."
+    ]
+  },
+  {
     "version": "2.4.0-beta.41",
     "date": "2026-12-05",
     "changes": [
