@@ -628,28 +628,6 @@ class PrinterConnection:
 
     PLANNED_MEMO_TTL_S = 60.0
 
-    # A printer revising its time-left estimate by five minutes or more in one
-    # update looks like a UI bug ("1 min left" then "22 min left"), so it is
-    # logged where the jump happened instead of being guessed about later.
-    REMAINING_JUMP_S = 300
-
-    def _note_remaining_estimate(self, remaining, layer=None) -> None:
-        """Log a large jump in the printer's own time-left figure (INFO: rare,
-        and the card shows that figure verbatim)."""
-        try:
-            remaining = int(remaining)
-        except (TypeError, ValueError):
-            return
-        prev = self._last_remaining
-        self._last_remaining = remaining
-        if prev is None or remaining <= 0 or prev <= 0:
-            return
-        if abs(remaining - prev) < self.REMAINING_JUMP_S:
-            return
-        where = f" at layer {layer}" if layer is not None else ""
-        log.info(f"[Printer {self.name}] time-left estimate jumped "
-                 f"{prev} s -> {remaining} s ({remaining - prev:+d} s){where}")
-
     def _file_meta(self, filename: str) -> dict:
         """The cached slicer metadata for `filename`, read once a minute."""
         if not filename:
@@ -674,6 +652,28 @@ class PrinterConnection:
         layers = meta.get("layers")
         layers = int(layers) if isinstance(layers, (int, float)) else None
         return pauses, layers
+
+    # A printer revising its time-left estimate by five minutes or more in one
+    # update looks like a UI bug ("1 min left" then "22 min left"), so it is
+    # logged where the jump happened instead of being guessed about later.
+    REMAINING_JUMP_S = 300
+
+    def _note_remaining_estimate(self, remaining, layer=None) -> None:
+        """Log a large jump in the printer's own time-left figure (INFO: rare,
+        and the card shows that figure verbatim)."""
+        try:
+            remaining = int(remaining)
+        except (TypeError, ValueError):
+            return
+        prev = self._last_remaining
+        self._last_remaining = remaining
+        if prev is None or remaining <= 0 or prev <= 0:
+            return
+        if abs(remaining - prev) < self.REMAINING_JUMP_S:
+            return
+        where = f" at layer {layer}" if layer is not None else ""
+        log.info(f"[Printer {self.name}] time-left estimate jumped "
+                 f"{prev} s -> {remaining} s ({remaining - prev:+d} s){where}")
 
     def _planned_grams(self, filename: str) -> float | None:
         """The slicer's total filament for `filename` in grams, or None when
