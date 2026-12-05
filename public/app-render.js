@@ -122,7 +122,7 @@ function renderPrinter(printer) {
         <span>Remaining: ${formatTime(remaining)}</span>
       </div>
       ${nextPause ? `<div class="progress-pause-note">Pause at layer ${nextPause.layer + 1}${
-        pauseEta != null ? ` · about ${formatTime(pauseEta)}` : ""}${
+        pauseEta != null ? ` · ~${formatTime(pauseEta)}` : ""}${
         nextPause.z ? ` · z ${escHtml(nextPause.z)}` : ""}</div>` : ""}
       ${paused
         ? `<div class="finish-time">Paused — finish time updates when print resumes</div>`
