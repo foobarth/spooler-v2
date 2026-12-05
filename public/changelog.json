@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.4.0-beta.41",
+    "date": "2026-12-05",
+    "changes": [
+      "Print accounting: the last millimetres of a print stay with the spool that fed it. The printer reports no active slot when a print finishes, which used to file a small leftover (0.3\u20130.4 g on real prints) as \"unknown spool\" and discard it."
+    ]
+  },
+  {
     "version": "2.4.0-beta.40",
     "date": "2026-12-05",
     "changes": [
