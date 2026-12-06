@@ -309,7 +309,11 @@ class CC1Connection(PrinterConnection):
             return False
         msg = make_msg(cmd, data, self.mainboard_id)
         try:
-            await self.ws.send(json.dumps(msg))
+            text = json.dumps(msg)
+            await self.ws.send(text)
+            # Same reason as CC2: a capture that only has incoming frames
+            # cannot show what Spooler actually sent.
+            dump_raw_message(self.id, "cc1_ws_out", text)
             return True
         except Exception as e:
             log.warning(f"[Printer {self.name}] Send error: {e}")

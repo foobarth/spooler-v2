@@ -266,7 +266,12 @@ class CC2Connection(PrinterConnection):
         elif method in (1020, 1026, 1027, 1028, 1030, 1031, 1032, 1034, 1044, 1045, 1046, 1047) and data:
             payload["params"] = data
         try:
-            await self._mqtt_client.publish(topic, json.dumps(payload))
+            text = json.dumps(payload)
+            await self._mqtt_client.publish(topic, text)
+            # The capture is only proof of what Spooler sent if the outgoing
+            # frame is in it too (CC2_INTEGRATION.md relies on that for the
+            # slot_map question). Incoming frames are dumped on receipt.
+            dump_raw_message(self.id, f"cc2_mqtt_out:{topic}", text)
             self._unanswered += 1
             return True
         except Exception as e:

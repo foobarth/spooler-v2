@@ -776,3 +776,30 @@ def test_small_time_left_changes_stay_quiet(printer, caplog):
     for remaining in (900, 870, 800, 760):
         printer._note_remaining_estimate(remaining)
     assert "jumped" not in caplog.text
+
+
+def test_a_sent_command_is_in_the_raw_capture(monkeypatch, tmp_path):
+    """CC2_INTEGRATION.md says a capture proves what Spooler sent; that only
+    holds if outgoing frames are dumped too (incoming ones already are)."""
+    import json as _json
+    import persistence
+    monkeypatch.setattr(persistence, "DEBUG_RAW", True)
+    monkeypatch.setattr(persistence, "RAW_DIR", tmp_path)
+    from printers.cc2 import CC2Connection
+    p = CC2Connection("pid1", "10.0.0.9", "Bench")
+    sent = []
+
+    class Client:
+        async def publish(self, topic, payload):
+            sent.append((topic, payload))
+    p._mqtt_client = Client()
+    p._mqtt_serial = "SN1"
+    p._mqtt_client_id = "0cliTEST"
+    p._mqtt_registered = True
+    import asyncio
+    assert asyncio.run(p.send_cmd(1002)) is True
+    lines = (tmp_path / "pid1.ndjson").read_text().strip().splitlines()
+    assert lines, "the outgoing frame was not captured"
+    entry = _json.loads(lines[-1])
+    assert entry["source"].startswith("cc2_mqtt_out:")
+    assert _json.loads(entry["raw"])["method"] == 1002
