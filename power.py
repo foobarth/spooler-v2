@@ -85,6 +85,48 @@ def wire() -> None:
     state.subscribe("status_update", _on_status)
     state.subscribe("button_pressed", _on_button_pressed)
     state.subscribe("buttons_changed", _on_buttons_changed)
+    state.subscribe("startup_complete", _on_startup)
+
+
+async def _on_startup(_payload: dict) -> None:
+    """The server is up: read the switches once (see refresh_states)."""
+    await refresh_states()
+
+
+async def refresh_states() -> None:
+    """Read every built-in vendor button's switch once.
+
+    The switch is the source of truth, so nothing is persisted: a restart (or a
+    plug flipped while Spooler was down) would otherwise leave the card saying
+    "state unknown" until the button is pressed. Runs on the startup_complete
+    event (and can be called after a reconnect); a Custom button has no
+    readable state and is skipped.
+    """
+    loop = asyncio.get_running_loop()
+    for button in buttons.list_buttons():
+        vendor = str(button.get("vendor") or "custom")
+        if button.get("kind") != "power" or vendor == "custom":
+            continue
+        creds = buttons.credentials_for(button)
+        try:
+            current = await loop.run_in_executor(
+                None, power_vendors.read_state, vendor, button.get("base_url"),
+                str(button.get("target") or ""), creds)
+        except power_vendors.VendorError as e:
+            log.debug("[Power] %s: could not read the switch state (%s)",
+                      button.get("label"), e)
+            continue
+        except Exception as e:
+            log.debug("[Power] %s: could not read the switch state (%s: %s)",
+                      button.get("label"), type(e).__name__, e)
+            continue
+        if not current:
+            continue
+        buttons.set_state(button["id"], current)
+        log.info("[Power] %s: switch is %s", button.get("label"), current)
+        await state.broadcast_to_browsers({
+            "type": "button_state", "button_id": button["id"], "state": current,
+        })
 
 
 async def _on_print_end(payload: dict) -> None:

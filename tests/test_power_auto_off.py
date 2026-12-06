@@ -311,6 +311,20 @@ async def test_three_failures_give_up_and_leave_the_state_alone(monkeypatch):
 
 # ── Wiring ───────────────────────────────────────────────────────────────────
 
+async def test_startup_complete_reads_the_switches(monkeypatch):
+    """Startup work is a subscription, not a call-out from server.py."""
+    reads = []
+    monkeypatch.setattr(power.power_vendors, "read_state",
+                        lambda *a: reads.append(a) or "off")
+    import channels
+    channels.wire()
+    b = _button()
+    state.publish("startup_complete")
+    await _drain()
+    assert reads and reads[0][0] == "home_assistant"
+    assert buttons.get_state(b["id"]) == "off"
+
+
 async def test_the_channel_is_wired_through_the_bus():
     import channels
     channels.wire()
@@ -324,3 +338,39 @@ async def _drain():
     import asyncio
     for _ in range(5):
         await asyncio.sleep(0)
+
+
+# ── The state is read from the switch, not remembered ────────────────────────
+
+async def test_startup_reads_every_vendor_switch(monkeypatch):
+    """A restart must not leave the card saying "state unknown" when the switch
+    itself can be asked."""
+    reads = []
+
+    def fake_read(vendor, base_url, target, creds):
+        reads.append((vendor, target))
+        return "on"
+
+    monkeypatch.setattr(power.power_vendors, "read_state", fake_read)
+    b = _button()
+    buttons.add_button("Hook", "http://example.com/x", placement=PID)   # custom: skipped
+    await power.refresh_states()
+    assert reads == [("home_assistant", "switch.plug")]
+    assert buttons.get_state(b["id"]) == "on"
+    assert {"type": "button_state", "button_id": b["id"], "state": "on"} in _broadcasts
+
+
+async def test_startup_leaves_the_state_unknown_when_the_switch_is_silent(monkeypatch):
+    monkeypatch.setattr(power.power_vendors, "read_state", lambda *a: None)
+    b = _button()
+    await power.refresh_states()
+    assert buttons.get_state(b["id"]) is None
+
+
+async def test_startup_survives_an_unreachable_switch(monkeypatch):
+    def boom(*a):
+        raise power.power_vendors.VendorError("Could not reach the switch")
+    monkeypatch.setattr(power.power_vendors, "read_state", boom)
+    b = _button()
+    await power.refresh_states()          # must not raise
+    assert buttons.get_state(b["id"]) is None
