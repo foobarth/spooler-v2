@@ -800,3 +800,11 @@ class TestWsVendorActions:
         ws = await _do("boss", action="convert_button", button_id=b["id"])
         saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
         assert saved["vendor"] == "home_assistant" and saved["target"] == "switch.plug"
+
+
+@pytest.mark.parametrize("action", ["detect_power_vendor", "list_power_targets",
+                                    "test_power_button", "convert_button"])
+def test_power_vendor_actions_need_settings_manage(action):
+    """These reach a plug on the network; falling back to the default
+    (printer.control) would let an operator drive a plug."""
+    assert ws_handler.ACTION_PERMISSIONS[action] == "settings.manage"

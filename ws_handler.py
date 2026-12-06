@@ -258,9 +258,13 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 msg.get("base_url"), _power_credentials(msg))
         except power_vendors.VendorError as e:
             await ws.send(json.dumps({"type": "power_targets", "targets": [],
+                                      "vendor": msg.get("vendor"),
+                                      "base_url": msg.get("base_url"),
                                       "error": str(e)}))
             return
-        await ws.send(json.dumps({"type": "power_targets", "targets": targets}))
+        await ws.send(json.dumps({"type": "power_targets", "targets": targets,
+                                  "vendor": msg.get("vendor"),
+                                  "base_url": msg.get("base_url")}))
         return
 
     if action == "test_power_button":
@@ -270,9 +274,12 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 msg.get("base_url"), msg.get("target") or "", _power_credentials(msg))
         except power_vendors.VendorError as e:
             await ws.send(json.dumps({"type": "power_test", "state": None,
-                                      "error": str(e)}))
+                                      "vendor": msg.get("vendor"),
+                                      "target": msg.get("target"), "error": str(e)}))
             return
-        await ws.send(json.dumps({"type": "power_test", "state": state_}))
+        await ws.send(json.dumps({"type": "power_test", "state": state_,
+                                  "vendor": msg.get("vendor"),
+                                  "target": msg.get("target")}))
         return
 
     if action == "convert_button":

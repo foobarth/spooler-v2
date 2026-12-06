@@ -382,6 +382,15 @@ function handleMessage(msg) {
         Object.values(printers).forEach(p => renderPrinter(p));
       }
       break;
+    case "power_vendor":
+      if (typeof _onPowerVendor === "function") _onPowerVendor(msg);
+      break;
+    case "power_targets":
+      if (typeof _onPowerTargets === "function") _onPowerTargets(msg);
+      break;
+    case "power_test":
+      if (typeof _onPowerTest === "function") _onPowerTest(msg);
+      break;
     case "features_changed":
       _applyFeatures(msg.features || []);
       break;
