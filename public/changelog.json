@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.4.0-beta.49",
+    "date": "2026-12-06",
+    "changes": [
+      "Power buttons: a Home Assistant or Shelly plug is picked in Settings instead of hand-writing the request. Enter the address, press Detect (or Load switches), choose the switch, Test it. Spooler reads the state and toggles the plug through the vendor's own API, keeps only the credentials that vendor uses, and can convert an existing Home Assistant-shaped button with one click. Custom HTTP requests still work as before.",
+      "Auto power-off: after a print ends, Spooler waits for the nozzle to cool below the notification threshold (plus a per-button delay, 5 minutes by default) and switches the plug off. The card shows the pending switch-off with an amber outline and a clock, the delayed \"printer offline\" notice is suppressed, and a new opt-in notification says it happened. Three attempts, a minute apart, then it gives up and says so in the log.",
+      "Types: mypy now checks untyped function bodies too, and the tree is clean."
+    ]
+  },
+  {
     "version": "2.4.0-beta.48",
     "date": "2026-12-06",
     "changes": [
