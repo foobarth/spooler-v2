@@ -7,59 +7,17 @@ strings this module itself produced.
 """
 
 import json
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 import power_vendors
-
-
-class _Vendor(BaseHTTPRequestHandler):
-    """Path-routed fake: routes[path] = (status, body, headers?)."""
-
-    routes: dict = {}
-    calls: list = []
-
-    def _handle(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(length).decode() if length else None
-        _Vendor.calls.append({
-            "method": self.command, "path": self.path, "body": body,
-            "authorization": self.headers.get("Authorization"),
-        })
-        route = _Vendor.routes.get(self.path.split("?")[0])
-        if route is None:
-            status, payload, headers = 404, b"not found", {}
-        else:
-            status, payload = route[0], route[1]
-            headers = route[2] if len(route) > 2 else {}
-        if not isinstance(payload, bytes):
-            payload = json.dumps(payload).encode()
-        self.send_response(status)
-        for key, value in (headers or {}).items():
-            self.send_header(key, value)
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-    do_GET = do_POST = _handle
-
-    def log_message(self, *a):
-        pass
+from fake_vendor import serve
 
 
 @pytest.fixture()
 def vendor():
-    _Vendor.routes = {}
-    _Vendor.calls = []
-    server = HTTPServer(("127.0.0.1", 0), _Vendor)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{server.server_address[1]}"
-    yield type("V", (), {"base": base, "routes": _Vendor.routes, "calls": _Vendor.calls})
-    server.shutdown()
-    _Vendor.routes = {}
-    _Vendor.calls = []
+    with serve() as fake:
+        yield fake
 
 
 # ── Detection: GET-only probes, in order HA → Shelly Gen2 → Gen1 ──────────────

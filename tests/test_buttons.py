@@ -8,6 +8,7 @@ import pytest
 
 import buttons
 import control
+from fake_vendor import serve
 
 
 # ── Loopback HTTP server: records what Spooler sent, never touches network ──
@@ -619,3 +620,183 @@ class TestValidation:
         buttons.add_button("Durable", "http://example.com/x")
         again = buttons.list_buttons()
         assert again and again[0]["label"] == "Durable"
+
+
+# ── Vendor power buttons: Home Assistant / Shelly behind the same button ─────
+
+class TestVendorButtons:
+    def _ha(self, **kw):
+        return buttons.add_button(
+            "Plug", None, kind="power", placement="p1", vendor="home_assistant",
+            base_url="http://ha.example.com:8123/", target="switch.plug", token="tok", **kw)
+
+    def test_a_vendor_button_stores_the_vendor_fields_not_a_url(self):
+        b = self._ha()
+        assert b["vendor"] == "home_assistant"
+        assert b["base_url"] == "http://ha.example.com:8123"      # trailing slash dropped
+        assert b["target"] == "switch.plug"
+        assert b["url"] is None and b["method"] is None and b["body"] is None
+
+    def test_a_custom_button_records_its_vendor_too(self):
+        b = buttons.add_button("Hook", "http://example.com/x")
+        assert b["vendor"] == "custom"
+
+    def test_a_vendor_button_needs_a_base_url_and_a_target(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen2", target="0")
+        with pytest.raises(ValueError):
+            buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen2", base_url="http://plug.example.com")
+
+    def test_an_unknown_vendor_is_refused(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("Plug", None, kind="power", placement="p1", vendor="tasmota",
+                               base_url="http://plug.example.com", target="0")
+
+    def test_a_vendor_switch_must_be_a_power_button(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("Hook", None, kind="webhook", vendor="shelly_gen2",
+                               base_url="http://plug.example.com", target="0")
+
+    def test_a_custom_power_button_still_needs_a_url(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("Plug", None, kind="power", placement="p1")
+
+    def test_a_shelly_password_needs_a_username(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen1", base_url="http://plug.example.com",
+                               target="0", password="pw")
+
+    def test_the_public_view_hides_the_switch_address_and_credentials(self):
+        b = buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen1", base_url="http://plug.example.com",
+                               target="0", username="admin", password="pw")
+        view = buttons.public_view(b)
+        for key in ("base_url", "target", "username", "password", "token", "url", "body"):
+            assert key not in view
+        assert view["vendor"] == "shelly_gen1"
+
+    def test_firing_a_vendor_button_uses_the_adapter(self, monkeypatch):
+        calls = []
+
+        def fake_toggle(vendor, base_url, target, creds):
+            calls.append((vendor, base_url, target, creds))
+            return {"state": "on", "status": 200}
+
+        monkeypatch.setattr(buttons.power_vendors, "toggle", fake_toggle)
+        b = self._ha()
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res == {"ok": True, "status": 200, "state": "on"}
+        assert calls == [("home_assistant", "http://ha.example.com:8123", "switch.plug",
+                          buttons.power_vendors.Credentials(token="tok"))]
+        assert buttons.get_state(b["id"]) == "on"
+
+    def test_a_vendor_failure_is_reported_without_inventing_a_state(self, monkeypatch):
+        def fake_toggle(*a, **k):
+            raise buttons.power_vendors.VendorError("The switch needs credentials")
+
+        monkeypatch.setattr(buttons.power_vendors, "toggle", fake_toggle)
+        b = self._ha()
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["ok"] is False and "credentials" in res["error"]
+        assert buttons.get_state(b["id"]) is None
+
+    def test_an_action_without_a_state_reads_the_switch_back(self, monkeypatch):
+        monkeypatch.setattr(buttons.power_vendors, "toggle",
+                            lambda *a, **k: {"state": None, "status": 200})
+        monkeypatch.setattr(buttons.power_vendors, "read_state", lambda *a, **k: "off")
+        b = self._ha()
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["state"] == "off"
+
+    def test_an_unreadable_switch_falls_back_to_the_optimistic_state(self, monkeypatch):
+        monkeypatch.setattr(buttons.power_vendors, "toggle",
+                            lambda *a, **k: {"state": None, "status": 200})
+        monkeypatch.setattr(buttons.power_vendors, "read_state", lambda *a, **k: None)
+        b = self._ha()
+        res = buttons.fire_button(b, _StatePrinter(connected=False), user="ralf")
+        assert res["state"] == "on"      # printer off, so the press turned it on
+
+    def test_a_vendor_power_button_still_obeys_the_idle_guard(self, monkeypatch):
+        called = []
+        monkeypatch.setattr(buttons.power_vendors, "toggle",
+                            lambda *a, **k: called.append(1) or {"state": "off", "status": 200})
+        b = buttons.add_button("Plug", None, kind="power", placement="p1", when="idle",
+                               vendor="home_assistant", base_url="http://ha.example.com",
+                               target="switch.plug", token="tok")
+        res = buttons.fire_button(b, _StatePrinter(status_code=3), user="ralf")
+        assert res["ok"] is False and "busy" in res["error"]
+        assert called == []
+
+    def test_convert_to_home_assistant_rewrites_an_ha_shaped_button(self):
+        b = buttons.add_button("Plug", "http://ha.example.com:8123/api/services/switch/toggle",
+                               body='{"entity_id": "switch.plug"}', token="tok",
+                               kind="power", placement="p1")
+        got = buttons.convert_to_home_assistant(b)
+        assert got["vendor"] == "home_assistant"
+        assert got["base_url"] == "http://ha.example.com:8123"
+        assert got["target"] == "switch.plug"
+        assert got["token"] == "tok"
+        assert got["url"] is None
+
+    def test_convert_refuses_a_button_that_is_not_a_switch_call(self):
+        b = buttons.add_button("Hook", "http://example.com/hook")
+        with pytest.raises(ValueError):
+            buttons.convert_to_home_assistant(b)
+
+
+@pytest.fixture()
+def vendor():
+    with serve() as fake:
+        yield fake
+
+
+class TestWsVendorActions:
+    async def test_detect_reports_the_vendor(self, ws_env, vendor):
+        vendor.routes["/rpc/Shelly.GetDeviceInfo"] = (200, {"id": "x", "gen": 2})
+        ws = await _do("boss", action="detect_power_vendor", base_url=vendor.base)
+        msg = next(m for m in ws.sent if m.get("type") == "power_vendor")
+        assert msg["vendor"] == "shelly_gen2"
+
+    async def test_detect_is_admin_only(self, ws_env, vendor):
+        ws = await _do("watcher", action="detect_power_vendor", base_url=vendor.base)
+        assert any("permission" in m.get("message", "") for m in ws.sent)
+
+    async def test_list_targets_returns_the_switches(self, ws_env, vendor):
+        vendor.routes["/status"] = (200, {"relays": [{"ison": False}]})
+        ws = await _do("boss", action="list_power_targets", vendor="shelly_gen1",
+                       base_url=vendor.base)
+        msg = next(m for m in ws.sent if m.get("type") == "power_targets")
+        assert msg["targets"] == [{"id": "0", "name": "Relay 1"}]
+
+    async def test_list_targets_reports_the_error_instead_of_dying(self, ws_env, vendor):
+        vendor.routes["/status"] = (401, {"message": "unauthorized"})
+        ws = await _do("boss", action="list_power_targets", vendor="shelly_gen1",
+                       base_url=vendor.base)
+        msg = next(m for m in ws.sent if m.get("type") == "power_targets")
+        assert msg["targets"] == [] and "credentials" in msg["error"]
+
+    async def test_test_power_button_reads_the_state(self, ws_env, vendor):
+        vendor.routes["/api/states/switch.plug"] = (
+            200, {"entity_id": "switch.plug", "state": "on"})
+        ws = await _do("boss", action="test_power_button", vendor="home_assistant",
+                       base_url=vendor.base, target="switch.plug", token="tok")
+        msg = next(m for m in ws.sent if m.get("type") == "power_test")
+        assert msg["state"] == "on"
+
+    async def test_save_button_stores_the_vendor_fields(self, ws_env):
+        ws = await _do("boss", action="save_button", label="Plug", kind="power",
+                       placement="a", vendor="shelly_gen2",
+                       base_url="http://plug.example.com", target="0")
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["vendor"] == "shelly_gen2" and saved["target"] == "0"
+
+    async def test_convert_rewrites_the_button(self, ws_env):
+        b = buttons.add_button("Plug", "http://ha.example.com/api/services/switch/toggle",
+                               body='{"entity_id": "switch.plug"}', token="tok",
+                               kind="power", placement="a")
+        ws = await _do("boss", action="convert_button", button_id=b["id"])
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["vendor"] == "home_assistant" and saved["target"] == "switch.plug"

@@ -9,6 +9,7 @@ import logging
 import uuid
 
 import printer_actions
+import power_vendors
 import state
 import buttons
 import features
@@ -54,6 +55,10 @@ ACTION_PERMISSIONS = {
     # Webhook buttons
     "list_buttons": "view", "run_button": "buttons.trigger",
     "save_button": "settings.manage", "delete_button": "settings.manage",
+    "detect_power_vendor": "settings.manage",
+    "list_power_targets": "settings.manage",
+    "test_power_button": "settings.manage",
+    "convert_button": "settings.manage",
 }
 DEFAULT_ACTION_PERMISSION = "printer.control"
 from discovery import discover_cc2_printers, discover_printers
@@ -163,6 +168,15 @@ async def _dispatch_printer_action(action, printer, msg) -> str | None:
     return None
 
 
+def _power_credentials(msg: dict) -> power_vendors.Credentials:
+    """The credentials a detect/list/test request carries (never stored)."""
+    return power_vendors.Credentials(
+        token=msg.get("token") or None,
+        username=msg.get("username") or None,
+        password=msg.get("password") or None,
+    )
+
+
 async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
     """Webhook buttons: list, configure, and fire. Feature-gated; run_button
     and the CRUD responses broadcast the list so every client stays current."""
@@ -199,6 +213,11 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 "confirm": bool(msg.get("confirm")),
                 "placement": msg.get("placement") or None,
                 "token": msg.get("token") or None,
+                "vendor": msg.get("vendor") or "custom",
+                "base_url": msg.get("base_url") or None,
+                "target": msg.get("target") or None,
+                "username": msg.get("username") or None,
+                "password": msg.get("password") or None,
             }
             placement = fields["placement"]
             if placement is not None and placement not in state.printers:
@@ -217,6 +236,56 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         await ws.send(json.dumps({"type": "buttons_saved", "button": b}))
         # No button data in the broadcast: it reaches every browser, including
         # clients without settings.manage, and webhook URLs can carry tokens.
+        await state.broadcast_to_browsers({"type": "buttons_changed"})
+        return
+
+    if action == "detect_power_vendor":
+        creds = _power_credentials(msg)
+        try:
+            vendor = await loop.run_in_executor(None, power_vendors.detect,
+                                                msg.get("base_url"), creds)
+        except power_vendors.VendorError as e:
+            await ws.send(json.dumps({"type": "power_vendor", "vendor": None,
+                                      "error": str(e)}))
+            return
+        await ws.send(json.dumps({"type": "power_vendor", "vendor": vendor}))
+        return
+
+    if action == "list_power_targets":
+        try:
+            targets = await loop.run_in_executor(
+                None, power_vendors.list_targets, msg.get("vendor") or "",
+                msg.get("base_url"), _power_credentials(msg))
+        except power_vendors.VendorError as e:
+            await ws.send(json.dumps({"type": "power_targets", "targets": [],
+                                      "error": str(e)}))
+            return
+        await ws.send(json.dumps({"type": "power_targets", "targets": targets}))
+        return
+
+    if action == "test_power_button":
+        try:
+            state_ = await loop.run_in_executor(
+                None, power_vendors.read_state, msg.get("vendor") or "",
+                msg.get("base_url"), msg.get("target") or "", _power_credentials(msg))
+        except power_vendors.VendorError as e:
+            await ws.send(json.dumps({"type": "power_test", "state": None,
+                                      "error": str(e)}))
+            return
+        await ws.send(json.dumps({"type": "power_test", "state": state_}))
+        return
+
+    if action == "convert_button":
+        b = buttons.get_button(msg.get("button_id") or "")
+        if not b:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        try:
+            converted = buttons.convert_to_home_assistant(b)
+        except ValueError as e:
+            await ws.send(json.dumps({"type": "error", "message": str(e)}))
+            return
+        await ws.send(json.dumps({"type": "buttons_saved", "button": converted}))
         await state.broadcast_to_browsers({"type": "buttons_changed"})
         return
 
@@ -414,7 +483,9 @@ async def handle_browser_message(ws, raw: str) -> None:
             loop.run_in_executor(None, spoolman_release, previous, pid)
         return
 
-    if action in ("list_buttons", "save_button", "delete_button", "run_button"):
+    if action in ("list_buttons", "save_button", "delete_button", "run_button",
+                  "detect_power_vendor", "list_power_targets", "test_power_button",
+                  "convert_button"):
         await _handle_button_action(ws, action, msg, printer_id, loop)
         return
 

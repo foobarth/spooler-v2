@@ -39,7 +39,7 @@ class Credentials:
     password: str | None = None
 
 
-def _base_url(value) -> str:
+def clean_base_url(value) -> str:
     """Normalise and check a base URL; raise a user-facing error otherwise."""
     if not isinstance(value, str) or not value.strip():
         raise VendorError("A base URL is required.")
@@ -116,7 +116,7 @@ def detect(base_url, creds: Credentials | None = None) -> str | None:
     GET-only: nothing is switched, and an unknown endpoint is a plain miss.
     """
     creds = creds or Credentials()
-    base = _base_url(base_url)
+    base = clean_base_url(base_url)
     for vendor, path in PROBES:
         status, data = _request(base, path, creds,
                                 token=creds.token if vendor == "home_assistant" else None)
@@ -139,7 +139,7 @@ def _raise_for(status: int | None, vendor: str) -> None:
 def list_targets(vendor: str, base_url, creds: Credentials | None = None) -> list[dict]:
     """The switches this vendor exposes, as [{"id", "name"}] for the UI."""
     creds = creds or Credentials()
-    base = _base_url(base_url)
+    base = clean_base_url(base_url)
     if vendor == "home_assistant":
         status, data = _request(base, "/api/states", creds, token=creds.token)
         if not _ok(status):
@@ -210,7 +210,7 @@ def _ha_state(data, entity_id: str) -> str | None:
 
 def _act(vendor: str, base_url, target: str, creds: Credentials, *, toggle: bool) -> dict:
     """Run the vendor's action; return {"state": "on"/"off"/None, "status"}."""
-    base = _base_url(base_url)
+    base = clean_base_url(base_url)
     if vendor == "home_assistant":
         service = "toggle" if toggle else "turn_off"
         status, data = _request(base, f"/api/services/switch/{service}", creds,
@@ -272,7 +272,7 @@ def read_state(vendor: str, base_url, target: str,
     body is "unknown", never an error the caller has to handle.
     """
     creds = creds or Credentials()
-    base = _base_url(base_url)
+    base = clean_base_url(base_url)
     if vendor == "home_assistant":
         status, data = _request(base, f"/api/states/{urllib.parse.quote(str(target), safe='')}",
                                 creds, token=creds.token)
