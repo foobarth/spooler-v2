@@ -344,16 +344,12 @@ function printerPowerButtonHtml(printer) {
   if (!b) return "";
   const label = b.label || "Power";
   const state = buttonStates[b.id] || "unknown";
-  const pending = autoOffStates[b.id] || "";
   const hint = state === "on" ? "on" : state === "off" ? "off" : "state unknown";
-  const pendingHint = pending === "armed" ? "will switch off once the nozzle has cooled"
-    : pending === "cooling" ? "switching off after the cooldown"
-    : pending === "switching_off" ? "switching off now" : "";
   const pressed = state === "on" ? "true" : state === "off" ? "false" : "mixed";
-  return `<button class="btn btn-sm btn-secondary card-power-btn power-${state}${pending ? " auto-off-pending" : ""}"
+  return `<button class="btn btn-sm btn-secondary card-power-btn power-${state}"
             onclick="runButton('${escAttr(b.id)}','${escAttr(printer.id)}')"
-            title="${escAttr(label)} — ${hint}${pendingHint ? " · " + pendingHint : ""}" aria-label="${escAttr(label)}"
-            aria-pressed="${pressed}">${_POWER_ICON}${pending ? '<span class="auto-off-badge" aria-hidden="true">⏱</span>' : ""}</button>`;
+            title="${escAttr(label)} — ${hint}" aria-label="${escAttr(label)}"
+            aria-pressed="${pressed}">${_POWER_ICON}</button>`;
 }
 
 function printerButtonsHtml(printer) {

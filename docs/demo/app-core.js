@@ -52,7 +52,6 @@ let spools   = []; // spool inventory from Spoolman
 let trayMap  = {}; // printer_id → { tray_id_str → spoolman_spool_id }
 let buttons  = []; // webhook buttons from buttons.json (see buttons.py)
 let buttonStates = {}; // power button id → "on"/"off", as last reported or assumed
-let autoOffStates = {}; // power button id → "armed"/"cooling"/"switching_off", or absent
 let features = {}; // key → {name, description, enabled, locked, missing, risky, requires}
 
 function featureEnabled(key) {
@@ -341,18 +340,12 @@ function handleMessage(msg) {
     case "buttons":
       buttons = msg.buttons || [];
       buttonStates = {};
-      autoOffStates = {};
-      buttons.forEach(b => {
-        if (b.state) buttonStates[b.id] = b.state;
-        if (b.auto_off_state) autoOffStates[b.id] = b.auto_off_state;
-      });
+      buttons.forEach(b => { if (b.state) buttonStates[b.id] = b.state; });
       renderSidebarButtons();
       Object.values(printers).forEach(p => renderPrinter(p));
       // The settings list reads the same array; refresh it in place so a save
       // or delete shows without a page reload (app-settings loads after this
-      // script, so the handler is resolved at message time). The renderer
-      // keeps whatever is typed in open editors, so a background refresh
-      // (tab focus alone re-fetches the list) cannot wipe a form.
+      // script, so the handler is resolved at message time).
       if (typeof _renderSettingsButtons === "function") _renderSettingsButtons();
       break;
     case "buttons_changed":
@@ -366,8 +359,6 @@ function handleMessage(msg) {
       // A save can change the target, so the old state no longer applies.
       delete buttonStates[msg.button.id];
       if (msg.button.state) buttonStates[msg.button.id] = msg.button.state;
-      delete autoOffStates[msg.button.id];
-      if (msg.button.auto_off_state) autoOffStates[msg.button.id] = msg.button.auto_off_state;
       renderSidebarButtons();
       Object.values(printers).forEach(p => renderPrinter(p));
       if (typeof _onButtonSaved === "function") _onButtonSaved(msg.button);
@@ -386,13 +377,6 @@ function handleMessage(msg) {
       // the same state.
       if (msg.button_id && msg.state) {
         buttonStates[msg.button_id] = msg.state;
-        Object.values(printers).forEach(p => renderPrinter(p));
-      }
-      // The auto-off channel sends this with no state: it only announces that
-      // a switch-off is pending (armed / cooling / switching_off) or dropped.
-      if (msg.button_id && "auto_off_state" in msg) {
-        if (msg.auto_off_state) autoOffStates[msg.button_id] = msg.auto_off_state;
-        else delete autoOffStates[msg.button_id];
         Object.values(printers).forEach(p => renderPrinter(p));
       }
       break;
@@ -419,14 +403,6 @@ function buttonAppliesTo(b, printerId) {
 function runButton(id, printerId) {
   const b = buttons.find(x => x.id === id);
   if (!b) return;
-  // While a switch-off is pending the button pulsates, and a press means
-  // "cancel that" — not "toggle the plug now", which would cut the power
-  // immediately instead of after the cooldown.
-  if (autoOffStates[id]) {
-    if (!confirm(`Cancel the automatic switch-off for "${b.label}"?`)) return;
-    send({ action: "cancel_auto_off", button_id: id });
-    return;
-  }
   if (b.confirm && !confirm(`Run "${b.label}"?`)) return;
   send({ action: "run_button", button_id: id, printer_id: printerId || null });
 }

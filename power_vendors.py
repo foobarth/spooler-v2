@@ -104,10 +104,12 @@ def _ok(status: int | None) -> bool:
 
 _STATE_WORDS = {"on": "on", "true": "on", "1": "on",
                 "off": "off", "false": "off", "0": "off"}
+# Keys a switch's state hides under, across the vendors and generic webhooks.
+STATE_KEYS = ("state", "power", "on", "ison", "value")
 
 
-def _normalize(value) -> str | None:
-    """Map a vendor's on/off encoding to "on"/"off"; anything else is unknown."""
+def normalize_state(value) -> str | None:
+    """Map a switch's on/off encoding to "on"/"off"; anything else is unknown."""
     if isinstance(value, bool):
         return "on" if value else "off"
     if isinstance(value, (int, float)):
@@ -211,21 +213,35 @@ def list_targets(vendor: str, base_url, creds: Credentials | None = None) -> lis
     raise VendorError(f"Unknown power vendor: {vendor!r}.")
 
 
-def _ha_state(data, entity_id: str) -> str | None:
-    """Home Assistant's action response: one state object per changed entity
-    (a bare list, or wrapped as changed_states). Prefer the targeted entity."""
+def state_from_dict(data: dict) -> str | None:
+    """The first state key found in a dict of switch facts."""
+    lowered = {str(k).lower(): v for k, v in data.items()}
+    for key in STATE_KEYS:
+        if key in lowered:
+            state = normalize_state(lowered[key])
+            if state:
+                return state
+    return None
+
+
+def state_from_changed(data, entity_id: str | None = None) -> str | None:
+    """Home Assistant's action response: one state object per changed entity,
+    as a bare list or wrapped under changed_states. Prefer the targeted entity,
+    otherwise the first state found. This is the one parser for that shape —
+    a generic webhook button reads its response through it too."""
     items = data
     if isinstance(data, dict):
         changed = data.get("changed_states")
         items = changed if isinstance(changed, list) else [data]
     dicts = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    if entity_id:
+        for item in dicts:
+            if item.get("entity_id") == entity_id:
+                state = state_from_dict(item)
+                if state:
+                    return state
     for item in dicts:
-        if item.get("entity_id") == entity_id:
-            state = _normalize(item.get("state"))
-            if state:
-                return state
-    for item in dicts:
-        state = _normalize(item.get("state"))
+        state = state_from_dict(item)
         if state:
             return state
     return None
@@ -241,7 +257,7 @@ def _act(vendor: str, base_url, target: str, creds: Credentials, *, toggle: bool
                                 body={"entity_id": str(target)})
         if not _ok(status):
             _raise_for(status, vendor)
-        return {"state": _ha_state(data, str(target)), "status": status}
+        return {"state": state_from_changed(data, str(target)), "status": status}
 
     if vendor in ("shelly_gen1", "shelly_gen2"):
         index = _channel_index(target)
@@ -262,7 +278,7 @@ def _act(vendor: str, base_url, target: str, creds: Credentials, *, toggle: bool
             was_on = data.get("was_on") if isinstance(data, dict) else None
             return {"state": None if not isinstance(was_on, bool)
                     else ("off" if was_on else "on"), "status": status}
-        return {"state": _normalize(data.get("ison")) if isinstance(data, dict) else None,
+        return {"state": normalize_state(data.get("ison")) if isinstance(data, dict) else None,
                 "status": status}
 
     raise VendorError(f"Unknown power vendor: {vendor!r}.")
@@ -301,7 +317,7 @@ def read_state(vendor: str, base_url, target: str,
                                 creds, token=creds.token)
         if not _ok(status) or not isinstance(data, dict):
             return None
-        return _normalize(data.get("state"))
+        return normalize_state(data.get("state"))
     if vendor == "shelly_gen2":
         index = _channel_index(target)
         if index is None:
@@ -309,7 +325,7 @@ def read_state(vendor: str, base_url, target: str,
         status, data = _request(base, f"/rpc/Switch.GetStatus?id={index}", creds, auth=True)
         if not _ok(status) or not isinstance(data, dict):
             return None
-        return _normalize(data.get("output"))
+        return normalize_state(data.get("output"))
     if vendor == "shelly_gen1":
         index = _channel_index(target)
         if index is None:
@@ -318,6 +334,6 @@ def read_state(vendor: str, base_url, target: str,
         relays = data.get("relays") if _ok(status) and isinstance(data, dict) else None
         if not isinstance(relays, list) or index >= len(relays) or not isinstance(relays[index], dict):
             return None
-        return _normalize(relays[index].get("ison"))
+        return normalize_state(relays[index].get("ison"))
     raise VendorError(f"Unknown power vendor: {vendor!r}.")
 

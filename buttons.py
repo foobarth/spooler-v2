@@ -33,9 +33,8 @@ _states: dict[str, str] = {}
 # Response shapes real switches use: a state key (generic, Tasmota, Shelly),
 # a boolean, or a bare on/off word. Home Assistant's webhook answers 200 with
 # no usable body, which is why "unknown" is the normal path, not an error.
-_STATE_WORDS = {"on": "on", "true": "on", "1": "on",
-                "off": "off", "false": "off", "0": "off"}
-_STATE_KEYS = ("state", "power", "on", "ison", "value")
+# The parsers live in power_vendors: one implementation for the vendor calls
+# and for a generic webhook's answer.
 
 MAX_GLOBAL_BUTTONS = 10
 MAX_BUTTONS_PER_PRINTER = 3
@@ -294,48 +293,6 @@ def set_state(button_id: str, state: str | None) -> None:
         _set_state(button_id, state)
 
 
-def _normalize_state(value) -> str | None:
-    """Map a response value to "on"/"off"; anything else is not a state."""
-    if isinstance(value, bool):
-        return "on" if value else "off"
-    if isinstance(value, (int, float)):
-        if value == 1:
-            return "on"
-        if value == 0:
-            return "off"
-        return None
-    if isinstance(value, str):
-        return _STATE_WORDS.get(value.strip().lower())
-    return None
-
-
-def _state_from_dict(data: dict) -> str | None:
-    lowered = {str(k).lower(): v for k, v in data.items()}
-    for key in _STATE_KEYS:
-        if key in lowered:
-            state = _normalize_state(lowered[key])
-            if state:
-                return state
-    return None
-
-
-def _state_from_list(items, entity_id: str | None) -> str | None:
-    """Home Assistant's action response: one state object per changed entity.
-    Prefer the entity this button targeted; otherwise the first state found."""
-    dicts = [item for item in items if isinstance(item, dict)]
-    if entity_id:
-        for item in dicts:
-            if item.get("entity_id") == entity_id:
-                state = _state_from_dict(item)
-                if state:
-                    return state
-    for item in dicts:
-        state = _state_from_dict(item)
-        if state:
-            return state
-    return None
-
-
 def _state_from_body(body: bytes, entity_id: str | None = None) -> str | None:
     """Read a switch state out of a webhook response, tolerating the shapes
     real targets use: JSON (a state key, a boolean, a bare string, or Home
@@ -350,23 +307,23 @@ def _state_from_body(body: bytes, entity_id: str | None = None) -> str | None:
         data = None
     else:
         if isinstance(data, list):
-            return _state_from_list(data, entity_id)
+            return power_vendors.state_from_changed(data, entity_id)
         if isinstance(data, dict):
             # The `?return_response` shape wraps the same list.
             changed = data.get("changed_states")
             if isinstance(changed, list):
-                return _state_from_list(changed, entity_id)
-            return _state_from_dict(data)
-        return _normalize_state(data)
+                return power_vendors.state_from_changed(changed, entity_id)
+            return power_vendors.state_from_dict(data)
+        return power_vendors.normalize_state(data)
     if "=" in text:                     # form-encoded, e.g. "state=on"
         form = urllib.parse.parse_qs(text, keep_blank_values=True)
-        for key in _STATE_KEYS:
+        for key in power_vendors.STATE_KEYS:
             if key in form:
-                state = _normalize_state(form[key][0])
+                state = power_vendors.normalize_state(form[key][0])
                 if state:
                     return state
         return None
-    return _normalize_state(text)
+    return power_vendors.normalize_state(text)
 
 
 def _empty_json_list(body: bytes) -> bool:

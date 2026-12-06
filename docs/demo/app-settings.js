@@ -280,7 +280,6 @@ const _EXTRA_NOTIF_EVENTS = [
   { key: "firmware", group: "status",        label: "Firmware changed", desc: "When a printer reports a different firmware version than before (and whether it is tested with Spooler)" },
   { key: "spaghetti", group: "problems",       label: "Possible print failure", desc: "When the spaghetti detector thinks a print is failing (set up under Services and data)", image: true },
   { key: "service", group: "status",         label: "Service due",      desc: "When a service reminder in the logbook has come due (set under Service)" },
-  { key: "auto_power_off", group: "status",   label: "Switched off after cooldown", desc: "When Spooler switches a printer's plug off after a print, once the nozzle has cooled (switch it on per power button)" },
   { key: "requests", group: "status",        label: "New print request", desc: "When someone asks for a print (only sent to those who handle requests)",
     perm: "requests.manage" },
   { key: "offline", group: "problems",         label: "Printer offline",  desc: "When a printer has been unreachable for a while, and when it comes back",
@@ -978,9 +977,6 @@ const _VENDOR_NAMES = {
 // Targets found by Detect, keyed by "vendor|address". In memory only: the
 // list is a convenience for the open editor, not state the server keeps.
 const _powerTargets = {};
-// Addresses we already asked for (or failed to): the editor must not hammer a
-// plug every time the settings list re-renders.
-const _targetLoads = new Set();
 
 function _powerTargetKey(vendor, baseUrl) {
   return `${vendor || ""}|${(baseUrl || "").trim().replace(/\/+$/, "")}`;
@@ -1006,12 +1002,9 @@ function _buttonEditorHtml(b) {
     `<option value="${value}"${vendor === value ? " selected" : ""}>${text}</option>`;
   const targets = _powerTargets[_powerTargetKey(vendor, b.base_url)] || [];
   // A saved target stays selectable before Detect has listed anything.
-  // Before the list has loaded, the saved target still has to be selected (or
-  // a save would drop it) — but a Shelly channel "0" is not a name.
-  const savedLabel = b.target && /^\d+$/.test(String(b.target)) ? `Channel ${b.target}` : b.target;
   const targetOptions = (targets.some(t => t.id === b.target)
     ? "" : (b.target
-        ? `<option value="${escAttr(b.target)}" selected>${escHtml(savedLabel)}</option>`
+        ? `<option value="${escAttr(b.target)}" selected>${escHtml(b.target)}</option>`
         : ""))
     + targets.map(t =>
       `<option value="${escAttr(t.id)}"${t.id === b.target ? " selected" : ""}>${escHtml(_targetLabel(t))}</option>`).join("");
@@ -1061,17 +1054,6 @@ function _buttonEditorHtml(b) {
           </select>
         </label>
         <span class="input-hint">Every Home Assistant switch is listed, including helpers and adaptive-lighting entries; type above to narrow it down.</span>
-        <div class="notif-row option-row">
-          <div class="notif-info">
-            <span class="notif-label">Switch off after the print</span>
-            <span class="notif-desc">Once the nozzle has cooled below the notification threshold, switch the plug off</span>
-          </div>
-          <label class="toggle-switch">
-            <input type="checkbox" data-field="auto_off"${b.auto_off ? " checked" : ""} />
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-        <label class="input-label">Wait after cooling (minutes)<input class="input" type="number" min="1" max="240" data-field="auto_off_delay_min" value="${escAttr(b.auto_off_delay_min ?? 5)}" /></label>
       </div>
       <div class="custom-fields">
         <label class="input-label">Webhook URL<input class="input" data-field="url" placeholder="https://home.example/api/webhook/…" value="${escAttr(b.url || "")}" /></label>
@@ -1203,15 +1185,6 @@ function _renderSettingsButtons() {
     });
     syncVendor();
     d.querySelector('[data-role="target-filter"]').addEventListener("input", () => _fillTargets(d));
-    // A saved vendor button opens with switch names, not a channel id: ask for
-    // the list once per address.
-    const address = d.querySelector('[data-field="base_url"]').value.trim();
-    const loadKey = _powerTargetKey(vendorSel.value, address);
-    if (vendorSel.value !== "custom" && address
-        && !(loadKey in _powerTargets) && !_targetLoads.has(loadKey)) {
-      _targetLoads.add(loadKey);
-      _listPowerTargets(d);
-    }
     const syncBody = () => { body.disabled = method.value === "GET"; };
     syncBody();
     method.addEventListener("change", syncBody);
@@ -1290,8 +1263,6 @@ function _saveButtonRow(row) {
     username: isVendor ? (_rowField(row, "username").value.trim() || null) : null,
     password: isVendor ? (_rowField(row, "password").value || null) : null,
     token: (_rowField(row, isVendor ? "token" : "token_custom").value.trim() || null),
-    auto_off: isVendor ? _rowField(row, "auto_off").checked : false,
-    auto_off_delay_min: isVendor ? _rowField(row, "auto_off_delay_min").value : null,
   });
 }
 
