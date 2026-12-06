@@ -982,6 +982,12 @@ function _powerTargetKey(vendor, baseUrl) {
   return `${vendor || ""}|${(baseUrl || "").trim().replace(/\/+$/, "")}`;
 }
 
+function _targetLabel(t) {
+  // Home Assistant names are not unique ("Plug" twice is common), so the
+  // entity id rides along; a Shelly channel number would only be noise.
+  return String(t.id).includes(".") ? `${t.name} — ${t.id}` : t.name;
+}
+
 function _looksLikeHaSwitch(url) {
   return typeof url === "string" && url.includes("/api/services/switch/");
 }
@@ -1001,7 +1007,7 @@ function _buttonEditorHtml(b) {
         ? `<option value="${escAttr(b.target)}" selected>${escHtml(b.target)}</option>`
         : ""))
     + targets.map(t =>
-      `<option value="${escAttr(t.id)}"${t.id === b.target ? " selected" : ""}>${escHtml(t.name)}</option>`).join("");
+      `<option value="${escAttr(t.id)}"${t.id === b.target ? " selected" : ""}>${escHtml(_targetLabel(t))}</option>`).join("");
   const convert = b.id && !isVendor && _looksLikeHaSwitch(b.url)
     ? `<button class="btn btn-secondary" data-act="convert">Convert to Home Assistant</button>` : "";
   return `
@@ -1035,15 +1041,19 @@ function _buttonEditorHtml(b) {
           <span class="input-hint">Only if the Shelly asks for a login; basic and digest both work.</span>
         </div>
         <div class="modal-actions">
-          <button class="btn btn-secondary" data-act="detect">Detect</button>
+          <button class="btn btn-secondary" data-act="detect">${isVendor ? "Load switches" : "Detect vendor"}</button>
           <button class="btn btn-secondary" data-act="test-power">Test</button>
         </div>
+        <label class="input-label">Find a switch
+          <input class="input" data-role="target-filter" placeholder="Filter by name or entity id" />
+        </label>
         <label class="input-label">Switch to control
           <select class="input" data-field="target">
-            <option value="">${targets.length ? "Choose a switch" : "Press Detect to list the switches"}</option>
+            <option value="">${targets.length ? "Choose a switch" : "Press Load switches to list them"}</option>
             ${targetOptions}
           </select>
         </label>
+        <span class="input-hint">Every Home Assistant switch is listed, including helpers and adaptive-lighting entries; type above to narrow it down.</span>
       </div>
       <div class="custom-fields">
         <label class="input-label">Webhook URL<input class="input" data-field="url" placeholder="https://home.example/api/webhook/…" value="${escAttr(b.url || "")}" /></label>
@@ -1165,6 +1175,7 @@ function _renderSettingsButtons() {
       syncVendor();
     });
     syncVendor();
+    d.querySelector('[data-role="target-filter"]').addEventListener("input", () => _fillTargets(d));
     const syncBody = () => { body.disabled = method.value === "GET"; };
     syncBody();
     method.addEventListener("change", syncBody);
@@ -1295,14 +1306,41 @@ function _onPowerVendor(msg) {
     return;
   }
   const rows = document.querySelectorAll('#settings-button-list details.webhook-button[open]');
+  let changed = false;
   rows.forEach(d => {
     const sel = d.querySelector('[data-field="vendor"]');
-    sel.value = msg.vendor;
-    sel.dispatchEvent(new Event("change"));
+    if (sel.value !== msg.vendor) {
+      sel.value = msg.vendor;
+      sel.dispatchEvent(new Event("change"));
+      changed = true;
+    }
     // Detecting is only useful with the switch list next to it.
     _listPowerTargets(d);
   });
-  toast(`Detected ${_VENDOR_NAMES[msg.vendor] || msg.vendor}`);
+  const name = _VENDOR_NAMES[msg.vendor] || msg.vendor;
+  toast(changed ? `Detected ${name}` : `Connected to ${name}`);
+}
+
+function _fillTargets(row) {
+  const query = row.querySelector('[data-role="target-filter"]').value.trim().toLowerCase();
+  const select = row.querySelector('[data-field="target"]');
+  const key = _powerTargetKey(row.querySelector('[data-field="vendor"]').value,
+                              row.querySelector('[data-field="base_url"]').value);
+  const all = _powerTargets[key] || [];
+  const shown = query
+    ? all.filter(t => t.name.toLowerCase().includes(query) || String(t.id).toLowerCase().includes(query))
+    : all;
+  const current = select.value;
+  // A chosen switch must not vanish just because the filter hides it: keep it
+  // pinned above the matches until the filter is cleared.
+  const pinned = current && !shown.some(t => t.id === current)
+    ? all.filter(t => t.id === current) : [];
+  const options = pinned.concat(shown);
+  const placeholder = shown.length ? "Choose a switch"
+    : (all.length ? "No switch matches the filter" : "Press Load switches to list them");
+  select.innerHTML = `<option value="">${placeholder}</option>`
+    + options.map(t =>
+      `<option value="${escAttr(t.id)}"${t.id === current ? " selected" : ""}>${escHtml(_targetLabel(t))}</option>`).join("");
 }
 
 function _onPowerTargets(msg) {
@@ -1316,11 +1354,7 @@ function _onPowerTargets(msg) {
     const key = _powerTargetKey(d.querySelector('[data-field="vendor"]').value,
                                 d.querySelector('[data-field="base_url"]').value);
     if (key !== _powerTargetKey(msg.vendor, msg.base_url)) return;
-    const select = d.querySelector('[data-field="target"]');
-    const current = select.value;
-    select.innerHTML = `<option value="">${targets.length ? "Choose a switch" : "No switches found"}</option>`
-      + targets.map(t =>
-        `<option value="${escAttr(t.id)}"${t.id === current ? " selected" : ""}>${escHtml(t.name)}</option>`).join("");
+    _fillTargets(d);
   });
 }
 
