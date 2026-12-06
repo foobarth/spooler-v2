@@ -9,10 +9,13 @@ same way buttons.fire_button does. No new dependencies.
 """
 
 import json
+import logging
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
 
 TIMEOUT = 5.0                 # one request; a Detect press is at most three
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -78,8 +81,12 @@ def _request(base: str, path: str, creds: Credentials, *,
             raw = resp.read(MAX_RESPONSE_BYTES)
             status = resp.status
     except urllib.error.HTTPError as e:
+        log.debug("[Power] %s %s -> HTTP %s", method, path, e.code)
         return e.code, None
-    except Exception:
+    except Exception as e:
+        # A TLS failure or a refused connection is the usual cause; the type
+        # alone is enough and never echoes credentials.
+        log.info("[Power] %s %s failed: %s", method, path, type(e).__name__)
         return None, None
     try:
         return status, json.loads(raw.decode("utf-8", "replace") or "null")
@@ -117,11 +124,20 @@ def detect(base_url, creds: Credentials | None = None) -> str | None:
     """
     creds = creds or Credentials()
     base = clean_base_url(base_url)
+    protected = []
     for vendor, path in PROBES:
         status, data = _request(base, path, creds,
                                 token=creds.token if vendor == "home_assistant" else None)
+        log.info("[Power] detect %s: probe %s -> %s", base, path, status)
         if _ok(status) and isinstance(data, dict):
             return vendor
+        if status in (401, 403):
+            # The endpoint exists but wants credentials. One such probe names
+            # the vendor (Home Assistant's /api/config without a token); if
+            # several do, the vendor is genuinely ambiguous and the admin picks.
+            protected.append(vendor)
+    if len(protected) == 1:
+        return protected[0]
     return None
 
 

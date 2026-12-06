@@ -231,3 +231,18 @@ def test_an_action_explains_a_401(vendor):
 def test_an_action_rejects_an_unknown_vendor(vendor):
     with pytest.raises(power_vendors.VendorError):
         power_vendors.turn_off("tasmota", vendor.base, "0", power_vendors.Credentials())
+
+
+def test_detect_names_home_assistant_that_wants_a_token(vendor):
+    """Without a token Home Assistant answers 401 on /api/config — the path is
+    still the vendor's fingerprint, so name it instead of saying nothing."""
+    vendor.routes["/api/config"] = (401, {"message": "401: Unauthorized"})
+    assert power_vendors.detect(vendor.base, power_vendors.Credentials()) == "home_assistant"
+
+
+def test_detect_stays_ambiguous_when_every_probe_wants_credentials(vendor):
+    """A protected Shelly 401s all three probes; guessing one vendor would be
+    wrong, so the admin picks from the dropdown."""
+    for path in ("/api/config", "/rpc/Shelly.GetDeviceInfo", "/shelly"):
+        vendor.routes[path] = (401, b"")
+    assert power_vendors.detect(vendor.base, power_vendors.Credentials()) is None
