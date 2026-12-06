@@ -1025,21 +1025,30 @@ function _buttonEditorHtml(b) {
       </label>
       <div class="vendor-fields">
         <label class="input-label">Address<input class="input" data-field="base_url" placeholder="http://192.0.2.10:8123" value="${escAttr(b.base_url || "")}" /></label>
-        <label class="input-label">Username (Shelly only, optional)<input class="input" data-field="username" autocomplete="off" value="${escAttr(b.username || "")}" /></label>
-        <label class="input-label">Password (Shelly only, optional)<input class="input" type="password" data-field="password" autocomplete="new-password" value="${escAttr(b.password || "")}" /></label>
+        <div class="vendor-token">
+          <label class="input-label">API token (required)<input class="input" type="password" data-field="token" autocomplete="new-password" placeholder="Home Assistant long-lived access token" value="${escAttr(b.token || "")}" /></label>
+          <span class="input-hint">Home Assistant: Profile → Security → Long-lived access tokens.</span>
+        </div>
+        <div class="shelly-auth">
+          <label class="input-label">Username (optional)<input class="input" data-field="username" autocomplete="off" value="${escAttr(b.username || "")}" /></label>
+          <label class="input-label">Password (optional)<input class="input" type="password" data-field="password" autocomplete="new-password" value="${escAttr(b.password || "")}" /></label>
+          <span class="input-hint">Only if the Shelly asks for a login; basic and digest both work.</span>
+        </div>
         <div class="modal-actions">
           <button class="btn btn-secondary" data-act="detect">Detect</button>
           <button class="btn btn-secondary" data-act="test-power">Test</button>
         </div>
         <label class="input-label">Switch to control
           <select class="input" data-field="target">
-            <option value="">${targets.length ? "Choose a switch" : "Detect first to list the switches"}</option>
+            <option value="">${targets.length ? "Choose a switch" : "Press Detect to list the switches"}</option>
             ${targetOptions}
           </select>
         </label>
       </div>
       <div class="custom-fields">
         <label class="input-label">Webhook URL<input class="input" data-field="url" placeholder="https://home.example/api/webhook/…" value="${escAttr(b.url || "")}" /></label>
+        <label class="input-label">API token (optional)<input class="input" type="password" data-field="token_custom" autocomplete="new-password" placeholder="Bearer token for an authenticated API" value="${escAttr(b.token || "")}" /></label>
+        <span class="input-hint">Sent as an Authorization: Bearer header.</span>
         <label class="input-label">Method
           <select class="input" data-field="method">
             <option${b.method === "GET" ? "" : " selected"}>POST</option>
@@ -1048,8 +1057,6 @@ function _buttonEditorHtml(b) {
         </label>
         <label class="input-label">JSON body (POST only, optional)<textarea class="input" data-field="body" rows="3" placeholder='{"plug":"on"}'>${escHtml(b.body || "")}</textarea></label>
       </div>
-      <label class="input-label">API token (optional)<input class="input" type="password" data-field="token" autocomplete="new-password" placeholder="Bearer token for an authenticated API" value="${escAttr(b.token || "")}" /></label>
-      <span class="input-hint">Sent as an Authorization: Bearer header — Home Assistant's long-lived token, or a token for a custom endpoint.</span>
       <label class="input-label">Placement
         <select class="input" data-field="placement">${_buttonPlacementOptions(placement, kind === "power")}</select>
         <span class="input-hint">A global button sits in the sidebar and fires without a printer; a printer button appears on that printer's card.</span>
@@ -1135,13 +1142,29 @@ function _renderSettingsButtons() {
     const method = d.querySelector('[data-field="method"]');
     const body = d.querySelector('[data-field="body"]');
     const vendorSel = d.querySelector('[data-field="vendor"]');
+    const vendorToken = d.querySelector('.vendor-fields [data-field="token"]');
+    const customToken = d.querySelector('.custom-fields [data-field="token_custom"]');
     const syncVendor = () => {
-      const isVendor = vendorSel.value !== "custom";
+      const vendor = vendorSel.value;
+      const isVendor = vendor !== "custom";
+      const isShelly = vendor.startsWith("shelly");
       d.querySelector(".vendor-fields").style.display = isVendor ? "" : "none";
       d.querySelector(".custom-fields").style.display = isVendor ? "none" : "";
+      d.querySelector(".shelly-auth").style.display = isShelly ? "" : "none";
+      // A Shelly authenticates with a username/password, not a bearer token.
+      d.querySelector(".vendor-token").style.display = isShelly ? "none" : "";
     };
+    vendorSel.addEventListener("change", () => {
+      // The token field moved with the vendor; carry the value across so it
+      // does not have to be retyped.
+      if (vendorSel.value === "custom") {
+        if (!customToken.value) customToken.value = vendorToken.value;
+      } else if (!vendorToken.value) {
+        vendorToken.value = customToken.value;
+      }
+      syncVendor();
+    });
     syncVendor();
-    vendorSel.addEventListener("change", syncVendor);
     const syncBody = () => { body.disabled = method.value === "GET"; };
     syncBody();
     method.addEventListener("change", syncBody);
@@ -1219,7 +1242,7 @@ function _saveButtonRow(row) {
     target: isVendor ? _rowField(row, "target").value : null,
     username: isVendor ? (_rowField(row, "username").value.trim() || null) : null,
     password: isVendor ? (_rowField(row, "password").value || null) : null,
-    token: _rowField(row, "token").value.trim() || null,
+    token: (_rowField(row, isVendor ? "token" : "token_custom").value.trim() || null),
   });
 }
 
@@ -1244,6 +1267,16 @@ function _detectPowerVendor(row) {
          username: f.username, password: f.password });
 }
 
+function _listPowerTargets(row) {
+  const f = _rowPowerFields(row);
+  if (!f.base_url) {
+    toast("Enter the switch's address first.", true);
+    return;
+  }
+  send({ action: "list_power_targets", vendor: f.vendor, base_url: f.base_url,
+         token: f.token, username: f.username, password: f.password });
+}
+
 function _testPowerButton(row) {
   const f = _rowPowerFields(row);
   if (!f.base_url || !f.target) {
@@ -1261,8 +1294,14 @@ function _onPowerVendor(msg) {
     toast("Nothing answered as Home Assistant or Shelly — pick the vendor yourself.", true);
     return;
   }
-  document.querySelectorAll('#settings-button-list details.webhook-button[open] [data-field="vendor"]')
-    .forEach(sel => { sel.value = msg.vendor; sel.dispatchEvent(new Event("change")); });
+  const rows = document.querySelectorAll('#settings-button-list details.webhook-button[open]');
+  rows.forEach(d => {
+    const sel = d.querySelector('[data-field="vendor"]');
+    sel.value = msg.vendor;
+    sel.dispatchEvent(new Event("change"));
+    // Detecting is only useful with the switch list next to it.
+    _listPowerTargets(d);
+  });
   toast(`Detected ${_VENDOR_NAMES[msg.vendor] || msg.vendor}`);
 }
 
