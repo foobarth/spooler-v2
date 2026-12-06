@@ -419,6 +419,14 @@ function buttonAppliesTo(b, printerId) {
 function runButton(id, printerId) {
   const b = buttons.find(x => x.id === id);
   if (!b) return;
+  // While a switch-off is pending the button pulsates, and a press means
+  // "cancel that" — not "toggle the plug now", which would cut the power
+  // immediately instead of after the cooldown.
+  if (autoOffStates[id]) {
+    if (!confirm(`Cancel the automatic switch-off for "${b.label}"?`)) return;
+    send({ action: "cancel_auto_off", button_id: id });
+    return;
+  }
   if (b.confirm && !confirm(`Run "${b.label}"?`)) return;
   send({ action: "run_button", button_id: id, printer_id: printerId || null });
 }

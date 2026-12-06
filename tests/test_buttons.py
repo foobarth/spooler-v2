@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 import buttons
+import power
 import control
 from fake_vendor import serve
 
@@ -889,6 +890,28 @@ class TestWsVendorActions:
         assert called == []
         assert not any(m.get("type") == "buttons_saved" and m["button"].get("state")
                        for m in ws.sent)
+
+    async def test_cancelling_a_pending_auto_off(self, ws_env, monkeypatch):
+        calls = []
+
+        async def fake_cancel(bid):
+            calls.append(bid)
+            return True
+        monkeypatch.setattr(power, "cancel", fake_cancel)
+        ws = await _do("boss", action="cancel_auto_off", button_id="b1")
+        assert calls == ["b1"]
+        assert any(m.get("message") == "Automatic switch-off cancelled" for m in ws.sent)
+
+    async def test_cancelling_a_pending_auto_off_that_is_not_there(self, ws_env, monkeypatch):
+        async def nothing_pending(bid):
+            return False
+        monkeypatch.setattr(power, "cancel", nothing_pending)
+        ws = await _do("boss", action="cancel_auto_off", button_id="b1")
+        assert any("No automatic switch-off is pending" in m.get("message", "") for m in ws.sent)
+
+    async def test_a_viewer_cannot_cancel_an_auto_off(self, ws_env):
+        ws = await _do("watcher", action="cancel_auto_off", button_id="b1")
+        assert any("permission" in m.get("message", "") for m in ws.sent)
 
     async def test_convert_rewrites_the_button(self, ws_env):
         b = buttons.add_button("Plug", "http://ha.example.com/api/services/switch/toggle",

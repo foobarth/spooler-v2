@@ -266,6 +266,18 @@ def _expect_offline(printer_id: str) -> None:
         printer._expected_offline_until = _now() + 15 * 60
 
 
+async def cancel(button_id: str, reason: str = "cancelled by the user") -> bool:
+    """Drop a pending switch-off for this button. Returns whether one was pending.
+
+    The button press goes through here instead of firing the switch while a
+    switch-off is pending: a pulsating power button means "cancel that", not
+    "toggle the plug now"."""
+    keys = [key for key in _machines if key[1] == button_id]
+    for key in keys:
+        await _disarm(key, reason)
+    return bool(keys)
+
+
 async def _on_button_pressed(payload: dict) -> None:
     """A manual press is a deliberate action: stop any pending switch-off."""
     button_id = payload.get("data", {}).get("button_id") or ""

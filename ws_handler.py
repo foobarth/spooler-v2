@@ -60,6 +60,7 @@ ACTION_PERMISSIONS = {
     "list_power_targets": "settings.manage",
     "test_power_button": "settings.manage",
     "convert_button": "settings.manage",
+    "cancel_auto_off": "buttons.trigger",
 }
 DEFAULT_ACTION_PERMISSION = "printer.control"
 from discovery import discover_cc2_printers, discover_printers
@@ -306,6 +307,15 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                                   "target": msg.get("target")}))
         return
 
+    if action == "cancel_auto_off":
+        cancelled = await power.cancel(msg.get("button_id") or "")
+        await ws.send(json.dumps({
+            "type": "info" if cancelled else "error",
+            "message": ("Automatic switch-off cancelled" if cancelled
+                        else "No automatic switch-off is pending"),
+        }))
+        return
+
     if action == "convert_button":
         b = buttons.get_button(msg.get("button_id") or "")
         if not b:
@@ -520,7 +530,7 @@ async def handle_browser_message(ws, raw: str) -> None:
 
     if action in ("list_buttons", "save_button", "delete_button", "run_button",
                   "detect_power_vendor", "list_power_targets", "test_power_button",
-                  "convert_button"):
+                  "convert_button", "cancel_auto_off"):
         await _handle_button_action(ws, action, msg, printer_id, loop)
         return
 

@@ -374,3 +374,32 @@ async def test_startup_survives_an_unreachable_switch(monkeypatch):
     b = _button()
     await power.refresh_states()          # must not raise
     assert buttons.get_state(b["id"]) is None
+
+
+# ── Cancelling a pending switch-off ─────────────────────────────────────────
+
+async def test_the_user_can_cancel_a_pending_switch_off():
+    b = _button()
+    await _end()
+    assert power.pending() != {}
+    assert await power.cancel(b["id"]) is True
+    assert power.pending() == {}
+    assert _broadcasts[-1] == {"type": "button_state", "button_id": b["id"],
+                               "auto_off_state": None}
+
+
+async def test_cancelling_when_nothing_is_pending_says_so():
+    b = _button()
+    assert await power.cancel(b["id"]) is False
+
+
+async def test_cancelling_does_not_touch_another_buttons_pending_state():
+    first = _button(label="One")
+    second = _button(label="Two", placement="p2")
+    await power._on_print_end({"printer_id": PID, "event": "print_complete",
+                               "printer": _printer()["printer"], "data": {}})
+    await power._on_print_end({"printer_id": "p2", "event": "print_complete",
+                               "printer": _printer()["printer"], "data": {}})
+    assert await power.cancel(first["id"]) is True
+    assert (PID, first["id"]) not in power.pending()
+    assert ("p2", second["id"]) in power.pending()
