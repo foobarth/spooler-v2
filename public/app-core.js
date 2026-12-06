@@ -345,7 +345,9 @@ function handleMessage(msg) {
       Object.values(printers).forEach(p => renderPrinter(p));
       // The settings list reads the same array; refresh it in place so a save
       // or delete shows without a page reload (app-settings loads after this
-      // script, so the handler is resolved at message time).
+      // script, so the handler is resolved at message time). The renderer
+      // keeps whatever is typed in open editors, so a background refresh
+      // (tab focus alone re-fetches the list) cannot wipe a form.
       if (typeof _renderSettingsButtons === "function") _renderSettingsButtons();
       break;
     case "buttons_changed":
