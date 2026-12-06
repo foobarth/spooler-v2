@@ -198,6 +198,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 "kind": msg.get("kind") or "webhook",
                 "confirm": bool(msg.get("confirm")),
                 "placement": msg.get("placement") or None,
+                "token": msg.get("token") or None,
             }
             placement = fields["placement"]
             if placement is not None and placement not in state.printers:

@@ -43,6 +43,7 @@ KINDS = ("webhook", "power")
 MAX_LABEL = 40
 MAX_URL = 500
 MAX_BODY = 4096
+MAX_TOKEN = 500
 ALLOWED_METHODS = ("GET", "POST")
 METHODS_WITH_BODY = ("POST",)
 WHEN_MODES = ("any", "idle")
@@ -60,7 +61,7 @@ def _save(buttons: list) -> None:
     _atomic_write(BUTTONS_FILE, json.dumps(buttons, indent=2), mode=0o600)
 
 
-def _validate(label, url, method, body, when, kind, placement) -> dict:
+def _validate(label, url, method, body, when, kind, placement, token=None) -> dict:
     """Validate one button definition; returns the cleaned fields.
     Raises ValueError with a user-facing message."""
     if not isinstance(label, str) or not (clean := label.strip()) or len(clean) > MAX_LABEL:
@@ -94,6 +95,13 @@ def _validate(label, url, method, body, when, kind, placement) -> dict:
         raise ValueError("when must be \"any\" or \"idle\".")
     if when == "idle" and placement is None:
         raise ValueError("The idle guard needs a printer; a global button cannot use it.")
+    if token is not None:
+        if not isinstance(token, str) or len(token) > MAX_TOKEN:
+            raise ValueError(f"Token must be a string of up to {MAX_TOKEN} characters.")
+        token = token.strip() or None
+        if token and any(ch.isspace() or ord(ch) < 0x20 for ch in token):
+            # A newline would split the Authorization header.
+            raise ValueError("Token must not contain spaces or control characters.")
     # Exactly one placement: None = the sidebar menu (global, no printer
     # context), otherwise the one printer whose card shows the button.
     if placement is not None and (not isinstance(placement, str) or not placement):
@@ -101,7 +109,7 @@ def _validate(label, url, method, body, when, kind, placement) -> dict:
     if kind == "power" and placement is None:
         raise ValueError("A power button belongs to one printer; it cannot be global.")
     return {"label": clean, "url": url, "method": method, "body": body,
-            "when": when, "kind": kind, "placement": placement}
+            "when": when, "kind": kind, "placement": placement, "token": token}
 
 
 def _check_capacity(existing: list, placement, kind: str,
@@ -130,10 +138,11 @@ def list_buttons() -> list:
 
 
 def add_button(label, url, *, method="POST", body=None,
-               when="any", kind="webhook", confirm=False, placement=None) -> dict:
+               when="any", kind="webhook", confirm=False, placement=None,
+               token=None) -> dict:
     with _lock:
         existing = _load()
-        clean = _validate(label, url, method, body, when, kind, placement)
+        clean = _validate(label, url, method, body, when, kind, placement, token)
         _check_capacity(existing, clean["placement"], clean["kind"])
         button = {"id": uuid.uuid4().hex[:12], "confirm": bool(confirm), **clean}
         existing.append(button)
@@ -151,7 +160,8 @@ def update_button(button_id: str, **changes) -> dict | None:
                                   merged.get("method", "POST"), merged.get("body"),
                                   merged.get("when", "any"),
                                   merged.get("kind", "webhook"),
-                                  merged.get("placement"))
+                                  merged.get("placement"),
+                                  merged.get("token"))
                 _check_capacity(existing, clean["placement"], clean["kind"],
                                 exclude_id=button_id)
                 merged.update(clean)
@@ -208,10 +218,38 @@ def _normalize_state(value) -> str | None:
     return None
 
 
-def _state_from_body(body: bytes) -> str | None:
+def _state_from_dict(data: dict) -> str | None:
+    lowered = {str(k).lower(): v for k, v in data.items()}
+    for key in _STATE_KEYS:
+        if key in lowered:
+            state = _normalize_state(lowered[key])
+            if state:
+                return state
+    return None
+
+
+def _state_from_list(items, entity_id: str | None) -> str | None:
+    """Home Assistant's action response: one state object per changed entity.
+    Prefer the entity this button targeted; otherwise the first state found."""
+    dicts = [item for item in items if isinstance(item, dict)]
+    if entity_id:
+        for item in dicts:
+            if item.get("entity_id") == entity_id:
+                state = _state_from_dict(item)
+                if state:
+                    return state
+    for item in dicts:
+        state = _state_from_dict(item)
+        if state:
+            return state
+    return None
+
+
+def _state_from_body(body: bytes, entity_id: str | None = None) -> str | None:
     """Read a switch state out of a webhook response, tolerating the shapes
-    real targets use: JSON (a state key, a boolean, a bare string), form data,
-    or a plain on/off word. None when the body says nothing about a state."""
+    real targets use: JSON (a state key, a boolean, a bare string, or Home
+    Assistant's list of changed state objects), form data, or a plain on/off
+    word. None when the body says nothing about a state."""
     text = body.decode("utf-8", "replace").strip()
     if not text:
         return None
@@ -220,14 +258,14 @@ def _state_from_body(body: bytes) -> str | None:
     except ValueError:
         data = None
     else:
+        if isinstance(data, list):
+            return _state_from_list(data, entity_id)
         if isinstance(data, dict):
-            lowered = {str(k).lower(): v for k, v in data.items()}
-            for key in _STATE_KEYS:
-                if key in lowered:
-                    state = _normalize_state(lowered[key])
-                    if state:
-                        return state
-            return None
+            # The `?return_response` shape wraps the same list.
+            changed = data.get("changed_states")
+            if isinstance(changed, list):
+                return _state_from_list(changed, entity_id)
+            return _state_from_dict(data)
         return _normalize_state(data)
     if "=" in text:                     # form-encoded, e.g. "state=on"
         form = urllib.parse.parse_qs(text, keep_blank_values=True)
@@ -238,6 +276,19 @@ def _state_from_body(body: bytes) -> str | None:
                     return state
         return None
     return _normalize_state(text)
+
+
+def _empty_json_list(body: bytes) -> bool:
+    """True for Home Assistant's `[]`: the action changed no state, so the
+    switch already was where it was asked to go and must not be flipped."""
+    text = body.decode("utf-8", "replace").strip()
+    if not text.startswith("["):
+        return False
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, list) and not data
 
 
 def _optimistic_state(button_id: str, printer) -> str:
@@ -254,8 +305,8 @@ def _optimistic_state(button_id: str, printer) -> str:
 
 def public_view(button: dict) -> dict:
     """What a client without settings.manage may see: label and behaviour,
-    but not the URL/body — webhook addresses can carry tokens."""
-    return {k: v for k, v in button.items() if k not in ("url", "body")}
+    but not the URL/body/token — webhook addresses and API tokens are secrets."""
+    return {k: v for k, v in button.items() if k not in ("url", "body", "token")}
 
 
 def fire_button(button: dict, printer, user: str = "") -> dict:
@@ -279,8 +330,20 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
 
     method = button.get("method", "POST")
     body = button.get("body")
-    headers = {"Content-Type": "application/json"} if body is not None else {}
+    headers = {}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if button.get("token"):
+        headers["Authorization"] = f"Bearer {button['token']}"
     is_power = button.get("kind") == "power"
+    target = None
+    if body:
+        try:
+            parsed = json.loads(body)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("entity_id"), str):
+            target = parsed["entity_id"]
     try:
         req = urllib.request.Request(
             button["url"], data=body.encode() if body is not None else None,
@@ -307,9 +370,12 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
         res["error"] = f"The target answered HTTP {status}"
     elif is_power:
         # The response is authoritative when it names a state; otherwise be
-        # optimistic so the button is not blind (Home Assistant's webhook has
-        # no response body by default). A failed press changes nothing.
-        state = _state_from_body(payload) or _optimistic_state(button["id"], printer)
+        # optimistic so the button is not blind. An empty changed-states list
+        # means the action changed nothing, so the last known state stands.
+        reported = _state_from_body(payload, target)
+        if reported is None and _empty_json_list(payload):
+            reported = get_state(button["id"])
+        state = reported or _optimistic_state(button["id"], printer)
         _set_state(button["id"], state)
         res["state"] = state
     return done(res)

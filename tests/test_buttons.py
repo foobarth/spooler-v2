@@ -21,6 +21,7 @@ class _Recorder(BaseHTTPRequestHandler):
             "method": self.command, "path": self.path,
             "body": self.rfile.read(length).decode() if length else None,
             "content_type": self.headers.get("Content-Type"),
+            "authorization": self.headers.get("Authorization"),
         }
         status, payload = _Recorder.response
         self.send_response(status)
@@ -183,6 +184,60 @@ class TestFiring:
         buttons.update_button(b["id"], label="Plug")
         assert buttons.get_state(b["id"]) is None
 
+    # ── bearer token (Home Assistant REST API and similar) ──────────────────
+
+    def test_button_token_is_sent_as_a_bearer_header(self, loopback):
+        b = buttons.add_button("Power", loopback, token="tok_123")
+        buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert _Recorder.last["authorization"] == "Bearer tok_123"
+
+    def test_button_without_a_token_sends_no_authorization_header(self, loopback):
+        b = buttons.add_button("Ping", loopback)
+        buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert _Recorder.last["authorization"] is None
+
+    def test_token_with_a_newline_is_rejected(self):
+        with pytest.raises(ValueError):
+            buttons.add_button("X", "https://example.com/x", token="bad\ntoken")
+
+    def test_empty_token_is_stored_as_none(self):
+        b = buttons.add_button("X", "https://example.com/x", token="   ")
+        assert b["token"] is None
+
+    # ── Home Assistant's changed-states response ───────────────────────────
+
+    def test_ha_changed_states_array_reports_the_state(self, loopback):
+        _Recorder.response = (200, b'[{"entity_id":"switch.plug","state":"on","attributes":{}}]')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1",
+                               body='{"entity_id":"switch.plug"}')
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["state"] == "on"
+
+    def test_ha_changed_states_prefers_the_requested_entity(self, loopback):
+        _Recorder.response = (200, b'[{"entity_id":"light.other","state":"on"},'
+                                   b'{"entity_id":"switch.plug","state":"off"}]')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1",
+                               body='{"entity_id":"switch.plug"}')
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["state"] == "off"
+
+    def test_empty_changed_states_keeps_a_known_state(self, loopback):
+        _Recorder.response = (200, b'[{"entity_id":"switch.plug","state":"on"}]')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1",
+                               body='{"entity_id":"switch.plug"}')
+        buttons.fire_button(b, _StatePrinter(), user="ralf")
+        _Recorder.response = (200, b'[]')      # the switch was already on
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["state"] == "on"
+
+    def test_return_response_shape_reports_the_state(self, loopback):
+        _Recorder.response = (200, b'{"changed_states":[{"entity_id":"switch.plug","state":"off"}],'
+                                   b'"service_response":{}}')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1",
+                               body='{"entity_id":"switch.plug"}')
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["state"] == "off"
+
 
 class TestAudit:
     def test_global_press_appears_in_a_filtered_log(self, loopback):
@@ -284,6 +339,26 @@ class TestWsPermissions:
         listing = next(m for m in ws.sent if m.get("type") == "buttons")["buttons"]
         entry = next(x for x in listing if x["id"] == b["id"])
         assert entry["state"] == "on" and "url" not in entry
+
+    async def test_token_is_hidden_from_viewers_and_kept_for_admins(self, ws_env, loopback):
+        b = buttons.add_button("X", loopback, placement="a", token="tok_123")
+        watcher = await _do("watcher", action="list_buttons")
+        entry = next(x for x in next(m for m in watcher.sent if m.get("type") == "buttons")["buttons"]
+                     if x["id"] == b["id"])
+        assert "token" not in entry and "url" not in entry
+        admin = await _do("boss", action="list_buttons")
+        entry = next(x for x in next(m for m in admin.sent if m.get("type") == "buttons")["buttons"]
+                     if x["id"] == b["id"])
+        assert entry["token"] == "tok_123"
+
+    async def test_save_button_persists_the_token(self, ws_env):
+        ws = await _do("boss", action="save_button", label="Power",
+                       url="https://home.example/api/services/switch/toggle",
+                       body='{"entity_id":"switch.plug"}', kind="power",
+                       placement="a", token="tok_123")
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["token"] == "tok_123"
+        assert buttons.get_button(saved["id"])["token"] == "tok_123"
 
     async def test_unknown_button_is_an_error(self, ws_env):
         ws = await _do("boss", action="run_button", button_id="nope")
