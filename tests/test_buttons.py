@@ -116,6 +116,73 @@ class TestFiring:
         res = buttons.fire_button(b, off, user="ralf")
         assert res["ok"] is True
 
+    # ── power-button state ──────────────────────────────────────────────────
+
+    @pytest.mark.parametrize("body, expected", [
+        (b'{"state": "on"}', "on"),
+        (b'{"state": "OFF"}', "off"),
+        (b'{"POWER": "ON"}', "on"),                       # Tasmota
+        (b'{"ison": true}', "on"),                        # Shelly
+        (b'{"power": 0}', "off"),
+        (b'{"on": false}', "off"),
+        (b'{"entity_id": "switch.plug", "state": "on"}', "on"),   # HA REST state
+        (b'true', "on"),
+        (b'"off"', "off"),
+        (b'off', "off"),
+        (b'state=on', "on"),
+    ])
+    def test_power_button_reads_the_state_from_common_response_shapes(self, loopback, body, expected):
+        _Recorder.response = (200, body)
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["state"] == expected
+        assert buttons.get_state(b["id"]) == expected
+
+    def test_power_button_is_optimistic_when_the_response_has_no_state(self, loopback):
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        p = _StatePrinter(connected=True)
+        assert buttons.fire_button(b, p, user="ralf")["state"] == "off"   # plug was on
+        assert buttons.fire_button(b, p, user="ralf")["state"] == "on"    # flips back
+
+    def test_power_button_optimistically_assumes_on_when_the_printer_is_off(self, loopback):
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        res = buttons.fire_button(b, _StatePrinter(connected=False), user="ralf")
+        assert res["state"] == "on"
+
+    def test_unexpected_power_response_falls_back_to_optimistic(self, loopback):
+        _Recorder.response = (200, b"<html>not a state</html>")
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        res = buttons.fire_button(b, _StatePrinter(connected=True), user="ralf")
+        assert res["state"] == "off"
+
+    def test_failed_power_press_leaves_the_state_alone(self, loopback):
+        _Recorder.response = (200, b'{"state": "on"}')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        buttons.fire_button(b, _StatePrinter(), user="ralf")
+        _Recorder.response = (500, b'{"state": "off"}')
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert res["ok"] is False and "state" not in res
+        assert buttons.get_state(b["id"]) == "on"
+
+    def test_webhook_button_does_not_gain_a_state(self, loopback):
+        b = buttons.add_button("Ping", loopback)
+        res = buttons.fire_button(b, _StatePrinter(), user="ralf")
+        assert "state" not in res
+
+    def test_removing_a_power_button_forgets_its_state(self, loopback):
+        _Recorder.response = (200, b'{"state": "on"}')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        buttons.fire_button(b, _StatePrinter(), user="ralf")
+        buttons.remove_button(b["id"])
+        assert buttons.get_state(b["id"]) is None
+
+    def test_updating_a_power_button_forgets_its_state(self, loopback):
+        _Recorder.response = (200, b'{"state": "on"}')
+        b = buttons.add_button("Power", loopback, kind="power", placement="p1")
+        buttons.fire_button(b, _StatePrinter(), user="ralf")
+        buttons.update_button(b["id"], label="Plug")
+        assert buttons.get_state(b["id"]) is None
+
 
 class TestAudit:
     def test_global_press_appears_in_a_filtered_log(self, loopback):
@@ -194,6 +261,29 @@ class TestWsPermissions:
         ws = await _do("boss", action="run_button", button_id=b["id"])
         result = next(m for m in ws.sent if m.get("type") == "button_result")
         assert result["ok"] is True and result["status"] == 200
+
+    async def test_run_button_returns_and_broadcasts_the_power_state(self, ws_env, loopback, monkeypatch):
+        broadcasts = []
+
+        async def capture(msg):
+            broadcasts.append(msg)
+
+        monkeypatch.setattr(state, "broadcast_to_browsers", capture)
+        _Recorder.response = (200, b'{"state": "off"}')
+        b = buttons.add_button("Power", loopback, kind="power", placement="a")
+        ws = await _do("boss", action="run_button", button_id=b["id"])
+        result = next(m for m in ws.sent if m.get("type") == "button_result")
+        assert result["state"] == "off"
+        assert {"type": "button_state", "button_id": b["id"], "state": "off"} in broadcasts
+
+    async def test_list_buttons_includes_the_power_state_for_every_client(self, ws_env, loopback):
+        _Recorder.response = (200, b'{"state": "on"}')
+        b = buttons.add_button("Power", loopback, kind="power", placement="a")
+        buttons.fire_button(b, _StatePrinter(pid="a"), user="boss")
+        ws = await _do("watcher", action="list_buttons")
+        listing = next(m for m in ws.sent if m.get("type") == "buttons")["buttons"]
+        entry = next(x for x in listing if x["id"] == b["id"])
+        assert entry["state"] == "on" and "url" not in entry
 
     async def test_unknown_button_is_an_error(self, ws_env):
         ws = await _do("boss", action="run_button", button_id="nope")

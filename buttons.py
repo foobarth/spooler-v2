@@ -11,6 +11,7 @@ Storage: DATA_DIR/buttons.json (0600), same pattern as users.json.
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -18,9 +19,22 @@ import control
 from persistence import DATA_DIR, _atomic_write
 
 FIRE_TIMEOUT = 10.0   # seconds; a webhook target that hangs must not hang the UI
+MAX_RESPONSE_BYTES = 8192   # only a power button's response body is read, and only this much
 
 BUTTONS_FILE = DATA_DIR / "buttons.json"
 _lock = threading.RLock()
+
+# Power-button switch state, in memory only: "on"/"off" once known, absent
+# until then. Shared by every browser; a restart starts unknown again (the
+# real switch is the source of truth, and a stale file must not claim it).
+_states: dict[str, str] = {}
+
+# Response shapes real switches use: a state key (generic, Tasmota, Shelly),
+# a boolean, or a bare on/off word. Home Assistant's webhook answers 200 with
+# no usable body, which is why "unknown" is the normal path, not an error.
+_STATE_WORDS = {"on": "on", "true": "on", "1": "on",
+                "off": "off", "false": "off", "0": "off"}
+_STATE_KEYS = ("state", "power", "on", "ison", "value")
 
 MAX_GLOBAL_BUTTONS = 10
 MAX_BUTTONS_PER_PRINTER = 3
@@ -143,6 +157,8 @@ def update_button(button_id: str, **changes) -> dict | None:
                 merged.update(clean)
                 existing[i] = merged
                 _save(existing)
+                # A changed definition may point at a different switch.
+                _states.pop(button_id, None)
                 return merged
     return None
 
@@ -154,6 +170,7 @@ def remove_button(button_id: str) -> bool:
         if len(kept) == len(existing):
             return False
         _save(kept)
+        _states.pop(button_id, None)
         return True
 
 
@@ -163,6 +180,76 @@ def get_button(button_id: str) -> dict | None:
             if b.get("id") == button_id:
                 return b
     return None
+
+
+def get_state(button_id: str) -> str | None:
+    """The last known switch state of a power button ("on"/"off"), or None."""
+    with _lock:
+        return _states.get(button_id)
+
+
+def _set_state(button_id: str, state: str) -> None:
+    with _lock:
+        _states[button_id] = state
+
+
+def _normalize_state(value) -> str | None:
+    """Map a response value to "on"/"off"; anything else is not a state."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (int, float)):
+        if value == 1:
+            return "on"
+        if value == 0:
+            return "off"
+        return None
+    if isinstance(value, str):
+        return _STATE_WORDS.get(value.strip().lower())
+    return None
+
+
+def _state_from_body(body: bytes) -> str | None:
+    """Read a switch state out of a webhook response, tolerating the shapes
+    real targets use: JSON (a state key, a boolean, a bare string), form data,
+    or a plain on/off word. None when the body says nothing about a state."""
+    text = body.decode("utf-8", "replace").strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    else:
+        if isinstance(data, dict):
+            lowered = {str(k).lower(): v for k, v in data.items()}
+            for key in _STATE_KEYS:
+                if key in lowered:
+                    state = _normalize_state(lowered[key])
+                    if state:
+                        return state
+            return None
+        return _normalize_state(data)
+    if "=" in text:                     # form-encoded, e.g. "state=on"
+        form = urllib.parse.parse_qs(text, keep_blank_values=True)
+        for key in _STATE_KEYS:
+            if key in form:
+                state = _normalize_state(form[key][0])
+                if state:
+                    return state
+        return None
+    return _normalize_state(text)
+
+
+def _optimistic_state(button_id: str, printer) -> str:
+    """No usable state in the response: flip the last known one. With none
+    known, the printer's own connection is the best hint — a connected
+    printer means its plug is on, so the press turned it off."""
+    current = get_state(button_id)
+    if current == "on":
+        return "off"
+    if current == "off":
+        return "on"
+    return "off" if printer is not None and getattr(printer, "connected", False) else "on"
 
 
 def public_view(button: dict) -> dict:
@@ -193,12 +280,16 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
     method = button.get("method", "POST")
     body = button.get("body")
     headers = {"Content-Type": "application/json"} if body is not None else {}
+    is_power = button.get("kind") == "power"
     try:
         req = urllib.request.Request(
             button["url"], data=body.encode() if body is not None else None,
             headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=FIRE_TIMEOUT) as resp:
             status = resp.status
+            # Only a power button's answer is read: it may carry the switch
+            # state. Everything else keeps the old behaviour (status only).
+            payload = resp.read(MAX_RESPONSE_BYTES) if is_power else b""
     except urllib.error.HTTPError as e:
         return done({"ok": False, "status": e.code,
                      "error": f"The target answered HTTP {e.code}"})
@@ -214,6 +305,13 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
     res = {"ok": 200 <= status < 300, "status": status}
     if not res["ok"]:
         res["error"] = f"The target answered HTTP {status}"
+    elif is_power:
+        # The response is authoritative when it names a state; otherwise be
+        # optimistic so the button is not blind (Home Assistant's webhook has
+        # no response body by default). A failed press changes nothing.
+        state = _state_from_body(payload) or _optimistic_state(button["id"], printer)
+        _set_state(button["id"], state)
+        res["state"] = state
     return done(res)
 
 
