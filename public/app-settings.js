@@ -978,6 +978,9 @@ const _VENDOR_NAMES = {
 // Targets found by Detect, keyed by "vendor|address". In memory only: the
 // list is a convenience for the open editor, not state the server keeps.
 const _powerTargets = {};
+// Addresses we already asked for (or failed to): the editor must not hammer a
+// plug every time the settings list re-renders.
+const _targetLoads = new Set();
 
 function _powerTargetKey(vendor, baseUrl) {
   return `${vendor || ""}|${(baseUrl || "").trim().replace(/\/+$/, "")}`;
@@ -1003,9 +1006,12 @@ function _buttonEditorHtml(b) {
     `<option value="${value}"${vendor === value ? " selected" : ""}>${text}</option>`;
   const targets = _powerTargets[_powerTargetKey(vendor, b.base_url)] || [];
   // A saved target stays selectable before Detect has listed anything.
+  // Before the list has loaded, the saved target still has to be selected (or
+  // a save would drop it) — but a Shelly channel "0" is not a name.
+  const savedLabel = b.target && /^\d+$/.test(String(b.target)) ? `Channel ${b.target}` : b.target;
   const targetOptions = (targets.some(t => t.id === b.target)
     ? "" : (b.target
-        ? `<option value="${escAttr(b.target)}" selected>${escHtml(b.target)}</option>`
+        ? `<option value="${escAttr(b.target)}" selected>${escHtml(savedLabel)}</option>`
         : ""))
     + targets.map(t =>
       `<option value="${escAttr(t.id)}"${t.id === b.target ? " selected" : ""}>${escHtml(_targetLabel(t))}</option>`).join("");
@@ -1197,6 +1203,15 @@ function _renderSettingsButtons() {
     });
     syncVendor();
     d.querySelector('[data-role="target-filter"]').addEventListener("input", () => _fillTargets(d));
+    // A saved vendor button opens with switch names, not a channel id: ask for
+    // the list once per address.
+    const address = d.querySelector('[data-field="base_url"]').value.trim();
+    const loadKey = _powerTargetKey(vendorSel.value, address);
+    if (vendorSel.value !== "custom" && address
+        && !(loadKey in _powerTargets) && !_targetLoads.has(loadKey)) {
+      _targetLoads.add(loadKey);
+      _listPowerTargets(d);
+    }
     const syncBody = () => { body.disabled = method.value === "GET"; };
     syncBody();
     method.addEventListener("change", syncBody);
