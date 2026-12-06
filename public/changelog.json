@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.4.0-beta.51",
+    "date": "2026-12-06",
+    "changes": [
+      "Pause marks: a slicer's pause mark and its ETA now follow the time map the slicer writes into the file (`M73`), so they sit where the time-based progress bar says instead of at the pause layer's share of the bar. The first layers of a print take longer than the rest, which is why the marks were far ahead of the bar; files without that map keep the layer-based placement.",
+      "Home Assistant: the tray percentage sensor renamed in beta.34 keeps the entity id Home Assistant gave it when it was first created, so an install that ran beta.32 or beta.33 still shows `\u2026_tray_1_spool_remaining_2` instead of `\u2026_tray_1_spool_level`. Delete those level entities once (named \"Tray N spool level\", the ids ending in `_2`), then restart Spooler or switch Settings \u2192 Integrations \u2192 \"Publish Home Assistant discovery entities\" off and on \u2014 discovery recreates them under the clean id."
+    ]
+  },
+  {
     "version": "2.4.0-beta.50",
     "date": "2026-12-06",
     "changes": [
