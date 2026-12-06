@@ -1,5 +1,15 @@
 [
   {
+    "version": "2.4.0-beta.48",
+    "date": "2026-12-06",
+    "changes": [
+      "Power button: the button shows the state the webhook reports, not just the optimistic guess. Home Assistant's changed-states list and return-response shapes are read, so a plug behind an automation shows the right on/off.",
+      "Webhook buttons: an optional bearer token, sent as an Authorization header. Viewers see a masked value; admins get the stored one back.",
+      "Notifications: a \"cooled down\" notice no longer fires after an outage. A printer switched off while hot and on again cold did its cooling while Spooler was blind, so the notice stays quiet until the printer is hot again.",
+      "Settings: an open button editor keeps what you typed when the list refreshes in the background."
+    ]
+  },
+  {
     "version": "2.4.0-beta.47",
     "date": "2026-12-05",
     "changes": [
