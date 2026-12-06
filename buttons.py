@@ -108,6 +108,13 @@ def _validate(label, url, method, body, when, kind, placement, token=None,
             raise ValueError(str(e)) from None
         if not isinstance(target, str) or not (target := target.strip()) or len(target) > MAX_TARGET:
             raise ValueError("Pick a switch on this device (the target).")
+        # Keep exactly the credentials this vendor uses. A stale secret from
+        # another vendor is dead weight in the file and in every admin payload,
+        # and the HTTP layer could still offer it to the wrong host.
+        if vendor.startswith("shelly"):
+            token = None                      # Shelly: username/password
+        else:
+            username = password = None        # Home Assistant: bearer token
         return {"label": clean, "url": None, "method": None, "body": None,
                 "when": when, "kind": kind, "placement": placement,
                 "vendor": vendor, "base_url": base, "target": target,

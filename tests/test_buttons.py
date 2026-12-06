@@ -663,6 +663,45 @@ class TestVendorButtons:
         with pytest.raises(ValueError):
             buttons.add_button("Plug", None, kind="power", placement="p1")
 
+    def test_switching_to_a_shelly_drops_the_old_bearer_token(self):
+        """Converted from Home Assistant: the token is dead weight and a
+        secret, so it must not survive in the file or the admin payload."""
+        b = buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen1", base_url="http://plug.example.com",
+                               target="0", token="ha-long-lived-token")
+        assert b["token"] is None
+        assert buttons.get_button(b["id"])["token"] is None
+
+    def test_a_home_assistant_button_keeps_its_token(self):
+        b = self._ha()
+        assert b["token"] == "tok"
+
+    def test_switching_an_existing_button_to_a_shelly_drops_the_token(self):
+        b = self._ha()
+        got = buttons.update_button(b["id"], vendor="shelly_gen2",
+                                    base_url="http://plug.example.com", target="0")
+        assert got["vendor"] == "shelly_gen2" and got["token"] is None
+        assert buttons.get_button(b["id"])["token"] is None
+
+    def test_switching_to_home_assistant_drops_the_shelly_credentials(self):
+        b = buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen1", base_url="http://plug.example.com",
+                               target="0", username="admin", password="pw")
+        got = buttons.update_button(b["id"], vendor="home_assistant",
+                                    base_url="http://ha.example.com", target="switch.plug",
+                                    token="tok")
+        assert got["username"] is None and got["password"] is None
+        assert got["token"] == "tok"
+
+    def test_a_custom_button_never_keeps_vendor_fields(self):
+        b = buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="shelly_gen1", base_url="http://plug.example.com",
+                               target="0", username="admin", password="pw", token="t")
+        got = buttons.update_button(b["id"], vendor="custom",
+                                    url="http://example.com/x", method="POST")
+        assert got["base_url"] is None and got["target"] is None
+        assert got["username"] is None and got["password"] is None
+
     def test_a_shelly_password_needs_a_username(self):
         with pytest.raises(ValueError):
             buttons.add_button("Plug", None, kind="power", placement="p1",

@@ -54,7 +54,10 @@ def clean_base_url(value) -> str:
 
 
 def _opener(creds: Credentials):
-    """urllib opener that answers a Shelly's basic or digest challenge."""
+    """urllib opener that answers a Shelly's basic or digest challenge.
+
+    Only built for the vendor that uses these credentials: urllib would
+    otherwise offer them to whatever answered, including Home Assistant."""
     if not creds.username or creds.password is None:
         return urllib.request.build_opener()
     manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
@@ -67,7 +70,7 @@ def _opener(creds: Credentials):
 
 def _request(base: str, path: str, creds: Credentials, *,
              token: str | None = None, method: str = "GET",
-             body: dict | None = None) -> tuple[int | None, object]:
+             body: dict | None = None, auth: bool = False) -> tuple[int | None, object]:
     """One request; returns (status, decoded JSON or None). Never raises for
     an HTTP error or an unreachable host — callers decide what it means."""
     data = json.dumps(body).encode() if body is not None else None
@@ -77,7 +80,8 @@ def _request(base: str, path: str, creds: Credentials, *,
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        with _opener(creds).open(req, timeout=TIMEOUT) as resp:
+        opener = _opener(creds) if auth else urllib.request.build_opener()
+        with opener.open(req, timeout=TIMEOUT) as resp:
             raw = resp.read(MAX_RESPONSE_BYTES)
             status = resp.status
     except urllib.error.HTTPError as e:
@@ -126,8 +130,10 @@ def detect(base_url, creds: Credentials | None = None) -> str | None:
     base = clean_base_url(base_url)
     protected = []
     for vendor, path in PROBES:
+        is_shelly = vendor.startswith("shelly")
         status, data = _request(base, path, creds,
-                                token=creds.token if vendor == "home_assistant" else None)
+                                token=None if is_shelly else creds.token,
+                                auth=is_shelly)
         log.info("[Power] detect %s: probe %s -> %s", base, path, status)
         if _ok(status) and isinstance(data, dict):
             return vendor
@@ -175,7 +181,8 @@ def list_targets(vendor: str, base_url, creds: Credentials | None = None) -> lis
         return out
 
     if vendor == "shelly_gen2":
-        status, data = _request(base, '/rpc/Shelly.GetComponents?include=["config"]', creds)
+        status, data = _request(base, '/rpc/Shelly.GetComponents?include=["config"]',
+                                creds, auth=True)
         if not _ok(status):
             _raise_for(status, vendor)
         components = data.get("components") if isinstance(data, dict) else None
@@ -194,7 +201,7 @@ def list_targets(vendor: str, base_url, creds: Credentials | None = None) -> lis
         return out
 
     if vendor == "shelly_gen1":
-        status, data = _request(base, "/status", creds)
+        status, data = _request(base, "/status", creds, auth=True)
         if not _ok(status):
             _raise_for(status, vendor)
         relays = data.get("relays") if isinstance(data, dict) else None
@@ -245,7 +252,7 @@ def _act(vendor: str, base_url, target: str, creds: Credentials, *, toggle: bool
                     else f"/rpc/Switch.Set?id={index}&on=false")
         else:
             path = f"/relay/{index}?turn={'toggle' if toggle else 'off'}"
-        status, data = _request(base, path, creds)
+        status, data = _request(base, path, creds, auth=True)
         if not _ok(status):
             _raise_for(status, vendor)
         if not toggle:
@@ -299,7 +306,7 @@ def read_state(vendor: str, base_url, target: str,
         index = _channel_index(target)
         if index is None:
             return None
-        status, data = _request(base, f"/rpc/Switch.GetStatus?id={index}", creds)
+        status, data = _request(base, f"/rpc/Switch.GetStatus?id={index}", creds, auth=True)
         if not _ok(status) or not isinstance(data, dict):
             return None
         return _normalize(data.get("output"))
@@ -307,7 +314,7 @@ def read_state(vendor: str, base_url, target: str,
         index = _channel_index(target)
         if index is None:
             return None
-        status, data = _request(base, "/status", creds)
+        status, data = _request(base, "/status", creds, auth=True)
         relays = data.get("relays") if _ok(status) and isinstance(data, dict) else None
         if not isinstance(relays, list) or index >= len(relays) or not isinstance(relays[index], dict):
             return None

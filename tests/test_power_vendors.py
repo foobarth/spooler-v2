@@ -246,3 +246,29 @@ def test_detect_stays_ambiguous_when_every_probe_wants_credentials(vendor):
     for path in ("/api/config", "/rpc/Shelly.GetDeviceInfo", "/shelly"):
         vendor.routes[path] = (401, b"")
     assert power_vendors.detect(vendor.base, power_vendors.Credentials()) is None
+
+
+# ── Credentials stay with the vendor that uses them ──────────────────────────
+
+def test_a_shelly_never_receives_the_bearer_token(vendor):
+    vendor.routes["/rpc/Switch.Toggle"] = (200, {"was_on": True})
+    creds = power_vendors.Credentials(token="ha-token", username="admin", password="pw")
+    power_vendors.toggle("shelly_gen2", vendor.base, "0", creds)
+    assert not (vendor.calls[0]["authorization"] or "").startswith("Bearer")
+
+
+def test_home_assistant_never_receives_basic_auth(vendor):
+    vendor.routes["/api/states/switch.plug"] = (
+        200, {"entity_id": "switch.plug", "state": "on"})
+    creds = power_vendors.Credentials(token="tok", username="admin", password="pw")
+    power_vendors.read_state("home_assistant", vendor.base, "switch.plug", creds)
+    assert vendor.calls[0]["authorization"] == "Bearer tok"
+
+
+def test_detection_offers_shelly_credentials_only_to_a_shelly(vendor):
+    vendor.routes["/api/config"] = (200, {"location_name": "Home"})
+    creds = power_vendors.Credentials(token="tok", username="admin", password="pw")
+    power_vendors.detect(vendor.base, creds)
+    # Home Assistant is probed first; it must only see the bearer token.
+    assert vendor.calls[0]["path"] == "/api/config"
+    assert vendor.calls[0]["authorization"] == "Bearer tok"
