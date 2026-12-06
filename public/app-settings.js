@@ -1057,6 +1057,10 @@ function _buttonEditorHtml(b) {
       </div>
       <div class="custom-fields">
         <label class="input-label">Webhook URL<input class="input" data-field="url" placeholder="https://home.example/api/webhook/…" value="${escAttr(b.url || "")}" /></label>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" data-act="detect">Detect vendor</button>
+        </div>
+        <span class="input-hint">If this address is a Home Assistant or a Shelly, Detect fills the form in for you.</span>
         <label class="input-label">API token (optional)<input class="input" type="password" data-field="token_custom" autocomplete="new-password" placeholder="Bearer token for an authenticated API" value="${escAttr(b.token || "")}" /></label>
         <span class="input-hint">Sent as an Authorization: Bearer header.</span>
         <label class="input-label">Method
@@ -1268,13 +1272,26 @@ function _rowPowerFields(row) {
   };
 }
 
+function _origin(url) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "";
+  }
+}
+
 function _detectPowerVendor(row) {
   const f = _rowPowerFields(row);
-  if (!f.base_url) {
+  // Custom has no address field: the origin of its URL is what to probe.
+  const address = f.vendor === "custom"
+    ? _origin(_rowField(row, "url").value.trim())
+    : f.base_url;
+  if (!address) {
     toast("Enter the switch's address first.", true);
     return;
   }
-  send({ action: "detect_power_vendor", base_url: f.base_url, token: f.token,
+  send({ action: "detect_power_vendor", base_url: address, token: f.token,
          username: f.username, password: f.password });
 }
 
@@ -1314,6 +1331,10 @@ function _onPowerVendor(msg) {
       sel.dispatchEvent(new Event("change"));
       changed = true;
     }
+    // A custom button probed through its URL has no address yet; the vendor
+    // form needs the one that answered.
+    const address = d.querySelector('[data-field="base_url"]');
+    if (msg.base_url && address && !address.value) address.value = msg.base_url;
     // Detecting is only useful with the switch list next to it.
     _listPowerTargets(d);
   });

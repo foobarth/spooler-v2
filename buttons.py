@@ -251,6 +251,12 @@ def _set_state(button_id: str, state: str) -> None:
         _states[button_id] = state
 
 
+def set_state(button_id: str, state: str | None) -> None:
+    """Record a switch state learned outside a press — a read at save time."""
+    if state:
+        _set_state(button_id, state)
+
+
 def _normalize_state(value) -> str | None:
     """Map a response value to "on"/"off"; anything else is not a state."""
     if isinstance(value, bool):
@@ -339,7 +345,7 @@ def _empty_json_list(body: bytes) -> bool:
     return isinstance(data, list) and not data
 
 
-def _credentials(button: dict) -> power_vendors.Credentials:
+def credentials_for(button: dict) -> power_vendors.Credentials:
     """The credentials a vendor button was saved with."""
     return power_vendors.Credentials(token=button.get("token"),
                                      username=button.get("username"),
@@ -352,7 +358,7 @@ def _fire_vendor(button: dict, printer) -> dict:
     vendor = str(button.get("vendor") or "")
     base_url = button.get("base_url")
     target = str(button.get("target") or "")
-    creds = _credentials(button)
+    creds = credentials_for(button)
     try:
         res = power_vendors.toggle(vendor, base_url, target, creds)
     except power_vendors.VendorError as e:

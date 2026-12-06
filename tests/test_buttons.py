@@ -793,6 +793,35 @@ class TestWsVendorActions:
         saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
         assert saved["vendor"] == "shelly_gen2" and saved["target"] == "0"
 
+    async def test_saving_a_vendor_button_learns_the_switch_state(self, ws_env, monkeypatch):
+        """The card must not say "state unknown" for a button whose switch we
+        can read right now."""
+        broadcasts = []
+
+        async def capture(msg):
+            broadcasts.append(msg)
+
+        monkeypatch.setattr(state, "broadcast_to_browsers", capture)
+        monkeypatch.setattr(buttons.power_vendors, "read_state", lambda *a, **k: "on")
+        ws = await _do("boss", action="save_button", label="Plug", kind="power",
+                       placement="a", vendor="home_assistant",
+                       base_url="http://ha.example.com:8123", target="switch.plug",
+                       token="tok")
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["state"] == "on"
+        assert buttons.get_state(saved["id"]) == "on"
+        assert {"type": "button_state", "button_id": saved["id"], "state": "on"} in broadcasts
+
+    async def test_saving_a_custom_button_probes_nothing(self, ws_env, monkeypatch):
+        called = []
+        monkeypatch.setattr(buttons.power_vendors, "read_state",
+                            lambda *a, **k: called.append(1) or "on")
+        ws = await _do("boss", action="save_button", label="Hook",
+                       url="http://example.com/x")
+        assert called == []
+        assert not any(m.get("type") == "buttons_saved" and m["button"].get("state")
+                       for m in ws.sent)
+
     async def test_convert_rewrites_the_button(self, ws_env):
         b = buttons.add_button("Plug", "http://ha.example.com/api/services/switch/toggle",
                                body='{"entity_id": "switch.plug"}', token="tok",

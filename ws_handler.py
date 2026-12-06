@@ -233,6 +233,22 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         except ValueError as e:
             await ws.send(json.dumps({"type": "error", "message": str(e)}))
             return
+        # A power button on a built-in vendor can be read right away; without
+        # this the card says "state unknown" until the button is pressed.
+        if b.get("kind") == "power" and b.get("vendor", "custom") != "custom":
+            try:
+                learned = await loop.run_in_executor(
+                    None, power_vendors.read_state, b.get("vendor"),
+                    b.get("base_url"), b.get("target") or "",
+                    buttons.credentials_for(b))
+            except power_vendors.VendorError:
+                learned = None
+            if learned:
+                buttons.set_state(b["id"], learned)
+                b = {**b, "state": learned}
+                await state.broadcast_to_browsers({"type": "button_state",
+                                                   "button_id": b["id"],
+                                                   "state": learned})
         await ws.send(json.dumps({"type": "buttons_saved", "button": b}))
         # No button data in the broadcast: it reaches every browser, including
         # clients without settings.manage, and webhook URLs can carry tokens.
@@ -246,9 +262,11 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                                                 msg.get("base_url"), creds)
         except power_vendors.VendorError as e:
             await ws.send(json.dumps({"type": "power_vendor", "vendor": None,
+                                      "base_url": msg.get("base_url"),
                                       "error": str(e)}))
             return
-        await ws.send(json.dumps({"type": "power_vendor", "vendor": vendor}))
+        await ws.send(json.dumps({"type": "power_vendor", "vendor": vendor,
+                                  "base_url": msg.get("base_url")}))
         return
 
     if action == "list_power_targets":
