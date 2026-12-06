@@ -702,6 +702,27 @@ class TestVendorButtons:
         assert got["base_url"] is None and got["target"] is None
         assert got["username"] is None and got["password"] is None
 
+    def test_auto_off_is_stored_with_its_delay(self):
+        b = buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="home_assistant", base_url="http://ha.example.com",
+                               target="switch.plug", token="tok", auto_off=True,
+                               auto_off_delay_min=12)
+        assert b["auto_off"] is True and b["auto_off_delay_min"] == 12
+
+    def test_auto_off_defaults_to_five_minutes(self):
+        b = buttons.add_button("Plug", None, kind="power", placement="p1",
+                               vendor="home_assistant", base_url="http://ha.example.com",
+                               target="switch.plug", token="tok", auto_off=True)
+        assert b["auto_off_delay_min"] == 5
+
+    def test_an_auto_off_delay_out_of_range_is_refused(self):
+        for bad in (0, 241, "soon"):
+            with pytest.raises(ValueError, match="Auto-off delay"):
+                buttons.add_button("Plug", None, kind="power", placement="p1",
+                                   vendor="home_assistant", base_url="http://ha.example.com",
+                                   target="switch.plug", token="tok", auto_off=True,
+                                   auto_off_delay_min=bad)
+
     def test_a_shelly_password_needs_a_username(self):
         with pytest.raises(ValueError):
             buttons.add_button("Plug", None, kind="power", placement="p1",
@@ -850,6 +871,14 @@ class TestWsVendorActions:
         assert saved["state"] == "on"
         assert buttons.get_state(saved["id"]) == "on"
         assert {"type": "button_state", "button_id": saved["id"], "state": "on"} in broadcasts
+
+    async def test_saving_a_vendor_button_stores_auto_off(self, ws_env):
+        ws = await _do("boss", action="save_button", label="Plug", kind="power",
+                       placement="a", vendor="home_assistant",
+                       base_url="http://ha.example.com:8123", target="switch.plug",
+                       token="tok", auto_off=True, auto_off_delay_min=8)
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["auto_off"] is True and saved["auto_off_delay_min"] == 8
 
     async def test_saving_a_custom_button_probes_nothing(self, ws_env, monkeypatch):
         called = []
