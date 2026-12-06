@@ -699,6 +699,49 @@ def test_bed_cooled_does_not_refire_while_hovering_at_the_threshold():
     assert p.emitted.count("bed_cooled") == 2
 
 
+def test_cooled_notifications_expire_across_an_outage():
+    """A printer switched off while hot and on again later is cold: the
+    crossing happened while Spooler was blind, so it is not news. Live
+    2026-12-06: "Bed cooled down" fired hours after the printer was powered
+    off, on the first cold reading after it came back."""
+    push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50},
+                              "nozzle_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    p.connected = True
+    p.status = {"PrintInfo": {"Status": 0}, "TempOfHotbed": 60, "TempOfNozzle": 200}
+    p._check_notifications()          # both armed while hot
+    p.connected = False
+    p._track_connection_for_notifications()   # the printer went away
+    p.connected = True
+    p.status = {"PrintInfo": {"Status": 0}, "TempOfHotbed": 20, "TempOfNozzle": 20}
+    p._check_notifications()          # cold on reconnect: no late notice
+    assert p.emitted == []
+
+
+def test_cooled_notifications_still_fire_when_the_reconnect_is_still_hot():
+    """The outage reset must not mute a real crossing: if the printer is still
+    hot when it reconnects, that reading re-arms it and the cool-down fires."""
+    push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    p.connected = True
+    p.status = {"PrintInfo": {"Status": 0}, "TempOfHotbed": 60}
+    p._check_notifications()          # armed
+    p.connected = False
+    p._track_connection_for_notifications()
+    p.connected = True
+    p.status = {"PrintInfo": {"Status": 0}, "TempOfHotbed": 60}
+    p._check_notifications()          # still hot: re-armed
+    p.status = {"PrintInfo": {"Status": 0}, "TempOfHotbed": 50}
+    p._check_notifications()
+    assert p.emitted.count("bed_cooled") == 1
+
+
 def test_nozzle_cooled_does_not_refire_while_hovering_at_the_threshold():
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50}})
     p = PrinterConnection("pid1", "10.0.0.5", "Bench")

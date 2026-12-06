@@ -959,6 +959,14 @@ class PrinterConnection:
 
     def _track_connection_for_notifications(self) -> None:
         """Delayed 'printer offline' and 'printer back online' notices."""
+        if not self.connected:
+            # A cooling crossing we could not observe is not news: a printer
+            # switched off while hot and on again hours later is cold on its
+            # first reading, and must not announce a "cooled down" that
+            # happened while Spooler was blind (seen live 2026-12-06). A
+            # reconnect that is still hot re-arms the flags on that reading.
+            self._notif_state["bed_hot_seen"] = False
+            self._notif_state["nozzle_hot_seen"] = False
         if self.connected:
             task = getattr(self, "_offline_task", None)
             if task is not None:
