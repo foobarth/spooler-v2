@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.4.0-beta.50",
+    "date": "2026-12-06",
+    "changes": [
+      "Power buttons: while a switch-off is pending the power button pulsates, and pressing it now asks whether to cancel the automatic switch-off instead of switching the plug straight away \u2014 the old press would have cut the power immediately, the opposite of waiting for the cooldown.",
+      "Debugging: a raw capture now records what Spooler sends as well as what it receives, so a capture can show the slot map a print was started with, not just what the printer answered."
+    ]
+  },
+  {
     "version": "2.4.0-beta.49",
     "date": "2026-12-06",
     "changes": [
