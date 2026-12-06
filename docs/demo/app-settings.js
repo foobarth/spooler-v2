@@ -1167,6 +1167,11 @@ function _renderSettingsButtons() {
       d.querySelector(".shelly-auth").style.display = isShelly ? "" : "none";
       // A Shelly authenticates with a username/password, not a bearer token.
       d.querySelector(".vendor-token").style.display = isShelly ? "none" : "";
+      // The button follows the vendor: "Detect vendor" only while the type is
+      // still unknown, "Load switches" once one is chosen.
+      d.querySelectorAll('[data-act="detect"]').forEach(btn => {
+        btn.textContent = isVendor ? "Load switches" : "Detect vendor";
+      });
     };
     vendorSel.addEventListener("change", () => {
       // The token field moved with the vendor; carry the value across so it
