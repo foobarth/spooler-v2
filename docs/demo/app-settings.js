@@ -1022,7 +1022,7 @@ function _buttonEditorHtml(b) {
       </label>
       <label class="input-label">Switch
         <select class="input" data-field="vendor">
-          ${vendorOption("custom", "Custom HTTP request")}
+          ${vendorOption("custom", "Detect or custom HTTP request")}
           ${vendorOption("home_assistant", "Home Assistant")}
           ${vendorOption("shelly_gen2", "Shelly Gen2")}
           ${vendorOption("shelly_gen1", "Shelly Gen1")}
