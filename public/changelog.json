@@ -1,13 +1,32 @@
 [
   {
-    "version": "2.4.0-beta.51",
-    "date": "2026-12-06",
+    "version": "2.4.1-beta.51",
+    "date": "2026-12-07",
     "changes": [
       "Pause marks: a slicer's pause mark and its ETA now follow the time map the slicer writes into the file (`M73`), so they sit where the time-based progress bar says instead of at the pause layer's share of the bar. The first layers of a print take longer than the rest, which is why the marks were far ahead of the bar; files without that map keep the layer-based placement.",
       "Home Assistant: the tray percentage sensor renamed in beta.34 keeps the entity id Home Assistant gave it when it was first created, so an install that ran beta.32 or beta.33 still shows `\u2026_tray_1_spool_remaining_2` instead of `\u2026_tray_1_spool_level`. Delete those level entities once (named \"Tray N spool level\", the ids ending in `_2`), then restart Spooler or switch Settings \u2192 Integrations \u2192 \"Publish Home Assistant discovery entities\" off and on \u2014 discovery recreates them under the clean id.",
       "Home Assistant: the raw filament sensor is called \"Filament used (mm)\" now, so it no longer shares the name \"Filament used\" with the grams sensor (Home Assistant had given the second one a `_2` suffix). Existing installs keep their entity ids; the same delete-and-republish as above gives them the clean ids too.",
       "Power: a printer whose plug is cut is shown offline after about 15 seconds instead of one to two minutes. The MQTT socket cannot see a power cut (no close is sent), so Spooler now follows the printer's own status stream for liveness and uses a shorter MQTT keepalive to notice the dead session and reconnect.",
       "Pauses: a pause the slicer wrote into the file is labelled \"planned in the g-code\" in the card, the history and the external API instead of \"from printer screen, app, or unknown source\". Spooler matches the printer's layer against the file's planned pauses; Spooler- and printer-reported pauses keep their own attribution."
+    ]
+  },
+  {
+    "version": "2.4.1",
+    "date": "2026-12-07",
+    "changes": [
+      "Print queue: a note, a project with its own colour and filter, a reference number carried into the print history, a priority and a due date on each job. Each job shows the slicer's preview picture and what the file says, and each printer its total with a finish time. The queue warns when the spool in the printer can't take a job, and asks again when you press Start. The printing job has a progress bar, and a finished one has OK / Failed, Print again and the picture from the end of the print. A g-code file dropped on the page goes into the queue (#93, #97\u2013#102, #105, #108\u2013#110, #129)",
+      "Queue board: a kanban view next to the list, with drag and drop. Drag a job onto a printer to start it there (#103, #104, #130)",
+      "Upload from a slicer (optional, off by default): add Spooler as an OctoPrint host in OrcaSlicer, Elegoo Slicer, PrusaSlicer, Bambu Studio or Cura. Upload puts the file in the queue's Inbox, Upload and print puts it straight in the queue (#110)",
+      "Print requests are handled in the queue's Inbox, and whoever asked can follow their requests by link, also without logging in (#119)",
+      "Telegram commands (optional, off by default): ask the bot for /status or a /picture of a printer. Read-only, and it only answers the configured chat (#92)",
+      "Buttons: admins can make buttons on a printer card or in the menu that send an HTTP request, for example to a Home Assistant webhook. A power button can switch a Home Assistant or Shelly plug directly: press Detect, pick the switch from a list and test it. The button shows the state the switch reports, and can switch the plug off after a print once the nozzle has cooled (#91, #133, #136, #137, thanks foobarth)",
+      "Filament: every linked spool is drawn as a reel showing what is left, on printers with and without a Canvas. The card shows the filament used against the slicer's planned total, and the slicer's pauses on the progress bar with their ETA. Tray amounts update as soon as a deduction lands, every linked spool keeps the printer as its Spoolman location, and Home Assistant gets a sensor per tray (#112, #113, #115, #116, #118, #124\u2013#126, thanks foobarth)",
+      "Spool picker: pick the material first, then the spool (#94)",
+      "Backup: covers everything Spooler keeps (users, features, integrations, the queue), with the queue's files as an option (#111)",
+      "Fixes: the end of a CC2 print is booked on the spool that fed it (#123). A CC1 shows its own percentage (#107), and a moment of \"no print\" while it levels neither ends the print (#106) nor warns of a hot idle nozzle (#95). An offline Canvas printer still shows its linked slots (#96). Every print start and every pause is announced (#89, #128). Two Spooler instances no longer knock each other off the MQTT broker (#88). Thanks foobarth for #88, #89, #123 and #128",
+      "Logging: timestamps and levels, set with SPOOLER_LOG_LEVEL. Request URLs from other libraries, which can hold secrets, stay out of DEBUG, and a large jump in a printer's time-left estimate is logged (#121, #122, #127, thanks foobarth)",
+      "Web demo: try the real interface with made-up data at https://tharje.github.io/spooler-v2/demo/. The README has a new top and screenshots (#131, #132)",
+      "For developers: mypy checks the whole server tree, including the bodies of untyped functions (#117, #134), and the MQTT notification sensor drops a retired Home Assistant key (#120). Thanks foobarth"
     ]
   },
   {
