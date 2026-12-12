@@ -1,6 +1,10 @@
 """The Spoolman -> Elegoo Canvas tag image builder (scripts/spoolman_elegoo_tag.py)."""
 
+import json
+import subprocess
+import sys
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -166,3 +170,35 @@ def test_summary_names_the_mapped_profile_and_colour():
     assert "Prusament PETG PETG Pro" in text
     assert "PETG PRO (0x0103)" in text
     assert "#123457" in text
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "spoolman_elegoo_tag.py"
+
+
+def run_plain(tmp_path, *extra):
+    source = tmp_path / "spool.json"
+    source.write_text(json.dumps(spool()), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--from-json", str(source), "--plain", *extra],
+        capture_output=True, text=True, check=True, cwd=tmp_path,
+    )
+
+
+def test_plain_one_line_is_only_the_a2_commands(tmp_path):
+    result = run_plain(tmp_path, "--a2-oneline")
+    lines = result.stdout.strip().splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("A2:04:")
+    assert lines[0].count("A2:") == 36
+    assert "Spool 12" not in result.stdout
+    assert not list(tmp_path.glob("*.bin"))
+    assert not list(tmp_path.glob("*.a2.txt"))
+
+
+def test_plain_line_mode_is_one_command_per_line(tmp_path):
+    result = run_plain(tmp_path)
+    lines = result.stdout.strip().splitlines()
+    assert len(lines) == 36
+    assert lines[0].startswith("A2:04:")
+    assert lines[-1].startswith("A2:27:")
+    assert all(" " not in line for line in lines)

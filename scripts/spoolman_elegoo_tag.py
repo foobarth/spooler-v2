@@ -19,6 +19,10 @@ Examples
     # dry run without Spoolman (a saved GET /api/v1/spool/<id> JSON)
     python3 scripts/spoolman_elegoo_tag.py --from-json spool-12.json --no-files
 
+    # only the commands, ready to pipe into pbcopy
+    python3 scripts/spoolman_elegoo_tag.py --spoolman http://spoolman.local:7912 \
+        --spool-id 12 --plain --a2-oneline | pbcopy
+
     # write with an ACR122U/PN532, verify, and link the UID in Spoolman
     python3 scripts/spoolman_elegoo_tag.py --spoolman http://spoolman.local:7912 \
         --spool-id 12 --write --link
@@ -527,7 +531,7 @@ def link_tag(base_url: str, spool_id: int, uid: str,
         auth=auth, method="POST", body=body,
     )
     if status == 201:
-        print(f"Linked tag {uid} to spool {spool_id} in Spoolman.")
+        print(f"Linked tag {uid} to spool {spool_id} in Spoolman.", file=sys.stderr)
     elif status == 409:
         raise TagError(f"Tag {uid} is already linked elsewhere: {reply[:300]!r}")
     else:
@@ -553,9 +557,14 @@ def main() -> int:
     parser.add_argument("--out-dir", type=Path, default=Path("."),
                         help="where to write the .bin and .a2.txt files (default: .)")
     parser.add_argument("--no-files", action="store_true", help="print only, write no files")
+    parser.add_argument("--plain", action="store_true",
+                        help="print only the A2 commands (no summary, no files); "
+                             "use with --a2-oneline for one line")
     parser.add_argument("--a2-oneline", action="store_true",
                         help="print the A2 commands comma-separated for NFC Tools")
     args = parser.parse_args()
+    if args.plain:
+        args.no_files = True
 
     auth = (args.user, args.password) if args.user else None
 
@@ -590,12 +599,14 @@ def main() -> int:
         url = f"{args.url_base.rstrip('/')}/spool/show/{spool_id}"
     image = build_image(spool, url=url, material=args.material, subtype=args.subtype)
 
-    print(spool_summary(spool, image, material=args.material, subtype=args.subtype))
-    if url:
-        print(f"  NDEF URL: {url}")
-
     commands = a2_commands(image)
-    print("\nA2 page-write commands (pages 4-39 decimal = 04-27 hex, 36 commands):")
+
+    if not args.plain:
+        print(spool_summary(spool, image, material=args.material, subtype=args.subtype))
+        if url:
+            print(f"  NDEF URL: {url}")
+        print("\nA2 page-write commands (pages 4-39 decimal = 04-27 hex, 36 commands):")
+
     if args.a2_oneline:
         print(", ".join(commands))
     else:
@@ -608,18 +619,20 @@ def main() -> int:
         a2_path = args.out_dir / f"{stem}.a2.txt"
         bin_path.write_bytes(image)
         a2_path.write_text("\n".join(commands) + "\n", encoding="ascii")
-        print(f"\nWrote {bin_path} and {a2_path}")
+        print(f"Wrote {bin_path} and {a2_path}", file=sys.stderr)
 
     if args.write:
         uid = write_tag(image, args.reader)
-        print(f"Wrote and verified tag UID {uid}.")
+        print(f"Wrote and verified tag UID {uid}.", file=sys.stderr)
         if args.link:
             link_tag(args.spoolman, spool_id, uid, auth)
 
-    print(
-        "\nPages 0-3 (UID/CC) and 40-44 (config) were not written. "
-        "Test one tag before writing a batch."
-    )
+    if not args.plain:
+        print(
+            "\nPages 0-3 (UID/CC) and 40-44 (config) were not written. "
+            "Test one tag before writing a batch.",
+            file=sys.stderr,
+        )
     return 0
 
 
