@@ -3,7 +3,7 @@ File-backed persistence: printers list, print history, filament utilities.
 """
 
 import contextlib
-import fcntl
+import errno
 import json
 import logging
 import re
@@ -14,6 +14,15 @@ import threading
 import time
 import uuid
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:          # Windows: use msvcrt for cross-process locks
+    fcntl = None             # type: ignore[assignment]
+try:
+    import msvcrt            # type: ignore[import-not-found]
+except ImportError:
+    msvcrt = None            # type: ignore[assignment]
 
 DATA_DIR      = Path(os.getenv("DATA_DIR", Path(__file__).parent))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -101,6 +110,69 @@ _PRINTERS_LOCK = threading.Lock()
 _HISTORY_LOCK  = threading.Lock()
 _TRAY_MAP_LOCK = threading.Lock()
 _instance_lock_fd: int | None = None
+_instance_lock_held: bool | None = None
+
+
+def _restrict_lock_file(fd: int) -> None:
+    """Best-effort 0600 on a lock file; fchmod is Unix-only."""
+    try:
+        os.fchmod(fd, 0o600)
+    except (AttributeError, OSError):
+        pass
+
+
+def _acquire_os_lock(fd: int, *, blocking: bool) -> bool | None:
+    """Take an exclusive lock on an open descriptor.
+
+    True: held by us. False: held by someone else. None: no cross-process
+    locking available (for example an OS refusing locks on a network share);
+    the caller still holds its in-process lock.
+    """
+    if fcntl is not None:
+        flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+        try:
+            fcntl.flock(fd, flags)
+            return True
+        except BlockingIOError:
+            return False
+        except OSError as e:
+            log.warning("[Persistence] Could not take a cross-process file lock (%s); "
+                        "continuing with in-process locking only", e)
+            return None
+    if msvcrt is not None:
+        while True:
+            os.lseek(fd, 0, os.SEEK_SET)
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                return True
+            except OSError as e:
+                busy = (e.errno in (errno.EACCES, errno.EDEADLK)
+                        or getattr(e, "winerror", None) in (33, 36))
+                if busy and blocking:
+                    time.sleep(0.05)
+                    continue
+                if busy:
+                    return False
+                log.warning("[Persistence] Could not take a cross-process file lock (%s); "
+                            "continuing with in-process locking only", e)
+                return None
+    return None
+
+
+def _release_os_lock(fd: int, held: bool | None) -> None:
+    if held is not True:
+        return
+    if fcntl is not None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError as e:
+            log.debug("[Persistence] Could not release a file lock: %s", e)
+    elif msvcrt is not None:
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError as e:
+            log.debug("[Persistence] Could not release a file lock: %s", e)
 
 
 @contextlib.contextmanager
@@ -110,21 +182,20 @@ def file_lock(path: Path):
     The lock is taken on a sibling `.lock` file, released automatically if the
     process dies. Every read-modify-write of a shared JSON file uses it so two
     Spooler processes sharing DATA_DIR cannot overwrite or double-send each
-    other's records.
+    other's records. Where the OS refuses a file lock, a warning is logged and
+    the in-process locks still apply.
     """
     lock_path = path.with_name(path.name + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    held: bool | None = None
     try:
-        try:
-            os.fchmod(fd, 0o600)
-        except OSError:
-            pass
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        _restrict_lock_file(fd)
+        held = _acquire_os_lock(fd, blocking=True)
         yield
     finally:
         try:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            _release_os_lock(fd, held)
         finally:
             os.close(fd)
 
@@ -137,22 +208,23 @@ def try_acquire_instance_lock() -> bool:
     """Take the one-instance lock for this DATA_DIR, without waiting. The
     descriptor stays open for the process lifetime, so the kernel releases it
     if the process crashes."""
-    global _instance_lock_fd
+    global _instance_lock_fd, _instance_lock_held
     if _instance_lock_fd is not None:
         return True
     path = instance_lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        try:
-            os.fchmod(fd, 0o600)
-        except OSError:
-            pass
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        _restrict_lock_file(fd)
+        held = _acquire_os_lock(fd, blocking=False)
+        if held is False:
+            os.close(fd)
+            return False
+    except BaseException:
         os.close(fd)
-        return False
+        raise
     _instance_lock_fd = fd
+    _instance_lock_held = held
     return True
 
 
@@ -171,12 +243,13 @@ def acquire_instance_lock(on_wait=None) -> None:
 
 
 def release_instance_lock() -> None:
-    global _instance_lock_fd
-    fd, _instance_lock_fd = _instance_lock_fd, None
+    global _instance_lock_fd, _instance_lock_held
+    fd, held = _instance_lock_fd, _instance_lock_held
+    _instance_lock_fd = _instance_lock_held = None
     if fd is None:
         return
     try:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        _release_os_lock(fd, held)
     finally:
         os.close(fd)
 
