@@ -91,7 +91,7 @@ describe('the power button', () => {
 		expect(powerButtonHint('unknown', 'armed', true, 8, false)).toBe('state unknown · will switch off once the nozzle has cooled');
 		expect(powerButtonHint('on', 'cooling', true, 8, false)).toBe('on · switching off after the cooldown');
 		expect(powerButtonHint('on', 'switching_off', true, 8, false)).toBe('on · switching off now');
-		expect(powerButtonHint('printing', null, true, 5, true)).toBe('printing · stop the print before switching the power off');
+		expect(powerButtonHint('on', null, true, 5, true)).toBe('on · stop the print before switching the power off');
 	});
 });
 

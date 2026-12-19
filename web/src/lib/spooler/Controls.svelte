@@ -73,12 +73,12 @@
 		<Button
 			variant="outline"
 			size="icon"
-			class="relative size-8 rounded-sm {powerState === 'on' ? 'border-success/60 bg-success/10' : ''} {autoOff ? 'animate-pulse border-warning/70' : ''}"
-			disabled={powerLocked}
+			class="relative size-8 rounded-sm {powerState === 'on' ? 'border-success/60 bg-success/10' : ''} {autoOff ? 'animate-pulse border-warning/70' : ''} {powerLocked ? 'cursor-not-allowed opacity-50' : ''}"
+			aria-disabled={powerLocked}
 			aria-label="{power.label || 'Power'}: {powerHint}"
 			aria-pressed={powerState === 'on' ? true : powerState === 'off' ? false : 'mixed'}
 			title="{power.label || 'Power'}: {powerHint}"
-			onclick={() => live.runButton(power.id, p.id)}
+			onclick={() => { if (!powerLocked) live.runButton(power.id, p.id); }}
 		>
 			<Power class="size-4 {powerState === 'on' ? 'text-success' : powerState === 'off' ? 'text-muted-foreground' : ''}" />
 			{#if autoOffEnabled || autoOff}<Timer aria-hidden="true" class="absolute -right-1.5 -top-1.5 size-3.5 rounded-full p-0.5 {autoOff ? 'bg-warning text-background' : 'bg-muted text-muted-foreground'}" />{/if}
