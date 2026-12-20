@@ -447,7 +447,7 @@ async def test_spool_seen_at_the_start_is_the_target_when_spoolman_is_down_at_th
     p = make_printer()
     status(p, 0); await p._check_print_transition()
     status(p, 13, 0); await p._check_print_transition()
-    await asyncio.sleep(0.05)                       # the start-of-print lookup
+    await wait_until(lambda: p._acct.start_spool == 8)     # the start-of-print lookup
     assert p._acct.start_spool == 8
     info.clear(); info["status"] = "unreachable"
     status(p, 9, 4000); await p._check_print_transition()
@@ -913,7 +913,7 @@ async def test_parts_are_weighed_with_the_density_of_this_print_s_spool(make_pri
     monkeypatch.setattr(base, "get_spool_density", lambda pid: 1.0)
     status(p, 0, tray=0); await p._check_print_transition()
     status(p, 13, 0, tray=0); await p._check_print_transition()
-    await asyncio.sleep(0.05)                                     # the start looks up the spool
+    await wait_until(lambda: p.filament_density == 1.0)           # the start looks up the spool
     status(p, 13, 25000, tray=0); await p._check_print_transition(); await settle()
     [part] = ledger.all_entries()
     assert part["grams"] == round(filament_g(25000, 1.0), 2)
