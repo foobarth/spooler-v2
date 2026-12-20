@@ -72,6 +72,11 @@ restrict them.
 - `id` of a print is a 32-character hex string that **never changes**. Store it in your own system.
 - Numbers: `print_time_s` seconds, `filament_m` metres, `filament_mm` millimetres, `filament_g` grams.
 - Fields that Spooler doesn't know (older prints, no Spoolman) are `null` (or an empty list / `""` for `reference`).
+- In the 3.0 canonical printer state (WebSocket `printer_update`, plugins) every key is present and
+  an unknown value is `null`; a reported zero stays `0`. The old versionless `GET /api/printers`
+  route keeps its 2.5 `0`/`""` defaults through a compatibility translation during the #186
+  window, and this API's documented `v1` fields keep their shapes (`gcode_pauses` stays `[]` when
+  Spooler never saw the file).
 - `limit`/`offset` paging; `total` is the number of matching prints before paging. Prints with the same `ended_at` are
   ordered by their permanent `id` (ascending for `order=asc`, descending for `order=desc`).
 - Prints without a readable end time are left out of the history query and the statistics (`/history`, `/stats`); Spooler's
@@ -379,6 +384,10 @@ The path carries the version: `/api/external/v1`. Within `v1`:
 - The API **never controls printers** (no start, pause, stop, temperature, fans, axes, upload), with any key or scope.
 - Breaking changes need a new version, `/api/external/v2`. `v1` then keeps working for at least one more major
   release of Spooler, announced in the release notes of the version that introduces `v2`.
+- The 3.0 canonical printer payload (WebSocket and the plugin API) carries `null` for a value that
+  is unknown or cannot exist on a printer, while reported zeros stay `0`; the old versionless
+  `/api/printers` payload keeps the 2.x `0`/`""` defaults through a translation for the #186
+  compatibility window. See [Writing a plugin](plugins.md#capabilities).
 
 Contract tests in the repository (`tests/test_external_api_contract.py`) fail if a field in this document disappears or changes type.
 

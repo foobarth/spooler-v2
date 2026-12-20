@@ -183,10 +183,18 @@ async def _on_status(payload: dict) -> None:
             # disarming on a transient — the safety is that nothing fires
             # until the printer is genuinely idle.
             continue
-        try:
-            nozzle = float(facts.get("nozzle_temp") or 0)
-        except (TypeError, ValueError):
-            nozzle = 0.0
+        raw_nozzle = facts.get("nozzle_temp")
+        if isinstance(raw_nozzle, bool) or not isinstance(raw_nozzle, (int, float)):
+            # No reading yet: it is not a cool nozzle. Stay armed, do not
+            # start the settle timer and never fire on an unknown temperature.
+            machine["cool_since"] = None
+            if machine["state"] == COOLING:
+                machine["state"] = ARMED
+                machine["fire_at"] = None
+                log.info("[Power] %s: nozzle temperature unknown, auto-off re-armed", button.get("label"))
+                await _broadcast(button["id"], ARMED)
+            continue
+        nozzle = float(raw_nozzle)
         threshold = _threshold()
         if machine["state"] == ARMED:
             if nozzle > threshold:

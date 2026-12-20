@@ -63,7 +63,7 @@
 	// A waiting job further down can start on a free printer too (the start dialog gets
 	// that printer; the job ready there goes back to waiting).
 	const readyOn = $derived(readyPrinterFor(j, live.queue));
-	const pct = $derived(j.status === 'printing' && printer ? Math.round(printer.progress ?? 0) : null);
+	const pct = $derived(j.status === 'printing' && printer ? (printer.progress != null ? Math.round(printer.progress) : null) : null);
 	// Which printer may take it: any that fits, or one in particular. Set under Details,
 	// where it's harder to change by mistake than a button on the card. A file on a
 	// printer's own storage can only print there.

@@ -103,6 +103,13 @@ def _fan_percents(fans: dict) -> dict:
             pct = speed * 100 if speed <= 1 else speed * 100 / 255
             out[name] = round(max(0, min(100, pct)))
     return out
+
+
+def _num(value):
+    """A reported number, or None when the source did not report one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
 # sub_status values that mean material is (or is about to be) laid down.
 _EXTRUDING_SUBS = {2075, 2401, 2402, 2077, 2501, 2502, 2503, 2504, 2505}
 
@@ -164,7 +171,11 @@ class CC2Connection(PrinterConnection):
     # canvas_records: tested on a CC2 with a Canvas, firmware 02.01.01.07 and
     # 02.01.01.13 (a scan, a slot set on the screen, unload and load, a spool
     # pulled out).
-    capabilities = frozenset({"temp_nozzle", "temp_bed", "fan_part", "fan_aux", "fan_chamber", "move", "home", "level", "pid", "shaper",
+    capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber",
+                              "fan_part", "fan_aux", "fan_chamber",
+                              "set_temp_nozzle", "set_temp_bed",
+                              "set_fan_part", "set_fan_aux", "set_fan_chamber",
+                              "move", "home", "level", "pid", "shaper",
                               "upload", "light", "layer", "canvas_records", "file_info", "read_back"})
     tray_slots = 4
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True},
@@ -1125,9 +1136,11 @@ class CC2Connection(PrinterConnection):
             }
             self._note_firmware()
 
-        print_duration = ps.get("print_duration", 0) or 0
-        remaining      = ps.get("remaining_time_sec", 0) or 0
+        raw_duration   = _num(ps.get("print_duration"))
+        print_duration = raw_duration if raw_duration is not None else 0
+        remaining      = _num(ps.get("remaining_time_sec"))
         self._note_remaining_estimate(remaining, ps.get("current_layer"))
+        remaining_num  = remaining if remaining is not None else 0
         state_str      = ps.get("state", "")
         filename_from_ps = (ps.get("filename") or ps.get("task_name") or
                             ps.get("file_name") or ps.get("file", {}).get("filename", ""))
@@ -1216,7 +1229,7 @@ class CC2Connection(PrinterConnection):
                               f"isn't mapped -- shown as Preparing.")
         elif sub_status in _SUB_STABLE:
             status_code = _SUB_STABLE[sub_status]
-        elif remaining > 0:
+        elif remaining_num > 0:
             status_code = 3
         else:
             status_code = 0
@@ -1246,16 +1259,14 @@ class CC2Connection(PrinterConnection):
 
         self.phase = _cc2_phase(ms_status, sub_status, status_code)
 
-        if status_code == 0:
-            print_duration = 0
-            remaining      = 0
-
         # CC2 doesn't report remaining_time_sec — estimate from file's expected duration
-        if remaining == 0 and state_str == "printing" and self._expected_print_time_s > 0:
+        if not remaining and state_str == "printing" and self._expected_print_time_s > 0:
             remaining = max(0, self._expected_print_time_s - print_duration)
 
-        total    = print_duration + remaining
-        progress = min(100, round(print_duration / total * 100)) if total > 0 else 0
+        calc_duration  = 0 if status_code == 0 else print_duration
+        calc_remaining = 0 if status_code == 0 else (remaining if remaining is not None else 0)
+        total    = calc_duration + calc_remaining
+        progress = min(100, round(calc_duration / total * 100)) if total > 0 else 0
         # machine_status.progress is the printer's own percentage (verified live
         # 2026-10-19: steps up 1% at a time and differs from the time-based
         # estimate by 8-12 points because remaining_time_sec only moves in
@@ -1295,12 +1306,12 @@ class CC2Connection(PrinterConnection):
             density = self.filament_density or 1.24
             expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
             just_finished = state_str in ("complete", "standby") and self._prev_state_str in ("printing", "paused")
-            if state_str == "printing" and (print_duration + remaining) > 0:
+            if state_str == "printing" and (print_duration + remaining_num) > 0:
                 # The share of time drops when the printer raises its time-left
                 # estimate mid-print (#62: 71503 -> 59153 mm). Filament already
                 # extruded can't come back, so the figure only ever goes up.
                 filament_mm = max(self._last_active_filament_mm,
-                                  print_duration / (print_duration + remaining) * expected_mm)
+                                  print_duration / (print_duration + remaining_num) * expected_mm)
                 self._last_active_filament_mm = filament_mm
             elif just_finished:
                 filament_mm = expected_mm
@@ -1308,53 +1319,63 @@ class CC2Connection(PrinterConnection):
                 filament_mm = self._last_active_filament_mm
         else:
             # Fallback: legacy live tracking (usually 0 for CC2 but kept for safety)
-            filament_from_push = ps.get("filament_used") or 0
+            pushed = _num(ps.get("filament_used"))
+            filament_from_push = pushed if pushed is not None else 0
             if filament_from_push > self._filament_mm_max:
                 self._filament_mm_max = filament_from_push
-            raw_ext = gm.get("extruder") or 0
+            raw_ext_value = _num(gm.get("extruder"))
+            raw_ext = raw_ext_value if raw_ext_value is not None else 0
             if raw_ext < self._last_extruder * 0.5 and self._last_extruder > 1.0:
                 self._extruder_offset += self._last_extruder
             self._last_extruder = raw_ext
-            filament_mm = max(self._filament_mm_max, self._extruder_offset + raw_ext)
+            if (pushed is None and raw_ext_value is None
+                    and self._filament_mm_max == 0 and self._extruder_offset == 0):
+                filament_mm = None
+            else:
+                filament_mm = max(self._filament_mm_max, self._extruder_offset + raw_ext)
 
         led    = s.get("led", {})
         led_on = 1 if (led.get("status", 0) or 0) > 0 else 0
 
         # CC2 reports the speed as gcode_move.speed_mode (0-3), not speed_factor
-        sf = gm.get("speed_factor")
+        sf = _num(gm.get("speed_factor"))
         mode = gm.get("speed_mode")
-        if isinstance(mode, int) and mode in _SPEED_MODE_FACTOR:
+        if isinstance(mode, int) and not isinstance(mode, bool) and mode in _SPEED_MODE_FACTOR:
             speed_factor = _SPEED_MODE_FACTOR[mode]
         else:
-            speed_factor = sf if sf is not None else 1.0
+            speed_factor = sf
+        total_layer = _num(ps.get("total_layer"))
+        if total_layer is None and self._expected_total_layer:
+            total_layer = self._expected_total_layer
+        move_speed = _num(gm.get("speed"))
 
         self.status = {
             "PrintInfo": {
                 "Status":         status_code,
                 # Verified 2026-10-22 against a real CC2 (Tharje): the printer
                 # does push current_layer/total_layer in print_status.
-                "CurrentLayer":   ps.get("current_layer", 0),
+                "CurrentLayer":   _num(ps.get("current_layer")),
                 # The 6000 partials don't carry total_layer (only the full
                 # 1002 frame does) — the 1046 file metadata's sliced layer
                 # count fills the gap (§4b).
-                "TotalLayer":     ps.get("total_layer", 0) or self._expected_total_layer,
+                "TotalLayer":     total_layer,
                 "CurrentTicks":   progress,
                 "TotalTicks":     100,
-                "PrintTime":      print_duration,
+                "PrintTime":      raw_duration,
                 "RemainTime":     remaining,
                 "TotalExtrusion": filament_mm,
                 "Filename":       self._current_filename,
             },
-            "TempOfNozzle":     ext.get("temperature", 0),
-            "TempTargetNozzle": ext.get("target", 0),
-            "TempOfHotbed":     bed.get("temperature", 0),
-            "TempTargetHotbed": bed.get("target", 0),
-            "TempOfBox":        ztemp.get("temperature", 0),
+            "TempOfNozzle":     _num(ext.get("temperature")),
+            "TempTargetNozzle": _num(ext.get("target")),
+            "TempOfHotbed":     _num(bed.get("temperature")),
+            "TempTargetHotbed": _num(bed.get("target")),
+            "TempOfBox":        _num(ztemp.get("temperature")),
             "LightStatus":      {"SecondLight": led_on},
-            "SpeedFactor":      round(speed_factor * 100),
+            "SpeedFactor":      round(speed_factor * 100) if speed_factor is not None else None,
             # gcode_move.speed is in mm/min, as the firmware reports it (4800 seen live,
             # which is 80 mm/s, the figure on the printer's own display).
-            "PrintSpeed":       round(gm["speed"] / 60) if isinstance(gm.get("speed"), (int, float)) else None,
+            "PrintSpeed":       round(move_speed / 60) if move_speed is not None else None,
             "FanSpeed":         _fan_percents(s.get("fans", {})),
         }
 

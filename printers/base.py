@@ -181,10 +181,11 @@ _logged_unknown_display_codes: set = set()
 
 def _first_num(d: dict, *keys, default=None):
     """First key in `keys` that holds a number — the frontend's fallback
-    chains (CC1 SDCP names vs CC2/Prusa/Moonraker names), server-side."""
+    chains (CC1 SDCP names vs CC2/Prusa/Moonraker names), server-side.
+    Booleans are not numbers here, and a missing key leaves the default."""
     for k in keys:
         v = d.get(k)
-        if isinstance(v, (int, float)):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
             return v
     return default
 
@@ -205,16 +206,17 @@ def _progress_percent(pi: dict):
         return min(100, round((pi.get("CurrentLayer") or 0) / pi["TotalLayer"] * 100))
     if (pi.get("TotalTicks") or 0) > 0 and pi.get("CurrentTicks") is not None:
         return min(100, round((pi["CurrentTicks"] / pi["TotalTicks"]) * 100))
-    return None
+    return 0
 
 
 def _speed_factor(status: dict, pi: dict):
     """SpeedFactor belongs to CC2/Moonraker/PrusaLink; CC1 (SDCP) only has
-    PrintSpeedPct inside PrintInfo — the same pair the card reads."""
+    PrintSpeedPct inside PrintInfo — the same pair the card reads. None when
+    neither reported a value."""
     sf = _first_num(status, "SpeedFactor")
     if sf is None:
         sf = _first_num(pi, "PrintSpeedPct")
-    return 100 if sf is None else sf
+    return sf
 
 
 def _canonical_canvas(ci) -> dict | None:
@@ -509,32 +511,46 @@ class PrinterConnection:
         """
         pi = decode_printinfo(self.status.get("PrintInfo", {}))
         if self.printer_type == "cc1" and not pi.get("PrintTime"):
-            ct = pi.get("CurrentTicks") or 0
-            tt = pi.get("TotalTicks") or 0
-            if ct:
+            ct = _first_num(pi, "CurrentTicks")
+            tt = _first_num(pi, "TotalTicks")
+            # Presence, not truthiness: a start at tick 0 is a real reading;
+            # only an actual tick pair yields the normalised time fields.
+            if ct is not None and tt is not None:
                 pi["PrintTime"]  = ct
                 pi["RemainTime"] = max(0, tt - ct)
         return pi
 
     def to_dict(self) -> dict:
         pi = self._decoded_printinfo()
-        filament_mm = pi.get("TotalExtrusion", 0) or 0
         filename = self._filename_for(pi)
         display_state = classify_display_state(self.connected, pi.get("Status"), self._is_busy_between_prints())
         estimated_mm = self._live_estimate_mm(pi, filename, display_state)
-        if estimated_mm > 0:
-            filament_mm = estimated_mm
+        counter_mm = _first_num(pi, "TotalExtrusion")
+        filament_mm = estimated_mm if estimated_mm > 0 else counter_mm
+        filament_g = (filament_mm_to_grams(filament_mm, self.filament_density)
+                      if filament_mm is not None else None)
         pauses, pause_layers = self._pauses(filename)
         # Replace raw PrintInfo (may have hex-encoded SDCP keys) with decoded version
         # so the browser can read plain field names like Filename directly.
         status = {**self.status, "PrintInfo": pi} if "PrintInfo" in self.status else self.status
         # An offline printer's status dict is its last reading — history, not
-        # a measurement. The canonical temps zero out like the card does.
+        # a measurement. The canonical temps and fans are null.
         temps = status if self.connected else {}
-        # Fan percents (CC1/CC2 put them into status['FanSpeed'] under the
-        # spooler names). Same offline rule as the temps; consumers gate fan
-        # entities on capabilities, not values — a printer without fans reads 0.
         fans = (status.get("FanSpeed") or {}) if self.connected else {}
+        caps = self.capabilities
+
+        def temp(cap: str, *keys: str):
+            if cap not in caps:
+                return None
+            return _first_num(temps, *keys)
+
+        def fan(cap: str):
+            if cap not in caps:
+                return None
+            return _first_num(fans, cap.removeprefix("fan_"))
+
+        layer = _first_num(pi, "CurrentLayer") if "layer" in caps else None
+        total_layer = _first_num(pi, "TotalLayer") if "layer" in caps else None
         return {
             "id":              self.id,
             "ip":              self.ip,
@@ -549,7 +565,7 @@ class PrinterConnection:
             "state":           display_state,
             "state_reason":    self.state_reason,
             "standalone_fault": self.standalone_fault,
-            "phase":           self.phase if self.connected else "",   # stale once the printer is gone
+            "phase":           (self.phase or None) if self.connected else None,   # stale once the printer is gone
             "last_seen":       self.last_seen,
             "firmware_version": self.firmware_version,
             "firmware_tested":  firmware.is_tested(self.printer_type, self.firmware_version),
@@ -570,8 +586,8 @@ class PrinterConnection:
             "upload_unsupported_reason": None if self.supports_upload else self.upload_unsupported_reason,
             "spaghetti":       spaghetti.status_for(self.id),
             "dataset":         dataset.status_for(self.id),
-            "filament_mm":     round(filament_mm, 1),
-            "filament_g":      filament_mm_to_grams(filament_mm, self.filament_density),
+            "filament_mm":     round(filament_mm, 1) if filament_mm is not None else None,
+            "filament_g":      filament_g,
             # True when filament_mm/filament_g are the slicer's estimate scaled to the
             # layers printed, because the printer reports no extrusion counter.
             "filament_estimated": estimated_mm > 0,
@@ -607,31 +623,32 @@ class PrinterConnection:
             # Canonical numeric state: protocol key differences end here.
             # Consumers (bridge now, future channels) read these keys and
             # own no per-protocol logic; the browser still reads the raw
-            # keys and can migrate when convenient. An offline printer's
-            # last readings are history, not a measurement — the card shows
-            # "--", so the canonical temps read 0 too.
-            "nozzle_temp":     _first_num(temps, "TempOfNozzle", "NozzleTemp", default=0),
-            "nozzle_target":   _first_num(temps, "TempTargetNozzle", "NozzleTempTarget", default=0),
-            "bed_temp":        _first_num(temps, "TempOfHotbed", "BedTemp", default=0),
-            "bed_target":      _first_num(temps, "TempTargetHotbed", "BedTempTarget", default=0),
-            "chamber_temp":    _first_num(temps, "TempOfBox", "ChamberTemp", default=0),
-            "chamber_target":  _first_num(temps, "TempTargetBox", default=0),
-            "fan_part":        _first_num(fans, "part", default=0),
-            "fan_aux":         _first_num(fans, "aux", default=0),
-            "fan_chamber":     _first_num(fans, "chamber", default=0),
+            # keys and can migrate when convenient. A reporting capability
+            # says whether a value can exist; absent means null. A present
+            # capability still has null before the first reading and while
+            # offline; a reported 0 stays 0.
+            "nozzle_temp":     temp("temp_nozzle", "TempOfNozzle", "NozzleTemp"),
+            "nozzle_target":   temp("temp_nozzle", "TempTargetNozzle", "NozzleTempTarget"),
+            "bed_temp":        temp("temp_bed", "TempOfHotbed", "BedTemp"),
+            "bed_target":      temp("temp_bed", "TempTargetHotbed", "BedTempTarget"),
+            "chamber_temp":    temp("temp_chamber", "TempOfBox", "ChamberTemp"),
+            "chamber_target":  temp("temp_chamber", "TempTargetBox"),
+            "fan_part":        fan("fan_part"),
+            "fan_aux":         fan("fan_aux"),
+            "fan_chamber":     fan("fan_chamber"),
             "progress":        _progress_percent(pi),
-            "layer":           pi.get("CurrentLayer") or 0,
-            "total_layer":     pi.get("TotalLayer") or 0,
-            "time_remaining":  pi.get("RemainTime") or 0,
+            "layer":           layer,
+            "total_layer":     total_layer,
+            "time_remaining":  _first_num(pi, "RemainTime"),
             # The printer's own total for the print: a CC1 reports it before its
-            # clock starts, when time_remaining is still 0. 0 when not reported.
-            "time_total":      pi.get("TotalTicks") or 0,
+            # clock starts, when time_remaining is still null.
+            "time_total":      _first_num(pi, "TotalTicks"),
             # The slicer's time for the file on the bed, None when Spooler never saw it.
             "planned_time_s":  gcode.planned_time_s(self._file_meta(pi.get("Filename") or "")),
             # The printer is levelling its bed now; which status says so is the
             # driver's word (LEVELLING_STATUSES), not this class's.
             "levelling":       bool(self.connected and pi.get("Status") in self.LEVELLING_STATUSES),
-            "time_elapsed":    pi.get("PrintTime") or 0,
+            "time_elapsed":    _first_num(pi, "PrintTime", default=0),
             "speed_factor":    _speed_factor(status, pi),
             # Canonical Canvas: protocol key differences end here, same rule
             # as the numeric keys above. None when the printer reports no
@@ -938,17 +955,20 @@ class PrinterConnection:
         self._meta_memo = (filename, now, meta)
         return meta
 
-    def _pauses(self, filename: str) -> tuple[list, int | None]:
-        """The slicer's pauses for `filename` and the file's layer count, or
-        ([], None) when Spooler never saw the file."""
+    def _pauses(self, filename: str) -> tuple[list | None, int | None]:
+        """The slicer's pauses for `filename` and the file's layer count: an
+        empty list and null layers when Spooler saw the file but it has no
+        pauses/layers, or (None, None) when Spooler never saw the file."""
         meta = self._file_meta(filename)
+        if not meta:
+            return None, None
         pauses = [
             {"layer": p["layer"], "z": p.get("z"), "pct": p.get("pct")}
             for p in (meta.get("pauses") or [])
             if isinstance(p, dict) and isinstance(p.get("layer"), int)
         ]
         layers = meta.get("layers")
-        layers = int(layers) if isinstance(layers, (int, float)) else None
+        layers = int(layers) if isinstance(layers, (int, float)) and not isinstance(layers, bool) else None
         return pauses, layers
 
     def _filename_for(self, pi: dict) -> str:
@@ -969,7 +989,7 @@ class PrinterConnection:
             return False
         pauses, _ = self._pauses(filename)
         # The file counts layers from 0, the printer from 1 (#303).
-        return any(p.get("layer") == layer - 1 for p in pauses)
+        return any(p.get("layer") == layer - 1 for p in (pauses or []))
 
     # A printer revising its time-left estimate by five minutes or more in one
     # update looks like a UI bug ("1 min left" then "22 min left"), so it is
@@ -1035,7 +1055,7 @@ class PrinterConnection:
         if line:
             log.info(f"[Printer {self.name}] time left for {filename}: {line}")
 
-    def _eta_view(self, pauses: list) -> dict | None:
+    def _eta_view(self, pauses: list | None) -> dict | None:
         shadow = self._eta_shadow
         e = shadow.estimate if shadow else None
         if e is None or not e.ready or e.last is None:
@@ -1103,7 +1123,7 @@ class PrinterConnection:
         (the CC1 on its 1.4.x firmware): the same estimate the history books
         when the print ends, the file's total scaled to the layers printed.
         0 when the printer has a counter, nothing is printing, or the file is unknown."""
-        if "TotalExtrusion" in pi or not filename or state not in ("printing", "pausing", "paused"):
+        if _first_num(pi, "TotalExtrusion") is not None or not filename or state not in ("printing", "pausing", "paused"):
             return 0.0
         total = max(pi.get("TotalLayer", 0) or 0, self._max_total_layer)
         if total <= 0:
@@ -1776,8 +1796,8 @@ class PrinterConnection:
         ns = self._notif_state
         pi = self._decoded_printinfo()
         status      = pi.get("Status", 0)
-        nozzle      = self.status.get("TempOfNozzle") or self.status.get("NozzleTemp") or 0
-        layer       = pi.get("CurrentLayer", 0)
+        nozzle      = _first_num(self.status, "TempOfNozzle", "NozzleTemp")
+        layer       = _first_num(pi, "CurrentLayer")
         is_idle     = status == 0
         is_printing = status in PRINTING_STATUSES or status == 6
         is_done     = status in (9, 8)
@@ -1815,7 +1835,7 @@ class PrinterConnection:
         elif ns.get("idle_since") is None:
             ns["idle_since"] = time.time()
         settled = idle_now and time.time() - ns["idle_since"] >= HOT_IDLE_SETTLE_S
-        if is_idle and wanted("nozzle_idle"):
+        if is_idle and wanted("nozzle_idle") and nozzle is not None:
             thr = s.get("nozzle_idle", {}).get("threshold", 50)
             ended_at = ns.get("print_ended_at") or 0
             just_ended = time.time() - ended_at < HOT_IDLE_AFTER_PRINT_END_S
@@ -1824,7 +1844,7 @@ class PrinterConnection:
                 ns["nozzle_idle_fired"] = True
             elif nozzle <= thr - 5:          # a few degrees of margin so a reading hovering at the limit can't repeat it
                 ns["nozzle_idle_fired"] = False
-        elif is_printing or nozzle <= s.get("nozzle_idle", {}).get("threshold", 50) - 5:
+        elif is_printing or (nozzle is not None and nozzle <= s.get("nozzle_idle", {}).get("threshold", 50) - 5):
             # Re-arm only when a print starts or the nozzle has cooled: a status that
             # flickers away from idle for a moment (preparing, busy) must not repeat the warning.
             ns["nozzle_idle_fired"] = False
@@ -1834,7 +1854,7 @@ class PrinterConnection:
         # that starts while hot — the whole hot stretch ends with one cooled
         # event. The physical dependency is deliberate: without it, every cold
         # printer would announce "cooled down" at boot.
-        if wanted("nozzle_cooled"):
+        if wanted("nozzle_cooled") and nozzle is not None:
             cthr = s.get("nozzle_cooled", {}).get("threshold", 50)
             if nozzle > cthr + 5:
                 # Meaningfully hot: a fresh crossing may fire. Inside the band
@@ -1860,8 +1880,8 @@ class PrinterConnection:
         # Bed cooled: the bed cools far slower than the nozzle and holds the
         # part — its own threshold block, armed hot in any state, fired once
         # below threshold - 5 once the printer is no longer printing.
-        bed = self.status.get("TempOfHotbed") or self.status.get("BedTemp") or 0
-        if wanted("bed_cooled"):
+        bed = _first_num(self.status, "TempOfHotbed", "BedTemp")
+        if wanted("bed_cooled") and bed is not None:
             bthr = s.get("bed_cooled", {}).get("threshold", 40)
             if bed > bthr + 5:
                 ns["bed_hot_seen"] = True
@@ -1879,7 +1899,7 @@ class PrinterConnection:
         if not ns.get("in_print"):
             ns["layer_fired"] = False
             ns["layer_seen"] = None
-        elif is_printing and wanted("layer"):
+        elif is_printing and wanted("layer") and layer is not None:
             target = s.get("layer", {}).get("layer", 1)
             if layer >= target and not ns["layer_fired"]:
                 # Spooler started in the middle of a print that is already past the layer: too late to announce it.
@@ -1888,7 +1908,7 @@ class PrinterConnection:
                 ns["layer_fired"] = True
             ns["layer_seen"] = layer
 
-        if is_printing and wanted("nozzle_printing"):
+        if is_printing and wanted("nozzle_printing") and nozzle is not None:
             thr = s.get("nozzle_printing", {}).get("threshold", 260)
             if nozzle > thr and not ns["nozzle_hot_fired"]:
                 state.publish("nozzle_overheat", printer_id=self.id, printer=self.to_dict(), data={"temp": nozzle, "priority": "high"})

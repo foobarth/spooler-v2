@@ -106,7 +106,10 @@ class CC1Connection(PrinterConnection):
     # (port 80) sends -- 403 for temperatures and fans, 401 to jog, 402 to home.
     # Leveling, PID and the resonance test exist in the firmware but have no
     # SDCP command. Limits are assumed (printer.cfg allows more).
-    capabilities = frozenset({"temp_nozzle", "temp_bed", "fan_part", "fan_aux", "fan_chamber",
+    capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber",
+                              "fan_part", "fan_aux", "fan_chamber",
+                              "set_temp_nozzle", "set_temp_bed",
+                              "set_fan_part", "set_fan_aux", "set_fan_chamber",
                               "move", "home", "home_axes", "upload", "light", "layer"})
     tray_slots = 4
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True}}

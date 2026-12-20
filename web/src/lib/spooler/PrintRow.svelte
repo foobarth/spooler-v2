@@ -17,7 +17,7 @@
 			e.owner,
 			e.via ? `via ${e.via}` : null,
 			duration(e.print_time_s),
-			`${num(e.filament_g, 1)} g`,
+			e.filament_g != null ? `${num(e.filament_g, 1)} g` : '—',
 			layerText(e) && `${layerText(e)} layers`
 		].filter(Boolean).join(' · ')
 	);

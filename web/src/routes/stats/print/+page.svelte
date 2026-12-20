@@ -70,7 +70,7 @@
 			['Ended', when(e.timestamp)],
 			['Print time', duration(e.print_time_s)],
 			...(estimateText(e) ? [['Estimate', estimateText(e) as string] as [string, string]] : []),
-			['Filament', `${num((e.filament_mm || 0) / 1000, 2)} m · ${num(e.filament_g, 1)} g`]
+			['Filament', `${e.filament_mm != null ? `${num(e.filament_mm / 1000, 2)} m` : '—'} · ${e.filament_g != null ? `${num(e.filament_g, 1)} g` : '—'}`]
 		];
 		const layers = layerText(e);
 		if (layers) f.push(['Layers', layers.replace('/', ' / ')]);

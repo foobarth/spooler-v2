@@ -311,7 +311,7 @@ def test_phase_empty_while_printing_and_in_to_dict(printer):
     printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 10, "remaining_time_sec": 100}
     printer._apply_cc2_status()
     assert printer.phase == ""
-    assert printer.to_dict()["phase"] == ""
+    assert printer.to_dict()["phase"] is None
 
 
 # ── heating before a print: state says "printing" but nothing is extruding yet ─
@@ -554,7 +554,7 @@ def test_phase_is_blank_when_the_printer_is_offline(printer):
     printer._apply_cc2_status()
     assert printer.to_dict()["phase"] == "Leveling"
     printer.connected = False
-    assert printer.to_dict()["phase"] == "" and printer.to_dict()["state"] == "offline"
+    assert printer.to_dict()["phase"] is None and printer.to_dict()["state"] == "offline"
 
 
 def _progress_state(printer, ms_progress, state="printing", sub_status=0):
@@ -1237,3 +1237,66 @@ async def test_a_file_read_back_is_known_exactly_as_its_uploaded_copy(printer, m
     assert fetched["pauses"] and fetched["time_map"]
     assert {k: fetched.get(k) for k in ("pauses", "time_map", "estimated_time")} == \
            {k: uploaded.get(k) for k in ("pauses", "time_map", "estimated_time")}
+
+
+# ── missing vs zero readings at the driver layer (#190) ─────────────────────
+
+def test_apply_cc2_status_absent_source_values_are_null(printer):
+    printer._apply_cc2_status()
+    pi = printer.status["PrintInfo"]
+    assert pi["CurrentLayer"] is None and pi["TotalLayer"] is None
+    assert pi["RemainTime"] is None
+    assert printer.status["SpeedFactor"] is None
+    assert printer.status["TempOfNozzle"] is None
+    assert printer.status["TempTargetNozzle"] is None
+    assert printer.status["TempOfHotbed"] is None
+    assert printer.status["TempTargetHotbed"] is None
+    assert printer.status["TempOfBox"] is None
+    assert printer.status["FanSpeed"] == {}
+    assert printer.status["PrintInfo"]["TotalExtrusion"] is None
+
+    d = printer.to_dict()
+    assert d["nozzle_temp"] is None and d["nozzle_target"] is None
+    assert d["bed_temp"] is None and d["bed_target"] is None
+    assert d["chamber_temp"] is None and d["chamber_target"] is None
+    assert d["fan_part"] is None and d["fan_aux"] is None and d["fan_chamber"] is None
+    assert d["layer"] is None and d["total_layer"] is None
+    assert d["time_remaining"] is None and d["speed_factor"] is None
+    assert d["filament_mm"] is None and d["filament_g"] is None
+    assert d["control_available"] is True
+
+
+def test_apply_cc2_status_explicit_zero_stays_zero(printer):
+    printer._cc2_state = {
+        "print_status": {"state": "printing", "print_duration": 0, "remaining_time_sec": 0,
+                         "current_layer": 0, "total_layer": 0},
+        "machine_status": {"status": 2, "sub_status": 0},
+        "extruder": {"temperature": 0, "target": 0},
+        "heater_bed": {"temperature": 0, "target": 0},
+        "ztemperature_sensor": {"temperature": 0},
+        "fans": {"fan": {"speed": 0}, "aux_fan": {"speed": 0}, "box_fan": {"speed": 0}},
+        "gcode_move": {"speed_factor": 0},
+    }
+    printer._apply_cc2_status()
+    pi = printer.status["PrintInfo"]
+    assert pi["CurrentLayer"] == 0 and pi["TotalLayer"] == 0
+    assert pi["PrintTime"] == 0 and pi["RemainTime"] == 0
+    assert printer.status["TempOfNozzle"] == 0 and printer.status["TempTargetNozzle"] == 0
+    assert printer.status["TempOfHotbed"] == 0 and printer.status["TempTargetHotbed"] == 0
+    assert printer.status["TempOfBox"] == 0
+    assert printer.status["SpeedFactor"] == 0
+    assert printer.status["FanSpeed"] == {"part": 0, "aux": 0, "chamber": 0}
+
+    d = printer.to_dict()
+    assert (d["nozzle_temp"], d["nozzle_target"], d["bed_temp"], d["bed_target"],
+            d["chamber_temp"]) == (0, 0, 0, 0, 0)
+    assert (d["layer"], d["total_layer"], d["time_remaining"], d["time_elapsed"],
+            d["speed_factor"]) == (0, 0, 0, 0, 0)
+    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (0, 0, 0)
+
+
+def test_total_layer_explicit_zero_is_not_replaced_by_the_expected_count(printer):
+    printer._expected_total_layer = 666
+    printer._cc2_state["print_status"] = {"state": "printing", "current_layer": 0, "total_layer": 0}
+    printer._apply_cc2_status()
+    assert printer.status["PrintInfo"]["TotalLayer"] == 0

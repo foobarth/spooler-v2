@@ -28,6 +28,33 @@ def set_ws_loop(loop) -> None:
     _ws_loop = loop
 
 
+#: The 2.5 payload defaults for values the canonical state now reports as null (#190).
+#: The versionless `/api/printers` route keeps these through the #186 compatibility
+#: window; canonical state (WebSocket, plugins, new clients) carries null.
+_LEGACY_PRINTER_DEFAULTS = {
+    "nozzle_temp": 0, "nozzle_target": 0,
+    "bed_temp": 0, "bed_target": 0,
+    "chamber_temp": 0, "chamber_target": 0,
+    "fan_part": 0, "fan_aux": 0, "fan_chamber": 0,
+    "layer": 0, "total_layer": 0, "time_remaining": 0,
+    "time_total": 0, "speed_factor": 100,
+    "filament_mm": 0, "filament_g": 0,
+}
+
+
+def legacy_printer_payload(payload: dict) -> dict:
+    """Translate canonical printer state back to the 2.5 versionless shape."""
+    out = dict(payload)
+    for key, default in _LEGACY_PRINTER_DEFAULTS.items():
+        if out.get(key) is None:
+            out[key] = default
+    if out.get("phase") is None:
+        out["phase"] = ""
+    if out.get("gcode_pauses") is None:
+        out["gcode_pauses"] = []
+    return out
+
+
 def broadcast_history_update(entry_id: str, printer_id: str | None, fields: dict) -> None:
     """Tell browsers that one finished print changed (reference, labels, verdict).
 

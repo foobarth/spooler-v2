@@ -11,7 +11,7 @@ export type QueuePrinter = {
 	printer_type?: string;
 	state?: string;
 	connected?: boolean;
-	time_remaining?: number;
+	time_remaining?: number | null;
 	/** How long it takes to get ready before its own clock starts (#315), and
 	 *  how far its prints usually run over the slicer's estimate (#308). */
 	warmup?: { any: number | null; finish_in_s: number | null; overrun_pct?: number | null } | null;
