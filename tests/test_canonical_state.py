@@ -392,6 +392,14 @@ def test_a_printer_with_a_counter_reports_it_and_no_estimate(monkeypatch):
     assert d["filament_mm"] == 1000
 
 
+def test_a_known_file_at_layer_zero_is_a_zero_estimate_not_null(monkeypatch):
+    import gcode
+    monkeypatch.setattr(gcode, "cached_meta", lambda name: {"filament_used_g": 100.0})
+    d = _p(_cc1_printing(0)).to_dict()
+    assert d["filament_estimated"] is True
+    assert (d["filament_mm"], d["filament_g"]) == (0.0, 0)
+
+
 def test_no_estimate_when_idle_or_the_file_is_unknown(monkeypatch):
     import gcode
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {})

@@ -42,6 +42,18 @@ _LEGACY_PRINTER_DEFAULTS = {
 }
 
 
+_LEGACY_STATUS_DEFAULTS = {
+    "TempOfNozzle": 0, "TempTargetNozzle": 0,
+    "TempOfHotbed": 0, "TempTargetHotbed": 0, "TempOfBox": 0,
+    "SpeedFactor": 100,
+}
+_LEGACY_PRINTINFO_DEFAULTS = {
+    "CurrentLayer": 0, "TotalLayer": 0, "CurrentTicks": 0, "TotalTicks": 0,
+    "PrintTime": 0, "RemainTime": 0, "TotalExtrusion": 0, "Progress": 0,
+    "PrintSpeedPct": 100,
+}
+
+
 def legacy_printer_payload(payload: dict) -> dict:
     """Translate canonical printer state back to the 2.5 versionless shape."""
     out = dict(payload)
@@ -52,6 +64,20 @@ def legacy_printer_payload(payload: dict) -> dict:
         out["phase"] = ""
     if out.get("gcode_pauses") is None:
         out["gcode_pauses"] = []
+    status = out.get("status")
+    if isinstance(status, dict):
+        status = dict(status)
+        for key, default in _LEGACY_STATUS_DEFAULTS.items():
+            if key in status and status[key] is None:
+                status[key] = default
+        pi = status.get("PrintInfo")
+        if isinstance(pi, dict):
+            pi = dict(pi)
+            for key, default in _LEGACY_PRINTINFO_DEFAULTS.items():
+                if key in pi and pi[key] is None:
+                    pi[key] = default
+            status["PrintInfo"] = pi
+        out["status"] = status
     return out
 
 

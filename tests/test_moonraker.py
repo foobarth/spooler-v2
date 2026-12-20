@@ -60,7 +60,7 @@ def test_apply_status_keeps_reported_zero_layer_and_temperatures(printer):
 
 
 def test_apply_status_missing_readings_are_null(printer):
-    printer._apply_status({})
+    printer._apply_status({"print_stats": {"state": "printing"}})
     assert printer.status["TempOfNozzle"] is None
     assert printer.status["TempTargetNozzle"] is None
     assert printer.status["TempOfHotbed"] is None

@@ -326,7 +326,7 @@ def test_calibration_only_when_idle(cc2, action, params):
     (PrusaConnection, "Prusa"),
 ])
 def test_reporting_only_printers_refuse_set_commands(cls, name):
-    p = cls("a", "10.0.0.1", name)
+    p = cls("a", "192.0.2.1", name)
     p.connected = True
     assert "temp_nozzle" in p.capabilities and "temp_bed" in p.capabilities
     assert p.to_dict()["control_available"] is False

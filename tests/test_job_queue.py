@@ -1456,3 +1456,14 @@ def test_the_queue_schedule_counts_overrun_too():
     out = job_queue.schedule([by], printers, now=100.0)
     # 100 s + 10 % = 110 s printing, plus 100 s warm-up = 210 s.
     assert out["a"]["start"] == 790.0 and out["a"]["end"] == 1000.0
+
+
+def test_the_queue_schedule_treats_unknown_remaining_on_a_busy_printer_as_unsure():
+    printers = [{"id": "p1", "printer_type": "cc1", "state": "printing", "time_remaining": None}]
+    job = {"id": "a", "status": "printing", "assigned_printer_id": "p1"}
+    waiting = {"id": "b", "status": "queued", "printer_type": "cc1", "printer_id": None,
+               "assigned_printer_id": None, "print_info": {"print_time": 100}, "quantity": 1,
+               "not_before": None, "finish_by": None}
+    out = job_queue.schedule([job, waiting], printers, now=100.0)
+    assert out["a"]["end"] is None
+    assert out["b"]["start"] is None and out["b"]["end"] is None

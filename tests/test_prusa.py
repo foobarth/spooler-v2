@@ -4,14 +4,14 @@ from printers.prusa import PrusaConnection
 
 
 def _printer():
-    p = PrusaConnection("pid1", "10.0.0.5", "Test Prusa")
+    p = PrusaConnection("pid1", "192.0.2.5", "Test Prusa")
     p.connected = True
     return p
 
 
 def test_apply_status_absent_source_values_are_null():
     p = _printer()
-    p._apply_status({}, {})
+    p._apply_status({"printer": {"state": "PRINTING"}}, {})
     pi = p.status["PrintInfo"]
     assert pi["CurrentLayer"] is None and pi["TotalLayer"] is None
     assert pi["PrintTime"] is None and pi["RemainTime"] is None

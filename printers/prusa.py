@@ -157,10 +157,15 @@ class PrusaConnection(PrinterConnection):
             asyncio.get_event_loop().create_task(self._fetch_file_filament(filename))
 
         filament_mm = None
-        if self._expected_filament_g > 0 and progress and progress > 0:
-            density     = self.filament_density or 1.24
+        if self._expected_filament_g > 0 and progress is not None:
+            density     = self._estimate_density(filename)
             expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
             filament_mm = (progress / 100.0) * expected_mm
+
+        if status_code == 0:
+            time_print  = 0
+            time_remain = 0
+            filament_mm = 0.0
 
         self.status = {
             "PrintInfo": {

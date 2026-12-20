@@ -166,6 +166,25 @@ async def test_an_unknown_nozzle_temperature_does_not_count_as_cool(monkeypatch)
     assert calls == []
 
 
+async def test_an_unknown_nozzle_while_cooling_rearms_and_never_fires(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    b = _button()
+    await _end()
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    await _status(nozzle_temp=40)
+    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
+    await _status(nozzle_temp=None)
+    machine = power.pending()[(PID, b["id"])]
+    assert machine["state"] == power.ARMED
+    assert machine["fire_at"] is None and machine["cool_since"] is None
+    _advance(10 * 60)
+    await _status(nozzle_temp=None)
+    assert calls == [] and power.pending()[(PID, b["id"])]["state"] == power.ARMED
+
+
 async def test_an_offline_printer_still_disarms_even_when_nozzle_temp_is_known():
     b = _button()
     await _end()

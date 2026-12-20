@@ -210,7 +210,9 @@ async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, 
     p.connected = True
     p.capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber",
                                 "fan_part", "fan_aux", "fan_chamber", "layer"})
-    p.status = {}
+    p.status = {"PrintInfo": {"CurrentLayer": None, "TotalLayer": None, "RemainTime": None,
+                              "PrintTime": None, "TotalExtrusion": None},
+                "TempOfNozzle": None, "SpeedFactor": None}
     monkeypatch.setattr(state, "printers", {"p1": p})
 
     d = p.to_dict()
@@ -227,6 +229,10 @@ async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, 
     assert item["speed_factor"] == 100
     assert item["phase"] == "" and item["gcode_pauses"] == []
     assert (item["filament_mm"], item["filament_g"]) == (0, 0)
+    assert item["status"]["TempOfNozzle"] == 0 and item["status"]["SpeedFactor"] == 100
+    pi = item["status"]["PrintInfo"]
+    assert (pi["CurrentLayer"], pi["TotalLayer"], pi["RemainTime"],
+            pi["PrintTime"], pi["TotalExtrusion"]) == (0, 0, 0, 0, 0)
 
 
 async def test_proxied_spoolman_assets_still_reach_the_spoolman_proxy(client, monkeypatch):

@@ -1,6 +1,7 @@
 """printers/cc2.py — error_code capture and reason surfacing."""
 
 import json
+import math
 
 import pytest
 
@@ -1242,6 +1243,8 @@ async def test_a_file_read_back_is_known_exactly_as_its_uploaded_copy(printer, m
 # ── missing vs zero readings at the driver layer (#190) ─────────────────────
 
 def test_apply_cc2_status_absent_source_values_are_null(printer):
+    printer._cc2_state["print_status"] = {"state": "printing"}
+    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
     printer._apply_cc2_status()
     pi = printer.status["PrintInfo"]
     assert pi["CurrentLayer"] is None and pi["TotalLayer"] is None
@@ -1295,8 +1298,108 @@ def test_apply_cc2_status_explicit_zero_stays_zero(printer):
     assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (0, 0, 0)
 
 
+def test_missing_remaining_time_falls_back_to_the_slicers_duration(printer):
+    printer._prev_state_str = "printing"
+    printer._expected_print_time_s = 100
+    printer._expected_filament_g = 100.0
+    printer._cc2_state["print_status"] = {
+        "state": "printing", "print_duration": 50, "current_layer": 5,
+    }
+    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer._apply_cc2_status()
+    pi = printer.status["PrintInfo"]
+    assert pi["RemainTime"] == 50
+    assert pi["TotalExtrusion"] == pytest.approx(
+        100.0 * 10.0 / (math.pi * 0.0875 ** 2 * printer.filament_density) / 2)
+
+
+def test_explicit_zero_remaining_time_is_not_replaced_by_the_estimate(printer):
+    printer._expected_print_time_s = 100
+    printer._cc2_state["print_status"] = {
+        "state": "printing", "print_duration": 50, "remaining_time_sec": 0,
+    }
+    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer._apply_cc2_status()
+    assert printer.status["PrintInfo"]["RemainTime"] == 0
+
+
+def test_idle_frame_clears_the_last_print_time(printer):
+    printer._cc2_state["print_status"] = {
+        "state": "complete", "print_duration": 1784, "remaining_time_sec": 0,
+    }
+    printer._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
+    printer._apply_cc2_status()
+    assert printer.status["PrintInfo"]["Status"] == 9
+    printer._cc2_state["print_status"]["state"] = ""
+    printer._apply_cc2_status()
+    assert printer.status["PrintInfo"]["Status"] == 0
+    assert printer.status["PrintInfo"]["PrintTime"] == 0
+
+
 def test_total_layer_explicit_zero_is_not_replaced_by_the_expected_count(printer):
     printer._expected_total_layer = 666
     printer._cc2_state["print_status"] = {"state": "printing", "current_layer": 0, "total_layer": 0}
     printer._apply_cc2_status()
     assert printer.status["PrintInfo"]["TotalLayer"] == 0
+# ── Startup frames must not finish a print that is still running ─────────────
+
+@pytest.mark.asyncio
+async def test_partial_startup_response_does_not_orphan_the_saved_running_print(printer):
+    import ledger
+    import persistence
+    import printaccount
+    from printaccount import PrintAccounting
+
+    printer._last_print_status = None
+    saved = PrintAccounting(current_spool=4, filename="g.gcode", started_at=100.0)
+    saved.observe(3000.0)
+    printaccount.save_active("pid1", saved)
+
+    # Method 1001 (device attributes) arrives first and carries no print_status.
+    await printer._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/cli1/api_response",
+        {"method": 1001, "result": {
+            "machine_model": "Centauri Carbon 2",
+            "software_version": {"ota_version": "02.01.00.00"},
+        }}))
+    assert persistence.load_history() == []
+    assert ledger.all_entries() == []
+    assert printaccount.load_active("pid1") is not None
+    assert printer._acct is None
+
+    # The full state arrives: the same print is still printing and must resume.
+    await printer._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/cli1/api_response",
+        {"method": 1002, "result": {
+            "print_status": {"state": "printing", "print_duration": 100,
+                             "remaining_time_sec": 200, "filename": "g.gcode"},
+            "machine_status": {"status": 2, "sub_status": 2075},
+        }}))
+    assert printer._acct is not None and printer._acct.print_id == saved.print_id
+    assert persistence.load_history() == []
+    assert ledger.all_entries() == []
+
+
+@pytest.mark.asyncio
+async def test_file_estimate_uses_the_slicer_density_when_spoolman_is_down(tmp_path, monkeypatch):
+    """The expected grams from method 1046 must convert to mm at the same
+    density the print once pinned, not the printer's stale 1.24 default."""
+    import gcode
+    f = tmp_path / "g.gcode"
+    f.write_text("; filament_density = 1.3\n")
+    gcode.meta_for_file(f, "g.gcode")
+    p = CC2Connection("pid1", "10.0.0.5", "Test CC2")
+    p.connected = True
+    p.filament_density = 1.24
+    p._current_filename = "g.gcode"
+    p._prev_state_str = "printing"
+    p._expected_filament_g = 77.46
+    p._cc2_state["print_status"] = {
+        "state": "printing", "print_duration": 50, "remaining_time_sec": 50,
+        "filename": "g.gcode",
+    }
+    p._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    p._apply_cc2_status()
+    import math
+    expected_mm = 77.46 * 10.0 / (math.pi * 0.0875 ** 2 * 1.3)
+    assert p.status["PrintInfo"]["TotalExtrusion"] == pytest.approx(expected_mm / 2)

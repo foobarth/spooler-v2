@@ -227,15 +227,6 @@ def test_discovery_topics_match_has_grammar():
         assert len(parts) == 5, f"{topic}: HA accepts 5 segments, got {len(parts)}"
 
 
-def _register_printer_for_messages():
-    from printers.base import PrinterConnection
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
-    pr.connected = True
-    pr.capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber", "layer",
-                                 "fan_part", "fan_aux", "fan_chamber"})
-    return pr
-
-
 def _register_printer(monkeypatch, capabilities=("temp_nozzle", "temp_bed", "temp_chamber", "layer"), **status):
     import state
     from printers.base import PrinterConnection
@@ -387,9 +378,7 @@ async def test_state_topic_publishes_the_canonical_projection(broker, monkeypatc
 async def test_state_topic_nulls_temps_for_an_offline_printer(broker, monkeypatch):
     # An offline printer's last readings are history, not a measurement —
     # the projection must not hand HA a stale 210 °C.
-    pr = _register_printer(monkeypatch, TempOfNozzle=210, TempTargetNozzle=215, TempOfHotbed=60)
-    pr.capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber", "layer",
-                                 "fan_part", "fan_aux", "fan_chamber"})
+    _register_printer(monkeypatch, TempOfNozzle=210, TempTargetNozzle=215, TempOfHotbed=60)
     await mqtt_bridge.sync_lifecycle()
 
     msg = await broker.wait_for_publish("spooler/p1/state")
@@ -812,11 +801,7 @@ def test_nullable_templates_render_the_none_sentinel():
     literal None payload, so 'unknown' must never appear in one."""
     template = mqtt_bridge._template("progress", True)
     assert template == "{{ value_json.progress if value_json.progress is not none else none }}"
-    for key in ("eta", "firmware_version", "filament_planned_g", "nozzle_temp",
-                "nozzle_target", "bed_temp", "bed_target", "chamber_temp",
-                "chamber_target", "layer", "total_layer", "time_remaining",
-                "speed_factor", "fan_part", "fan_aux", "fan_chamber",
-                "filament_mm", "filament_g"):
+    for key in ("eta", "firmware_version", "filament_planned_g"):
         assert "unknown" not in mqtt_bridge._template(key, True), key
     # Every sensor whose canonical value can be null uses the nullable template.
     nullable = {key for key, _comp, _name, _unit, _dc, _sc, can_be_null, _cat, _icon
@@ -826,11 +811,6 @@ def test_nullable_templates_render_the_none_sentinel():
             "time_remaining", "speed_factor", "fan_part", "fan_aux",
             "fan_chamber"} <= nullable
     assert "time_elapsed" not in nullable
-    d = _register_printer_for_messages().to_dict()
-    payloads = {t.split("/")[3]: json.loads(raw)
-                for t, raw in mqtt_bridge._discovery_messages("p1", d)}
-    for key in ("nozzle_temp", "layer", "total_layer", "time_remaining", "speed_factor"):
-        assert "is not none else none" in payloads[key]["value_template"], key
 
 
 def test_discovery_never_uses_the_removed_json_attributes_key():

@@ -17,6 +17,7 @@ Rules that make it safe:
 * Failures back off (30 s, 2 min, 10 min, then hourly) instead of hammering.
 """
 
+import contextlib
 import logging
 import threading
 import time
@@ -32,6 +33,13 @@ ATTENTION_AFTER = 3                        # attempts before the menu badge show
 KEEP_DAYS = 90
 
 _lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def _locked():
+    """Serialize ledger read-modify-write cycles across processes too."""
+    with _lock, persistence.file_lock(persistence.DATA_DIR / "spoolman_ledger.lock"):
+        yield
 
 
 def backoff_s(attempts: int) -> int:
@@ -110,7 +118,7 @@ def due(now: float | None = None) -> list:
 
 
 def _update(eid: str, fn) -> dict | None:
-    with _lock:
+    with _locked():
         entry = persistence.get_ledger_entry(eid)
         if entry is None:
             return None
@@ -217,7 +225,7 @@ def correct_spool(history_id: str, wrong, right) -> None:
     retry time (Spoolman went silent, or Spooler stopped mid-send), because
     moving those could deduct twice."""
     now = int(time.time())
-    with _lock:
+    with _locked():
         for e in persistence.all_ledger_entries():
             if e.get("history_id") != history_id or e.get("spool_id") != wrong or e.get("part") is None:
                 continue
@@ -263,7 +271,7 @@ def recover_interrupted() -> int:
     """At startup: entries left "sending" were interrupted, so whether Spoolman
     took them is unknown. Stop them for a person to decide (never auto-resend)."""
     n = 0
-    with _lock:
+    with _locked():
         for entry in persistence.all_ledger_entries():
             if entry.get("status") == "sending":
                 entry["status"] = "failed"
@@ -278,7 +286,7 @@ def recover_interrupted() -> int:
 def cleanup(days: int = KEEP_DAYS, now: float | None = None) -> int:
     """Forget sent/discarded entries older than `days`."""
     cutoff = (now if now is not None else time.time()) - days * 86400
-    with _lock:
+    with _locked():
         expired = [e["id"] for e in persistence.all_ledger_entries()
                    if e.get("status") not in UNSENT
                    and (e.get("sent_at") or e.get("created_at") or 0) < cutoff]

@@ -193,6 +193,11 @@ class MoonrakerConnection(PrinterConnection):
         if self._expected_print_time_s > 0 and progress > 0:
             remaining = max(0, round(self._expected_print_time_s * (1.0 - progress / 100.0)))
 
+        if status_code == 0:
+            filament_mm    = 0.0
+            remaining      = 0
+            print_duration = 0.0
+
         self.status = {
             "PrintInfo": {
                 "Status":         status_code,

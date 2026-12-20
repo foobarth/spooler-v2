@@ -210,6 +210,7 @@ class CC2Connection(PrinterConnection):
                                             # 6000 partials carry current_layer only
         self._last_active_filament_mm = 0.0 # snapshot for cancelled prints
         self._meta_fetch_filename    = ""   # avoid duplicate 1046 fetches
+        self._print_status_seen      = False # full print_status seen since connect (initial frame gate)
         # Reading a file back (#156): the printer is busy while it sends one,
         # so a start waits for a read in progress; a failed read waits too.
         self._read_lock = asyncio.Lock()
@@ -219,6 +220,7 @@ class CC2Connection(PrinterConnection):
 
     async def connect(self) -> None:
         self._prev_active_tray_id = -2
+        self._print_status_seen = False
         if not AIOMQTT_AVAILABLE:
             log.warning(f"[Printer {self.name}] aiomqtt not installed — CC2 unavailable")
             await self._broadcast_state()
@@ -546,11 +548,13 @@ class CC2Connection(PrinterConnection):
             if updates:
                 deep_merge(self._cc2_state, updates)
                 self._apply_cc2_status()
-                # This is the 5s status poller's method 1003 response, not the
-                # printer's unsolicited api_status push handled below — it still
-                # carries fresh print_status, so transitions must be checked
-                # here too or a print start/end seen only via polling is missed.
-                await self._check_print_transition()
+                if isinstance(updates.get("print_status"), dict):
+                    self._print_status_seen = True
+                # Wait for the first full print_status before deciding whether a
+                # saved print is still running: early responses such as 1001
+                # (device attributes) have no print state and would look idle.
+                if self._print_status_seen:
+                    await self._check_print_transition()
                 await self._broadcast_state()
             return
 
@@ -584,7 +588,10 @@ class CC2Connection(PrinterConnection):
 
         deep_merge(self._cc2_state, result)
         self._apply_cc2_status()
-        await self._check_print_transition()
+        if isinstance(result.get("print_status"), dict):
+            self._print_status_seen = True
+        if self._print_status_seen:
+            await self._check_print_transition()
         await self._broadcast_state()
 
     async def request_file_list(self) -> bool:
@@ -1140,7 +1147,6 @@ class CC2Connection(PrinterConnection):
         print_duration = raw_duration if raw_duration is not None else 0
         remaining      = _num(ps.get("remaining_time_sec"))
         self._note_remaining_estimate(remaining, ps.get("current_layer"))
-        remaining_num  = remaining if remaining is not None else 0
         state_str      = ps.get("state", "")
         filename_from_ps = (ps.get("filename") or ps.get("task_name") or
                             ps.get("file_name") or ps.get("file", {}).get("filename", ""))
@@ -1229,7 +1235,7 @@ class CC2Connection(PrinterConnection):
                               f"isn't mapped -- shown as Preparing.")
         elif sub_status in _SUB_STABLE:
             status_code = _SUB_STABLE[sub_status]
-        elif remaining_num > 0:
+        elif remaining is not None and remaining > 0:
             status_code = 3
         else:
             status_code = 0
@@ -1259,9 +1265,15 @@ class CC2Connection(PrinterConnection):
 
         self.phase = _cc2_phase(ms_status, sub_status, status_code)
 
-        # CC2 doesn't report remaining_time_sec — estimate from file's expected duration
-        if not remaining and state_str == "printing" and self._expected_print_time_s > 0:
+        if status_code == 0:
+            print_duration = 0
+            raw_duration = 0
+            remaining = 0
+        # CC2 doesn't report remaining_time_sec — estimate from file's expected
+        # duration, but only when it was missing: an explicit 0 is a reading.
+        elif remaining is None and state_str == "printing" and self._expected_print_time_s > 0:
             remaining = max(0, self._expected_print_time_s - print_duration)
+        remaining_num = remaining if remaining is not None else 0
 
         calc_duration  = 0 if status_code == 0 else print_duration
         calc_remaining = 0 if status_code == 0 else (remaining if remaining is not None else 0)
@@ -1303,7 +1315,7 @@ class CC2Connection(PrinterConnection):
         # CC2 MQTT never sends filament_used or reliable gcode_move.extruder.
         # Use time-progress × expected grams (from method 1046) instead.
         if self._expected_filament_g > 0:
-            density = self.filament_density or 1.24
+            density = self._estimate_density(self._current_filename)
             expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
             just_finished = state_str in ("complete", "standby") and self._prev_state_str in ("printing", "paused")
             if state_str == "printing" and (print_duration + remaining_num) > 0:

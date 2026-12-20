@@ -69,10 +69,11 @@ describe('queueSchedule', () => {
 		expect(r.jobs.d).toEqual({ printer: 'z', end: 500_000 });
 	});
 
-	it('treats a null time remaining as unknown rather than failing', () => {
+	it('treats a busy printer with null time remaining as unsure, not free now', () => {
 		const printers = { cc1: { id: 'cc1', printer_type: 'cc1', state: 'printing', time_remaining: null } };
 		const r = queueSchedule([timed('a', 1000)], printers, 0);
-		expect(r.jobs.a.end).toBe(1_000_000);
+		expect(r.printers.cc1.unsure).toBe(true);
+		expect(r.jobs.a.end).toBeNull();
 	});
 
 	it('marks a printer unsure after a job with no print time', () => {

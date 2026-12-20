@@ -107,7 +107,7 @@ value says whether it is known. Reporting and control are separate names:
   A reported `0` is a measurement and stays `0`.
 - **Control** — `set_temp_nozzle`, `set_temp_bed`, `set_temp_chamber`,
   `set_fan_part`, `set_fan_aux`, `set_fan_chamber`, plus the action names
-  (`move`, `home`, `home_axes`, `level`, `pid`, `shaper`). A printer that can
+  (`move`, `home`, `home_axes`, `level`, `pid`, `shaper`, `upload`, `light`). A printer that can
   report a temperature (e.g. Moonraker or PrusaLink) does not automatically
   accept setting it; `control_available` reads the `control=True` names.
 - `progress`, `time_elapsed` and `tray_slots` always exist and stay numeric

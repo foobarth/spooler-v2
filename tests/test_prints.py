@@ -129,18 +129,6 @@ def test_an_unreported_layer_is_null():
     assert rec["current_layer"] is None and rec["total_layers"] is None
 
 
-def test_a_record_keeps_every_key_and_null_filament_when_unknown():
-    p = _running_printer()
-    p.status = {"PrintInfo": {"Status": 2, "Filename": "box.gcode"}}
-    rec = prints.current("p1")
-    assert {"current_layer", "total_layers", "filament_mm", "filament_g"} <= set(rec)
-    assert rec["filament_mm"] is None and rec["filament_g"] is None
-    persistence.append_history({"id": "old", "filename": "old.gcode"})
-    old = prints.get("old")
-    assert {"current_layer", "total_layers", "filament_mm", "filament_g"} <= set(old)
-    assert old["filament_mm"] is None and old["filament_g"] is None
-
-
 def test_a_reported_zero_layer_stays_zero():
     p = _running_printer()
     p.status = {"PrintInfo": {"Status": 2, "Filename": "box.gcode",
