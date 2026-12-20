@@ -425,7 +425,7 @@ async def test_spool_seen_at_the_start_is_the_target_when_spoolman_is_down_at_th
     p = make_printer()
     status(p, 0); await p._check_print_transition()
     status(p, 13, 0); await p._check_print_transition()
-    await asyncio.sleep(0.05)                       # the start-of-print lookup
+    await wait_until(lambda: p._acct.start_spool == 8)     # the start-of-print lookup
     assert p._acct.start_spool == 8
     info.clear(); info["status"] = "unreachable"
     status(p, 9, 4000); await p._check_print_transition()
@@ -760,6 +760,15 @@ async def settle():
         await asyncio.gather(*pending)
 
 
+async def wait_until(condition, timeout: float = 2.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        if loop.time() >= deadline:
+            raise AssertionError("condition was not reached in time")
+        await asyncio.sleep(0.005)
+
+
 @pytest.mark.asyncio
 async def test_a_long_print_deducts_while_it_is_still_printing(make_printer):
     config.set("spoolman.deduct_every_g", 50)          # parts of 50 g, not the default
@@ -841,7 +850,7 @@ async def test_parts_are_weighed_with_the_density_of_this_print_s_spool(make_pri
     monkeypatch.setattr(base, "get_spool_density", lambda pid: 1.0)
     status(p, 0, tray=0); await p._check_print_transition()
     status(p, 13, 0, tray=0); await p._check_print_transition()
-    await asyncio.sleep(0.05)                                     # the start looks up the spool
+    await wait_until(lambda: p.filament_density == 1.0)           # the start looks up the spool
     status(p, 13, 25000, tray=0); await p._check_print_transition(); await settle()
     [part] = ledger.all_entries()
     assert part["grams"] == round(filament_g(25000, 1.0), 2)
@@ -1020,7 +1029,7 @@ async def test_a_spool_density_is_pinned_when_spoolman_goes_down_mid_print(make_
     p = make_printer()
     status(p, 0, tray=0); await p._check_print_transition()
     status(p, 13, 0, tray=0); await p._check_print_transition()
-    await asyncio.sleep(0.05)                         # start-of-print density lookup
+    await wait_until(lambda: p._acct is not None and p._acct.density_for(1) == 1.3)
     assert p.filament_density == 1.3
     status(p, 13, 20000, tray=0); await p._check_print_transition(); await settle()
     status(p, 9, 30000, tray=0); await p._check_print_transition(); await settle()
@@ -1059,12 +1068,13 @@ async def test_slicer_density_is_used_when_spoolman_is_unavailable_at_start(make
     f = tmp_path / "g.gcode"
     f.write_text("; filament used [mm] = 10000\n; filament_density = 1.3\n")
     gcode.meta_for_file(f, "g.gcode")
+    looked = []
     monkeypatch.setattr(base, "get_spool_density", lambda pid: None)
-    monkeypatch.setattr(base, "last_spool_info", lambda pid: {"status": "unreachable"})
+    monkeypatch.setattr(base, "last_spool_info", lambda pid: looked.append(pid) or {"status": "unreachable"})
     p = make_printer()
     status(p, 0, tray=0, Filename="g.gcode"); await p._check_print_transition()
     status(p, 13, 0, tray=0, Filename="g.gcode"); await p._check_print_transition()
-    await asyncio.sleep(0.05)
+    await wait_until(lambda: bool(looked))
     status(p, 13, 10000, tray=0, Filename="g.gcode"); await p._check_print_transition()
     status(p, 9, 10000, tray=0, Filename="g.gcode"); await p._check_print_transition()
     h = persistence.load_history()[0]
@@ -1082,7 +1092,7 @@ async def test_each_spool_in_a_multicolour_print_is_weighed_with_its_own_density
     p = make_printer()
     status(p, 0, tray=0); await p._check_print_transition()
     status(p, 13, 0, tray=0); await p._check_print_transition()
-    await asyncio.sleep(0.05)
+    await wait_until(lambda: p._acct is not None and p._acct.density_for(1) == 1.3)
     status(p, 13, 20000, tray=0); await p._check_print_transition(); await settle()
 
     info["spool_id"] = 2
