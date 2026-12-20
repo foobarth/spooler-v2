@@ -128,7 +128,7 @@ class TestFiring:
 
     def test_a_power_button_refuses_while_a_vendor_switch_is_busy(self, monkeypatch):
         called = []
-        monkeypatch.setattr(buttons.power_vendors, "toggle",
+        monkeypatch.setattr(buttons.vendors, "toggle",
                             lambda *a, **k: called.append(1) or {"state": "off", "status": 200})
         b = buttons.add_button("Plug", None, kind="power", placement="p1",
                                vendor="home_assistant", base_url="http://ha.example.com:8123",
