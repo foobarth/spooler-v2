@@ -68,8 +68,9 @@ import logs
 import uploads
 from plugins import host as plugin_host
 from backup import check_startup_backup, daily_backup_loop
-from persistence import (DATA_DIR, cleanup_orphan_snapshots, current_version, load_printers,
-                         load_tray_map, migrate_history_ids, open_store, version_channel)
+from persistence import (DATA_DIR, acquire_instance_lock, cleanup_orphan_snapshots,
+                         current_version, load_printers, load_tray_map, migrate_history_ids,
+                         open_store, release_instance_lock, version_channel)
 import printaccount
 import prints
 import transport
@@ -153,6 +154,15 @@ async def main() -> None:
     logs.setup()
     version, channel = current_version(), version_channel()
     logs.log_startup(version, channel)
+
+    # One Spooler per DATA_DIR. A rolling deployment starts the new process
+    # before stopping the old one; wait for the old process to exit instead of
+    # connecting to the same printers and booking deductions twice.
+    def _waiting_for_instance_lock():
+        log.warning("[Startup] Another Spooler instance is using this data folder — "
+                    "waiting for it to stop …")
+    acquire_instance_lock(on_wait=_waiting_for_instance_lock)
+
     if ws_serve is None:
         print("\n[ERROR] Please install the 'websockets' package first.")
         print("  python3 -m venv venv && . venv/bin/activate && pip install websockets")
@@ -334,6 +344,7 @@ async def main() -> None:
             for task in server_tasks:
                 task.cancel()
             await asyncio.gather(*server_tasks, return_exceptions=True)
+        release_instance_lock()
         log.info("Shutting down.")
 
 
