@@ -455,7 +455,7 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
         return _redirect("/login")
 
     if bare == "/old" or bare.startswith("/old/"):
-        rel = bare[len("/old"):].lstrip("/")
+        rel = bare[len("/old"):].lstrip("/\\")  # never //host or /\host, see /new above
         rel = "" if rel in ("index.html", "style.css") or rel.startswith("app-") else rel
         return _redirect("/" + rel + (f"?{query}" if query else ""), 301)
 
