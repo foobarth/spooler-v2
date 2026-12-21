@@ -18,7 +18,8 @@ const sidebars: SidebarsConfig = {
 		'api',
 		'plugins',
 		'history',
-		'backup'
+		'backup',
+		'storage'
 	]
 };
 
