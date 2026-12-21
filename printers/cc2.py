@@ -216,6 +216,7 @@ class CC2Connection(PrinterConnection):
         self._read_lock = asyncio.Lock()
         self._read_failed: dict[str, float] = {}
         self._read_after_print = ""        # the file name to read back once idle
+        self._read_tasks: set[asyncio.Task] = set()   # strong refs to fire-and-forget read-backs
         self.start_error = ""              # why the last start was refused/failed, for the UI
 
     async def connect(self) -> None:
@@ -1010,12 +1011,14 @@ class CC2Connection(PrinterConnection):
             return
         self._read_after_print = ""
         try:
-            asyncio.get_running_loop().create_task(self.learn_file(name))
+            task = asyncio.get_running_loop().create_task(self.learn_file(name))
         except RuntimeError:
             # No running loop: a status applied outside the event loop (a test,
             # or a replay). Nothing to read back then; learn_file logs its own
             # failures, so nothing is lost by skipping it here.
-            pass
+            return
+        self._read_tasks.add(task)
+        task.add_done_callback(self._read_tasks.discard)
 
     def _idle(self) -> bool:
         return (self._cc2_state.get("machine_status") or {}).get("status") == 1

@@ -83,6 +83,7 @@ BACKUP_FILES = [
     "service_log.json",
     "users.json",                 # users and roles
     "features.json",              # which features are on
+    "onboarding.json",            # whether the setup checklist (#376) is finished or dismissed
     "integrations.json",          # MQTT, Spoolman address, backup interval ... (config.py)
     "buttons.json",               # webhook buttons
     "control_log.json",           # advanced-control command log

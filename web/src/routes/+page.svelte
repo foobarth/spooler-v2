@@ -10,6 +10,8 @@
 	import FileBrowser from '#lib/spooler/FileBrowser.svelte';
 	import PrintOptions from '#lib/spooler/PrintOptions.svelte';
 	import AddPrinterDialog from '#lib/spooler/AddPrinterDialog.svelte';
+	import SetupCard from '#lib/spooler/SetupCard.svelte';
+	import { loadOnboarding, type OnboardingStatus } from '#lib/spooler/onboarding.js';
 	import { gridMin } from '#lib/spooler/printer-layout.js';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { history } from '#lib/spooler/history.svelte.js';
@@ -25,6 +27,16 @@
 	const q = $derived(queueCounts());
 	// Adding and scanning for printers needs printers.manage, like the current frontend.
 	const canManage = $derived(live.perms.includes('printers.manage'));
+	// The first-run setup checklist (#376) is for whoever manages settings.
+	const canSetUp = $derived(live.perms.includes('settings.manage'));
+	let onboarding = $state<OnboardingStatus | null>(null);
+	// Read it once allowed, and again when the printer count changes (a printer
+	// added here or in another tab ticks its step).
+	$effect(() => {
+		if (!canSetUp) return;
+		void printers.length;
+		loadOnboarding().then((s) => (onboarding = s));
+	});
 
 	const stats = $derived([
 		{ icon: Printer, label: 'Printing', value: `${printing} of ${printers.length}` },
@@ -82,6 +94,10 @@
 						<Button href={loginUrl}>Sign in</Button>
 					</Card.Content>
 				</Card.Root>
+			{/if}
+
+			{#if canSetUp && onboarding?.show}
+				<SetupCard bind:status={onboarding} />
 			{/if}
 
 			<div class="mb-4 grid grid-cols-2 gap-3 md:mb-6 md:gap-4 lg:grid-cols-4">

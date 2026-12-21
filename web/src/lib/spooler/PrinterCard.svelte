@@ -18,7 +18,7 @@
 	import { ask } from './confirm.svelte';
 	import { queueCall } from './queue-api';
 	import { toast } from 'svelte-sonner';
-	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, offlineText, pauses, reasonText, shortName, singleSpool, slots, stateOf } from './view';
+	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, shortName, singleSpool, slots, stateOf } from './view';
 	import { cameraFeed } from './camera-feed.svelte';
 
 	// The card lays itself out from its own width: a wide card puts the camera beside the details,
@@ -62,7 +62,7 @@
 	const pct = $derived(Math.round(p.progress ?? 0));
 	// The spools grow with the card, so a wide card's detail rail does not end in a large blank.
 	const reelSize = 'clamp(36px, 8cqi, 96px)';
-	const pz = $derived(pauses(p));
+	const pl = $derived(fileEvents(p));
 	const reason = $derived(p.state_reason ? reasonText(p.state_reason) : null);
 	const stale = $derived(isStale(p, live.serverNow()));
 	const capturing = $derived(live.forensicsActive.some((s) => s.printer_id === null || s.printer_id === p.id));
@@ -201,8 +201,13 @@
 					</div>
 					<div class="relative">
 						<Progress value={pct} class="h-1.5" />
-						{#each pz.ticks as t (t.layer)}
-							<span class="absolute -top-0.5 left-(--at) h-2.5 w-0.5 rounded bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
+						{#each pl.ticks as t, i (i)}
+							{#if t.kind === 'pause'}
+								<span class="absolute -top-0.5 left-(--at) h-2.5 w-0.5 rounded bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
+							{:else}
+								<!-- A filament change, in the colour it changes to (#396); .swatch's border keeps a light or dark colour visible on the bar. -->
+								<span class="swatch absolute -top-0.5 left-(--at) h-2.5 w-1 -translate-x-1/4 rounded-sm" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
+							{/if}
 						{/each}
 					</div>
 					<div class="space-y-1.5">
@@ -228,12 +233,15 @@
 					{#if p.filament_notice}
 						<div class="flex items-start gap-1.5 text-xs text-warning"><TriangleAlert class="mt-0.5 size-3.5 shrink-0" />{p.filament_notice}</div>
 					{/if}
-					{#if pz.next || isPaused(p)}
+					{#if pl.next || isPaused(p)}
 						<div class="flex flex-wrap gap-1.5 text-xs">
 							{#if isPaused(p)}<Badge variant="outline">Paused — finish time updates when print resumes</Badge>{/if}
-							{#if pz.next}
-								<Badge variant="outline" class="border-warning/40 text-warning">
-									Pause at layer {pz.next.layer}{pz.next.eta == null ? '' : pz.next.eta < 60 ? ' · any moment' : ` · ~${duration(pz.next.eta)}, around ${pz.next.at}`}{pz.next.z != null ? ` · z ${pz.next.z}` : ''}
+							{#if pl.next?.kind === 'pause'}
+								<Badge variant="outline" class="border-warning/40 text-warning h-auto max-w-full text-left whitespace-normal">{nextEventText(pl.next)}</Badge>
+							{:else if pl.next}
+								<Badge variant="outline" class="h-auto max-w-full gap-1.5 text-left whitespace-normal">
+									<span class="swatch size-2.5 shrink-0" style:--swatch={pl.next.color || null} aria-hidden="true"></span>
+									{nextEventText(pl.next)}
 								</Badge>
 							{/if}
 						</div>

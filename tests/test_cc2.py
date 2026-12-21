@@ -1,5 +1,6 @@
 """printers/cc2.py — error_code capture and reason surfacing."""
 
+import asyncio
 import json
 import math
 
@@ -32,6 +33,23 @@ def printer():
     p._mqtt_client_id = "cli1"
     p._mqtt_registered = True
     return p
+
+
+async def _wait_until(condition, timeout: float = 2.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        if loop.time() >= deadline:
+            raise AssertionError("condition was not reached in time")
+        await asyncio.sleep(0.005)
+
+
+async def _await_read_back(printer) -> None:
+    """Await the tracked read-back task instead of sleeping a fixed time."""
+    tasks = list(printer._read_tasks)
+    if tasks:
+        await asyncio.gather(*tasks)
+    assert printer._read_tasks == set()
 
 
 def test_protocol_reason_hint_none_without_error_code(printer):
@@ -1053,12 +1071,12 @@ async def test_a_failed_read_is_not_retried_at_once(printer, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_start_waits_for_a_read_in_progress(printer, monkeypatch):
-    import asyncio
     import threading
     import uploads
-    release, order = threading.Event(), []
+    release, entered, order = threading.Event(), threading.Event(), []
 
     def slow(host, port, filename, token, dest, **kw):
+        entered.set()
         release.wait(5)
         order.append("read done")
         dest.write_bytes(GCODE)
@@ -1071,9 +1089,9 @@ async def test_a_start_waits_for_a_read_in_progress(printer, monkeypatch):
     printer.send_cmd = send
     idle(printer)
     learning = asyncio.create_task(printer.learn_file("plate.gcode"))
-    await asyncio.sleep(0.05)
+    await _wait_until(entered.is_set)
     starting = asyncio.create_task(printer.start_print_file("plate.gcode"))
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0)
     assert order == []                                   # the start is held back
     release.set()
     await learning
@@ -1083,26 +1101,25 @@ async def test_a_start_waits_for_a_read_in_progress(printer, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_file_printed_straight_from_the_slicer_is_read_back_once_the_printer_is_idle(printer, fetches):
-    import asyncio
     import gcode
     printer._cc2_state["print_status"] = {"state": "printing", "filename": "plate.gcode"}
     printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}
     printer._apply_cc2_status()
-    await asyncio.sleep(0.05)
+    await _await_read_back(printer)
     assert fetches == []                                   # busy: not now
 
     printer._cc2_state["print_status"] = {"state": "complete", "filename": "plate.gcode"}
     printer._apply_cc2_status()
-    await asyncio.sleep(0.05)
+    await _await_read_back(printer)
     assert fetches == []                                   # still not idle
 
     idle(printer)
     printer._apply_cc2_status()
-    await asyncio.sleep(0.05)
+    await _await_read_back(printer)
     assert [f[2] for f in fetches] == ["plate.gcode"]
     assert gcode.cached_meta("plate.gcode")["pauses"]
     printer._apply_cc2_status()
-    await asyncio.sleep(0.05)
+    await _await_read_back(printer)
     assert len(fetches) == 1                               # once
 
 
@@ -1137,7 +1154,7 @@ async def test_a_read_that_waited_behind_a_start_does_not_ask_a_busy_printer(pri
     printer.send_cmd = send
     async with printer._read_lock:                       # a start holds the printer
         learning = asyncio.create_task(printer.learn_file("other.gcode"))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         await printer._start_print_file("plate.gcode")
     assert not await learning
     assert fetches == []
@@ -1209,7 +1226,7 @@ async def test_an_upload_waits_for_a_read_in_progress(printer, monkeypatch, tmp_
     src.write_bytes(GCODE)
     async with printer._read_lock:
         up = asyncio.create_task(printer.upload_file(src, "a.gcode"))
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         order.append("read done")
     await up
     assert order == ["read done", "upload"]
