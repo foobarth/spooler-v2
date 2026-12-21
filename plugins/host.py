@@ -102,7 +102,7 @@ CANONICAL_PRINTER_KEYS = frozenset({
     "supports_upload", "supports_light", "auto_light", "capabilities",
     "control_available", "limits", "controls_verified", "upload_unsupported_reason",
     "spaghetti", "dataset", "filament_mm", "filament_g", "filament_estimated",
-    "filename", "filament_planned_g", "gcode_pauses", "gcode_layers",
+    "filename", "filament_planned_g", "gcode_pauses", "gcode_layers", "gcode_events",
     "nozzle_temp", "nozzle_target", "bed_temp", "bed_target", "chamber_temp",
     "chamber_target", "fan_part", "fan_aux", "fan_chamber", "progress", "layer",
     "total_layer", "time_remaining", "time_elapsed", "speed_factor", "tray_slots",

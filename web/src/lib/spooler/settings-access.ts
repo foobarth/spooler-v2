@@ -6,7 +6,8 @@ const NEEDS: Record<string, string> = {
 	'/settings/backup': 'backup.manage',
 	'/settings/integrations': 'settings.manage',
 	'/settings/plugins': 'settings.manage',
-	'/settings/forensics': 'maintenance'
+	'/settings/forensics': 'maintenance',
+	'/settings/storage': 'maintenance'
 };
 
 export function settingsNeeds(pathname: string): string | null {

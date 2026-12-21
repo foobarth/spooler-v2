@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Settings: the menu of every settings page.
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { Sun, ChevronRight, KeyRound, Users, Printer, Zap, Bell, Archive, Plug, Code, ToggleLeft, Puzzle, FileSearch, RotateCcw } from '@lucide/svelte';
+	import { Sun, ChevronRight, KeyRound, Users, Printer, Zap, Bell, Archive, Plug, Code, ToggleLeft, Puzzle, FileSearch, HardDrive, RotateCcw } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { setOnboardingDone } from '#lib/spooler/onboarding.js';
@@ -34,6 +34,7 @@
 		] },
 		{ title: 'System', items: [
 			...(live.enabled('backup') && canOpenSettings('/settings/backup', live.perms) ? [{ icon: Archive, label: 'Backup', href: resolve('/settings/backup') }] : []),
+			...(canOpenSettings('/settings/storage', live.perms) ? [{ icon: HardDrive, label: 'Storage', href: resolve('/settings/storage') }] : []),
 			...(canOpenSettings('/settings/integrations', live.perms) ? [{ icon: Plug, label: 'Services and data', href: resolve('/settings/integrations') }] : []),
 			...(canOpenSettings('/settings/plugins', live.perms) ? [{ icon: Puzzle, label: 'Plugins', href: resolve('/settings/plugins') }] : []),
 			...(canOpenSettings('/settings/api', live.perms) ? [{ icon: Code, label: 'API access', href: resolve('/settings/api') }] : []),
