@@ -1431,3 +1431,29 @@ async def test_file_estimate_uses_the_slicer_density_when_spoolman_is_down(tmp_p
     import math
     expected_mm = 77.46 * 10.0 / (math.pi * 0.0875 ** 2 * 1.3)
     assert p.status["PrintInfo"]["TotalExtrusion"] == pytest.approx(expected_mm / 2)
+
+
+# #372: the CC2's end burst (state still "printing", remaining_time_sec 0,
+# sometimes duration 0 too) must not bring the slicer's estimate back once the
+# printer has reported a real time left during this print: the time left is
+# unknown then (#190), not the slicer's leftover.
+
+def _frame(printer, duration, remaining):
+    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": duration,
+                                          "remaining_time_sec": remaining}
+    printer._apply_cc2_status()
+    return printer.to_dict()["time_remaining"]
+
+
+@pytest.mark.parametrize("duration", [3100, 0])
+def test_the_end_burst_does_not_make_the_time_left_jump_back_up(printer, duration):
+    assert _frame(printer, 10, 3500) == 3500          # print start: the printer's own figure
+    printer._expected_print_time_s = 3600             # the slicer planned an hour
+    assert _frame(printer, 3000, 90) == 90            # it ran faster: 90 s left
+    assert _frame(printer, duration, 0) is None       # the burst: unknown, not 500 s or the whole hour again
+
+
+def test_the_slicer_estimate_still_fills_in_before_the_printer_reports_a_time(printer):
+    printer._expected_print_time_s = 3600
+    assert _frame(printer, 60, 0) == 3540
