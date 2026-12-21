@@ -230,3 +230,26 @@ def test_auto_off_helpers_arm_and_due_time_inside_window():
     # due exactly at the end is no longer inside the window
     assert quiet_hours.auto_off_problem(w, start, end) is not None
     assert "ends before" in (quiet_hours.auto_off_problem(w, start, end + 60) or "")
+
+
+def test_http_integrations_patch_can_swap_the_window(monkeypatch):
+    import http_handler
+
+    config.set("quiet_hours.start", "22:00")
+    config.set("quiet_hours.end", "07:00")
+
+    def _patch(values):
+        h = http_handler.SPHandler.__new__(http_handler.SPHandler)
+        h._read_body = lambda: json.dumps({"values": values}).encode()
+        got = []
+        h._json = lambda body, code=200: got.append((code, body))
+        h._handle_patch_integrations()
+        return got[0]
+
+    code, body = _patch({"quiet_hours.start": "07:00", "quiet_hours.end": "22:00"})
+    assert code == 200, body
+    assert config.get("quiet_hours.start") == "07:00"
+    assert config.get("quiet_hours.end") == "22:00"
+    code, body = _patch({"quiet_hours.start": "08:00", "quiet_hours.end": "08:00"})
+    assert code == 400 and "different" in body["error"]
+    assert config.get("quiet_hours.start") == "07:00" and config.get("quiet_hours.end") == "22:00"

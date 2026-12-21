@@ -228,8 +228,15 @@ async def _on_status(payload: dict) -> None:
                 continue
             if _now() - machine["cool_since"] < SETTLE_S:
                 continue
+            delay_s = machine["delay_min"] * 60
+            if (button.get("auto_off_mode") or "always") == "quiet_hours":
+                problem = quiet_hours.auto_off_problem(
+                    quiet_hours.load_window(), _wall_now(), _wall_now() + delay_s)
+                if problem:
+                    await _disarm(key, problem)
+                    continue
             machine["state"] = COOLING
-            machine["fire_at"] = _now() + machine["delay_min"] * 60
+            machine["fire_at"] = _now() + delay_s
             log.info("[Power] %s: nozzle at %.0f °C, switching off in %d min",
                      button.get("label"), nozzle, machine["delay_min"])
             await _broadcast(button["id"], COOLING)
@@ -283,6 +290,12 @@ async def _fire(key: tuple[str, str], button: dict, nozzle: float) -> None:
             "type": "button_state", "button_id": button["id"], "auto_off_state": None,
         })
         return
+    if (button.get("auto_off_mode") or "always") == "quiet_hours":
+        problem = quiet_hours.auto_off_problem(
+            quiet_hours.load_window(), _wall_now(), _wall_now() + RETRY_S)
+        if problem:
+            await _disarm(key, problem)
+            return
     machine["state"] = COOLING
     machine["fire_at"] = _now() + RETRY_S
     log.warning("[Power] %s: switch-off failed (%s), retrying in %d s",

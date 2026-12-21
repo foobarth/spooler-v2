@@ -245,7 +245,7 @@ def get(key: str):
     return field.default
 
 
-def _validate(field: Field, value):
+def _validate(field: Field, value, check_pair: bool = True):
     if field.key in ("quiet_hours.start", "quiet_hours.end"):
         import quiet_hours
         text = str(value).strip()
@@ -253,13 +253,14 @@ def _validate(field: Field, value):
             quiet_hours.parse_time(text)
         except ValueError as e:
             raise ConfigError(f"{field.label}: {e}") from None
-        other_key = "quiet_hours.end" if field.key.endswith(".start") else "quiet_hours.start"
-        other = str(get(other_key)).strip()
-        try:
-            if quiet_hours.parse_time(other) == quiet_hours.parse_time(text):
-                raise ConfigError(f"{field.label}: quiet hours start and end must be different.")
-        except ValueError:
-            pass    # the other stored value is malformed; this one is still valid alone
+        if check_pair:
+            other_key = "quiet_hours.end" if field.key.endswith(".start") else "quiet_hours.start"
+            other = str(get(other_key)).strip()
+            try:
+                if quiet_hours.parse_time(other) == quiet_hours.parse_time(text):
+                    raise ConfigError(f"{field.label}: quiet hours start and end must be different.")
+            except ValueError:
+                pass    # the other stored value is malformed; this one is still valid alone
         return text
     if field.key == "quiet_hours.timezone":
         import quiet_hours
@@ -298,13 +299,13 @@ def _validate(field: Field, value):
     return str(value)
 
 
-def set(key: str, value) -> None:
+def set(key: str, value, *, check_pair: bool = True) -> None:
     if key not in FIELDS:
         raise ConfigError(f"Unknown config key: {key!r}")
     if LOCK_CONFIG:
         raise ConfigError(f"{FIELDS[key].label} is locked by SPOOLER_LOCK_CONFIG.")
     field = FIELDS[key]
-    validated = _validate(field, value)
+    validated = _validate(field, value, check_pair=check_pair)
     with _lock:
         overrides = _load_overrides()
         overrides[key] = validated

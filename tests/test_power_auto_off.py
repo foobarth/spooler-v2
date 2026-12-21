@@ -534,11 +534,8 @@ async def test_quiet_mode_cancels_when_the_window_ends_before_switch_off_is_due(
     _advance(power.SETTLE_S)
     _wall[0] += power.SETTLE_S
     await _status(nozzle_temp=40)
-    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
-    # The 5 min wait now runs past 07:00: the next status cancels it and leaves
-    # the printer on rather than deferring to the next night.
-    _wall[0] += 10
-    await _status(nozzle_temp=40)
+    # The 5 min wait would run past 07:00, so it is cancelled at once and the
+    # printer stays on rather than deferring to the next night.
     assert power.pending() == {}
     assert calls == []
     assert buttons.get_state(b["id"]) is None      # never claimed it switched off
@@ -583,15 +580,11 @@ async def test_quiet_mode_cancels_a_retry_that_would_cross_the_window_end(monkey
     _wall[0] += 60                      # 06:59:30, first attempt due and fails
     await _status(nozzle_temp=40)
     assert calls == [1]
-    machine = power.pending()[(PID, b["id"])]
-    assert machine["state"] == power.COOLING and machine["attempts"] == 1
     # Retry is one minute away, due at 07:00:30, after the window ends. Even
     # while still inside the window now, it must cancel rather than retry.
-    _wall[0] += 15                      # 06:59:45, monotonic clock still before retry
-    await _status(nozzle_temp=40)
     assert power.pending() == {}
-    assert calls == [1]
-    assert "auto_off_state" not in {k: v for k, v in _broadcasts[-1].items() if v is not None}
+    assert _broadcasts[-1] == {"type": "button_state", "button_id": b["id"],
+                               "auto_off_state": None}
 
 
 async def test_always_mode_ignores_quiet_hours(monkeypatch):

@@ -1167,6 +1167,19 @@ class AdminMixin(HandlerBase):
             return
 
         errors = {}
+        # Quiet-hours start and end must differ, but swapping them in one save
+        # must work, so check the final pair together and skip the per-key check.
+        batch_pair = "quiet_hours.start" in values and "quiet_hours.end" in values
+        if batch_pair:
+            final_tz = values.get("quiet_hours.timezone", config.get("quiet_hours.timezone"))
+            try:
+                quiet_hours.parse_window(
+                    str(values["quiet_hours.start"]).strip(),
+                    str(values["quiet_hours.end"]).strip(),
+                    str(final_tz or ""))
+            except ValueError as e:
+                self._json({"error": str(e)}, 400)
+                return
         for key, value in values.items():
             field = config.FIELDS.get(key)
             if field is None:
@@ -1175,7 +1188,8 @@ class AdminMixin(HandlerBase):
             if field.type == "secret" and value == "":
                 continue  # blank secret field on save means "leave unchanged"
             try:
-                config.set(key, value)
+                config.set(key, value,
+                           check_pair=not (batch_pair and key in ("quiet_hours.start", "quiet_hours.end")))
             except config.ConfigError as e:
                 errors[key] = str(e)
         for key in clear_keys:
