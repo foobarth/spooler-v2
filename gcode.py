@@ -29,7 +29,8 @@ THUMB_BYTES = 4 * 1024 * 1024      # slicers put their preview pictures at the t
 # parses are redone. 6: pause layers from ``;LAYER_CHANGE`` when the file has
 # no per-layer ``;LAYER:N`` (#173). 7: the time map per layer (#158).
 # 8: a pause counts on the layer the printer stops at, and the time map follows (#303).
-META_VERSION = 8
+# 9: the pauses are kept as events, one ordered list for all planned events (#396).
+META_VERSION = 9
 # The cache keeps the newest parses only: one entry per uploaded file would
 # otherwise grow forever, and each holds a per-layer time map (#158). Generous,
 # because a printer can print a file uploaded long ago (cached_meta).
@@ -175,9 +176,13 @@ def scan_pauses(path: Path) -> list:
 
 
 def scan_file(path: Path) -> dict:
-    """One pass over a file: {"pauses", "time_map"}.
+    """One pass over a file: {"events", "pauses", "time_map"}.
 
-    pauses: the slicer's pauses, as [{"line", "layer", "z", "pct"}], sorted.
+    events: what the file plans to happen during the print, in file order, as
+    [{"kind", "line", "layer", "z", "pct"}] (#396). Today the only kind is
+    "pause"; a tool change in a multi-colour file is not one.
+
+    pauses: the "pause" events without their kind, as before.
 
     Orca/Elegoo writes ``;PAUSE_PRINT`` before the ``M600`` it runs, so the two
     count as one pause. ``M0``/``M1`` and Klipper's ``M400 U1`` are pauses too.
@@ -196,7 +201,7 @@ def scan_file(path: Path) -> dict:
     layer (0-based, as the pauses), the slicer time at which it starts (#158);
     None without a dense map. A full pass: the file is only local when Spooler
     receives it."""
-    pauses = []
+    events = []
     points = []                  # (line, M73 P): the slicer's time map
     minutes: list = []               # (line, R): where the slicer's minutes left first drop to R
     layer_starts: dict = {}      # layer -> the line it starts on
@@ -228,16 +233,23 @@ def scan_file(path: Path) -> dict:
                 if m73.group(2) is not None and (not minutes or int(m73.group(2)) < minutes[-1][1]):
                     minutes.append((number, int(m73.group(2))))
             elif _PAUSE_CMD_RE.match(s):
-                pause = {"line": number, "layer": None, "z": z}
-                pauses.append(pause)
+                pause = {"kind": "pause", "line": number, "layer": None, "z": z}
+                events.append(pause)
                 raw.append((pause, numbered, layer_changes))
     for pause, n, changes in raw:
         pause["layer"] = (changes - 1 if changes else None) if layer_changes else n
     if not layer_changes:
         layer_starts = numbered_starts
     if len(points) >= 3:
-        _add_time_positions(pauses, points)
-    return {"pauses": pauses, "time_map": _time_map(minutes, layer_starts, total_s, number)}
+        _add_time_positions(events, points)
+    return {"events": events, "pauses": _pauses_of(events),
+            "time_map": _time_map(minutes, layer_starts, total_s, number)}
+
+
+def _pauses_of(events: list) -> list:
+    """The "pause" events, without their kind: the shape pause readers know."""
+    return [{k: v for k, v in e.items() if k != "kind"}
+            for e in events if isinstance(e, dict) and e.get("kind") == "pause"]
 
 
 def filament_tools(meta: dict) -> list[dict]:
@@ -336,15 +348,15 @@ def meta_for_file(path: Path, filename: str) -> dict:
     meta = parse_gcode_meta(head, tail)
     try:
         scanned = scan_file(path)
-        meta["pauses"], meta["time_map"] = scanned["pauses"], scanned["time_map"]
+        meta["events"], meta["time_map"] = scanned["events"], scanned["time_map"]
     except OSError:
-        meta["pauses"], meta["time_map"] = [], None
+        meta["events"], meta["time_map"] = [], None
     cache.pop(cache_key, None)                 # re-insert: newest last, for cached_meta()
     cache[cache_key] = {**meta, "_v": META_VERSION}
     for old in list(cache)[:max(0, len(cache) - META_CACHE_KEEP)]:
         del cache[old]                          # oldest first
     _save_cache(cache)
-    return meta
+    return _public(meta)
 
 
 def cached_meta(filename: str) -> dict:
@@ -370,4 +382,12 @@ def _save_cache(cache: dict) -> None:
 
 
 def _public(meta: dict) -> dict:
-    return {k: v for k, v in meta.items() if k != "_v"}
+    """A cached parse as readers see it: with both its events and its pauses.
+    A parse from before the events (META_VERSION 8, kept for a file that is
+    gone) has only pauses, which read as pause events."""
+    out = {k: v for k, v in meta.items() if k != "_v"}
+    if isinstance(out.get("events"), list):
+        out["pauses"] = _pauses_of(out["events"])
+    elif isinstance(out.get("pauses"), list):
+        out["events"] = [{"kind": "pause", **p} for p in out["pauses"] if isinstance(p, dict)]
+    return out
