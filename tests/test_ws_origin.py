@@ -56,7 +56,7 @@ async def test_spoolers_own_page_is_let_in():
 
 
 async def test_the_page_on_spoolers_http_port_may_use_the_old_websocket_port():
-    ws = await _connect({"Host": "192.168.1.20:8765", "Origin": "http://192.168.1.20:8080"})
+    ws = await _connect({"Host": "192.0.2.20:8765", "Origin": "http://192.0.2.20:8080"})
     assert ws.closed is None and ws.sent
 
 
@@ -66,12 +66,12 @@ async def test_a_client_without_origin_is_not_a_browser_and_is_let_in():
 
 
 async def test_behind_a_proxy_that_rewrites_host_the_forwarded_host_counts():
-    ws = await _connect({"Host": "127.0.0.1:8080", "X-Forwarded-Host": "spooler.example.com",
+    ws = await _connect({"Host": "spooler-backend.example:8080", "X-Forwarded-Host": "spooler.example.com",
                          "Origin": "https://spooler.example.com"})
     assert ws.closed is None and ws.sent
 
 
 async def test_an_origin_listed_in_ws_allowed_origins_is_let_in(monkeypatch):
     monkeypatch.setenv("WS_ALLOWED_ORIGINS", "https://dash.example.com, https://other.example")
-    ws = await _connect({"Host": "127.0.0.1:8080", "Origin": "https://dash.example.com"})
+    ws = await _connect({"Host": "spooler-backend.example:8080", "Origin": "https://dash.example.com"})
     assert ws.closed is None and ws.sent
