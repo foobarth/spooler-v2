@@ -112,14 +112,14 @@ value says whether it is known. Reporting and control are separate names:
   accept setting it; `control_available` reads the `control=True` names.
 - `progress`, `time_elapsed` and `tray_slots` always exist and stay numeric
   (`0` when there is nothing to report yet). `phase` and `firmware_version`
-  are `null` rather than `""`; `gcode_pauses` is `[]` when Spooler saw the
-  file with no pauses and `null` when it never saw the file.
+  are `null` rather than `""`; `gcode_pauses` and `gcode_events` are `[]`
+  when Spooler saw the file with none and `null` when it never saw the file.
 
 This null rule is the canonical state (WebSocket `printer_update`, plugin
 `core.printers` and `core.prints`). The old versionless `GET /api/printers`
 route keeps the 2.5 `0`/`""` defaults during the compatibility window
 through a translation, and external API v1 keeps its documented response
-shape (`gcode_pauses` stays `[]` when the file was never seen).
+shape (`gcode_pauses` and `gcode_events` stay `[]` when the file was never seen).
 
 ## Uninstall
 

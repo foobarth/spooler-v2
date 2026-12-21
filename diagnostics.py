@@ -22,6 +22,7 @@ from pathlib import Path
 import state
 from features import _auth_on, describe_all
 import persistence
+import storage_inventory
 import store
 from persistence import current_version
 
@@ -224,11 +225,48 @@ def printer_summary(p) -> dict:
     }
 
 
+def _storage_lines(storage: dict) -> list[str]:
+    """The redacted storage summary: class counts/bytes and disk free/total.
+    The storage report contains no paths or file names; only static labels and
+    sizes are printed."""
+    raw_disk = storage.get("disk")
+    disk: dict = raw_disk if isinstance(raw_disk, dict) else {}
+    free = disk.get("free_bytes")
+    total = disk.get("total_bytes")
+    used = disk.get("used_bytes")
+    lines = ["== Storage =="]
+    if isinstance(total, int) and isinstance(free, int):
+        line = (f"Disk: {storage_inventory.format_bytes(free)} free of "
+                f"{storage_inventory.format_bytes(total)}")
+        if isinstance(used, int):
+            line += f" ({storage_inventory.format_bytes(used)} used)"
+        if storage.get("low_free"):
+            line += " (LOW FREE)"
+        lines.append(line)
+    else:
+        lines.append("Disk: unknown")
+    classes = storage.get("classes")
+    for cls in classes if isinstance(classes, list) else []:
+        if not isinstance(cls, dict):
+            continue
+        label = str(cls.get("label") or cls.get("id") or "?")
+        count = cls.get("count", 0)
+        size = cls.get("bytes")
+        size_text = storage_inventory.format_bytes(size if isinstance(size, int) else None)
+        line = f"  {label}: {count} files, {size_text}"
+        if isinstance(cls.get("unreadable"), int) and cls["unreadable"]:
+            line += f", {cls['unreadable']} unreadable"
+        lines.append(line)
+    lines += ["Details under Settings -> Storage.", ""]
+    return lines
+
+
 def build_report(printer_id: str | None = None,
                  visible_printer_ids: set[str] | None = None,
                  include_logs: bool = True,
                  plugins: dict | None = None,
-                 include_plugin_records: bool = True) -> str:
+                 include_plugin_records: bool = True,
+                 storage: dict | None = None) -> str:
     """printer_id None/"" = all printers, "none" = no printer, otherwise
     only the printer with that id.
 
@@ -248,7 +286,10 @@ def build_report(printer_id: str | None = None,
     state (what is loaded and why not), not printer-scoped; the records below
     are the history of what happened. `include_plugin_records=False` hides
     plugin records too: both can carry a handler's free text (a file name, a
-    printer it saw), so the HTTP handler passes both only for `maintenance`."""
+    printer it saw), so the HTTP handler passes both only for `maintenance`.
+    `storage` is the storage inventory report (see `storage_inventory.build_report`);
+    None leaves the Storage section out. The HTTP handler passes it only for
+    `maintenance`, like the plugin status and log tee."""
     secrets = _known_secrets()
     features = {f["key"]: f["enabled"] for f in describe_all()}
     allowed = None if visible_printer_ids is None else set(visible_printer_ids)
@@ -314,6 +355,8 @@ def build_report(printer_id: str | None = None,
             redact(json.dumps(plugins, indent=2, default=str), secrets),
             "",
         ]
+    if storage is not None:
+        parts += [redact("\n".join(_storage_lines(storage)), secrets), ""]
     parts += [
         "== Printers (names, IPs and serial numbers omitted) ==",
         json.dumps(printers, indent=2, default=str),

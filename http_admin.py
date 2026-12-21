@@ -22,6 +22,7 @@ import prints
 import service
 import dataset
 import spaghetti
+import storage_inventory
 import update_check
 import os
 import state
@@ -325,12 +326,15 @@ class AdminMixin(HandlerBase):
         # Plugin status and records carry a handler's free text (file names, a
         # printer it saw), like the log tee: maintenance only.
         maintenance = has_permission(self, "maintenance")
+        visible = self._visible_printer_ids()
+        storage = storage_inventory.build_report(visible_printer_ids=visible) if maintenance else None
         data = diagnostics.build_report(
             qs.get("printer", [""])[0],
-            self._visible_printer_ids(),
+            visible,
             include_logs=maintenance,
             plugins=plugin_host.host.status() if maintenance else None,
             include_plugin_records=maintenance,
+            storage=storage,
         ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
@@ -339,6 +343,13 @@ class AdminMixin(HandlerBase):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def _handle_storage(self):
+        """GET /api/storage -- read-only inventory of Spooler's data classes,
+        disk free space and visible printers' storage (maintenance only)."""
+        if not self._require("maintenance"):
+            return
+        self._json(storage_inventory.build_report(visible_printer_ids=self._visible_printer_ids()))
 
     @requires_feature("file_upload")
     def _handle_upload(self):
