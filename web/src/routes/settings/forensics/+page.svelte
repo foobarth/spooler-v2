@@ -8,7 +8,8 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Download, Square, CircleDot, Trash2, LoaderCircle, TriangleAlert } from '@lucide/svelte';
+	import { Download, Square, CircleDot, Trash2, LoaderCircle, TriangleAlert, HardDrive } from '@lucide/svelte';
+	import { resolve } from '$app/paths';
 	import { toast } from 'svelte-sonner';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
@@ -187,6 +188,7 @@
 			</Card.Header>
 			<Card.Content class="flex flex-wrap items-center gap-3">
 				<Button href="/api/forensics/export" download data-sveltekit-reload><Download />Download recent timeline</Button>
+				<Button variant="secondary" href={resolve('/settings/storage')}><HardDrive />Storage overview</Button>
 				<span class="text-muted-foreground text-xs">No raw printer frames included.</span>
 			</Card.Content>
 		</Card.Root>

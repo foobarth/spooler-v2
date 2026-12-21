@@ -25,5 +25,6 @@ This guide explains each part of Spooler: what it does, where you find it and ho
 | [Plugins](plugins.md) | Writing a plugin |
 | [Statistics and history](history.md) | Past prints, pictures, reference numbers, CSV |
 | [Backup, restore and updating](backup.md) | Keeping your data safe and moving to a new version |
+| [Storage](storage.md) | Disk usage, free space and printer storage at a glance |
 
 Something wrong or missing? Each page has an **Edit this page** link, or [open an issue](https://github.com/spooler-v2/spooler-v2/issues).
