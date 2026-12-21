@@ -117,6 +117,12 @@ def test_status_after_a_finished_print_names_the_file():
     assert "CC1: Finished" in text and "File: benchy.gcode" in text and "Progress" not in text
 
 
+def test_status_does_not_show_a_null_temperature_as_zero():
+    text = tc.format_status(_printing(nozzle_temp=None, nozzle_target=None, layer=None, total_layer=200))
+    assert "Nozzle —" in text and "Nozzle 0" not in text and "0 °C" not in text.split("Bed")[0]
+    assert "Layer: — of 200" in text
+
+
 # ── answering ────────────────────────────────────────────────────────────────
 
 class _Printer:

@@ -201,6 +201,40 @@ async def test_delegated_path_still_serves_the_old_handler(client, monkeypatch):
     assert r.status_code == 200 and r.json() == []
 
 
+async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, monkeypatch):
+    """During the #186 compatibility window the old `/api/printers` route keeps
+    the 2.5 0/"" defaults, while the canonical state carries null (#190)."""
+    from printers.base import PrinterConnection
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    p = PrinterConnection("p1", "192.0.2.5", "Bench")
+    p.connected = True
+    p.capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber",
+                                "fan_part", "fan_aux", "fan_chamber", "layer"})
+    p.status = {"PrintInfo": {"CurrentLayer": None, "TotalLayer": None, "RemainTime": None,
+                              "PrintTime": None, "TotalExtrusion": None},
+                "TempOfNozzle": None, "SpeedFactor": None}
+    monkeypatch.setattr(state, "printers", {"p1": p})
+
+    d = p.to_dict()
+    assert d["nozzle_temp"] is None and d["layer"] is None
+    assert d["time_remaining"] is None and d["speed_factor"] is None
+
+    r = await client.get("/api/printers")
+    assert r.status_code == 200
+    item = r.json()[0]
+    assert item["nozzle_temp"] == 0 and item["nozzle_target"] == 0
+    assert item["bed_temp"] == 0 and item["chamber_temp"] == 0
+    assert (item["fan_part"], item["fan_aux"], item["fan_chamber"]) == (0, 0, 0)
+    assert (item["layer"], item["total_layer"], item["time_remaining"]) == (0, 0, 0)
+    assert item["speed_factor"] == 100
+    assert item["phase"] == "" and item["gcode_pauses"] == []
+    assert (item["filament_mm"], item["filament_g"]) == (0, 0)
+    assert item["status"]["TempOfNozzle"] == 0 and item["status"]["SpeedFactor"] == 100
+    pi = item["status"]["PrintInfo"]
+    assert (pi["CurrentLayer"], pi["TotalLayer"], pi["RemainTime"],
+            pi["PrintTime"], pi["TotalExtrusion"]) == (0, 0, 0, 0, 0)
+
+
 async def test_proxied_spoolman_assets_still_reach_the_spoolman_proxy(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: True)

@@ -63,11 +63,15 @@ def setup(core):
 - `core.prints` — `current(printer_id)`, `get(print_id)`, `recent(limit)`,
   `query(printer_id=..., from_ts=..., to_ts=..., result=..., material=...,
   text=..., reference=..., ended_after=..., newest_first=..., limit=...)`,
-  `on_change(handler)`. Records are read-only snapshots.
+  `on_change(handler)`. Records are read-only snapshots. Every record has every
+  key; `current_layer` and `total_layers` are `null` until the printer reports
+  them and keep a reported `0`.
 - `core.printers` — `list()`, `get(id)`, `capabilities(id)`, `on_change(handler)`
   (coalesced to at most one call per printer per second). Only canonical keys
   reach a plugin (a whitelist in `plugins/host.py`): no IPs, serials, camera
   URLs, raw `status`/`attrs` or protocol payloads. Every value is a deep copy.
+  Every canonical key is always present; a value that is not known yet (or
+  cannot exist on this printer) is `null`, while a reported zero stays `0`.
 - `core.tasks.spawn(coro)` — cancelled at stop or suspend.
 - Lifecycle: `install`, `upgrade`, `start`, `stop`, `suspend`, `resume`,
   `settings_changed`, `printers_changed`, `capabilities_changed`, `uninstall`.
@@ -91,6 +95,31 @@ frame stream and is not in the contract.
 (supported), `False` (not supported) or `None` (not applicable, e.g. a file
 capability). An unknown or removed printer gets every name as `None`, not an
 empty object. Branch on these, never on a printer type.
+
+A capability says whether a value can exist or a command is accepted; the
+value says whether it is known. Reporting and control are separate names:
+
+- **Reporting** — `temp_nozzle`, `temp_bed`, `temp_chamber`, `fan_part`,
+  `fan_aux`, `fan_chamber`, `layer`. These gate the matching canonical keys
+  (`*_temp`/`*_target`, fan effects, `layer`/`total_layer`). Without the
+  capability the key is always `null`; with it, the key is a number once the
+  printer reports one and `null` before the first reading or while offline.
+  A reported `0` is a measurement and stays `0`.
+- **Control** — `set_temp_nozzle`, `set_temp_bed`, `set_temp_chamber`,
+  `set_fan_part`, `set_fan_aux`, `set_fan_chamber`, plus the action names
+  (`move`, `home`, `home_axes`, `level`, `pid`, `shaper`, `upload`, `light`). A printer that can
+  report a temperature (e.g. Moonraker or PrusaLink) does not automatically
+  accept setting it; `control_available` reads the `control=True` names.
+- `progress`, `time_elapsed` and `tray_slots` always exist and stay numeric
+  (`0` when there is nothing to report yet). `phase` and `firmware_version`
+  are `null` rather than `""`; `gcode_pauses` is `[]` when Spooler saw the
+  file with no pauses and `null` when it never saw the file.
+
+This null rule is the canonical state (WebSocket `printer_update`, plugin
+`core.printers` and `core.prints`). The old versionless `GET /api/printers`
+route keeps the 2.5 `0`/`""` defaults during the compatibility window
+through a translation, and external API v1 keeps its documented response
+shape (`gcode_pauses` stays `[]` when the file was never seen).
 
 ## Uninstall
 

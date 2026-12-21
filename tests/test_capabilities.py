@@ -52,12 +52,17 @@ def test_control_available_comes_from_the_control_capabilities():
     p.capabilities = frozenset({"upload", "layer"})
     assert p.to_dict()["control_available"] is False
 
+    # Reporting a temperature is not permission to set it.
     p.capabilities = frozenset({"upload", "temp_nozzle"})
+    assert p.to_dict()["control_available"] is False
+
+    p.capabilities = frozenset({"upload", "set_temp_nozzle"})
     assert p.to_dict()["control_available"] is True
 
 
 def test_the_control_list_is_derived_from_the_registry():
-    assert "temp_nozzle" in capabilities.CONTROL_CAPABILITIES
+    assert "set_temp_nozzle" in capabilities.CONTROL_CAPABILITIES
+    assert "temp_nozzle" not in capabilities.CONTROL_CAPABILITIES
     assert "upload" not in capabilities.CONTROL_CAPABILITIES
     assert "layer" not in capabilities.CONTROL_CAPABILITIES
 
@@ -66,7 +71,22 @@ def test_the_drivers_that_report_a_layer_declare_it():
     assert "layer" in PRINTER_TYPES["cc1"].capabilities
     assert "layer" in PRINTER_TYPES["cc2"].capabilities
     assert "layer" in PRINTER_TYPES["moonraker"].capabilities
-    assert "layer" not in PRINTER_TYPES["prusa"].capabilities   # it hardcodes 0
+    assert "layer" not in PRINTER_TYPES["prusa"].capabilities
+
+
+def test_reporting_and_control_capabilities_are_declared_honestly():
+    for kind in ("cc1", "cc2"):
+        caps = PRINTER_TYPES[kind].capabilities
+        assert {"temp_nozzle", "temp_bed", "temp_chamber", "fan_part", "fan_aux", "fan_chamber"} <= caps
+        assert {"set_temp_nozzle", "set_temp_bed", "set_fan_part", "set_fan_aux", "set_fan_chamber"} <= caps
+        assert "set_temp_chamber" not in caps
+    for kind in ("moonraker", "prusa"):
+        caps = PRINTER_TYPES[kind].capabilities
+        assert {"temp_nozzle", "temp_bed"} <= caps
+        assert not any(name.startswith("set_") for name in caps)
+    assert "fan_part" in PRINTER_TYPES["cc1"].capabilities
+    assert "fan_part" not in PRINTER_TYPES["moonraker"].capabilities
+    assert "fan_part" not in PRINTER_TYPES["prusa"].capabilities
 
 
 def test_only_the_tested_canvas_declares_what_its_slot_records_mean():

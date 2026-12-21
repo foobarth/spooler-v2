@@ -11,11 +11,11 @@ describe('controlAvailable', () => {
 	});
 
 	it('a printer with a control capability opens it', () => {
-		expect(controlAvailable(printer(['upload', 'temp_nozzle'], true), true, ['printer.advanced'])).toBe(true);
+		expect(controlAvailable(printer(['upload', 'set_temp_nozzle'], true), true, ['printer.advanced'])).toBe(true);
 	});
 
 	it('needs the feature and the permission', () => {
-		expect(controlAvailable(printer(['temp_nozzle'], true), false, ['printer.advanced'])).toBe(false);
-		expect(controlAvailable(printer(['temp_nozzle'], true), true, [])).toBe(false);
+		expect(controlAvailable(printer(['set_temp_nozzle'], true), false, ['printer.advanced'])).toBe(false);
+		expect(controlAvailable(printer(['set_temp_nozzle'], true), true, [])).toBe(false);
 	});
 });

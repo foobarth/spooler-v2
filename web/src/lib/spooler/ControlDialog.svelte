@@ -58,18 +58,18 @@
 	const heaters = $derived(
 		(
 			[
-				['nozzle', 'Nozzle', 'temp_nozzle', p?.nozzle_temp, p?.nozzle_target],
-				['bed', 'Bed', 'temp_bed', p?.bed_temp, p?.bed_target],
-				['chamber', 'Chamber', 'temp_chamber', p?.chamber_temp, p?.chamber_target]
+				['nozzle', 'Nozzle', 'set_temp_nozzle', p?.nozzle_temp, p?.nozzle_target],
+				['bed', 'Bed', 'set_temp_bed', p?.bed_temp, p?.bed_target],
+				['chamber', 'Chamber', 'set_temp_chamber', p?.chamber_temp, p?.chamber_target]
 			] as const
 		).filter(([, , c]) => has(c))
 	);
 	const fans = $derived(
 		(
 			[
-				['part', 'Part cooling', 'fan_part'],
-				['aux', 'Auxiliary', 'fan_aux'],
-				['chamber', 'Chamber', 'fan_chamber']
+				['part', 'Part cooling', 'set_fan_part'],
+				['aux', 'Auxiliary', 'set_fan_aux'],
+				['chamber', 'Chamber', 'set_fan_chamber']
 			] as const
 		).filter(([, , c]) => has(c))
 	);
@@ -112,8 +112,8 @@
 	}
 	function preset(i: number) {
 		const pr = PRESETS[i];
-		if (has('temp_nozzle')) send('set_temperature', { heater: 'nozzle', target: pr.nozzle });
-		if (has('temp_bed')) send('set_temperature', { heater: 'bed', target: pr.bed });
+		if (has('set_temp_nozzle')) send('set_temperature', { heater: 'nozzle', target: pr.nozzle });
+		if (has('set_temp_bed')) send('set_temperature', { heater: 'bed', target: pr.bed });
 	}
 	function setFan(fan: string, pct: number | string) {
 		const v = Math.round(Math.max(0, Math.min(100, Number(pct))));
@@ -121,7 +121,10 @@
 		send('set_fan', { fan, percent: v });
 		fanDraft[fan] = null;
 	}
-	const fanNow = (f: string) => Math.round(Number(p?.status?.FanSpeed?.[f] ?? 0)) || 0;
+	const fanNow = (f: string): number | null => {
+		const v = f === 'part' ? p?.fan_part : f === 'aux' ? p?.fan_aux : p?.fan_chamber;
+		return typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null;
+	};
 	async function level() {
 		if (await ask({ title: 'Start auto leveling?', description: 'The printer heats up and probes the bed.', action: 'Start' })) send('auto_level');
 	}
@@ -240,8 +243,8 @@
 					{#each heaters as [h, label, , cur, tgt] (h)}
 						<div class="rounded-lg border p-3 {tgt ? 'border-primary/50 bg-primary/10' : ''}">
 							<div class="text-muted-foreground text-2xs uppercase tracking-wider">{label}</div>
-							<div class="text-2xl font-semibold tabular-nums">{Math.round(cur ?? 0)}°</div>
-							<div class="text-muted-foreground text-xs">target {tgt ? `${Math.round(tgt)}°` : 'off'}</div>
+							<div class="text-2xl font-semibold tabular-nums">{cur != null ? `${Math.round(cur)}°` : '—'}</div>
+							<div class="text-muted-foreground text-xs">target {tgt == null ? '—' : tgt === 0 ? 'off' : `${Math.round(tgt)}°`}</div>
 						</div>
 					{/each}
 				</div>
@@ -264,7 +267,7 @@
 						{@const max = p.limits?.[h]?.max ?? 300}
 						<div class="flex items-center gap-2">
 							<span class="w-20 text-sm">{label}</span>
-							<Input type="number" min="0" max={max} step="5" class="w-28" placeholder={tgt ? String(Math.round(tgt)) : 'off'} title="0–{max} °C"
+							<Input type="number" min="0" max={max} step="5" class="w-28" placeholder={tgt == null ? '—' : tgt === 0 ? 'off' : String(Math.round(tgt))} title="0–{max} °C"
 								aria-label="{label} target, 0–{max} °C" bind:value={inputs[h]} onkeydown={(e) => e.key === 'Enter' && setTemp(h)} />
 							<span class="text-muted-foreground text-sm">°C</span>
 							<Button size="sm" onclick={() => setTemp(h)}>Set</Button>
@@ -286,9 +289,10 @@
 
 				<Tabs.Content value="fans" class="space-y-4 pt-3">
 					{#each fans as [f, label] (f)}
-						{@const v = fanDraft[f] ?? fanNow(f)}
+						{@const now = fanNow(f)}
+						{@const v = fanDraft[f] ?? now ?? 0}
 						<div class="space-y-2">
-							<div class="flex justify-between text-sm"><span>{label}</span><span class="text-muted-foreground tabular-nums">{fanNow(f)}%</span></div>
+							<div class="flex justify-between text-sm"><span>{label}</span><span class="text-muted-foreground tabular-nums">{now == null ? '—' : `${now}%`}</span></div>
 							<div class="flex items-center gap-2">
 								<input type="range" min="0" max="100" step="1" value={v} class="accent-primary flex-1" aria-label="{label} speed"
 									oninput={(e) => (fanDraft[f] = +e.currentTarget.value)} onchange={(e) => setFan(f, e.currentTarget.value)} />

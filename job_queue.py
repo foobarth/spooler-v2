@@ -219,19 +219,23 @@ def schedule(jobs: list, printers: list, now: float) -> dict:
     jobs is list_jobs()'s order (on a printer first, then the queue)."""
     free: dict = {}
     types: dict = {}
+    unsure: dict = {}
     for p in printers:
         if p.get("connected") is False or p.get("state") == "offline":
             continue
         busy = p.get("state") in _BUSY_STATES
-        free[p["id"]] = now + (float(p.get("time_remaining") or 0) if busy else 0)
+        remaining = p.get("time_remaining")
+        # A busy printer that does not know when its print ends is not free now.
+        unsure[p["id"]] = busy and remaining is None
+        free[p["id"]] = now + (float(remaining) if busy and remaining is not None else 0)
         types[p["id"]] = p.get("printer_type")
-    unsure = {pid: False for pid in free}
     by_id = {p["id"]: p for p in printers}
     out: dict = {}
     for j in jobs:
         pid = j.get("assigned_printer_id")
         if j["status"] == "printing" and pid in free:
-            out[j["id"]] = {"printer": pid, "start": None, "end": free[pid]}
+            out[j["id"]] = {"printer": pid, "start": None,
+                            "end": None if unsure[pid] else free[pid]}
     for j in jobs:
         if j["status"] not in ("queued", "assigned") or j.get("inbox"):
             continue

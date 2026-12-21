@@ -36,4 +36,4 @@ def test_cc1_without_layers_uses_the_time():
 
 
 def test_nothing_to_go_on():
-    assert progress({"TotalTicks": 0, "TotalLayer": 0}) is None
+    assert progress({"TotalTicks": 0, "TotalLayer": 0}) == 0

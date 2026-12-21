@@ -106,11 +106,17 @@ def _duration(seconds) -> str:
 
 
 def _temp(now, target) -> str:
+    if now is None:
+        return "—"
     try:
-        now, target = float(now or 0), float(target or 0)
+        now = float(now)
     except (TypeError, ValueError):
-        return ""
-    return f"{now:.0f}/{target:.0f} °C" if target > 0 else f"{now:.0f} °C"
+        return "—"
+    try:
+        target = float(target) if target is not None else None
+    except (TypeError, ValueError):
+        target = None
+    return f"{now:.0f}/{target:.0f} °C" if target is not None and target > 0 else f"{now:.0f} °C"
 
 
 def format_status(p: dict, now: float | None = None) -> str:
@@ -128,8 +134,9 @@ def format_status(p: dict, now: float | None = None) -> str:
             lines.append(f"Phase: {p['phase']}")
         if p.get("progress") is not None:
             lines.append(f"Progress: {p['progress']} %")
-        if p.get("total_layer"):
-            lines.append(f"Layer: {p.get('layer') or 0} of {p['total_layer']}")
+        if p.get("total_layer") is not None:
+            layer = p.get("layer")
+            lines.append(f"Layer: {layer if layer is not None else '—'} of {p['total_layer']}")
         left = _duration(p.get("time_remaining"))
         if left:
             done_at = time.localtime((now or time.time()) + float(p["time_remaining"]))

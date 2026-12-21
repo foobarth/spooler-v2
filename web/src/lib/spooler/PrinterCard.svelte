@@ -18,7 +18,7 @@
 	import { ask } from './confirm.svelte';
 	import { queueCall } from './queue-api';
 	import { toast } from 'svelte-sonner';
-	import { ago, badgeText, cameraSrc, doneAt, duration, paceText, timeLeft, faultText, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, shortName, singleSpool, slots, stateOf } from './view';
+	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, shortName, singleSpool, slots, stateOf } from './view';
 	import { cameraFeed } from './camera-feed.svelte';
 
 	// The card lays itself out from its own width: a wide card puts the camera beside the details,
@@ -211,7 +211,7 @@
 						{/each}
 					</div>
 					<div class="space-y-1.5">
-						{@render statsRow(duration(p.time_elapsed), `${p.layer} / ${p.total_layer}`, Clock, active ? duration(timeLeft(p)) : '—')}
+						{@render statsRow(duration(p.time_elapsed), layersText(p), Clock, active && timeLeft(p) != null ? duration(timeLeft(p)) : '—')}
 						{#if used || eta}
 							<div class="text-muted-foreground flex flex-wrap items-start justify-between gap-x-2 gap-y-1 text-xs">
 								{#if used}
@@ -353,9 +353,9 @@
 					<div class="px-4 py-2 text-right">
 						<div class="text-muted-foreground text-3xs font-medium uppercase tracking-wider">{t.label}</div>
 						<div class="text-lg font-semibold tabular-nums {p.connected ? t.tone : 'text-muted-foreground'}">
-							{p.connected ? Math.round(t.now) : '—'}<span class="text-sm">°C</span>
+							{p.connected && t.now != null ? Math.round(t.now) : '—'}<span class="text-sm">°C</span>
 						</div>
-						<div class="text-muted-foreground text-2xs">Target {t.target ? `${Math.round(t.target)}°C` : '—'}</div>
+						<div class="text-muted-foreground text-2xs">Target {t.target != null ? `${Math.round(t.target)}°C` : '—'}</div>
 					</div>
 				{/each}
 			</div>

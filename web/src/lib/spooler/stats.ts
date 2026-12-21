@@ -123,7 +123,7 @@ export function filterPrints(history: HistoryEntry[], p: Period, printer: string
 
 /** "412/412" for a finished print, "61/190" where a stopped one got to; null without a layer count. */
 export function layerText(e: HistoryEntry): string | null {
-	if (!e.total_layers) return null;
+	if (e.total_layers == null) return null;
 	if (endStateOf(e) === 'complete') return `${e.total_layers}/${e.total_layers}`;
 	return `${e.current_layer ?? '—'}/${e.total_layers}`;
 }

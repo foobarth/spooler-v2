@@ -12,7 +12,7 @@ class FakePrinter:
     def __init__(self, status=0, nozzle=0, bed=0, connected=True, ok=True):
         self.id, self.name = "p1", "P1"
         self.connected = connected
-        self.capabilities = frozenset({"temp_nozzle", "temp_bed"})
+        self.capabilities = frozenset({"set_temp_nozzle", "set_temp_bed"})
         self.code, self.nozzle, self.bed, self.ok = status, nozzle, bed, ok
         self.off_calls = []
 

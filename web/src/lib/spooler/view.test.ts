@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './types';
-import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, speedPicked, stateOf, swatchInk, type LastPrintEntry } from './view';
+import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, speedPicked, stateOf, swatchInk, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -15,20 +15,21 @@ const printer = (over: Partial<Printer> = {}): Printer => ({
 	camera_connected: null,
 	filename: '',
 	progress: 0,
-	layer: 0,
-	total_layer: 0,
-	time_remaining: 0,
+	layer: null,
+	total_layer: null,
+	time_remaining: null,
 	time_elapsed: 0,
 	server_time: 1_800_000_000,
-	filament_g: 0,
+	filament_g: null,
+	filament_mm: null,
 	filament_planned_g: null,
-	gcode_pauses: [],
-	nozzle_temp: 0,
-	nozzle_target: 0,
-	bed_temp: 0,
-	bed_target: 0,
-	chamber_temp: 0,
-	chamber_target: 0,
+	gcode_pauses: null,
+	nozzle_temp: null,
+	nozzle_target: null,
+	bed_temp: null,
+	bed_target: null,
+	chamber_temp: null,
+	chamber_target: null,
 	tray_slots: 0,
 	canvas: null,
 	tray_spools: [],
@@ -207,10 +208,11 @@ describe('filament and speed', () => {
 		expect(filament(printer({ filament_g: 14.94, filament_planned_g: 122.8, filament_mm: 4950, filament_estimated: true }))).toBe('~4.95 m · ~14.9 / 122.8 g');
 	});
 
-	it('reads the speed where each printer type reports it', () => {
+	it('reads the speed where each printer type reports it, and null when unknown', () => {
 		expect(speed(printer({ printer_type: 'cc2', status: { SpeedFactor: 130 } }))).toBe(130);
 		expect(speed(printer({ printer_type: 'cc1', status: { PrintInfo: { PrintSpeedPct: 50 } } }))).toBe(50);
-		expect(speed(printer({ status: {} }))).toBe(100);
+		expect(speed(printer({ speed_factor: 160 }))).toBe(160);
+		expect(speed(printer({ status: {} }))).toBeNull();
 	});
 
 	it('applies the speed factor to the move speed the printer reports', () => {
@@ -218,6 +220,7 @@ describe('filament and speed', () => {
 		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80, SpeedFactor: 160 } }))).toBe(128);
 		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80, SpeedFactor: 75 } }))).toBe(60);
 		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { SpeedFactor: 100 } }))).toBeNull();
+		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80 } }))).toBeNull();
 	});
 
 	it('sends a speed only for a stop the user moved to', () => {
@@ -225,6 +228,24 @@ describe('filament and speed', () => {
 		expect(speedPicked(1, 1)).toBe(false);
 		expect(speedPicked(1, 2)).toBe(true);
 		expect(speedPicked(null, 1)).toBe(true);
+	});
+});
+
+describe('null values are formatted as unknown, never as zero', () => {
+	it('formats layers with a dash where unknown, keeping a reported zero', () => {
+		expect(layersText({ layer: null, total_layer: 40 })).toBe('— / 40');
+		expect(layersText({ layer: 0, total_layer: 40 })).toBe('0 / 40');
+		expect(layersText({ layer: null, total_layer: null })).toBe('— / —');
+	});
+
+	it('has no time left or finish time while the printer has not reported one', () => {
+		expect(timeLeft(printer({ state: 'printing' }))).toBeNull();
+		expect(doneAt(printer({ state: 'printing', server_time: 1_800_000_000 }), 1_800_000_000)).toBeNull();
+	});
+
+	it('does not turn a null filament figure into 0 g', () => {
+		expect(filament(printer())).toBeNull();
+		expect(filament(printer({ filament_g: 0 }))).toContain('0.0 g');
 	});
 });
 
@@ -447,6 +468,11 @@ describe('lastPrint', () => {
 	it('leaves slots empty instead of inventing zeros', () => {
 		const bare = lastPrint([entry({ print_time_s: 0, current_layer: null, total_layers: null, filament_g: 0, timestamp: undefined })], 'cc2-1', now);
 		expect(bare).toMatchObject({ elapsed: null, layers: null, filament: null, when: null, filename: 'dragon.gcode' });
+	});
+
+	it('shows an unknown current layer as a dash before a known total', () => {
+		expect(lastPrint([entry({ current_layer: null, total_layers: 120 })], 'cc2-1', now)?.layers).toBe('— / 120');
+		expect(lastPrint([entry({ current_layer: 0, total_layers: 120 })], 'cc2-1', now)?.layers).toBe('0 / 120');
 	});
 });
 

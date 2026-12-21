@@ -451,7 +451,10 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._proxy_thumbnail()
         elif self.path == "/api/printers":
             visible = self._visible_printer_ids()
-            self._json([p.to_dict() for p in state.printers.values() if p.id in visible])
+            # Versionless route kept for the 2.5 client during the #186 window:
+            # null becomes the old 0/"" defaults; canonical state keeps null.
+            self._json([http_common.legacy_printer_payload(p.to_dict())
+                        for p in state.printers.values() if p.id in visible])
         elif self.path == "/api/history":
             self._json(load_history(printer_ids=self._visible_history_printer_ids()))
         elif self.path == "/api/queue":

@@ -21,7 +21,7 @@ def _status(p, current, print_status=0, **extra):
 
 
 @pytest.mark.parametrize("current,print_status,expected_state,expected_phase", [
-    ([0], 0, "idle", ""),
+    ([0], 0, "idle", None),
     ([4], 0, "preparing", "Self-check"),
     ([5], 0, "preparing", "Leveling"),
     ([6], 0, "preparing", "Resonance test"),
@@ -29,10 +29,10 @@ def _status(p, current, print_status=0, **extra):
     ([10], 0, "preparing", "Unloading filament"),
     ([11], 0, "preparing", "PID calibration"),
     ([2, 5], 0, "preparing", "Leveling"),   # file transfer + leveling: second entry decides
-    ([2], 0, "idle", ""),                   # plain file transfer is not "busy"
+    ([2], 0, "idle", None),                 # plain file transfer is not "busy"
     ([1], 11, "preparing", "Checking printer"),
     ([1], 17, "preparing", "Resonance test"),
-    ([1], 13, "printing", ""),
+    ([1], 13, "printing", None),
 ])
 def test_cc1_state_and_phase(printer, current, print_status, expected_state, expected_phase):
     _status(printer, current, print_status)
@@ -367,3 +367,33 @@ async def test_connecting_counts_as_hearing_from_the_cc1(printer, monkeypatch):
     await printer.connect()
 
     assert printer.last_seen is not None and printer.last_seen > old
+
+
+# ── missing vs zero readings at the driver layer (#190) ─────────────────────
+
+def test_cc1_empty_status_is_null_canonically(printer):
+    printer.status = {}
+    d = printer.to_dict()
+    assert d["nozzle_temp"] is None and d["nozzle_target"] is None
+    assert d["bed_temp"] is None and d["bed_target"] is None
+    assert d["chamber_temp"] is None and d["fan_part"] is None
+    assert d["layer"] is None and d["total_layer"] is None
+    assert d["time_remaining"] is None and d["speed_factor"] is None
+    assert d["progress"] == 0
+
+
+def test_cc1_reported_zero_stays_zero(printer):
+    printer.status = {
+        "TempOfNozzle": 0, "TempTargetNozzle": 0,
+        "TempOfHotbed": 0, "TempTargetHotbed": 0, "TempOfBox": 0, "TempTargetBox": 0,
+        "FanSpeed": {"part": 0, "aux": 0, "chamber": 0},
+        "PrintInfo": {"Status": 0, "CurrentLayer": 0, "TotalLayer": 0,
+                      "RemainTime": 0, "PrintTime": 0, "TotalExtrusion": 0,
+                      "PrintSpeedPct": 0},
+    }
+    d = printer.to_dict()
+    assert (d["nozzle_temp"], d["nozzle_target"], d["bed_temp"], d["bed_target"],
+            d["chamber_temp"], d["chamber_target"]) == (0, 0, 0, 0, 0, 0)
+    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (0, 0, 0)
+    assert (d["layer"], d["total_layer"], d["time_remaining"], d["speed_factor"]) == (0, 0, 0, 0)
+    assert (d["filament_mm"], d["filament_g"]) == (0, 0)

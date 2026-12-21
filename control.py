@@ -16,10 +16,10 @@ CONTROL_LOG = DATA_DIR / "control_log.json"
 MAX_LOG_ENTRIES = 500
 _log_lock = threading.Lock()
 
-HEATERS = {"nozzle": "temp_nozzle", "bed": "temp_bed", "chamber": "temp_chamber"}
+HEATERS = {"nozzle": "set_temp_nozzle", "bed": "set_temp_bed", "chamber": "set_temp_chamber"}
 # Nozzle PID calibration target range (°C)
 PID_MIN, PID_MAX = 150, 280
-FANS = {"part": "fan_part", "aux": "fan_aux", "chamber": "fan_chamber"}
+FANS = {"part": "set_fan_part", "aux": "set_fan_aux", "chamber": "set_fan_chamber"}
 AXES = ("X", "Y", "Z")
 MAX_STEP_MM = {"X": 10.0, "Y": 10.0, "Z": 10.0}
 

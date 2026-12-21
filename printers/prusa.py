@@ -34,6 +34,22 @@ _STATE_MAP = {
 }
 
 
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def _float(value):
+    n = _number(value)
+    return float(n) if n is not None else None
+
+
+def _int(value):
+    n = _number(value)
+    return int(n) if n is not None else None
+
+
 class PrusaConnection(PrinterConnection):
     def __init__(self, printer_id: str, ip: str, name: str,
                  mainboard_id: str = "", access_code: str = "") -> None:
@@ -130,9 +146,9 @@ class PrusaConnection(PrinterConnection):
 
         job_file    = job_data.get("file") or {}
         filename    = job_file.get("name") or job_file.get("display_name") or ""
-        time_print  = int(job_data.get("time_printing") or 0)
-        time_remain = int(job_data.get("time_remaining") or 0)
-        progress    = float(job_data.get("progress") or 0)
+        time_print  = _number(job_data.get("time_printing"))
+        time_remain = _number(job_data.get("time_remaining"))
+        progress    = _number(job_data.get("progress"))
 
         # Fetch filament estimate from file when a new print starts
         if filename and filename != self._last_filename and status_code in (1, 3, 7):
@@ -140,8 +156,8 @@ class PrusaConnection(PrinterConnection):
             self._expected_filament_g = 0.0
             asyncio.get_event_loop().create_task(self._fetch_file_filament(filename))
 
-        filament_mm = 0.0
-        if self._expected_filament_g > 0 and progress > 0:
+        filament_mm = None
+        if self._expected_filament_g > 0 and progress is not None:
             density     = self._estimate_density(filename)
             expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
             filament_mm = (progress / 100.0) * expected_mm
@@ -154,20 +170,20 @@ class PrusaConnection(PrinterConnection):
         self.status = {
             "PrintInfo": {
                 "Status":         status_code,
-                "CurrentLayer":   0,
-                "TotalLayer":     0,
-                "CurrentTicks":   round(progress),
+                "CurrentLayer":   None,
+                "TotalLayer":     None,
+                "CurrentTicks":   round(progress) if progress is not None else None,
                 "TotalTicks":     100,
-                "PrintTime":      time_print,
-                "RemainTime":     time_remain,
+                "PrintTime":      round(time_print) if time_print is not None else None,
+                "RemainTime":     round(time_remain) if time_remain is not None else None,
                 "TotalExtrusion": filament_mm,
                 "Filename":       filename,
             },
-            "TempOfNozzle":     float(printer.get("temp_nozzle") or 0),
-            "TempTargetNozzle": float(printer.get("target_nozzle") or 0),
-            "TempOfHotbed":     float(printer.get("temp_bed") or 0),
-            "TempTargetHotbed": float(printer.get("target_bed") or 0),
-            "SpeedFactor":      int(printer.get("speed") or 100),
+            "TempOfNozzle":     _float(printer.get("temp_nozzle")),
+            "TempTargetNozzle": _float(printer.get("target_nozzle")),
+            "TempOfHotbed":     _float(printer.get("temp_bed")),
+            "TempTargetHotbed": _float(printer.get("target_bed")),
+            "SpeedFactor":      _int(printer.get("speed")),
         }
 
     async def _fetch_file_filament(self, filename: str) -> None:
@@ -265,7 +281,7 @@ class PrusaConnection(PrinterConnection):
                 result.extend(self._parse_files(f["children"]))
         return result
 
-    capabilities = frozenset({"upload"})
+    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed"})
 
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
         # PrusaLink v1: PUT /api/v1/files/{storage}/{path}. Not yet verified

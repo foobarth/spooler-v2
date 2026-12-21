@@ -35,13 +35,13 @@ export type Printer = {
 	// Why a print paused, stopped or failed (printers/base.py), and a fault outside a print.
 	state_reason?: Reason | null;
 	standalone_fault?: Omit<Reason, 'kind' | 'initiated_by'> | null;
-	phase?: string;
+	phase?: string | null;
 	last_seen?: number | null;
 	firmware_tested?: boolean | null;
 	ip?: string;
 	auto_light?: boolean;
 	has_access_code?: boolean;
-	filament_mm?: number;
+	filament_mm?: number | null;
 	gcode_layers?: number | null;
 	// Obico failure detection (spaghetti.py) and the picture collection (dataset.py).
 	spaghetti?: { state: 'ok' | 'suspect' | 'alert' | 'unavailable'; at: number; bad?: number; frames?: number } | null;
@@ -77,12 +77,16 @@ export type Printer = {
 	camera_connected: boolean | null;
 	filename: string;
 	progress: number | null;
-	layer: number;
-	total_layer: number;
-	time_remaining: number;
+	layer: number | null;
+	total_layer: number | null;
+	time_remaining: number | null;
 	time_elapsed: number;
 	server_time: number;
-	filament_g: number;
+	filament_g: number | null;
+	speed_factor?: number | null;
+	fan_part?: number | null;
+	fan_aux?: number | null;
+	fan_chamber?: number | null;
 	filament_planned_g: number | null;
 	// True when filament_g/filament_mm are the slicer's estimate (no extrusion counter on the printer).
 	filament_estimated?: boolean;
@@ -92,9 +96,9 @@ export type Printer = {
 	/** What the loaded spools have left now, during a print (#148): {spool id: grams}; null when
 	 *  no print runs or nothing is known. */
 	spool_estimates?: Record<string, number> | null;
-	gcode_pauses: { layer: number; z?: number | string | null; pct?: number | null }[];
+	gcode_pauses: { layer: number; z?: number | string | null; pct?: number | null }[] | null;
 	/** Everything the file plans, in print order (#396); absent from an older server. */
-	gcode_events?: GcodeEvent[];
+	gcode_events?: GcodeEvent[] | null;
 	/** The time left from the file's own time map at the measured pace (#158); null without one. */
 	eta?: { remaining_s: number; pace: number; pause_in_s: Record<string, number> } | null;
 	/** How long this printer takes to get ready before its own clock starts, learned from its
@@ -111,12 +115,12 @@ export type Printer = {
 	} | null;
 	/** A print planned to start later on this printer (#313). */
 	planned?: { start_at: number; finish_at: number | null; filename: string } | null;
-	nozzle_temp: number;
-	nozzle_target: number;
-	bed_temp: number;
-	bed_target: number;
-	chamber_temp: number;
-	chamber_target: number;
+	nozzle_temp: number | null;
+	nozzle_target: number | null;
+	bed_temp: number | null;
+	bed_target: number | null;
+	chamber_temp: number | null;
+	chamber_target: number | null;
 	tray_slots: number;
 	canvas: { active_tray: number; trays: CanvasTray[] } | null;
 	tray_spools: TraySpool[];
@@ -249,7 +253,7 @@ export type PrinterFile = {
 	print_time?: number;
 	layers?: number;
 	filament_g?: number;
-	filament_mm?: number;
+	filament_mm?: number | null;
 	color_map?: { t: number; color?: string; name?: string }[];
 };
 

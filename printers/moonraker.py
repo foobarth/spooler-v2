@@ -39,6 +39,17 @@ _STATE_MAP = {
 }
 
 
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _int(value):
+    n = _number(value)
+    return int(n) if n is not None else None
+
+
 def categorize_moonraker_message(message: str) -> str:
     """Best-effort category guess from Klipper's own free-text print_stats
     message / webhooks state_message — NOT a fixed code table. Klipper's
@@ -161,9 +172,10 @@ class MoonrakerConnection(PrinterConnection):
         self._webhooks_state_message = wh.get("state_message") or ""
 
         filename       = ps.get("filename") or ""
-        print_duration = float(ps.get("print_duration") or 0)
-        filament_mm    = float(ps.get("filament_used") or 0)
-        progress       = float(ds.get("progress") or 0) * 100.0
+        print_duration = _number(ps.get("print_duration"))
+        filament_mm    = _number(ps.get("filament_used"))
+        progress_raw   = _number(ds.get("progress"))
+        progress       = (progress_raw if progress_raw is not None else 0.0) * 100.0
 
         # Fetch file metadata when a new print starts
         if filename and filename != self._last_filename and status_code in (3, 6):
@@ -177,7 +189,7 @@ class MoonrakerConnection(PrinterConnection):
                 pass
 
         # Estimate remaining time from metadata + progress
-        remaining = 0
+        remaining = None
         if self._expected_print_time_s > 0 and progress > 0:
             remaining = max(0, round(self._expected_print_time_s * (1.0 - progress / 100.0)))
 
@@ -189,20 +201,20 @@ class MoonrakerConnection(PrinterConnection):
         self.status = {
             "PrintInfo": {
                 "Status":         status_code,
-                "CurrentLayer":   int(pi.get("current_layer") or 0),
-                "TotalLayer":     int(pi.get("total_layer") or 0),
+                "CurrentLayer":   _int(pi.get("current_layer")),
+                "TotalLayer":     _int(pi.get("total_layer")),
                 "CurrentTicks":   round(progress),
                 "TotalTicks":     100,
-                "PrintTime":      round(print_duration),
+                "PrintTime":      round(print_duration) if print_duration is not None else None,
                 "RemainTime":     remaining,
                 "TotalExtrusion": filament_mm,
                 "Filename":       filename,
             },
-            "TempOfNozzle":     float(ext.get("temperature") or 0),
-            "TempTargetNozzle": float(ext.get("target") or 0),
-            "TempOfHotbed":     float(bed.get("temperature") or 0),
-            "TempTargetHotbed": float(bed.get("target") or 0),
-            "SpeedFactor":      100,
+            "TempOfNozzle":     _number(ext.get("temperature")),
+            "TempTargetNozzle": _number(ext.get("target")),
+            "TempOfHotbed":     _number(bed.get("temperature")),
+            "TempTargetHotbed": _number(bed.get("target")),
+            "SpeedFactor":      None,
         }
 
     def _protocol_reason_hint(self) -> dict | None:
@@ -288,7 +300,7 @@ class MoonrakerConnection(PrinterConnection):
             })
         return result
 
-    capabilities = frozenset({"upload", "layer"})
+    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
 
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
         size = local_path.stat().st_size

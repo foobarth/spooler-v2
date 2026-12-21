@@ -42,12 +42,23 @@ def _file(name: str, description: str) -> Capability:
 CAPABILITIES: dict[str, Capability] = {
     f"{cap.scope}.{cap.name}": cap
     for cap in (
-        _printer("temp_nozzle", "Nozzle temperature: reported and settable", control=True),
-        _printer("temp_bed", "Bed temperature: reported and settable", control=True),
-        _printer("temp_chamber", "Chamber temperature: reported and settable", control=True),
-        _printer("fan_part", "Part-cooling fan speed: reported and settable", control=True),
-        _printer("fan_aux", "Auxiliary fan speed: reported and settable", control=True),
-        _printer("fan_chamber", "Chamber fan speed: reported and settable", control=True),
+        # Reporting capabilities: the driver can produce the canonical
+        # value(s) once it has read them. Absent means the key is null.
+        _printer("temp_nozzle", "Nozzle temperature and target: reported"),
+        _printer("temp_bed", "Bed temperature and target: reported"),
+        _printer("temp_chamber", "Chamber temperature and target: reported"),
+        _printer("fan_part", "Part-cooling fan speed: reported"),
+        _printer("fan_aux", "Auxiliary fan speed: reported"),
+        _printer("fan_chamber", "Chamber fan speed: reported"),
+        # Control capabilities: the driver accepts the command. Kept separate
+        # from reporting so a printer that only reports a temperature is not
+        # claimed to be settable.
+        _printer("set_temp_nozzle", "Set the nozzle temperature", control=True),
+        _printer("set_temp_bed", "Set the bed temperature", control=True),
+        _printer("set_temp_chamber", "Set the chamber temperature", control=True),
+        _printer("set_fan_part", "Set the part-cooling fan speed", control=True),
+        _printer("set_fan_aux", "Set the auxiliary fan speed", control=True),
+        _printer("set_fan_chamber", "Set the chamber fan speed", control=True),
         _printer("move", "Jog an axis", control=True),
         _printer("home", "Home the printer", control=True),
         _printer("home_axes", "Home axes individually", control=True),

@@ -27,11 +27,12 @@
 	const paused = $derived(isPaused(p));
 	const lightOn = $derived(live.lightOn(p));
 	const pct = $derived(speed(p));
+	const shownPct = $derived(pct ?? 100);
 	// The slider has one stop per mode; a speed set elsewhere lands on the nearest one and
 	// keeps showing as a number, so the card never calls a 75 % speed "Balanced".
-	const exact = $derived(SPEED_MODES.some(([value]) => value === pct));
+	const exact = $derived(pct != null && SPEED_MODES.some(([value]) => value === pct));
 	const speedIndex = $derived(
-		SPEED_MODES.reduce((best, [value], i) => (Math.abs(value - pct) < Math.abs(SPEED_MODES[best][0] - pct) ? i : best), 0)
+		SPEED_MODES.reduce((best, [value], i) => (Math.abs(value - shownPct) < Math.abs(SPEED_MODES[best][0] - shownPct) ? i : best), 0)
 	);
 	// The slider's own stop while the user moves it; the printer's reported speed wins after.
 	let picked = $state<number | null>(null);
@@ -41,6 +42,7 @@
 	});
 	const shownText = $derived.by(() => {
 		if (picked !== null) return `${SPEED_MODES[picked][1]}, ${SPEED_MODES[picked][0]}%`;
+		if (pct == null) return '—';
 		return exact ? `${SPEED_MODES[speedIndex][1]}, ${pct}%` : `${pct}%`;
 	});
 	// PrintSpeed is the last move's feed in mm/s before the speed factor; the factor scales it.
@@ -63,7 +65,7 @@
 		const moved = speedMoved;
 		speedStart = null;
 		speedMoved = false;
-		if (moved) live.setSpeed(p.id, SPEED_MODES[v]?.[0] ?? pct);
+		if (moved) live.setSpeed(p.id, SPEED_MODES[v]?.[0] ?? shownPct);
 	};
 	const webhooks = $derived(
 		live.enabled('webhook_buttons') ? live.buttons.filter((b) => (b.kind ?? 'webhook') !== 'power' && b.placement === p.id) : []
@@ -201,7 +203,7 @@
 		<div class="mb-2 flex items-baseline justify-between gap-2">
 			<span class="text-muted-foreground text-xs">Speed</span>
 			<span class="flex items-baseline gap-1.5 text-xs font-medium tabular-nums">
-				{#if exact}<span>{SPEED_MODES[speedIndex][1]}</span><span class="text-muted-foreground">·</span>{/if}<span>{pct}%</span>
+				{#if exact}<span>{SPEED_MODES[speedIndex][1]}</span><span class="text-muted-foreground">·</span>{/if}<span>{pct == null ? '—' : `${pct}%`}</span>
 				{#if realSpeed != null}<span class="text-muted-foreground">·</span><span title="The last move's speed times the speed factor">{realSpeed} mm/s</span>{/if}
 			</span>
 		</div>

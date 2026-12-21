@@ -37,14 +37,52 @@ def test_apply_status_reads_layer_count_from_print_stats_info(printer):
     assert pi["CurrentLayer"] == 12 and pi["TotalLayer"] == 80
 
 
-def test_apply_status_layer_count_zero_when_slicer_never_set_it(printer):
+def test_apply_status_layer_count_null_when_slicer_never_set_it(printer):
     printer._apply_status({
         "print_stats": {"state": "printing"},
         "display_status": {"progress": 0.15},
         "extruder": {}, "heater_bed": {}, "webhooks": {},
     })
     pi = printer.status["PrintInfo"]
+    assert pi["CurrentLayer"] is None and pi["TotalLayer"] is None
+
+
+def test_apply_status_keeps_reported_zero_layer_and_temperatures(printer):
+    printer._apply_status({
+        "print_stats": {"state": "printing", "info": {"current_layer": 0, "total_layer": 0}},
+        "extruder": {"temperature": 0, "target": 0},
+        "heater_bed": {"temperature": 0, "target": 0},
+    })
+    pi = printer.status["PrintInfo"]
     assert pi["CurrentLayer"] == 0 and pi["TotalLayer"] == 0
+    assert printer.status["TempOfNozzle"] == 0 and printer.status["TempTargetNozzle"] == 0
+    assert printer.status["TempOfHotbed"] == 0 and printer.status["TempTargetHotbed"] == 0
+
+
+def test_apply_status_missing_readings_are_null(printer):
+    printer._apply_status({"print_stats": {"state": "printing"}})
+    assert printer.status["TempOfNozzle"] is None
+    assert printer.status["TempTargetNozzle"] is None
+    assert printer.status["TempOfHotbed"] is None
+    assert printer.status["TempTargetHotbed"] is None
+    assert printer.status["SpeedFactor"] is None
+    assert printer.status["PrintInfo"]["RemainTime"] is None
+    assert printer.status["PrintInfo"]["TotalExtrusion"] is None
+
+
+def test_moonraker_reports_temperatures_and_layers_without_setting_them(printer):
+    printer.connected = True
+    printer._apply_status({
+        "print_stats": {"state": "printing", "info": {"current_layer": 2, "total_layer": 10}},
+        "extruder": {"temperature": 210, "target": 215},
+        "heater_bed": {"temperature": 60, "target": 65},
+    })
+    d = printer.to_dict()
+    assert (d["nozzle_temp"], d["nozzle_target"]) == (210, 215)
+    assert (d["bed_temp"], d["bed_target"]) == (60, 65)
+    assert (d["layer"], d["total_layer"]) == (2, 10)
+    assert (d["chamber_temp"], d["fan_part"], d["speed_factor"]) == (None, None, None)
+    assert d["control_available"] is False
 
 
 def test_protocol_reason_hint_surfaces_print_stats_message(printer):

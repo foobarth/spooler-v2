@@ -87,28 +87,28 @@ TYPE_MODELS = {
 # (key, component, friendly name, unit, device_class, state_class, nullable, entity_category, icon)
 SENSORS = [
     ("state",            "sensor", "Status",             None, "enum",        None,          False, None,        "mdi:printer-3d"),
-    ("nozzle_temp",      "sensor", "Nozzle temperature", "°C", "temperature", "measurement", False, None,        None),
-    ("nozzle_target",    "sensor", "Nozzle target",      "°C", "temperature", "measurement", False, None,        None),
-    ("bed_temp",         "sensor", "Bed temperature",    "°C", "temperature", "measurement", False, None,        None),
-    ("bed_target",       "sensor", "Bed target",         "°C", "temperature", "measurement", False, None,        None),
-    ("chamber_temp",     "sensor", "Chamber temperature", "°C", "temperature", "measurement", False, None,       None),
-    ("chamber_target",   "sensor", "Chamber target",     "°C", "temperature", "measurement", False, None,        None),
+    ("nozzle_temp",      "sensor", "Nozzle temperature", "°C", "temperature", "measurement", True,  None,        None),
+    ("nozzle_target",    "sensor", "Nozzle target",      "°C", "temperature", "measurement", True,  None,        None),
+    ("bed_temp",         "sensor", "Bed temperature",    "°C", "temperature", "measurement", True,  None,        None),
+    ("bed_target",       "sensor", "Bed target",         "°C", "temperature", "measurement", True,  None,        None),
+    ("chamber_temp",     "sensor", "Chamber temperature", "°C", "temperature", "measurement", True,  None,       None),
+    ("chamber_target",   "sensor", "Chamber target",     "°C", "temperature", "measurement", True,  None,        None),
     ("progress",         "sensor", "Progress",           "%",  None,          "measurement", True,  None,        "mdi:percent"),
-    ("layer",            "sensor", "Layer",              None, None,          "measurement", False, None,        "mdi:layers"),
-    ("total_layer",      "sensor", "Total layers",       None, None,          "measurement", False, None,        "mdi:layers"),
-    ("time_remaining",   "sensor", "Time remaining",     "s",  "duration",    "measurement", False, None,        "mdi:timer"),
+    ("layer",            "sensor", "Layer",              None, None,          "measurement", True,  None,        "mdi:layers"),
+    ("total_layer",      "sensor", "Total layers",       None, None,          "measurement", True,  None,        "mdi:layers"),
+    ("time_remaining",   "sensor", "Time remaining",     "s",  "duration",    "measurement", True,  None,        "mdi:timer"),
     ("time_elapsed",     "sensor", "Time elapsed",       "s",  "duration",    "measurement", False, None,        "mdi:timer-sand"),
     ("eta",              "sensor", "ETA",                None, "timestamp",   None,          True,  None,        None),
-    ("filament_mm",      "sensor", "Filament used (mm)", "mm", None,         "total_increasing", False, None,   "mdi:tape-measure"),
-    ("filament_g",       "sensor", "Filament used",      "g",  "weight",      "total_increasing", False, None,    "mdi:weight"),
+    ("filament_mm",      "sensor", "Filament used (mm)", "mm", None,         "total_increasing", True, None,   "mdi:tape-measure"),
+    ("filament_g",       "sensor", "Filament used",      "g",  "weight",      "total_increasing", True, None,    "mdi:weight"),
     ("filament_planned_g", "sensor", "Filament planned", "g",  "weight",      "measurement",      True,  None,    "mdi:weight"),
-    ("speed_factor",     "sensor", "Speed factor",       "%",  None,          "measurement", False, None,        "mdi:speedometer"),
+    ("speed_factor",     "sensor", "Speed factor",       "%",  None,          "measurement", True,  None,        "mdi:speedometer"),
     ("firmware_version", "sensor", "Firmware",           None, None,          None,          True,  "diagnostic", "mdi:chip"),
 ] + [
     # Fan percents ride the same projection (CC1/CC2 put them into
     # status['FanSpeed']); announced only for printers whose capabilities
     # declare them (see FAN_KEYS below), so Prusa/Moonraker printers get none.
-    (key, "sensor", name, "%", None, "measurement", False, None, icon)
+    (key, "sensor", name, "%", None, "measurement", True, None, icon)
     for key, name, icon in (("fan_part",    "Part fan",    "mdi:fan"),
                             ("fan_aux",     "Aux fan",     "mdi:fan"),
                             ("fan_chamber", "Chamber fan", "mdi:fan"))

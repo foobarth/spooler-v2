@@ -11,7 +11,7 @@ export type QueuePrinter = {
 	printer_type?: string;
 	state?: string;
 	connected?: boolean;
-	time_remaining?: number;
+	time_remaining?: number | null;
 	/** How long it takes to get ready before its own clock starts (#315), and
 	 *  how far its prints usually run over the slicer's estimate (#308). */
 	warmup?: { any: number | null; finish_in_s: number | null; overrun_pct?: number | null } | null;
@@ -139,13 +139,17 @@ export function queueSchedule(jobs: QueueJob[], printers: Printers, now: number)
 	for (const p of Object.values(printers)) {
 		if (p.connected === false || p.state === 'offline') continue;
 		// Still getting ready: the rest of that and the whole print (#315).
-		const left = BUSY.includes(p.state ?? '') ? (p.warmup?.finish_in_s ?? p.time_remaining ?? 0) : 0;
+		const busy = BUSY.includes(p.state ?? '');
+		const leftRaw = busy ? (p.warmup?.finish_in_s ?? p.time_remaining) : 0;
+		const unknown = busy && leftRaw == null;
+		const left = leftRaw ?? 0;
 		free[p.id] = now + left * 1000;
-		out.printers[p.id] = { count: 0, secs: 0, end: free[p.id], unsure: false };
+		out.printers[p.id] = { count: 0, secs: 0, end: free[p.id], unsure: unknown };
 	}
 	for (const j of jobs) {
 		const pid = j.assigned_printer_id;
-		if (j.status === 'printing' && pid && free[pid] != null) out.jobs[j.id] = { printer: pid, end: free[pid] };
+		if (j.status === 'printing' && pid && free[pid] != null)
+			out.jobs[j.id] = { printer: pid, end: out.printers[pid].unsure ? null : free[pid] };
 	}
 	for (const j of jobs) {
 		if (!isWaiting(j) || j.inbox) continue; // the inbox isn't in line yet

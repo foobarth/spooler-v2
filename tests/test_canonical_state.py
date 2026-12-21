@@ -18,9 +18,16 @@ CC1_STATUS = {"TempOfNozzle": 210, "TempTargetNozzle": 215, "TempOfHotbed": 60,
                             "PrintSpeedPct": 95}}
 
 
-def _p(status, **attrs):
+REPORTING_CAPS = frozenset({
+    "temp_nozzle", "temp_bed", "temp_chamber",
+    "fan_part", "fan_aux", "fan_chamber", "layer",
+})
+
+
+def _p(status, caps=REPORTING_CAPS, **attrs):
     p = PrinterConnection("p1", "192.0.2.5", "Workshop")
     p.connected = True
+    p.capabilities = frozenset(caps)
     p.attrs = {"FirmwareVersion": "1.2.3"}
     p.status = status
     return p
@@ -51,21 +58,34 @@ def test_canonical_fan_keys_read_the_status_fanspeed_block():
     assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (85, 0, 100)
 
 
-def test_canonical_fan_keys_absent_read_zero():
-    """A protocol without fan data (PrusaLink, Moonraker today) reads 0 like
-    the temps do; consumers gate fan entities on capabilities, not values."""
-    d = _p({"NozzleTemp": 1}).to_dict()
-    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (0, 0, 0)
+def test_canonical_fan_keys_absent_read_null():
+    """A printer without the fan capability has no fan value, even if a raw
+    frame happens to carry one; an explicit zero is still a measurement."""
+    d = _p({"NozzleTemp": 1}, caps=set()).to_dict()
+    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (None, None, None)
+    d = _p({"FanSpeed": {"part": 85}}).to_dict()
+    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (85, None, None)
 
 
-def test_canonical_fan_keys_of_an_offline_printer_read_zero():
+def test_canonical_fan_keys_of_an_offline_printer_read_null():
     """An offline printer's last readings are history, not a measurement —
     same rule as the canonical temps."""
     p = PrinterConnection("p1", "192.0.2.5", "Workshop")
     p.connected = False
+    p.capabilities = REPORTING_CAPS
     p.status = {"FanSpeed": {"part": 85, "aux": 0, "chamber": 100}}
     d = p.to_dict()
-    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (0, 0, 0)
+    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (None, None, None)
+
+
+def test_absent_reporting_capability_means_null_even_with_raw_values():
+    status = dict(CC1_STATUS)
+    status["FanSpeed"] = {"part": 85, "aux": 0, "chamber": 100}
+    d = _p(status, caps=set()).to_dict()
+    for key in ("nozzle_temp", "nozzle_target", "bed_temp", "bed_target",
+                "chamber_temp", "chamber_target", "fan_part", "fan_aux", "fan_chamber",
+                "layer", "total_layer"):
+        assert d[key] is None, key
 
 
 def test_canonical_tray_spools_reads_the_shared_inventory(monkeypatch):
@@ -191,29 +211,55 @@ def test_progress_at_layer_zero_matches_the_card():
     assert d["progress"] == 0
 
 
-def test_progress_none_when_unknown():
-    assert _p({}).to_dict()["progress"] is None
+def test_progress_zero_when_unknown():
+    assert _p({}).to_dict()["progress"] == 0
 
 
-def test_canonical_temps_default_to_zero_like_the_ui():
+def test_canonical_temps_default_to_null_when_unknown():
     d = _p({}).to_dict()
-    assert d["nozzle_temp"] == 0 and d["nozzle_target"] == 0
-    assert d["bed_temp"] == 0 and d["bed_target"] == 0
-    assert d["chamber_temp"] == 0 and d["chamber_target"] == 0
-    assert d["layer"] == 0 and d["total_layer"] == 0
-    assert d["time_remaining"] == 0 and d["speed_factor"] == 100
+    assert d["nozzle_temp"] is None and d["nozzle_target"] is None
+    assert d["bed_temp"] is None and d["bed_target"] is None
+    assert d["chamber_temp"] is None and d["chamber_target"] is None
+    assert d["layer"] is None and d["total_layer"] is None
+    assert d["time_remaining"] is None and d["speed_factor"] is None
 
 
-def test_offline_temps_read_zero_like_the_card():
-    # An offline printer's last readings are history, not a measurement —
-    # the card shows "--" (app-render.js zeroes when !connected); the
-    # canonical keys must not hand a consumer stale values instead.
+def test_reported_zero_values_stay_zero():
+    d = _p({
+        "TempOfNozzle": 0, "TempTargetNozzle": 0, "TempOfHotbed": 0,
+        "TempTargetHotbed": 0, "TempOfBox": 0, "TempTargetBox": 0,
+        "FanSpeed": {"part": 0, "aux": 0, "chamber": 0},
+        "SpeedFactor": 0,
+        "PrintInfo": {"CurrentLayer": 0, "TotalLayer": 0, "RemainTime": 0,
+                      "PrintTime": 0, "TotalExtrusion": 0},
+    }).to_dict()
+    assert (d["nozzle_temp"], d["nozzle_target"], d["bed_temp"], d["bed_target"],
+            d["chamber_temp"], d["chamber_target"]) == (0, 0, 0, 0, 0, 0)
+    assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (0, 0, 0)
+    assert (d["layer"], d["total_layer"], d["time_remaining"], d["speed_factor"]) == (0, 0, 0, 0)
+    assert (d["progress"], d["time_elapsed"], d["tray_slots"]) == (0, 0, 0)
+    assert (d["filament_mm"], d["filament_g"]) == (0, 0)
+
+
+def test_missing_filament_counter_and_estimate_is_null():
+    d = _p({}).to_dict()
+    assert d["filament_mm"] is None and d["filament_g"] is None
+    assert d["filament_estimated"] is False
+
+
+def test_phase_is_null_when_unknown():
+    assert _p({}).to_dict()["phase"] is None
+
+
+def test_offline_temps_and_fans_read_null():
+    # An offline printer's last readings are history, not a measurement.
     p = _p(CC1_STATUS)
     p.connected = False
     d = p.to_dict()
-    assert d["nozzle_temp"] == 0 and d["nozzle_target"] == 0
-    assert d["bed_temp"] == 0 and d["bed_target"] == 0
-    assert d["chamber_temp"] == 0 and d["chamber_target"] == 0
+    assert d["nozzle_temp"] is None and d["nozzle_target"] is None
+    assert d["bed_temp"] is None and d["bed_target"] is None
+    assert d["chamber_temp"] is None and d["chamber_target"] is None
+    assert d["fan_part"] is None and d["fan_aux"] is None and d["fan_chamber"] is None
 
 
 # ── Canvas promotion: to_dict["canvas"] ──────────────────────────────────────
@@ -327,11 +373,18 @@ def test_the_card_gets_the_files_events_in_print_order(monkeypatch):
     assert d["gcode_pauses"] == [{"layer": 26, "z": "5.2", "pct": 29.0}]
 
 
-def test_canonical_pauses_are_empty_without_metadata(monkeypatch):
+def test_canonical_pauses_are_null_without_metadata(monkeypatch):
     import gcode
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {})
     d = _p({"PrintInfo": {"Filename": "slicer-direct.gcode"}}).to_dict()
-    assert d["gcode_pauses"] == [] and d["gcode_layers"] is None and d["gcode_events"] == []
+    assert d["gcode_pauses"] is None and d["gcode_layers"] is None and d["gcode_events"] is None
+
+
+def test_canonical_pauses_are_empty_when_the_seen_file_has_none(monkeypatch):
+    import gcode
+    monkeypatch.setattr(gcode, "cached_meta", lambda name: {"pauses": [], "layers": 40})
+    d = _p({"PrintInfo": {"Filename": "plain.gcode"}}).to_dict()
+    assert d["gcode_pauses"] == [] and d["gcode_layers"] == 40 and d["gcode_events"] == []
 
 
 # ── A printer with no extrusion counter (the CC1 on V1.4.x: no TotalExtrusion) ──
@@ -359,11 +412,19 @@ def test_a_printer_with_a_counter_reports_it_and_no_estimate(monkeypatch):
     assert d["filament_mm"] == 1000
 
 
+def test_a_known_file_at_layer_zero_is_a_zero_estimate_not_null(monkeypatch):
+    import gcode
+    monkeypatch.setattr(gcode, "cached_meta", lambda name: {"filament_used_g": 100.0})
+    d = _p(_cc1_printing(0)).to_dict()
+    assert d["filament_estimated"] is True
+    assert (d["filament_mm"], d["filament_g"]) == (0.0, 0)
+
+
 def test_no_estimate_when_idle_or_the_file_is_unknown(monkeypatch):
     import gcode
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {})
     d = _p(_cc1_printing(25)).to_dict()
-    assert d["filament_estimated"] is False and d["filament_g"] == 0
+    assert d["filament_estimated"] is False and d["filament_g"] is None
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {"filament_used_g": 100.0})
     d = _p({"PrintInfo": {"Status": 0, "CurrentLayer": 0, "TotalLayer": 0}}).to_dict()
-    assert d["filament_estimated"] is False and d["filament_g"] == 0
+    assert d["filament_estimated"] is False and d["filament_g"] is None

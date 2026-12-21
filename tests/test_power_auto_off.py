@@ -151,6 +151,62 @@ async def test_a_hot_nozzle_never_starts_the_delay():
     assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
 
 
+async def test_an_unknown_nozzle_temperature_does_not_count_as_cool(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    b = _button()
+    await _end()
+    await _status(nozzle_temp=None)
+    machine = power.pending()[(PID, b["id"])]
+    assert machine["state"] == power.ARMED and machine["cool_since"] is None
+    _advance(power.SETTLE_S * 4)
+    await _status(nozzle_temp=None)
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+    assert calls == []
+
+
+async def test_an_unknown_nozzle_while_cooling_rearms_and_never_fires(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    b = _button()
+    await _end()
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    await _status(nozzle_temp=40)
+    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
+    await _status(nozzle_temp=None)
+    machine = power.pending()[(PID, b["id"])]
+    assert machine["state"] == power.ARMED
+    assert machine["fire_at"] is None and machine["cool_since"] is None
+    _advance(10 * 60)
+    await _status(nozzle_temp=None)
+    assert calls == [] and power.pending()[(PID, b["id"])]["state"] == power.ARMED
+
+
+async def test_an_offline_printer_still_disarms_even_when_nozzle_temp_is_known():
+    b = _button()
+    await _end()
+    await _status(connected=False, nozzle_temp=40)
+    assert power.pending() == {}
+
+
+async def test_a_reported_zero_nozzle_temperature_is_cool(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    b = _button()
+    await _end()
+    await _status(nozzle_temp=0)
+    _advance(power.SETTLE_S)
+    await _status(nozzle_temp=0)
+    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
+    _advance(5 * 60)
+    await _status(nozzle_temp=0)
+    assert calls == [1] and power.pending() == {}
+
+
 async def test_the_switch_goes_off_after_the_delay(monkeypatch):
     calls = []
     monkeypatch.setattr(power.vendors, "turn_off",

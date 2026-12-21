@@ -40,9 +40,11 @@ export function offlineText(p: Printer): string {
 export const isPrinting = (p: Printer) => ['printing', 'preparing'].includes(p.state);
 export const isPaused = (p: Printer) => ['paused', 'pausing'].includes(p.state);
 
-/** The print speed in percent, where each printer type reports it. */
-export const speed = (p: Printer) =>
-	Math.round((p.printer_type === 'cc2' ? p.status?.SpeedFactor : p.status?.PrintInfo?.PrintSpeedPct) ?? 100);
+/** The print speed in percent, where each printer type reports it; null when not reported. */
+export function speed(p: Printer): number | null {
+	const raw = p.speed_factor ?? (p.printer_type === 'cc2' ? p.status?.SpeedFactor : p.status?.PrintInfo?.PrintSpeedPct);
+	return typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : null;
+}
 
 /** The speed modes on every printer card. A CC2 only knows these four (method 1031).
  *  A CC1 takes any percentage, but gets the same four stops. A speed set elsewhere (for
@@ -53,8 +55,9 @@ export const SPEED_MODES: [number, string][] = [[50, 'Silent'], [100, 'Balanced'
  *  The firmware reports the move's feed before the factor (mm/s, from gcode_move.speed). */
 export function effectiveSpeed(p: Printer): number | null {
 	const move = p.status?.PrintSpeed;
-	if (typeof move !== 'number') return null;
-	return Math.round((move * speed(p)) / 100);
+	const factor = speed(p);
+	if (typeof move !== 'number' || factor == null) return null;
+	return Math.round((move * factor) / 100);
 }
 
 /** Whether a committed slider value is a stop the user moved to. Bits UI updates and commits
@@ -147,8 +150,13 @@ function clockText(p: Printer, seconds: number, now: number): string {
 /** The time left: while the printer gets ready, the rest of that and the whole
  *  print (#315); then the file's own figure at the print's measured pace (#158)
  *  when Spooler has one, else the printer's, which can jump by minutes (#154). */
-export function timeLeft(p: Printer): number {
-	return p.warmup?.finish_in_s ?? p.eta?.remaining_s ?? p.time_remaining;
+export function timeLeft(p: Printer): number | null {
+	return p.warmup?.finish_in_s ?? p.eta?.remaining_s ?? p.time_remaining ?? null;
+}
+
+/** "12 / 40" for a reported layer pair, with an em dash where one is unknown. */
+export function layersText(p: Pick<Printer, 'layer' | 'total_layer'>): string {
+	return `${p.layer ?? '—'} / ${p.total_layer ?? '—'}`;
 }
 
 /** What getting ready (heating, levelling, homing) takes on this printer for a
@@ -204,6 +212,7 @@ export function pauses(p: Printer, now = Date.now() / 1000) {
 
 function timeline(p: Printer, events: Planned[], now: number) {
 	const total = p.total_layer || Number(p.gcode_layers) || 0;
+	const layer = p.layer ?? 0;
 	const list = events.filter((x) => Number.isInteger(x.layer) && x.layer > 0);
 	const pos = (x: Planned) => (Number.isFinite(x.pct) ? (x.pct as number) : total ? (x.layer / total) * 100 : null);
 	const ticks = list
@@ -216,8 +225,8 @@ function timeline(p: Printer, events: Planned[], now: number) {
 	// (#303): an event stays next until the printer's layer (from 1) is the
 	// event's (from 0) + 1. Without a layer from the printer, the time mark decides.
 	// Sorting is stable, so on one layer the file's order stands.
-	const next = p.layer > 0
-		? list.filter((x) => x.layer + 1 > p.layer).sort((a, b) => a.layer - b.layer)[0]
+	const next = layer > 0
+		? list.filter((x) => x.layer + 1 > layer).sort((a, b) => a.layer - b.layer)[0]
 		: byTime
 			? timed.filter((x) => (x.pct as number) > progress).sort((a, b) => (a.pct as number) - (b.pct as number))[0]
 			: undefined;
@@ -225,11 +234,11 @@ function timeline(p: Printer, events: Planned[], now: number) {
 	// The file's own figure for a pause (#158); else the time left, shared out
 	// by time position, or else evenly over the layers left.
 	const fromFile = next.kind === 'pause' ? p.eta?.pause_in_s?.[String(next.layer)] : undefined;
-	const share = !(p.time_remaining > 0)
+	const share = !(p.time_remaining != null && p.time_remaining > 0)
 		? null
 		: byTime && Number.isFinite(next.pct)
 			? progress < 100 ? Math.round((p.time_remaining * ((next.pct as number) - progress)) / (100 - progress)) : null
-			: total > p.layer ? Math.round((p.time_remaining * (next.layer - p.layer)) / (total - p.layer)) : null;
+			: total > layer ? Math.round(((p.time_remaining ?? 0) * (next.layer - layer)) / (total - layer)) : null;
 	const raw = fromFile != null ? fromFile : share;
 	// Past its time mark but not yet reached: due any moment, not "in the past".
 	const eta = raw == null ? null : Math.max(0, raw);
@@ -325,12 +334,17 @@ export function cameraSrc(p: Printer): string | null {
 
 /** "3.56 m · 10.6 / 25.6 g": metres used, and grams against the slicer's plan. */
 export function filament(p: Printer): string | null {
-	if (!p.filament_g && !p.filament_planned_g && !p.filament_mm) return null;
+	const mm = p.filament_mm, g = p.filament_g;
+	if (mm == null && g == null && p.filament_planned_g == null) return null;
 	// An estimate (the printer reports no extrusion counter) says so with a ~.
 	const about = p.filament_estimated ? '~' : '';
-	const used = `${about}${(p.filament_g ?? 0).toFixed(1)}`;
-	const grams = p.filament_planned_g ? `${used} / ${p.filament_planned_g.toFixed(1)} g` : `${about || '~'}${(p.filament_g ?? 0).toFixed(1)} g`;
-	return p.filament_mm ? `${about}${(p.filament_mm / 1000).toFixed(2)} m · ${grams}` : grams;
+	const used = g != null ? `${about}${g.toFixed(1)}` : '—';
+	const grams = p.filament_planned_g != null
+		? `${used} / ${p.filament_planned_g.toFixed(1)} g`
+		: g != null
+			? `${about || '~'}${g.toFixed(1)} g`
+			: `${about}${p.filament_planned_g ?? '—'} g`;
+	return mm != null ? `${about}${(mm / 1000).toFixed(2)} m · ${grams}` : grams;
 }
 
 export type SlotView = {
@@ -493,7 +507,7 @@ export function lastPrint(entries: LastPrintEntry[], printerId: string, now = ne
 				? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 				: at.toLocaleDateString([], { month: 'short', day: 'numeric' }),
 		elapsed: e.print_time_s ? duration(e.print_time_s) : null,
-		layers: e.current_layer != null && e.total_layers != null ? `${e.current_layer} / ${e.total_layers}` : null,
+		layers: e.total_layers != null ? `${e.current_layer ?? '—'} / ${e.total_layers}` : null,
 		filament: e.filament_g ? `${e.filament_g.toFixed(1)} g` : null
 	};
 }

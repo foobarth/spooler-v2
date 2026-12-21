@@ -5,6 +5,8 @@ import pytest
 import control
 import printer_actions as pa
 from printers.cc2 import CC2Connection
+from printers.moonraker import MoonrakerConnection
+from printers.prusa import PrusaConnection
 
 
 @pytest.fixture
@@ -317,3 +319,17 @@ def test_calibration_only_when_idle(cc2, action, params):
     assert v(cc2, action, **params) is None
     cc2.status = {"PrintInfo": {"Status": 13}}
     assert "printing" in v(cc2, action, **params)
+
+
+@pytest.mark.parametrize("cls,name", [
+    (MoonrakerConnection, "Moonraker"),
+    (PrusaConnection, "Prusa"),
+])
+def test_reporting_only_printers_refuse_set_commands(cls, name):
+    p = cls("a", "192.0.2.1", name)
+    p.connected = True
+    assert "temp_nozzle" in p.capabilities and "temp_bed" in p.capabilities
+    assert p.to_dict()["control_available"] is False
+    assert v(p, "set_temperature", heater="nozzle", target=200) == "This printer cannot set that temperature"
+    assert v(p, "set_temperature", heater="bed", target=60) == "This printer cannot set that temperature"
+    assert v(p, "set_fan", fan="part", percent=50) == "This printer does not have that fan"
