@@ -206,6 +206,8 @@ class CC2Connection(PrinterConnection):
         self._pending_meta_fut:  asyncio.Future | None = None
         self._expected_filament_g    = 0.0  # from method 1046 at print start
         self._expected_print_time_s  = 0    # from method 1046 at print start
+        # The printer has given a real time left during this print (#372).
+        self._printer_reported_remaining = False
         self._expected_total_layer   = 0    # from method 1046 at print start: the
                                             # 6000 partials carry current_layer only
         self._last_active_filament_mm = 0.0 # snapshot for cancelled prints
@@ -1273,13 +1275,23 @@ class CC2Connection(PrinterConnection):
 
         self.phase = _cc2_phase(ms_status, sub_status, status_code)
 
+        # Whether the printer has given a real time left during this print (#372).
+        if state_str not in ("printing", "paused"):
+            self._printer_reported_remaining = False
+        elif remaining is not None and remaining > 0:
+            self._printer_reported_remaining = True
+
         if status_code == 0:
             print_duration = 0
             raw_duration = 0
             remaining = 0
         # CC2 doesn't report remaining_time_sec — estimate from file's expected
-        # duration when it is missing (including the printing 0 placeholder).
-        elif remaining is None and state_str == "printing" and self._expected_print_time_s > 0:
+        # duration when it is missing (including the printing 0 placeholder),
+        # until the printer has reported a time of its own in this print: a 0
+        # after that is its end burst (#372), and the slicer's leftover would
+        # make the time left jump back up. It stays unknown then (#190).
+        elif (remaining is None and state_str == "printing" and self._expected_print_time_s > 0
+                and not self._printer_reported_remaining):
             remaining = max(0, self._expected_print_time_s - print_duration)
         remaining_num = remaining if remaining is not None else 0
 

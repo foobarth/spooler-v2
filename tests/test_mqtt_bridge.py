@@ -1016,7 +1016,11 @@ async def test_an_idle_bridge_reconnects_when_the_broker_drops_it(broker, monkey
     monkeypatch.setattr(mb, "CAMERA_INTERVAL_S", 0.05)
     _register_printer(monkeypatch)              # idle, no camera: the owner publishes nothing
     await mqtt_bridge.sync_lifecycle()
-    await broker.wait_for_publish("spooler/bridge/availability")
+    # Drop only once the announce is over: the state is its last publish. The
+    # availability is its first, and a drop while discovery's QoS-1 publishes
+    # still await their PUBACK costs PUBLISH_TIMEOUT_S (10 s) before the
+    # reconnect, which is not the idle case and made this test flaky under load.
+    await broker.wait_for_publish("spooler/p1/state")
     connects = len(broker.connects)
 
     await broker.drop_client()                  # the broker goes away (restart)
