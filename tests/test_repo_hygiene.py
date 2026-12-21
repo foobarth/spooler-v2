@@ -52,6 +52,7 @@ ROOT_MODULES = {
     "printer_actions.py",
     "prints.py",
     "project.py",
+    "quiet_hours.py",
     "records.py",
     "server.py",
     "service.py",

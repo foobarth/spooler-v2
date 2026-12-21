@@ -963,3 +963,59 @@ def test_power_vendor_actions_need_settings_manage(action):
     """These reach a plug on the network; falling back to the default
     (printer.control) would let an operator drive a plug."""
     assert ws_handler.ACTION_PERMISSIONS[action] == "settings.manage"
+
+
+# ── auto-off mode (#400) ─────────────────────────────────────────────────────
+
+class TestAutoOffMode:
+    def _power(self, **kw):
+        fields = dict(kind="power", placement="p1", vendor="home_assistant",
+                      base_url="http://ha.example.com:8123", target="switch.plug",
+                      token="tok", auto_off=True)
+        fields.update(kw)
+        return buttons.add_button("Plug", None, **fields)
+
+    def test_auto_off_mode_defaults_to_always(self):
+        b = self._power()
+        assert b["auto_off_mode"] == "always"
+
+    def test_auto_off_mode_quiet_hours_is_stored_and_visible(self):
+        b = self._power(auto_off_mode="quiet_hours")
+        assert b["auto_off_mode"] == "quiet_hours"
+        assert buttons.get_button(b["id"])["auto_off_mode"] == "quiet_hours"
+        view = buttons.public_view(b)
+        assert view["auto_off_mode"] == "quiet_hours"
+        assert "token" not in view
+
+    def test_an_invalid_auto_off_mode_is_refused(self):
+        for bad in ("night", "quiet", 1):
+            with pytest.raises(ValueError, match="Auto-off mode"):
+                self._power(auto_off_mode=bad)
+
+    def test_an_old_button_without_the_mode_reads_as_always(self):
+        b = self._power()
+        stored = json.loads(buttons.BUTTONS_FILE.read_text())
+        stored[0].pop("auto_off_mode")
+        buttons.BUTTONS_FILE.write_text(json.dumps(stored))
+        old = buttons.get_button(b["id"])
+        assert "auto_off_mode" not in old
+        assert buttons.public_view(old)["auto_off_mode"] == "always"
+        updated = buttons.update_button(b["id"], label="Renamed")
+        assert updated["auto_off_mode"] == "always"
+
+
+class TestWsAutoOffMode:
+    async def test_saving_a_vendor_button_stores_the_auto_off_mode(self, ws_env):
+        ws = await _do("boss", action="save_button", label="Plug", kind="power",
+                       placement="a", vendor="home_assistant",
+                       base_url="http://ha.example.com:8123", target="switch.plug",
+                       token="tok", auto_off=True, auto_off_mode="quiet_hours")
+        saved = next(m for m in ws.sent if m.get("type") == "buttons_saved")["button"]
+        assert saved["auto_off_mode"] == "quiet_hours"
+
+    async def test_saving_an_invalid_auto_off_mode_is_an_error(self, ws_env):
+        ws = await _do("boss", action="save_button", label="Plug", kind="power",
+                       placement="a", vendor="home_assistant",
+                       base_url="http://ha.example.com:8123", target="switch.plug",
+                       token="tok", auto_off=True, auto_off_mode="night")
+        assert any("Auto-off mode" in m.get("message", "") for m in ws.sent)

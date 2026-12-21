@@ -54,6 +54,7 @@ MAX_PASSWORD = 500
 ALLOWED_METHODS = ("GET", "POST")
 METHODS_WITH_BODY = ("POST",)
 WHEN_MODES = ("any", "idle")
+AUTO_OFF_MODES = ("always", "quiet_hours")
 
 
 def _load() -> list:
@@ -71,7 +72,7 @@ def _save(buttons: list) -> None:
 def _validate(label, url, method, body, when, kind, placement, token=None,
               vendor="custom", base_url=None, target=None,
               username=None, password=None, auto_off=False,
-              auto_off_delay_min=None) -> dict:
+              auto_off_delay_min=None, auto_off_mode="always") -> dict:
     """Validate one button definition; returns the cleaned fields.
     Raises ValueError with a user-facing message."""
     if not isinstance(label, str) or not (clean := label.strip()) or len(clean) > MAX_LABEL:
@@ -93,6 +94,11 @@ def _validate(label, url, method, body, when, kind, placement, token=None,
     vendor = vendor.strip().lower()
     if vendor not in VENDOR_CHOICES:
         raise ValueError(f"Unknown vendor: {vendor!r}.")
+
+    if auto_off_mode in (None, ""):
+        auto_off_mode = "always"
+    if not isinstance(auto_off_mode, str) or auto_off_mode not in AUTO_OFF_MODES:
+        raise ValueError('Auto-off mode must be "always" or "quiet_hours".')
 
     token = _clean_secret(token, MAX_TOKEN, "Token")
     username = _clean_secret(username, MAX_USERNAME, "Username")
@@ -124,7 +130,8 @@ def _validate(label, url, method, body, when, kind, placement, token=None,
                 "when": when, "kind": kind, "placement": placement,
                 "vendor": vendor, "base_url": base, "target": target,
                 "token": token, "username": username, "password": password,
-                "auto_off": auto_off, "auto_off_delay_min": delay}
+                "auto_off": auto_off, "auto_off_delay_min": delay,
+                "auto_off_mode": auto_off_mode}
 
     parsed_ok = False
     if isinstance(url, str) and len(url) <= MAX_URL:
@@ -156,7 +163,8 @@ def _validate(label, url, method, body, when, kind, placement, token=None,
             "when": when, "kind": kind, "placement": placement, "token": token,
             "vendor": "custom", "base_url": None, "target": None,
             "username": None, "password": None,
-            "auto_off": False, "auto_off_delay_min": None}
+            "auto_off": False, "auto_off_delay_min": None,
+            "auto_off_mode": "always"}
 
 
 def _auto_off_delay(value) -> int:
@@ -216,12 +224,12 @@ def add_button(label, url, *, method="POST", body=None,
                when="any", kind="webhook", confirm=False, placement=None,
                token=None, vendor="custom", base_url=None, target=None,
                username=None, password=None, auto_off=False,
-               auto_off_delay_min=None) -> dict:
+               auto_off_delay_min=None, auto_off_mode="always") -> dict:
     with _lock:
         existing = _load()
         clean = _validate(label, url, method, body, when, kind, placement, token,
                           vendor, base_url, target, username, password,
-                          auto_off, auto_off_delay_min)
+                          auto_off, auto_off_delay_min, auto_off_mode)
         _check_capacity(existing, clean["placement"], clean["kind"])
         button = {"id": uuid.uuid4().hex[:12], "confirm": bool(confirm), **clean}
         existing.append(button)
@@ -245,7 +253,8 @@ def update_button(button_id: str, **changes) -> dict | None:
                                   merged.get("base_url"), merged.get("target"),
                                   merged.get("username"), merged.get("password"),
                                   merged.get("auto_off", False),
-                                  merged.get("auto_off_delay_min"))
+                                  merged.get("auto_off_delay_min"),
+                                  merged.get("auto_off_mode", "always"))
                 _check_capacity(existing, clean["placement"], clean["kind"],
                                 exclude_id=button_id)
                 merged.update(clean)
@@ -387,7 +396,9 @@ def public_view(button: dict) -> dict:
     A vendor button's base URL, target and credentials are hidden the same way:
     the address is infrastructure and the credentials are secrets."""
     hidden = ("url", "body", "token", "base_url", "target", "username", "password")
-    return {k: v for k, v in button.items() if k not in hidden}
+    view = {k: v for k, v in button.items() if k not in hidden}
+    view["auto_off_mode"] = button.get("auto_off_mode") or "always"
+    return view
 
 
 def fire_button(button: dict, printer, user: str = "") -> dict:

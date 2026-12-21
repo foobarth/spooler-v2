@@ -24,6 +24,8 @@
 			help: 'Publishes your printers to your own MQTT broker (mqtt:// for plain connections, mqtts:// for TLS — for example mqtts://mosquitto:8883) — status, temperatures, progress, filament and the snapshot camera, readable by any MQTT consumer. The camera takes a picture on every status change (rapid bursts coalesce into one picture), refreshes at a configurable cadence while a print is running, and rests between prints. Home Assistant discovery is optional (toggle below); notifications can also ride this connection (Notifications → MQTT).' },
 		{ title: 'Spoolman', prefix: 'spoolman.', test: 'spoolman', help: '' },
 		{ title: 'Slicer', prefix: 'slicer.', test: null, help: '' },
+		{ title: 'Quiet hours', prefix: 'quiet_hours.', test: null,
+			help: 'One shared wall-clock window for the queue and auto power-off. While enabled, the print queue starts a job only inside the window and only when its estimated time including warm-up and the usual overrun fits before the end; a print already running is never paused or stopped. Power buttons with auto-off set to "Only during quiet hours" arm only when a print ends inside the window, and cancel if the switch-off would fall after it ends. Set start after end for a window that crosses midnight; leave the time zone empty to use the server\'s own local zone.' },
 		{ title: 'Spaghetti detection (Obico)', prefix: 'spaghetti.', test: 'spaghetti',
 			help: "Run Obico's ML API as its own container, give its address here, and the address Spooler has as seen from that container (for example http://spooler:8080 in the same Docker network). Then turn on Spaghetti detection under Features and 'Possible print failure' under Notifications." },
 		{ title: 'Picture collection', prefix: 'dataset.', test: null,

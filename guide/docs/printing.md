@@ -98,6 +98,17 @@ A job waits for a free printer that fits it. It **never starts on its own**: tap
 
 With Spoolman on, a waiting job gets a yellow warning when the spool in its printer is another material or has too little left. With several possible printers, it warns only when none of them has the right filament.
 
+### Quiet hours
+
+Under **Settings → Services and data → Quiet hours**, one shared wall-clock window (start, end and time zone) can hold the queue back at night. It is off by default. While it is on:
+
+- a queued job starts only inside the window, and only when its estimated time (the slicer's print time plus the printer's usual overrun and learned warm-up, times the quantity) finishes before the window ends;
+- a job with no print-time estimate waits too, because Spooler can't check it;
+- a job already printing is never paused or stopped when the window closes;
+- a waiting job says why it is waiting, and **Start now anyway** (with one confirmation) lets someone with the print-start permission start it outside the window.
+
+A window can cross midnight (22:00–07:00). Leave the time zone empty to use the server's own local zone; times are wall-clock, so a DST night is an hour shorter or longer.
+
 ### After the print
 
 A finished job shows the picture taken when the print ended; tap it for the full size. Then:

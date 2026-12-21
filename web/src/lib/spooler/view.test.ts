@@ -89,6 +89,7 @@ describe('the power button', () => {
 	it('explains auto-off when enabled, pending, or locked during a print', () => {
 		expect(powerButtonHint('on', null, false, null, false)).toBe('on');
 		expect(powerButtonHint('on', null, true, 5, false)).toBe('on · switches off 5 min after the nozzle cools');
+		expect(powerButtonHint('on', null, true, 5, false, true)).toBe('on · switches off 5 min after the nozzle cools (quiet hours only)');
 		expect(powerButtonHint('unknown', 'armed', true, 8, false)).toBe('state unknown · will switch off once the nozzle has cooled');
 		expect(powerButtonHint('on', 'cooling', true, 8, false)).toBe('on · switching off after the cooldown');
 		expect(powerButtonHint('on', 'switching_off', true, 8, false)).toBe('on · switching off now');

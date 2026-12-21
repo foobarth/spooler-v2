@@ -159,7 +159,9 @@
 			await live.loadQueue();
 			const warn = live.queue.find((x) => x.id === job.id)?.filament_warning;
 			if (warn && !(await ask({ title: 'Start anyway?', description: warn, action: 'Start anyway' }))) return;
-			await queueCall('POST', `/api/queue/${encodeURIComponent(p.id)}/confirm`, { print_opts: opts, job_id: job.id });
+			const override = !!job.quiet_hours_override;
+			if (override && !(await ask({ title: 'Start outside quiet hours?', description: `${name} may run past the end of quiet hours.`, action: 'Start now anyway' }))) return;
+			await queueCall('POST', `/api/queue/${encodeURIComponent(p.id)}/confirm`, { print_opts: opts, job_id: job.id, ...(override ? { override_quiet_hours: true } : {}) });
 			toast(`Starting: ${name}`);
 			close();
 			live.loadQueue();

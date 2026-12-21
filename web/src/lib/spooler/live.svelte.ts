@@ -9,7 +9,7 @@ import { history } from './history.svelte';
 import { pluginUi } from './plugin-ui.svelte';
 import type { HistoryMessage } from './stats';
 import type { LedgerItem } from './spools';
-import type { PowerMessage, Feature, FileInfo, Printer, PrinterFile, QueueJob, Spool, SpoolerButton } from './types';
+import type { PowerMessage, Feature, FileInfo, Printer, PrinterFile, QueueJob, QuietHoursSummary, Spool, SpoolerButton } from './types';
 
 const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
 
@@ -27,6 +27,7 @@ class Live {
 	printers = $state<Record<string, Printer>>({});
 	spools = $state<Spool[]>([]);
 	queue = $state<QueueJob[]>([]);
+	quietHours = $state<QuietHoursSummary | null>(null);
 	// Filament deductions Spoolman hasn't taken yet (spoolman_ledger.py), and how many need a person.
 	ledger = $state<LedgerItem[]>([]);
 	ledgerAttention = $state(0);
@@ -426,7 +427,11 @@ class Live {
 
 	async loadQueue() {
 		const r = await fetch('/api/queue').catch(() => null);
-		if (r?.ok) this.queue = (await r.json()).jobs ?? [];
+		if (r?.ok) {
+			const d = await r.json();
+			this.queue = d.jobs ?? [];
+			this.quietHours = d.quiet_hours ?? null;
+		}
 	}
 
 	async loadUser() {

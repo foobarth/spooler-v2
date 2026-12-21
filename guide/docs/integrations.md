@@ -56,6 +56,8 @@ A power button can switch a **Home Assistant** switch or a **Shelly** plug direc
 
 **Switch off after the print** turns the plug off by itself once a print is over and the nozzle has cooled below the **Nozzle cooled down** temperature from [Notifications](notifications.md). Then it waits the **Wait after cooling** minutes (5 by default). It waits for the nozzle, not the bed: switching off stops the hotend fan, and a hot nozzle can clog. If switching off fails, Spooler tries twice more, a minute apart. Choose **Switched off after cooldown** under Notifications to hear when it happened.
 
+Under **Switch off**, choose **Always** (the behaviour above) or **Only during quiet hours**. In quiet-hours mode Spooler arms auto-off only when a print ends inside the quiet-hours window (set under **Settings → Services and data → Quiet hours**); if the window ends before the switch-off is due, the pending switch-off is cancelled and the printer stays on instead of waiting for the next night.
+
 ## Spoolman connection {#spoolman-connection}
 
 The Docker install connects Spooler and Spoolman for you. To use another Spoolman, or one behind a reverse proxy, go to **Settings → Services and data → Spoolman**:
