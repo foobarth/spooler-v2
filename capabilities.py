@@ -75,6 +75,7 @@ CAPABILITIES: dict[str, Capability] = {
                               "and filament, for the print dialog"),
         _printer("read_back", "Read a file back from the printer's storage, so Spooler learns "
                               "the pauses and layer times of a file it never received"),
+        _printer("storage_stats", "The printer reports total, used and free storage"),
         _file("pauses_by_layer", "Every planned pause carries the layer it belongs to"),
     )
 }

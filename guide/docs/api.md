@@ -75,8 +75,8 @@ restrict them.
 - In the 3.0 canonical printer state (WebSocket `printer_update`, plugins) every key is present and
   an unknown value is `null`; a reported zero stays `0`. The old versionless `GET /api/printers`
   route keeps its 2.5 `0`/`""` defaults through a compatibility translation during the #186
-  window, and this API's documented `v1` fields keep their shapes (`gcode_pauses` stays `[]` when
-  Spooler never saw the file).
+  window, and this API's documented `v1` fields keep their shapes (`gcode_pauses` and `gcode_events` stay `[]`
+  when Spooler never saw the file).
 - `limit`/`offset` paging; `total` is the number of matching prints before paging. Prints with the same `ended_at` are
   ordered by their permanent `id` (ascending for `order=asc`, descending for `order=desc`).
 - Prints without a readable end time are left out of the history query and the statistics (`/history`, `/stats`); Spooler's
@@ -225,7 +225,11 @@ POSIX time the outage began; both are `null` while `connected` is true (and befo
 `printer_id` on the prints. `gcode_pauses` are the slicer's pauses for the file on the
 bed (`layer` is 0-based, so the printer's own `layer` is that + 1 when it reaches it, `z` the height, `pct` the slicer's own time position in percent, or `null` when the file has
 no usable time map) and `gcode_layers` the file's layer total, so a client can place the marks on a progress bar; both
-are empty/`null` when Spooler never saw the file (a slicer-direct print). `trays` lists the
+are empty/`null` when Spooler never saw the file (a slicer-direct print). `gcode_events` lists everything the
+file plans, in print order, with a `kind`: a `pause` has the same `layer`, `z` and `pct` as in `gcode_pauses`; a
+`filament_change` also has `tool` (the slicer's 0-based filament number, the `n` of its `T<n>`), `color` (`#RRGGBB`) and `material`, both `""`
+when the file doesn't say. Two events can share a layer; the list keeps the file's order. More kinds can be added
+later, so skip a `kind` you don't know. It is empty when Spooler never saw the file. `trays` lists the
 Spoolman spools linked to the printer's Canvas slots (empty for printers without slots or links).
 
 ```json
@@ -234,6 +238,10 @@ Spoolman spools linked to the printer's Canvas slots (empty for printers without
     "id": "42b27b5a…", "name": "CC2", "type": "cc2", "connected": true, "state": "idle",
     "offline_reason": null, "offline_since": null,
     "gcode_pauses": [{"layer": 26, "z": "5.2", "pct": 29.0}], "gcode_layers": 40,
+    "gcode_events": [
+      {"kind": "filament_change", "layer": 12, "z": "2.6", "pct": 20.5, "tool": 1, "color": "#C12E1F", "material": "PLA"},
+      {"kind": "pause", "layer": 26, "z": "5.2", "pct": 29.0}
+    ],
     "trays": [{
       "tray_id": 0, "spool_id": 12, "name": "Elegoo PETG Pro", "material": "PETG", "vendor": "Elegoo",
       "color_hex": "#FF0000", "remaining_g": 412.0, "total_g": 1000.0, "remaining_pct": 41,

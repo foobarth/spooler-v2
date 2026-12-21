@@ -8,6 +8,7 @@ describe('settingsNeeds', () => {
 		expect(settingsNeeds('/settings/backup')).toBe('backup.manage');
 		expect(settingsNeeds('/settings/integrations')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/forensics')).toBe('maintenance');
+		expect(settingsNeeds('/settings/storage')).toBe('maintenance');
 	});
 
 	it('also matches below the page and with a trailing slash', () => {

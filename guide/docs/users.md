@@ -42,7 +42,7 @@ Change Operator, Viewer and Family to fit, or make your own roles by ticking per
 | Change settings, features, integrations and notifications | change settings |
 | Add, rename and remove printers and change their address | manage printers |
 | Set up own notification channels | get **My channels** (see [Notifications](notifications.md#per-person)) |
-| Run service tasks and diagnostics | use the service logbook |
+| Run service tasks and diagnostics | use the service logbook, forensics and [storage](storage.md) |
 | Create and restore backups | handle [backups](backup.md) |
 | Manage external API tokens | create and revoke [API keys](#api-keys) |
 | Manage users and roles | everything on this page |

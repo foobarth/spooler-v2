@@ -445,6 +445,9 @@ class ExternalRoutesMixin(HandlerBase):
                     "offline_since": d.get("offline_since"),
                     "gcode_pauses": d.get("gcode_pauses") or [],
                     "gcode_layers": d.get("gcode_layers"),
+                    # #396: pauses and filament changes in print order; [] like
+                    # gcode_pauses when Spooler never saw the file (v1 shape).
+                    "gcode_events": d.get("gcode_events") or [],
                     "trays": [{
                         "tray_id": t.get("tray_id"),
                         "spool_id": t.get("spool_id"),

@@ -408,6 +408,8 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
                     self._handle_plugin_settings_get(urllib.parse.unquote(rest))
         elif self.path.split("?")[0] == "/api/diagnostics":
             self._handle_diagnostics()
+        elif self.path.split("?")[0] == "/api/storage":
+            self._handle_storage()
         elif self.path.split("?")[0] == "/api/forensics":
             self._handle_forensics_status()
         elif self.path.split("?")[0] == "/api/forensics/recent":

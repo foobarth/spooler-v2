@@ -63,6 +63,7 @@ ROOT_MODULES = {
     "spoolman.py",
     "state.py",
     "stats.py",
+    "storage_inventory.py",
     "store.py",
     "tray_links.py",
     "transport.py",
