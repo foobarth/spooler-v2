@@ -11,6 +11,7 @@ from printers.compat import (
 from printers.contract import DriverError, DriverMetadata, PrinterDriver
 from printers.moonraker import MoonrakerConnection
 from printers.prusa import PrusaConnection
+from printers.protocol import CMD_DELETE_FILES
 
 
 def test_builtin_types_are_registered_descriptors():
@@ -143,6 +144,7 @@ async def test_prusa_and_moonraker_compat_adapters_delete(monkeypatch):
     pr = PrusaConnection("p1", "192.0.2.1", "Prusa")
     mr = MoonrakerConnection("p2", "192.0.2.2", "Moonraker")
     called = []
+    sent = []
 
     async def prusa_delete(name):
         called.append(("prusa", name))
@@ -152,10 +154,21 @@ async def test_prusa_and_moonraker_compat_adapters_delete(monkeypatch):
         called.append(("moonraker", name))
         return True
 
+    async def send_cmd(cmd, data=None):
+        sent.append((cmd, data))
+        return True
+
     monkeypatch.setattr(pr, "delete_file_prusa", prusa_delete)
     monkeypatch.setattr(mr, "delete_file_moonraker", moon_delete)
+    monkeypatch.setattr(pr, "send_cmd", send_cmd)
+    monkeypatch.setattr(mr, "send_cmd", send_cmd)
     assert await pr.delete_file("a.gcode") is True
     assert await mr.delete_file("b.gcode") is True
+    # Bulk delete keeps the old send_cmd path on these two legacy adapters.
     assert await pr.delete_files(["a.gcode", "b.gcode"]) is True
-    assert called[:2] == [("prusa", "a.gcode"), ("moonraker", "b.gcode")]
-    assert ("prusa", "b.gcode") in called
+    assert await mr.delete_files(["c.gcode"]) is True
+    assert called == [("prusa", "a.gcode"), ("moonraker", "b.gcode")]
+    assert sent == [
+        (CMD_DELETE_FILES, {"FileList": ["a.gcode", "b.gcode"]}),
+        (CMD_DELETE_FILES, {"FileList": ["c.gcode"]}),
+    ]

@@ -59,10 +59,17 @@ STATE_BY_LEGACY_CODE = {
     26: "preparing",   # filament unloading paused
 }
 
-ACTIVE_STATES = frozenset({"preparing", "printing", "stopping"})
+# Lifecycle states used by the transition machine.  ``recovering`` is the
+# CC2's recovering code (12): it may start a print but is not a printing code
+# for ending one; ``service`` is the non-print busy state for CC1 screen
+# filament feed/unload (23-26), which shows as "preparing" but must not start
+# or end a print.
+ACTIVE_STATES = frozenset({"preparing", "printing", "stopping", "recovering"})
 PAUSED_STATES = frozenset({"pausing", "paused"})
 PRINTING_STATES = frozenset({"printing"})
 END_STATES = frozenset({"idle", "complete", "cancelled", "error"})
+SERVICE_STATE = "service"
+RECOVERING_STATE = "recovering"
 
 KIND_BY_STATE = {
     "pausing":   "pause",
@@ -81,11 +88,30 @@ LEGACY_CODE_BY_STATE = {
 
 
 def state_from_status_code(status_code: Any, busy_between_prints: bool = False) -> str:
-    """Canonical state for a legacy numeric status code."""
+    """Canonical display state for a legacy numeric status code."""
     if status_code is None:
         return "idle"
     if busy_between_prints and status_code == 0:
         return "preparing"
+    return STATE_BY_LEGACY_CODE.get(status_code, "unknown")  # type: ignore[arg-type]
+
+
+def print_state_from_status_code(status_code: Any, busy_between_prints: bool = False) -> str:
+    """The lifecycle/transition state for a legacy numeric status code.
+
+    Display state and transition state mostly agree; the exceptions preserve
+    the old SDCP behaviour: filament feed/unload (23-26) shows as preparing but
+    is not a print; an idle status with a busy machine mode is still idle for
+    transitions; recovering (12) can start a print but does not end one.
+    """
+    if status_code is None:
+        return "idle"
+    if busy_between_prints and status_code == 0:
+        return "idle"
+    if status_code in (23, 24, 25, 26):
+        return SERVICE_STATE
+    if status_code == 12:
+        return RECOVERING_STATE
     return STATE_BY_LEGACY_CODE.get(status_code, "unknown")  # type: ignore[arg-type]
 
 
@@ -135,6 +161,7 @@ def empty_snapshot() -> dict:
     """A complete canonical snapshot with every value unknown (None)."""
     return {
         "state": "unknown",
+        "print_state": None,
         "phase": None,
         "print": {
             "filename": None,
@@ -175,7 +202,7 @@ def normalize_snapshot(snapshot: dict | None) -> dict:
     out = empty_snapshot()
     if not isinstance(snapshot, dict):
         return out
-    for key in ("state", "phase", "speed_factor", "canvas", "reason",
+    for key in ("state", "print_state", "phase", "speed_factor", "canvas", "reason",
                 "firmware_version", "camera_url", "camera_connected",
                 "raw_status", "levelling"):
         if key in snapshot:

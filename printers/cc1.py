@@ -16,8 +16,8 @@ from typing import Any
 
 from printers.base import PrinterConnection
 from printers.contract import (
-    PrinterDriver, canonical_canvas, first_num, progress_percent,
-    speed_factor, state_from_status_code,
+    PrinterDriver, canonical_canvas, first_num, print_state_from_status_code,
+    progress_percent, speed_factor, state_from_status_code,
 )
 from printers.protocol import (
     CMD_ATTRS, CMD_CAMERA, CMD_CANVAS, CMD_DELETE_FILES, CMD_HOME_AXIS,
@@ -230,6 +230,7 @@ class CC1Driver(PrinterDriver):
         firmware = at.get("FirmwareVersion")
         return {
             "state": state_from_status_code(code, busy),
+            "print_state": print_state_from_status_code(code, busy),
             "phase": _phase_for(st, pi) or None,
             "print": {
                 "filename": pi.get("Filename") or None,
@@ -670,6 +671,8 @@ class CC1Connection(PrinterConnection):
     limits = CC1Driver.limits
     controls_verified = CC1Driver.controls_verified
     silence_timeout_s = CC1Driver.silence_timeout_s
+    # Slice 1 keeps the old 5 s retry cadence for the CC1.
+    retry_backoff = False
 
     def __init__(self, printer_id: str, ip: str, name: str,
                  mainboard_id: str = "", access_code: str = "") -> None:

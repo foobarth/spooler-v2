@@ -441,3 +441,9 @@ async def test_host_callbacks_and_storage(tmp_path, monkeypatch, broadcasts):
     assert q.host.storage.delete("serial") is False
     with pytest.raises(ValueError):
         q.host.storage.set("", 1)
+
+
+def test_legacy_compat_drivers_keep_the_fixed_five_second_retry_delay():
+    from printers.cc2 import CC2Connection
+    p = CC2Connection("p1", "192.0.2.10", "CC2")
+    assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5

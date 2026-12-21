@@ -13,8 +13,8 @@ from __future__ import annotations
 import asyncio
 
 from printers.contract import (
-    DriverError, canonical_canvas, first_num, progress_percent, speed_factor,
-    state_from_status_code,
+    DriverError, canonical_canvas, first_num, print_state_from_status_code,
+    progress_percent, speed_factor, state_from_status_code,
 )
 from printers.protocol import (
     CMD_DELETE_FILES, CMD_LIGHT, CMD_STATUS, decode_printinfo,
@@ -58,6 +58,7 @@ def snapshot_from_legacy(printer) -> dict:
             busy = False
     code = pi.get("Status")
     state = state_from_status_code(code, busy)
+    print_state = print_state_from_status_code(code, busy)
     fans_raw = status.get("FanSpeed")
     if not isinstance(fans_raw, dict):
         fans_raw = {}
@@ -77,6 +78,7 @@ def snapshot_from_legacy(printer) -> dict:
     firmware_version = attrs.get("FirmwareVersion")
     return {
         "state": state,
+        "print_state": print_state,
         "phase": getattr(printer, "phase", "") or None,
         "print": {
             "filename": pi.get("Filename") or None,
@@ -170,12 +172,10 @@ class CC2CompatibilityAdapter(CompatibilityAdapter):
 class PrusaCompatibilityAdapter(CompatibilityAdapter):
     type = "prusa"
 
+    # Bulk delete stays the legacy no-op send_cmd path until slice 4; only the
+    # per-file delete existed before this refactor.
     async def delete_file(self, printer, filename: str) -> bool:
         return await printer.delete_file_prusa(filename)
-
-    async def delete_files(self, printer, names: list[str]) -> bool:
-        results = [await printer.delete_file_prusa(name) for name in names]
-        return bool(results) and all(results)
 
 
 class MoonrakerCompatibilityAdapter(CompatibilityAdapter):
@@ -183,10 +183,6 @@ class MoonrakerCompatibilityAdapter(CompatibilityAdapter):
 
     async def delete_file(self, printer, filename: str) -> bool:
         return await printer.delete_file_moonraker(filename)
-
-    async def delete_files(self, printer, names: list[str]) -> bool:
-        results = [await printer.delete_file_moonraker(name) for name in names]
-        return bool(results) and all(results)
 
 
 _ADAPTERS: dict[str, CompatibilityAdapter] = {

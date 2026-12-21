@@ -1712,6 +1712,39 @@ async def test_a_cc1_passing_through_no_print_while_leveling_is_not_an_end(print
     assert printer._last_print_status == 13 and printer._print_start_time is not None
 
 
+@pytest.mark.parametrize("code", [23, 24, 25, 26])
+@pytest.mark.asyncio
+async def test_cc1_filament_service_codes_do_not_start_a_print(printer, code):
+    """Filament feed/unload from the CC1 screen shows as preparing but is not a
+    print: it must not create accounting or a cancelled history row."""
+    _set_status(printer, code)
+    await printer._check_print_transition()
+    assert printer.to_dict()["state"] == "preparing"
+    assert printer._acct is None
+    assert persistence.load_history() == []
+
+
+@pytest.mark.asyncio
+async def test_a_busy_machine_mode_with_idle_print_status_does_not_start_a_print(printer):
+    printer.status = {
+        "PrintInfo": {"Status": 0, "Filename": "", "TotalExtrusion": 0},
+        "CurrentStatus": [9],
+    }
+    await printer._check_print_transition()
+    assert printer.to_dict()["state"] == "preparing"
+    assert printer._acct is None
+    assert persistence.load_history() == []
+
+
+@pytest.mark.asyncio
+async def test_code_12_recovering_to_idle_without_a_print_is_not_an_end(printer):
+    printer._last_print_status = 12
+    _set_status(printer, 0)
+    await printer._check_print_transition()
+    assert persistence.load_history() == []
+    assert printer._last_print_status == 0
+
+
 @pytest.mark.asyncio
 async def test_a_cc1_zero_print_status_while_the_machine_is_busy_is_not_an_end(printer):
     """PrintInfo.Status 0 while CurrentStatus still says busy (mode 1) is a

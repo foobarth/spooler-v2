@@ -66,10 +66,10 @@ def test_cc1_translation_produces_a_complete_canonical_snapshot():
         },
     }
     snap = p.driver.translate_status(p.status, p.attrs, p.connected)
-    assert snap["state"] == "printing"
+    assert snap["state"] == "printing" and snap["print_state"] == "printing"
     assert set(snap) >= {
-        "state", "phase", "print", "temps", "fans", "speed_factor", "canvas",
-        "reason", "firmware_version", "camera_url", "camera_connected",
+        "state", "print_state", "phase", "print", "temps", "fans", "speed_factor",
+        "canvas", "reason", "firmware_version", "camera_url", "camera_connected",
         "attrs", "raw_status", "levelling",
     }
     assert snap["state"] in STATES
@@ -89,6 +89,24 @@ def test_cc1_translation_produces_a_complete_canonical_snapshot():
     assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (85, 0, 100)
     assert d["status"]["PrintInfo"]["Filename"] == "box.gcode"
     assert d["status"]["PrintInfo"]["PrintTime"] == 600
+
+
+def test_cc1_service_and_recovering_print_states_are_distinct():
+    p = connected_cc1()
+    p.status = {"CurrentStatus": [0], "PrintInfo": {"Status": 23}}
+    snap = p.driver.translate_status(p.status, p.attrs, p.connected)
+    assert snap["state"] == "preparing" and snap["print_state"] == "service"
+    p.status = {"CurrentStatus": [9], "PrintInfo": {"Status": 0}}
+    snap = p.driver.translate_status(p.status, p.attrs, p.connected)
+    assert snap["state"] == "preparing" and snap["print_state"] == "idle"
+    p.status = {"CurrentStatus": [0], "PrintInfo": {"Status": 12}}
+    snap = p.driver.translate_status(p.status, p.attrs, p.connected)
+    assert snap["state"] == "printing" and snap["print_state"] == "recovering"
+
+
+def test_cc1_keeps_the_fixed_five_second_retry_delay():
+    p = CC1Connection("p1", "192.0.2.10", "Bench")
+    assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
 
 
 def test_cc1_phase_and_reason_hints_come_from_the_driver():
@@ -258,3 +276,20 @@ async def test_cc1_connect_does_not_treat_attributes_or_connect_as_idle(monkeypa
     assert p.attrs.get("MainboardID") == "MB"
     active = load_active("p1")
     assert active is not None and active.print_id == saved.print_id
+
+
+async def test_cc1_connect_uses_an_updated_ip_and_access_code(monkeypatch):
+    import printers.cc1 as cc1_mod
+
+    seen = {}
+
+    async def fake_connect(url, **kw):
+        seen["url"] = url
+        return ScriptedWs()
+    monkeypatch.setattr(cc1_mod, "ws_connect", fake_connect)
+    p = CC1Connection("p1", "192.0.2.10", "Bench")
+    p.ip = "192.0.2.77"
+    p.access_code = "new-secret"
+    await p.connect()
+    assert seen["url"] == "ws://192.0.2.77:3030/websocket"
+    assert p.driver.ip == "192.0.2.77" and p.driver.access_code == "new-secret"

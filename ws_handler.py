@@ -557,6 +557,8 @@ async def handle_browser_message(ws, raw: str) -> None:
         if "auto_light" in msg:
             p.auto_light = bool(msg["auto_light"]) and p.supports_light
         if needs_reconnect:
+            if hasattr(p, "sync_driver_config"):
+                p.sync_driver_config()
             if hasattr(p, "aclose"):
                 await p.aclose()
             else:

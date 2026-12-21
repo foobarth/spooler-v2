@@ -35,7 +35,7 @@ from printers.contract import (
     LEGACY_CODE_BY_STATE, OFFLINE_REASONS, PAUSED_STATES,
     STATE_BY_LEGACY_CODE as _DISPLAY_STATE_BY_CODE,
     classify_offline_reason, classify_state_transition, first_num as _first_num,
-    is_number, normalize_snapshot, progress_percent,
+    is_number, normalize_snapshot, print_state_from_status_code, progress_percent,
 )
 _progress_percent = progress_percent
 import notify as notifylib
@@ -92,8 +92,8 @@ def classify_print_transition(prev_status, cur_status) -> str | None:
     """Pure legacy wrapper over the canonical state transition classifier."""
     if cur_status is None:
         return None
-    prev_state = None if prev_status is None else _DISPLAY_STATE_BY_CODE.get(prev_status, "unknown")
-    cur_state = _DISPLAY_STATE_BY_CODE.get(cur_status, "unknown")
+    prev_state = None if prev_status is None else print_state_from_status_code(prev_status)
+    cur_state = print_state_from_status_code(cur_status)
     return classify_state_transition(prev_state, cur_state)
 
 
@@ -291,6 +291,7 @@ class _DriverHost:
 
 class PrinterConnection:
     driver_cls: Any = None
+    retry_backoff: bool = True
     # The print statuses that mean "levelling the bed", in this driver's own
     # numbering (see each driver). None known: never reported as levelling.
     LEVELLING_STATUSES: frozenset[int] = frozenset()
@@ -543,7 +544,7 @@ class PrinterConnection:
             self._last_legacy_code = LEGACY_CODE_BY_STATE.get(value)
         else:
             self._last_legacy_code = value
-            self._last_print_state = _DISPLAY_STATE_BY_CODE.get(value, "unknown")
+            self._last_print_state = print_state_from_status_code(value)
 
     def _set_last_print_state(self, state: str, raw_code=None) -> None:
         self._last_print_state = state
@@ -935,6 +936,8 @@ class PrinterConnection:
         return self.driver is not None and timeout is not None and timeout > 0
 
     def _retry_delay(self, attempt: int) -> float:
+        if self.driver is None or not self.retry_backoff:
+            return self.RETRY_DELAY_S
         return min(self.RETRY_DELAY_S * (2 ** min(attempt, 10)), self.RETRY_MAX_S)
 
     async def _silence_watchdog(self, session_task: asyncio.Task) -> None:
@@ -1040,11 +1043,26 @@ class PrinterConnection:
             raise NotImplementedError
         await self._connect_driver_once()
 
+    def sync_driver_config(self) -> None:
+        """Push the connection's current identity/address into its driver, so a
+        changed IP or access code takes effect on the next connect."""
+        driver = self.driver
+        if driver is None:
+            return
+        values = {
+            "id": self.id, "ip": self.ip, "name": self.name,
+            "mainboard_id": self.mainboard_id, "access_code": self.access_code,
+        }
+        driver.config = {**getattr(driver, "config", {}), **values}
+        for key, value in values.items():
+            setattr(driver, key, value)
+
     async def _connect_driver_once(self) -> None:
         driver = self.driver
         if driver is None:
             return
         self._driver_reason = None
+        self.sync_driver_config()
         error: BaseException | None = None
         try:
             await driver.connect(self.host)
@@ -2689,6 +2707,7 @@ class PrinterConnection:
         snapshot = self.snapshot()
         snap_print = snapshot.get("print") or {}
         cur_state = snapshot.get("state") or "unknown"
+        cur_print_state = snapshot.get("print_state") or cur_state
         raw_code = self._raw_status_code(snapshot)
         # A CC1 starting a print with auto-leveling reports "no print" (0) for
         # a moment while its machine mode is still busy (not idle). That is
@@ -2705,14 +2724,14 @@ class PrinterConnection:
         print_time = _num_or_zero(snap_print.get("time_elapsed_s"))
         total_mm = _num_or_zero(snap_print.get("filament_mm"))
 
-        event = classify_state_transition(self._last_print_state, cur_state)
+        event = classify_state_transition(self._last_print_state, cur_print_state)
 
         # Safety net: a print that had been extruding but whose last state was
         # some other busy one (preparing, stopping, ...) still ended when the
         # printer goes idle/complete. Also covers a start whose pre-heat was
         # cancelled before anything printed: the start fired (accounting,
         # queue, notifications), so the end must fire too.
-        if (event is None and cur_state in END_STATES and self._acct is not None
+        if (event is None and cur_print_state in END_STATES and self._acct is not None
                 and self._last_print_state in ACTIVE_STATES
                 and (self._acct.total_mm() > 0 or self._print_start_time is not None)):
             event = "end"
@@ -2723,7 +2742,7 @@ class PrinterConnection:
 
         extras_started = False
         first_status = self._last_print_state is None
-        now_active = cur_state in ACTIVE_STATES | PAUSED_STATES
+        now_active = cur_print_state in ACTIVE_STATES | PAUSED_STATES
         saved = (await asyncio.to_thread(load_active, self.id)
                  if first_status and not now_active else None)
 
@@ -2737,15 +2756,15 @@ class PrinterConnection:
             # Spooler was off while a print ended: don't lose what it used. If the
             # printer still shows that print's final figure, use it rather than
             # the last one we had time to save.
-            if cur_state == "complete" and filename == saved.filename:
+            if cur_print_state == "complete" and filename == saved.filename:
                 if self.estimated_filament:
                     saved.observe(total_mm, estimated=True)
                 else:
                     saved.observe(total_mm)
-            end_state = self._end_state_for(cur_state)
+            end_state = self._end_state_for(cur_print_state)
             saved_time: float = print_time if filename == saved.filename else 0.0
             await self._flush_orphaned_accounting(saved, end_state, saved_time)
-            await self._queue_print_ended(cur_state, saved)
+            await self._queue_print_ended(cur_print_state, saved)
             asyncio.create_task(self._auto_light(False))      # light-off is machine sequencing (end choreography), not a channel call
         elif first_status and now_active and self._pending_job_id is None and self._pending_owner is None:
             # First thing seen after (re)start is a print in progress: carry on
@@ -2809,7 +2828,7 @@ class PrinterConnection:
         elif self._acct is not None and now_active:
             self._observe_extrusion()
         if event != "end":
-            self._note_eta_shadow(pi, now_active, cur_state in PAUSED_STATES)
+            self._note_eta_shadow(pi, now_active, cur_print_state in PAUSED_STATES)
 
         if event == "end":
             # The hot-idle warning stays silent right after a print: the
@@ -2818,7 +2837,7 @@ class PrinterConnection:
             # 224°C while idle" 5 s after print_complete).
             self._notif_state["print_ended_at"] = time.time()
             filament_mm: float = total_mm
-            completed = cur_state == "complete"
+            completed = cur_print_state == "complete"
             # The accounting (and its id) exists before the first await of the
             # end path, so edits know the print is finishing from here on, and
             # its labels are snapshotted under the same lock `prints.edit` uses.
@@ -2830,7 +2849,7 @@ class PrinterConnection:
             # running row after it has finished.
             self._acct = None
             try:
-                await self._queue_print_ended(cur_state)
+                await self._queue_print_ended(cur_print_state)
                 # The print may have ended while still paused (rare — most
                 # protocols resume before stopping — but cheap to guard against
                 # leaving a pause segment with no "until"). The reason by now may
@@ -2871,7 +2890,7 @@ class PrinterConnection:
                         self._remember_density(sid0, density)
                     per = acct.finish()
                     filament_g = self._grams_for_per(acct, per, density)
-                    end_state = self._end_state_for(cur_state)
+                    end_state = self._end_state_for(cur_print_state)
                     # The accounting's id doubles as the history id, so a ledger entry
                     # ("<history id>:<spool>") points straight at its print.
                     entry = {
@@ -2926,7 +2945,7 @@ class PrinterConnection:
                     }
                     if not await self._write_finished_entry(entry, deductions):
                         self._pending_finish = pending_finish
-                        self._set_last_print_state(cur_state, raw_code)
+                        self._set_last_print_state(cur_print_state, raw_code)
                         return
                     extras_started = True
                     await self._complete_finished_write(pending_finish)
@@ -2945,4 +2964,4 @@ class PrinterConnection:
         if event == "end" and not extras_started:
             asyncio.create_task(self._finish_print_extras(None))   # no history entry, still switch the light off
 
-        self._set_last_print_state(cur_state, raw_code)
+        self._set_last_print_state(cur_print_state, raw_code)
