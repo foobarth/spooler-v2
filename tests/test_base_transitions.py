@@ -1713,6 +1713,20 @@ async def test_a_cc1_passing_through_no_print_while_leveling_is_not_an_end(print
 
 
 @pytest.mark.asyncio
+async def test_a_cc1_zero_print_status_while_the_machine_is_busy_is_not_an_end(printer):
+    """PrintInfo.Status 0 while CurrentStatus still says busy (mode 1) is a
+    transient sample after preparing, not the print ending: keep the state."""
+    _set_status(printer, 20, Filename="a.gcode", TotalExtrusion=0)
+    printer.status["CurrentStatus"] = [1]
+    await printer._check_print_transition()
+    printer.status = {"PrintInfo": {"Status": 0, "Filename": "a.gcode", "TotalExtrusion": 0},
+                      "CurrentStatus": [1]}
+    await printer._check_print_transition()
+    assert printer._last_print_status == 20
+    assert persistence.load_history() == []
+
+
+@pytest.mark.asyncio
 async def test_a_cc1_stopped_while_leveling_still_ends(printer):
     _set_status(printer, 20, Filename="a.gcode", TotalExtrusion=0)
     printer.status["CurrentStatus"] = [8]

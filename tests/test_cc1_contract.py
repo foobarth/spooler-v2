@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -219,3 +220,41 @@ async def test_cc1_upload_uses_http_and_can_start(monkeypatch, tmp_path):
     from uploads import UploadError
     with pytest.raises(UploadError, match="Could not reach the printer"):
         await p.upload_file(path, "a.gcode")
+
+
+class ScriptedWs(FakeWs):
+    def __init__(self, messages=()):
+        super().__init__()
+        self.messages = list(messages)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        if self.messages:
+            return self.messages.pop(0)
+        raise StopAsyncIteration
+
+
+async def test_cc1_connect_does_not_treat_attributes_or_connect_as_idle(monkeypatch):
+    """A Spooler restart mid-print must wait for the first status frame before
+    running the state machine: attributes can arrive first, and the empty
+    status at connect must not flush the saved active print as cancelled."""
+    import printers.cc1 as cc1_mod
+    from printaccount import PrintAccounting, load_active, save_active
+
+    saved = PrintAccounting(filename="box.gcode", started_at=time.time() - 60)
+    saved.observe(120)
+    save_active("p1", saved)
+
+    ws = ScriptedWs([json.dumps({"Attributes": {"MainboardID": "MB"}})])
+    async def fake_connect(url, **kw):
+        return ws
+    monkeypatch.setattr(cc1_mod, "ws_connect", fake_connect)
+    p = CC1Connection("p1", "192.0.2.10", "Bench")
+    await p.connect()
+
+    assert p._last_print_state is None
+    assert p.attrs.get("MainboardID") == "MB"
+    active = load_active("p1")
+    assert active is not None and active.print_id == saved.print_id

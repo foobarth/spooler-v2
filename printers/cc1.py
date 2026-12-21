@@ -218,7 +218,8 @@ class CC1Driver(PrinterDriver):
         if not isinstance(at, dict):
             at = {}
         if connected is None:
-            connected = bool(getattr(self.host, "connected", True))
+            printer = getattr(self.host, "printer", None)
+            connected = bool(getattr(printer, "connected", True))
         pi = _decoded_pi(st.get("PrintInfo"))
         raw_status = {**st, "PrintInfo": pi} if "PrintInfo" in st else dict(st)
         code = pi.get("Status")
@@ -297,7 +298,11 @@ class CC1Driver(PrinterDriver):
         self.host.connected()
         log.info(f"[Printer {self.name}] Connected!")
         self._update_phase()
-        await self.host.update(self.translate_status(connected=True))
+        # Broadcast connected without running a state transition: until the
+        # first status frame arrives the empty status must not look like idle
+        # (a Spooler restart mid-print resumes its saved accounting on that
+        # first real status).
+        await self._publish()
         await self._send(CMD_ATTRS, {})
         await self._send(CMD_STATUS, {})
         await self._send(CMD_CAMERA, {"Enable": True})
@@ -329,6 +334,17 @@ class CC1Driver(PrinterDriver):
                 await ws.close()
             except Exception as e:
                 log.debug("[Printer %s] closing socket: %s", self.name, e)
+
+    async def _publish(self) -> None:
+        """Send the current snapshot to the core, or just broadcast before any
+        status frame has arrived (attributes/camera/canvas can answer first)."""
+        if self.status:
+            await self.host.update(self.translate_status())
+        else:
+            self.host.update_metadata(attrs=dict(self.attrs),
+                                      camera_url=self.camera_url,
+                                      camera_connected=self.camera_connected)
+            await self.host.broadcast()
 
     async def _stop_poll(self) -> None:
         task = self._poll_task
@@ -547,7 +563,7 @@ class CC1Driver(PrinterDriver):
             mbid = self.attrs.get("MainboardID")
             if mbid and not self.mainboard_id:
                 self.mainboard_id = mbid
-            await self.host.update(self.translate_status())
+            await self._publish()
             return
 
         data    = msg.get("Data", {})
@@ -637,7 +653,7 @@ class CC1Driver(PrinterDriver):
             await self.host.file_list(files)
             return
 
-        await self.host.update(self.translate_status())
+        await self._publish()
 
 
 class CC1Connection(PrinterConnection):

@@ -214,6 +214,9 @@ class _DriverHost:
     def mark_seen(self) -> None:
         self.printer._mark_seen()
 
+    async def broadcast(self) -> None:
+        await self.printer._broadcast_state()
+
     async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
         # First-party CC1 keeps its legacy send_cmd() entry point patchable by
         # tests and callers; driver -> host -> connection -> driver send.
@@ -236,6 +239,19 @@ class _DriverHost:
             reason = "error"
         self.printer._driver_reason = reason
         self.printer._mark_offline(reason)
+
+    def update_metadata(self, **fields) -> None:
+        """Apply non-status metadata (attrs, camera) before any status frame."""
+        p = self.printer
+        attrs = fields.get("attrs")
+        if isinstance(attrs, dict):
+            p.attrs = attrs
+            mbid = attrs.get("MainboardID")
+            if mbid and not p.mainboard_id:
+                p.mainboard_id = mbid
+        for key in ("camera_url", "camera_connected"):
+            if key in fields:
+                setattr(p, key, fields[key])
 
     async def file_list(self, files: list, error: str | None = None) -> None:
         msg = {"type": "file_list", "printer_id": self.printer.id, "files": list(files)}
@@ -2674,6 +2690,14 @@ class PrinterConnection:
         snap_print = snapshot.get("print") or {}
         cur_state = snapshot.get("state") or "unknown"
         raw_code = self._raw_status_code(snapshot)
+        # A CC1 starting a print with auto-leveling reports "no print" (0) for
+        # a moment while its machine mode is still busy (not idle). That is
+        # not the end of the print; skip the sample and keep the previous
+        # state so the next one isn't taken for a new start either.
+        cur_status = raw_code if is_number(raw_code) else None
+        if (cur_status == 0 and self._last_legacy_code in ACTIVE_STATUSES - PRINTING_STATUSES
+                and not self._machine_idle()):
+            return
         pi = self._decoded_printinfo()
         filename = snap_print.get("filename") or ""
         layer = snap_print.get("layer")
