@@ -47,6 +47,7 @@ import plugins.checks as plugin_checks
 from plugins import host as plugin_host
 from plugins import install as plugin_install
 import me
+import onboarding
 from notify import push
 from notify.push import WEBPUSH_AVAILABLE, add_subscription, has_subscriptions, remove_subscription, save_notif_settings, send_push_all
 from snapshot import grab_jpeg
@@ -1101,6 +1102,23 @@ class AdminMixin(HandlerBase):
         what, item_id = (parts[3], parts[4]) if len(parts) == 5 else ("", "")
         ok = service.delete_task(item_id) if what == "tasks" else service.delete_log(item_id) if what == "log" else False
         self._json({"ok": True} if ok else {"error": "Not found"}, 200 if ok else 404)
+
+    def _handle_onboarding_get(self):
+        """The first-run setup checklist (#376) for an admin."""
+        self._json(onboarding.status())
+
+    def _handle_onboarding_post(self):
+        """Finish or dismiss the setup checklist, or bring it back: {"done": bool}."""
+        try:
+            body = json.loads(self._read_body() or b"{}")
+        except ValueError:
+            body = None
+        done = body.get("done") if isinstance(body, dict) else None
+        if not isinstance(done, bool):
+            self._json({"error": '"done" must be true or false'}, 400)
+            return
+        onboarding.set_done(done)
+        self._json(onboarding.status())
 
     def _handle_patch_features(self):
         try:

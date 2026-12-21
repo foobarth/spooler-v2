@@ -58,6 +58,17 @@ The first time you open Spooler, it asks you to **create an account**. Choose a 
 
 Change your password at any time under **Settings → Change password**.
 
+### The setup checklist
+
+After the first login the **Printers** page shows a **Set up Spooler** card. Only admins see it. It lists four steps, and each one ticks off by itself once it is set up, wherever you do it:
+
+- **Add your first printer.** Find printers on your network, or add one by its address.
+- **Track filament with Spoolman** (optional). This opens the Spoolman settings.
+- **Get notified** (optional). Pick a channel and send a test message.
+- **Invite the people who print** (optional). Add other users with their own role.
+
+Next to it, **What else is here** links to the rest of Spooler: the queue, statistics, backups, plugins and more. Close the card with **×** or **Finish setup**. **Settings → Run setup again** brings it back. A Spooler that already had printers before this update does not show the card.
+
 :::tip[A network you fully trust]
 On a network where you don't want a password at all, create a `.env` file next to `docker-compose.yml` with `AUTH_ENABLED=false` and run `docker compose up -d` again. Anyone who can reach Spooler can then do everything, so only do this at home behind your router.
 :::

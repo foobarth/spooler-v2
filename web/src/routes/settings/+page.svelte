@@ -1,14 +1,28 @@
 <script lang="ts">
 	// Settings: the menu of every settings page.
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { Sun, ChevronRight, KeyRound, Users, Printer, Zap, Bell, Archive, Plug, Code, ToggleLeft, Puzzle, FileSearch } from '@lucide/svelte';
+	import { Sun, ChevronRight, KeyRound, Users, Printer, Zap, Bell, Archive, Plug, Code, ToggleLeft, Puzzle, FileSearch, RotateCcw } from '@lucide/svelte';
+	import { goto } from '$app/navigation';
+	import { toast } from 'svelte-sonner';
+	import { setOnboardingDone } from '#lib/spooler/onboarding.js';
 	import { resolve } from '$app/paths';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { canOpenSettings } from '#lib/spooler/settings-access.js';
 	import { theme, type ThemeMode } from '#lib/spooler/theme.svelte.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 
-	const groups = $derived([
+	// Brings the first-run setup checklist (#376) back on the dashboard.
+	async function runSetupAgain() {
+		try {
+			await setOnboardingDone(false);
+			await goto(resolve('/'));
+		} catch (e) {
+			toast.error((e as Error).message);
+		}
+	}
+
+	type Item = { icon: typeof Sun; label: string; href?: string; onclick?: () => void };
+	const groups: { title: string; items: Item[] }[] = $derived([
 		{ title: 'Account & access', items: [
 			{ icon: KeyRound, label: 'Change password', href: resolve('/settings/password') },
 			...(canOpenSettings('/settings/users', live.perms) ? [{ icon: Users, label: 'Users and roles', href: resolve('/settings/users') }] : [])
@@ -24,7 +38,8 @@
 			...(canOpenSettings('/settings/plugins', live.perms) ? [{ icon: Puzzle, label: 'Plugins', href: resolve('/settings/plugins') }] : []),
 			...(canOpenSettings('/settings/api', live.perms) ? [{ icon: Code, label: 'API access', href: resolve('/settings/api') }] : []),
 			...(canOpenSettings('/settings/forensics', live.perms) ? [{ icon: FileSearch, label: 'Forensics', href: resolve('/settings/forensics') }] : []),
-			{ icon: ToggleLeft, label: 'Features', href: resolve('/settings/features') }
+			{ icon: ToggleLeft, label: 'Features', href: resolve('/settings/features') },
+			...(live.perms.includes('settings.manage') ? [{ icon: RotateCcw, label: 'Run setup again', onclick: runSetupAgain }] : [])
 		] }
 	]);
 </script>
@@ -42,9 +57,15 @@
 			<h2 class="text-muted-foreground px-1 text-xs font-medium uppercase tracking-wider">{g.title}</h2>
 			<Card.Root class="gap-0 divide-y py-0">
 				{#each g.items as it (it.label)}
-					<a href={it.href} class="hover:bg-accent flex items-center gap-3 px-4 py-3 text-sm first:rounded-t-xl last:rounded-b-xl">
-						<it.icon class="text-muted-foreground size-4" /><span class="flex-1">{it.label}</span><ChevronRight class="text-muted-foreground size-4" />
-					</a>
+					{#if it.onclick}
+						<button type="button" onclick={it.onclick} class="hover:bg-accent flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left text-sm first:rounded-t-xl last:rounded-b-xl">
+							<it.icon class="text-muted-foreground size-4" /><span class="flex-1">{it.label}</span><ChevronRight class="text-muted-foreground size-4" />
+						</button>
+					{:else}
+						<a href={it.href} class="hover:bg-accent flex items-center gap-3 px-4 py-3 text-sm first:rounded-t-xl last:rounded-b-xl">
+							<it.icon class="text-muted-foreground size-4" /><span class="flex-1">{it.label}</span><ChevronRight class="text-muted-foreground size-4" />
+						</a>
+					{/if}
 				{/each}
 			</Card.Root>
 		</section>

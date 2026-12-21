@@ -389,6 +389,9 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._handle_my_channels_get()
         elif self.path == "/api/features":
             self._json(describe_all_features())
+        elif self.path == "/api/onboarding":
+            if self._require("settings.manage"):
+                self._handle_onboarding_get()
         elif self.path.split("?")[0] == "/api/ui":
             self._handle_ui_get()
         elif self.path.split("?")[0] == "/api/plugins":
@@ -690,6 +693,9 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
                 return
             n = auth.sign_out_other_sessions(user, auth._parse_sid(self.headers.get("Cookie", "")))
             self._json({"ok": True, "signed_out": n})
+        elif self.path == "/api/onboarding":
+            if self._require("settings.manage"):
+                self._handle_onboarding_post()
         elif self.path == "/api/push-subscribe":
             self._handle_push_subscribe()
         elif self.path == "/api/push-unsubscribe":
