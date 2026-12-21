@@ -1,0 +1,52 @@
+name: Browser E2E
+
+# The Playwright suite against the mock Spooler (made-up printers, no real ones).
+# Deliberately opt-in: label a pull request `e2e`, or run this workflow manually.
+# Normal pull requests and pushes do not run it. See web/README.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+jobs:
+  web-e2e:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request' && github.event.label.name == 'e2e')
+    # Pinned: the rolling image moved to a newer Ubuntu whose apt sources included a broken
+    # third-party mirror, and the browser install failed before any test ran (2026-12-12).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: pip install -r requirements.txt
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      # No --with-deps: that runs apt-get, and one broken mirror in the runner image fails the
+      # whole job before a test starts. The Chromium libraries are part of the runner image
+      # (Chrome itself is preinstalled); if one is ever missing, the browser launch says so.
+      - name: Install the browser
+        run: npx playwright install chromium
+        working-directory: web
+      - name: Browser tests (Playwright)
+        run: npm run e2e
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-screenshots
+          path: web/e2e/results
+          if-no-files-found: ignore
