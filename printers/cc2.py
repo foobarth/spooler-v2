@@ -1148,6 +1148,11 @@ class CC2Connection(PrinterConnection):
         remaining      = _num(ps.get("remaining_time_sec"))
         self._note_remaining_estimate(remaining, ps.get("current_layer"))
         state_str      = ps.get("state", "")
+        # On the CC2, remaining_time_sec 0 while printing means "not computed
+        # yet" (the end burst sends 0/0 with state still "printing"), not done:
+        # let the slicer's estimate fill it, or leave it unknown.
+        if remaining == 0 and state_str == "printing":
+            remaining = None
         filename_from_ps = (ps.get("filename") or ps.get("task_name") or
                             ps.get("file_name") or ps.get("file", {}).get("filename", ""))
         if filename_from_ps:
@@ -1270,7 +1275,7 @@ class CC2Connection(PrinterConnection):
             raw_duration = 0
             remaining = 0
         # CC2 doesn't report remaining_time_sec — estimate from file's expected
-        # duration, but only when it was missing: an explicit 0 is a reading.
+        # duration when it is missing (including the printing 0 placeholder).
         elif remaining is None and state_str == "printing" and self._expected_print_time_s > 0:
             remaining = max(0, self._expected_print_time_s - print_duration)
         remaining_num = remaining if remaining is not None else 0

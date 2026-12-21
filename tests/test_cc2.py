@@ -1271,7 +1271,7 @@ def test_apply_cc2_status_absent_source_values_are_null(printer):
 
 def test_apply_cc2_status_explicit_zero_stays_zero(printer):
     printer._cc2_state = {
-        "print_status": {"state": "printing", "print_duration": 0, "remaining_time_sec": 0,
+        "print_status": {"state": "complete", "print_duration": 0, "remaining_time_sec": 0,
                          "current_layer": 0, "total_layer": 0},
         "machine_status": {"status": 2, "sub_status": 0},
         "extruder": {"temperature": 0, "target": 0},
@@ -1313,14 +1313,25 @@ def test_missing_remaining_time_falls_back_to_the_slicers_duration(printer):
         100.0 * 10.0 / (math.pi * 0.0875 ** 2 * printer.filament_density) / 2)
 
 
-def test_explicit_zero_remaining_time_is_not_replaced_by_the_estimate(printer):
+def test_zero_remaining_time_while_printing_uses_the_slicer_estimate(printer):
+    printer._prev_state_str = "printing"
     printer._expected_print_time_s = 100
     printer._cc2_state["print_status"] = {
         "state": "printing", "print_duration": 50, "remaining_time_sec": 0,
     }
     printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
     printer._apply_cc2_status()
-    assert printer.status["PrintInfo"]["RemainTime"] == 0
+    assert printer.status["PrintInfo"]["RemainTime"] == 50
+
+
+def test_zero_remaining_time_while_printing_is_null_without_an_estimate(printer):
+    printer._prev_state_str = "printing"
+    printer._cc2_state["print_status"] = {
+        "state": "printing", "print_duration": 50, "remaining_time_sec": 0,
+    }
+    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer._apply_cc2_status()
+    assert printer.status["PrintInfo"]["RemainTime"] is None
 
 
 def test_idle_frame_clears_the_last_print_time(printer):
