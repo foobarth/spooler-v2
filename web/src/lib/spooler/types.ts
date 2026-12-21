@@ -249,6 +249,8 @@ export type SpoolerButton = {
 // Summary of the global quiet-hours window sent with /api/queue.
 export type QuietHoursSummary = {
 	enabled: boolean;
+	/** Whether the queue is limited to the window (quiet_hours.queue). */
+	queue: boolean;
 	start: string;
 	end: string;
 	timezone: string;

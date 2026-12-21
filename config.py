@@ -157,7 +157,10 @@ FIELDS: dict = {
         env="SPOOLER_BACKUP_INTERVAL_DAYS", default=1,
     ),
     "quiet_hours.enabled": Field(
-        key="quiet_hours.enabled", label="Quiet hours enabled", type="bool", default=False,
+        key="quiet_hours.enabled", label="Quiet hours window enabled", type="bool", default=False,
+    ),
+    "quiet_hours.queue": Field(
+        key="quiet_hours.queue", label="Queue starts only inside quiet hours", type="bool", default=False,
     ),
     "quiet_hours.start": Field(
         key="quiet_hours.start", label="Start (HH:MM)", type="text", default="22:00",

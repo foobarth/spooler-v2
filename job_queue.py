@@ -204,7 +204,7 @@ def _mark_ready_on(jobs: list) -> None:
                      if getattr(p, "connected", False)
                      and p.to_dict().get("state") in ("idle", "complete", "cancelled")]
     now = time.time()
-    window = quiet_hours.load_window()
+    window = quiet_hours.load_queue_window()
     for j in jobs:
         if j["status"] not in ("queued", "assigned"):
             continue
@@ -724,7 +724,7 @@ def _job_duration(job: dict, printer) -> float | None:
 def _quiet_block(job: dict, printer, now: float, window=_UNSET) -> str | None:
     """Why quiet hours hold this job back now, or None."""
     if window is _UNSET:
-        window = quiet_hours.load_window()
+        window = quiet_hours.load_queue_window()
     if window is None:
         return None
     return quiet_hours.queue_block(window, now, _job_duration(job, printer))
@@ -1270,7 +1270,7 @@ def assign_ready_jobs() -> None:
     with _lock:
         jobs = _load()
         now = time.time()
-        window = quiet_hours.load_window()
+        window = quiet_hours.load_queue_window()
         changed = False
         # A ready job that quiet hours now blocks (window closed, or not enough
         # room left for its estimate) goes back to the queue, so a shorter job
@@ -1357,6 +1357,11 @@ async def confirm_plate_cleared(printer_id: str, print_opts: dict | None = None,
         if assigned is None:
             if not job_id:
                 raise QueueError("No job is assigned to this printer.")
+            if not getattr(printer, "connected", False):
+                raise QueueError("The printer is not connected.")
+            printer_state = printer.to_dict().get("state")
+            if printer_state not in ("idle", "complete", "cancelled"):
+                raise QueueError(f"The printer is busy ({printer_state}).")
             chosen = next((j for j in jobs if j["id"] == job_id), None)
             if chosen is None or chosen["status"] != "queued" or chosen.get("inbox"):
                 raise QueueError("That job is not waiting in the queue any more.")

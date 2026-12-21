@@ -43,14 +43,18 @@ def test_parse_window_rejects_equal_times_and_bad_zones():
 def test_config_has_quiet_hours_fields_and_defaults():
     assert config.FIELDS["quiet_hours.enabled"].type == "bool"
     assert config.FIELDS["quiet_hours.enabled"].default is False
+    assert config.FIELDS["quiet_hours.queue"].type == "bool"
+    assert config.FIELDS["quiet_hours.queue"].default is False
     assert config.FIELDS["quiet_hours.start"].type == "text"
     assert config.FIELDS["quiet_hours.start"].default == "22:00"
     assert config.FIELDS["quiet_hours.end"].default == "07:00"
     assert config.FIELDS["quiet_hours.timezone"].default == ""
     assert config.get("quiet_hours.enabled") is False
+    assert config.get("quiet_hours.queue") is False
     assert quiet_hours.load_window() is None
+    assert quiet_hours.load_queue_window() is None
     listed = {f["key"]: f for f in config.describe_all()}
-    assert {"quiet_hours.enabled", "quiet_hours.start", "quiet_hours.end",
+    assert {"quiet_hours.enabled", "quiet_hours.queue", "quiet_hours.start", "quiet_hours.end",
             "quiet_hours.timezone"} <= set(listed)
 
 
@@ -78,13 +82,18 @@ def test_config_set_enabled_and_summary():
     config.set("quiet_hours.timezone", "UTC")
     window = quiet_hours.load_window()
     assert window == Window(22 * 60, 7 * 60, "UTC")
+    assert quiet_hours.load_queue_window() is None          # queue opt-in is off by default
     inside = _epoch(2026, 1, 15, 23, 0)
     summary = quiet_hours.summary(now=inside)
-    assert summary == {"enabled": True, "start": "22:00", "end": "07:00",
+    assert summary == {"enabled": True, "queue": False, "start": "22:00", "end": "07:00",
                        "timezone": "UTC", "open": True}
+    config.set("quiet_hours.queue", True)
+    assert quiet_hours.load_queue_window() == window
+    assert quiet_hours.summary(now=inside)["queue"] is True
     outside = _epoch(2026, 1, 15, 12, 0)
     assert quiet_hours.summary(now=outside)["open"] is False
     config.set("quiet_hours.enabled", False)
+    assert quiet_hours.load_queue_window() is None
     assert quiet_hours.summary(now=inside)["open"] is False
 
 

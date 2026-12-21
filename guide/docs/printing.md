@@ -100,7 +100,7 @@ With Spoolman on, a waiting job gets a yellow warning when the spool in its prin
 
 ### Quiet hours
 
-Under **Settings → Services and data → Quiet hours**, one shared wall-clock window (start, end and time zone) can hold the queue back at night. It is off by default. While it is on:
+Under **Settings → Services and data → Quiet hours**, one shared wall-clock window (start, end and time zone) can limit queue starts to a window, typically at night. The window is off by default; turn on **Queue starts only inside quiet hours** to apply it to the queue (the same window can also limit auto power-off per button). While both are on:
 
 - a queued job starts only inside the window, and only when its estimated time (the slicer's print time plus the printer's usual overrun and learned warm-up, times the quantity) finishes before the window ends;
 - a job with no print-time estimate waits too, because Spooler can't check it;

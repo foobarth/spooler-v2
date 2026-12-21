@@ -128,6 +128,13 @@ def load_window() -> Window | None:
         return None
 
 
+def load_queue_window() -> Window | None:
+    """The window when the queue opt-in is on too, else None."""
+    if not config.get("quiet_hours.queue"):
+        return None
+    return load_window()
+
+
 def summary(now: float | None = None) -> dict:
     """Public /api/queue summary: enabled, window and whether it is open now."""
     now = time.time() if now is None else now
@@ -138,6 +145,7 @@ def summary(now: float | None = None) -> dict:
     window = load_window()
     return {
         "enabled": enabled,
+        "queue": bool(config.get("quiet_hours.queue")),
         "start": start,
         "end": end,
         "timezone": tz,
