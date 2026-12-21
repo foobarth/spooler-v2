@@ -342,6 +342,30 @@ async def test_same_origin_websocket_rejects_no_session(app, monkeypatch):
     assert any(m["type"] == "websocket.close" and m.get("code") == 1008 for m in sent)
 
 
+async def test_a_websocket_from_another_site_is_refused_over_asgi(app, monkeypatch):
+    # #391's Origin check, through v3's ASGI route rather than the fake socket.
+    import ws_handler
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+    monkeypatch.delenv("WS_ALLOWED_ORIGINS", raising=False)
+    sent = await _ws_session(app, "/ws", close_after_first=False,
+                             headers=[(b"host", b"spooler.local:8080"),
+                                      (b"origin", b"http://evil.example")])
+    assert any(m["type"] == "websocket.close" and m.get("code") == 1008 for m in sent)
+    assert not any(m["type"] == "websocket.send" for m in sent)
+
+
+async def test_a_websocket_from_spoolers_own_page_is_let_in_over_asgi(app, monkeypatch):
+    import ws_handler
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+    monkeypatch.delenv("WS_ALLOWED_ORIGINS", raising=False)
+    sent = await _ws_session(app, "/ws", headers=[(b"host", b"spooler.local:8080"),
+                                                  (b"origin", b"http://spooler.local:8080")])
+    assert any(m["type"] == "websocket.send" for m in sent)
+    assert not any(m["type"] == "websocket.close" and m.get("code") == 1008 for m in sent)
+
+
 async def test_the_legacy_slash_websocket_warns_and_is_recorded(app, monkeypatch):
     import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
