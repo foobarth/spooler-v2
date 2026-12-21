@@ -26,9 +26,9 @@ The browser suite starts the mock Spooler on its own ports and uses a fresh data
 
 ### Browser tests in CI
 
-The browser suite is opt-in and does not run on normal pull requests or pushes. Run it deliberately:
+The short **smoke** suite (`npm run e2e:smoke`) runs on every pull request and push to `dev`/`main`. The longer **flows** (`npm run e2e:flows`) are opt-in; run them deliberately:
 
-- On a pull request: add the `e2e` label. The **Browser E2E** workflow runs on the current head; remove and re-add the label to rerun after a new commit.
+- On a pull request: add the `e2e` label. The **Browser E2E** workflow runs the flows on the current head; remove and re-add the label to rerun after a new commit.
 - Manually: **Actions → Browser E2E → Run workflow** and choose the branch. Manual dispatch appears once the workflow is on the default branch (`main`); on other branches use the label on a pull request.
 
 ## Layout

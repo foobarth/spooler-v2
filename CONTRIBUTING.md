@@ -22,7 +22,7 @@ venv/bin/pytest -n auto
 
 To run Spooler itself without Docker, use `./setup.sh` (see the README). The tests run offline against fixtures: you do not need a printer or a Spoolman instance. The same suite runs on every pull request, and the Docker image is only built once the tests pass. The frontend is a SvelteKit + shadcn-svelte app in `web/`, served at `/`; Docker builds it for you, so running Spooler still needs no Node. The previous frontend, plain HTML, CSS and JavaScript in `public/`, is at `/old/` for one release, and at `/` when `web/` isn't built.
 
-The browser suite in `web/e2e` runs against the mock Spooler only, deliberately: `cd web && npm ci && npm run build && npm run e2e` (or `npm run e2e:smoke` / `npm run e2e:flows` for one part; see `web/README.md`). In CI it is not part of normal pull requests or pushes; add the `e2e` label to a pull request to run it, or run the Browser E2E workflow manually once it is on the default branch.
+The browser suite in `web/e2e` runs against the mock Spooler only: `cd web && npm ci && npm run build && npm run e2e` (or `npm run e2e:smoke` / `npm run e2e:flows`; see `web/README.md`). In CI the short **smoke** suite runs on every pull request and push; the longer **flows** are opt-in — add the `e2e` label to a pull request, or run the Browser E2E workflow manually once it is on the default branch.
 
 ### Trying the buttons without a printer
 
