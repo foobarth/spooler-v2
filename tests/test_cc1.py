@@ -186,7 +186,8 @@ def _fast_liveness(monkeypatch, printer):
     import printers.cc1 as cc1_mod
     monkeypatch.setattr(cc1_mod, "POLL_INTERVAL_S", 0.01)
     monkeypatch.setattr(cc1_mod, "STATUS_EVERY_S", 0.03)
-    monkeypatch.setattr(cc1_mod, "STATUS_SILENCE_S", 0.05)
+    printer.silence_timeout_s = 0.05
+    printer.driver.silence_timeout_s = 0.05
     printer.ws = _FakeWs()
     broadcasts = []
 
@@ -197,13 +198,26 @@ def _fast_liveness(monkeypatch, printer):
     return broadcasts
 
 
-async def _run_poller(printer, seconds, keep_talking=False):
+async def _run_watchdog(printer, seconds, keep_talking=False):
     import time
-    task = asyncio.create_task(printer._keepalive_poller())
+    session = asyncio.create_task(asyncio.sleep(3600))
+    watchdog = asyncio.create_task(printer._silence_watchdog(session))
     end = time.monotonic() + seconds
-    while time.monotonic() < end and not task.done():
+    while time.monotonic() < end and not watchdog.done():
         if keep_talking:
             printer.last_seen = time.time()
+        await asyncio.sleep(0.01)
+    watchdog.cancel()
+    if not session.done():
+        session.cancel()
+    await asyncio.gather(watchdog, session, return_exceptions=True)
+
+
+async def _run_status_poller(printer, seconds):
+    import time
+    task = asyncio.create_task(printer.driver._status_poller())
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not task.done():
         await asyncio.sleep(0.01)
     task.cancel()
     try:
@@ -317,7 +331,7 @@ async def test_a_silent_cc1_is_marked_disconnected_and_its_socket_closed(printer
     ws = printer.ws
     printer.last_seen = time.time() - 1
 
-    await _run_poller(printer, 0.2)
+    await _run_watchdog(printer, 0.2)
 
     assert printer.connected is False
     assert broadcasts == [False]
@@ -329,13 +343,16 @@ async def test_a_cc1_that_keeps_answering_stays_connected(printer, monkeypatch):
     import time
     broadcasts = _fast_liveness(monkeypatch, printer)
     printer.last_seen = time.time()
+    printer.connected = True
 
-    await _run_poller(printer, 0.2, keep_talking=True)
+    await _run_watchdog(printer, 0.2, keep_talking=True)
 
     assert printer.connected is True
     assert broadcasts == []
     assert not printer.ws.closed
-    # Still asks for status, at the slower STATUS_EVERY_S cadence, not every tick.
+
+    # The driver's status poll still asks at STATUS_EVERY_S, not every tick.
+    await _run_status_poller(printer, 0.15)
     asked = [m for m in printer.ws.sent if m["Data"]["Cmd"] == 0]
     assert 2 <= len(asked) < 15
 

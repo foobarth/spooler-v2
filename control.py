@@ -34,6 +34,9 @@ def _num(value):
 
 
 def display_state(printer) -> str:
+    if hasattr(printer, "snapshot"):
+        snapshot = printer.snapshot()
+        return "offline" if not printer.connected else (snapshot.get("state") or "unknown")
     return classify_display_state(printer.connected, printer._decoded_printinfo().get("Status"),
                                   printer._is_busy_between_prints())
 

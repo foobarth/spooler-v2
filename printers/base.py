@@ -1,18 +1,22 @@
 """
-Base printer connection: shared state, status tracking, history, and broadcast.
+Base printer connection: core lifecycle, canonical snapshot, state machine,
+history, accounting and broadcast.
 
-Subclasses (CC1Connection, CC2Connection, …) must implement:
-  - connect()   — establish the transport and run the receive loop
-  - send_cmd()  — send a CMD_* command to the printer
+A contract driver (``PrinterConnection.driver_cls``) owns the protocol and talks
+to core through the host callbacks in printers/contract.py.  Legacy subclasses
+(CC2/Prusa/Moonraker until slices 3/4) still override connect()/send_cmd() and
+translate through printers/compat.py.
 """
 
 import asyncio
-import errno
+import contextlib
+import json
 import logging
-import socket
 import sqlite3
 import threading
 import time
+from pathlib import Path
+from typing import Any
 
 import config
 import eta
@@ -22,10 +26,18 @@ import state
 from capabilities import CONTROL_CAPABILITIES
 from features import is_enabled
 from persistence import (
-    FILAMENT_DENSITY, append_history, attach_deductions, filament_mm_to_grams,
-    get_history_entry, save_snapshot, update_history_entry,
+    FILAMENT_DENSITY, _atomic_write, append_history, attach_deductions,
+    dump_raw_message, filament_mm_to_grams, get_history_entry, save_snapshot,
+    update_history_entry,
 )
-from printers.protocol import decode_printinfo
+from printers.contract import (
+    ACTIVE_STATES, END_STATES, KIND_BY_STATE as _KIND_BY_DISPLAY_STATE,
+    LEGACY_CODE_BY_STATE, OFFLINE_REASONS, PAUSED_STATES,
+    STATE_BY_LEGACY_CODE as _DISPLAY_STATE_BY_CODE,
+    classify_offline_reason, classify_state_transition, first_num as _first_num,
+    is_number, normalize_snapshot, progress_percent,
+)
+_progress_percent = progress_percent
 import notify as notifylib
 from notify.push import load_notif_settings
 from snapshot import grab_jpeg
@@ -38,7 +50,7 @@ from printaccount import (
     PrintAccounting, PrintFinishingError, begin_finish, begin_finish_from_store,
     clear_active, load_active, save_active_data,
 )
-from spoolman import get_spool_density, last_spool_info
+from spoolman import get_spool_density, last_spool_info, spoolman_set_location
 
 log = logging.getLogger(__name__)
 
@@ -77,193 +89,31 @@ HOT_IDLE_SETTLE_S = 60
 
 
 def classify_print_transition(prev_status, cur_status) -> str | None:
-    """Pure state-machine step: given the previous and current raw status
-    code, return which transition (if any) just happened.
-
-    Returns "start" when printing begins, "end" when a print finishes
-    (completed or cancelled/errored), otherwise None. Has no side effects and
-    touches no printer/network/disk state, so it's testable on its own —
-    the bookkeeping that reacts to each event (resetting per-print extrusion
-    tracking, writing a history entry) stays in _check_print_transition.
-
-    ACTIVE and _END_STATUSES are disjoint by construction (0/8/9/14 never
-    appear in ACTIVE_STATUSES), so "start" and "end" can never both apply to
-    the same transition.
-
-    "start" excludes resuming from a pause (prev in PAUSED_STATUSES) as well
-    as already being active — paused(6) -> printing(2) is a resume, not a new
-    print, and must not reset per-print extrusion tracking. (This was a real
-    bug: PAUSED_STATUSES was never in ACTIVE_STATUSES, so every resume used to
-    satisfy "prev not in ACTIVE" and incorrectly fire "start".)
-    """
-    if cur_status in ACTIVE_STATUSES and prev_status not in ACTIVE_STATUSES | PAUSED_STATUSES:
-        return "start"
-    if cur_status in _END_STATUSES and prev_status in PRINTING_STATUSES | PAUSED_STATUSES:
-        return "end"
-    return None
-
-
-# Why a printer is unreachable, as a small code the state can carry. Deliberately
-# never the exception's message: that can contain the IP, access code or a serial,
-# and printer state is what browsers, Home Assistant and the external API see.
-OFFLINE_REASONS = frozenset({"refused", "timeout", "unreachable", "auth", "silent", "error"})
-
-
-def classify_offline_reason(exc: BaseException) -> str:
-    """The reason code for a failed connect or poll."""
-    if isinstance(exc, TimeoutError):
-        return "timeout"
-    if isinstance(exc, ConnectionRefusedError):
-        return "refused"
-    if isinstance(exc, socket.gaierror):
-        return "unreachable"
-    # aiomqtt's MqttCodeError carries the MQTT reason code: 4/5 on paho 1.x,
-    # but paho 2.x maps CONNACK 4/5 to ReasonCode values 134/135.
-    rc = getattr(exc, "rc", None)
-    if getattr(rc, "value", rc) in (4, 5, 134, 135):
-        return "auth"
-    if isinstance(exc, OSError) and exc.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH,
-                                                  errno.EHOSTDOWN, errno.ENETDOWN):
-        return "unreachable"
-    return "error"
+    """Pure legacy wrapper over the canonical state transition classifier."""
+    if cur_status is None:
+        return None
+    prev_state = None if prev_status is None else _DISPLAY_STATE_BY_CODE.get(prev_status, "unknown")
+    cur_state = _DISPLAY_STATE_BY_CODE.get(cur_status, "unknown")
+    return classify_state_transition(prev_state, cur_state)
 
 
 # ── Normalized display state ─────────────────────────────────────────────────
 #
-# Raw status codes (0-21) are the same numeric space across CC1/CC2/Moonraker/
-# Prusa — each protocol's own code maps its named states onto these numbers
-# (see each printer module's _STATE_MAP/_STATE_STR). This table is the single
-# place that turns a raw code into the small, stable vocabulary every consumer
-# (history, UI, future notifications) should use instead of re-interpreting
-# numbers themselves. Codes not listed here deliberately fall through to
-# "unknown" rather than being guessed at. CC1's own names for 11-26 come from
-# Elegoo's elegoo-link SDK (see spooler-cc1-research.md).
-_DISPLAY_STATE_BY_CODE = {
-    0:  "idle",
-    1:  "preparing",   # homing
-    2:  "printing",
-    3:  "printing",
-    4:  "printing",
-    5:  "pausing",
-    6:  "paused",
-    7:  "stopping",
-    8:  "cancelled",
-    9:  "complete",
-    10: "preparing",   # file checking
-    11: "preparing",   # printer checking (CC1)
-    12: "printing",    # recovering (resuming after e.g. power loss)
-    13: "printing",    # printing (recovery)
-    14: "error",
-    15: "preparing",   # warming up
-    16: "preparing",   # preheating
-    18: "preparing",   # warming up
-    19: "preparing",   # warming up
-    20: "preparing",   # leveling
-    21: "preparing",   # warming up
-    17: "preparing",   # resonance test (CC1)
-    22: "preparing",   # resonance test completed (CC1)
-    23: "preparing",   # filament auto-feeding (CC1, from the printer's screen)
-    24: "preparing",   # filament unloading (CC1)
-    25: "preparing",   # filament unloading abnormal (CC1) -- see phase label
-    26: "preparing",   # filament unloading paused (CC1) -- see phase label
-}
-
-_KIND_BY_DISPLAY_STATE = {
-    "pausing":   "pause",
-    "paused":    "pause",
-    "stopping":  "stop",
-    "cancelled": "stop",
-    "error":     "error",
-}
+# The shared numeric code space lives in printers/contract.py; this logging
+# wrapper preserves the one-time unknown-code notice for legacy callers.
 
 _logged_unknown_display_codes: set = set()
 
 
-def _first_num(d: dict, *keys, default=None):
-    """First key in `keys` that holds a number — the frontend's fallback
-    chains (CC1 SDCP names vs CC2/Prusa/Moonraker names), server-side.
-    Booleans are not numbers here, and a missing key leaves the default."""
-    for k in keys:
-        v = d.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            return v
-    return default
-
-
-def _progress_percent(pi: dict):
-    """Port of the frontend's getProgress(): TotalTicks == 100 means
-    CurrentTicks IS the percentage (CC2/Moonraker/PrusaLink); a CC1's own
-    Progress next; then layers, raw tick fractions last (layers understate, issue #56). Layers
-    apply as soon as TotalLayer > 0 — layer 0 of 200 is 0 %, like the card."""
-    if pi.get("TotalTicks") == 100:
-        return max(0, min(100, round(pi.get("CurrentTicks") or 0)))
-    # CC1 sends its own percentage, the one on its screen, as Progress (its ticks
-    # are seconds). 0 is skipped: a finished CC1 print reads 0 again, layers then decide.
-    own = pi.get("Progress")
-    if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0:
-        return max(0, min(100, round(own)))
-    if (pi.get("TotalLayer") or 0) > 0:
-        return min(100, round((pi.get("CurrentLayer") or 0) / pi["TotalLayer"] * 100))
-    if (pi.get("TotalTicks") or 0) > 0 and pi.get("CurrentTicks") is not None:
-        return min(100, round((pi["CurrentTicks"] / pi["TotalTicks"]) * 100))
-    return 0
-
-
-def _speed_factor(status: dict, pi: dict):
-    """SpeedFactor belongs to CC2/Moonraker/PrusaLink; CC1 (SDCP) only has
-    PrintSpeedPct inside PrintInfo — the same pair the card reads. None when
-    neither reported a value."""
-    sf = _first_num(status, "SpeedFactor")
-    if sf is None:
-        sf = _first_num(pi, "PrintSpeedPct")
-    return sf
-
-
-def _canonical_canvas(ci) -> dict | None:
-    """The raw canvas blob both adapters pass through as status["canvas_info"]
-    (CC1 CMD_CANVAS, CC2 method 2005) mapped once to canonical keys.
-    Verified live 2026-11-24 (CC2_INTEGRATION.md §4b): the printer reports
-    exactly nine per-tray fields — filament_code is protocol noise and is
-    dropped; tray status 0/1/2 is dynamic state (0 empty, 1 loaded/idle,
-    2 active); active_tray_id -1 is transient (between prints / at start).
-    Canonical keeps the numbers; presentation decides how to render them.
-    The browser keeps reading status["canvas_info"] unchanged."""
-    if not isinstance(ci, dict):
-        return None
-    trays = []
-    for c in ci.get("canvas_list") or []:
-        if not isinstance(c, dict):
-            continue
-        for t in c.get("tray_list") or []:
-            if not isinstance(t, dict) or "tray_id" not in t:
-                continue
-            trays.append({
-                "id":       t.get("tray_id"),
-                "status":   t.get("status"),
-                "material": t.get("filament_type"),
-                "name":     t.get("filament_name"),
-                "brand":    t.get("brand"),
-                "color":    t.get("filament_color"),
-                "min_temp": t.get("min_nozzle_temp"),
-                "max_temp": t.get("max_nozzle_temp"),
-            })
-    if not trays:
-        return None
-    return {
-        "active_tray": ci.get("active_tray_id", -1),
-        "trays":       trays,
-    }
+def _num_or_zero(value) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
 
 
 def classify_display_state(connected: bool, status_code, busy_between_prints: bool = False) -> str:
-    """Map (connected, raw status code) to one of: offline, idle, preparing,
-    printing, pausing, paused, stopping, complete, cancelled, error, unknown.
-
-    The numeric lookup is deterministic; the only side effect is a one-time
-    log line the first time an unrecognised raw code is seen, so it's never
-    silently hidden as "idle" (the previous frontend behavior for any code
-    outside its hand-maintained table).
-    """
+    """Map (connected, legacy status code) to the canonical state vocabulary
+    (or offline when disconnected)."""
     if not connected:
         return "offline"
     if status_code is None:
@@ -280,7 +130,151 @@ def classify_display_state(connected: bool, status_code, busy_between_prints: bo
     return "unknown"
 
 
+_DRIVER_STORAGE_LOCK = threading.Lock()
+_DRIVER_STORAGE_MAX_KEYS = 128
+_DRIVER_STORAGE_MAX_VALUE_BYTES = 64 * 1024
+
+
+class _DriverStorage:
+    """Bounded per-printer JSON namespace for a driver's persistent state."""
+
+    def __init__(self, printer_id: str, driver_type: str):
+        safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in printer_id) or "_"
+        self._safe_type = "".join(c if c.isalnum() or c in "._-" else "_" for c in driver_type) or "driver"
+        self._safe_id = safe
+
+    def _path(self) -> Path:
+        import persistence
+        return persistence.DATA_DIR / "drivers" / self._safe_type / f"{self._safe_id}.json"
+
+    def _load(self) -> dict:
+        path = self._path()
+        try:
+            data = json.loads(path.read_text())
+        except FileNotFoundError:
+            return {}
+        except Exception:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def get(self, key: str, default=None):
+        if not isinstance(key, str) or not key:
+            raise ValueError("storage key must be a non-empty string")
+        with _DRIVER_STORAGE_LOCK:
+            return self._load().get(key, default)
+
+    def set(self, key: str, value) -> None:
+        if not isinstance(key, str) or not key or len(key) > 128:
+            raise ValueError("storage key must be a non-empty string up to 128 characters")
+        try:
+            encoded = json.dumps(value)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"storage value is not JSON serializable: {e}") from e
+        if len(encoded.encode()) > _DRIVER_STORAGE_MAX_VALUE_BYTES:
+            raise ValueError("storage value is too large")
+        with _DRIVER_STORAGE_LOCK:
+            data = self._load()
+            if key not in data and len(data) >= _DRIVER_STORAGE_MAX_KEYS:
+                raise ValueError("driver storage is full")
+            data[key] = value
+            path = self._path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write(path, json.dumps(data, sort_keys=True))
+
+    def delete(self, key: str) -> bool:
+        if not isinstance(key, str) or not key:
+            raise ValueError("storage key must be a non-empty string")
+        with _DRIVER_STORAGE_LOCK:
+            data = self._load()
+            if key not in data:
+                return False
+            del data[key]
+            path = self._path()
+            if data:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                _atomic_write(path, json.dumps(data, sort_keys=True))
+            else:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+            return True
+
+
+class _DriverHost:
+    """Host callbacks handed to a contract driver; every side effect stays in core."""
+
+    def __init__(self, printer: "PrinterConnection"):
+        self.printer = printer
+        self.storage = printer._driver_storage
+
+    async def update(self, snapshot: dict) -> None:
+        await self.printer._apply_snapshot(snapshot)
+
+    def mark_seen(self) -> None:
+        self.printer._mark_seen()
+
+    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
+        # First-party CC1 keeps its legacy send_cmd() entry point patchable by
+        # tests and callers; driver -> host -> connection -> driver send.
+        return await self.printer.send_cmd(cmd, data if data is not None else {})
+
+    def connected(self) -> None:
+        p = self.printer
+        p.connected = True
+        p._session_connected = True
+        p._mark_online()
+        p._mark_seen()
+        try:
+            loop = asyncio.get_running_loop()
+            loop.run_in_executor(None, p._sync_spoolman_locations)
+        except RuntimeError:
+            pass
+
+    def disconnect_reason(self, reason: str) -> None:
+        if reason not in OFFLINE_REASONS:
+            reason = "error"
+        self.printer._driver_reason = reason
+        self.printer._mark_offline(reason)
+
+    async def file_list(self, files: list, error: str | None = None) -> None:
+        msg = {"type": "file_list", "printer_id": self.printer.id, "files": list(files)}
+        if error is not None:
+            msg["error"] = error
+        await state.broadcast_to_browsers(msg)
+
+    async def file_info(self, data: dict) -> None:
+        msg = {"type": "file_info", "printer_id": self.printer.id}
+        if isinstance(data, dict):
+            msg.update(data)
+        await state.broadcast_to_browsers(msg)
+
+    async def message(self, text: str, error: bool = False) -> None:
+        await state.broadcast_to_browsers({
+            "type": "error" if error else "info",
+            "printer_id": self.printer.id,
+            "message": text,
+        })
+
+    def capture_raw(self, surface: str, payload, **meta) -> None:
+        p = self.printer
+        direction = str(meta.get("direction", "rx"))
+        try:
+            if direction == "rx":
+                dump_raw_message(p.id, surface, payload)
+            forensics.record_wire(
+                p.id, surface, direction, payload,
+                decoded=meta.get("decoded"),
+                method=meta.get("method"),
+                correlation_id=meta.get("correlation_id"),
+                print_id=meta.get("print_id", p.forensic_print_id()),
+            )
+        except Exception:
+            pass
+
+
 class PrinterConnection:
+    driver_cls: Any = None
     # The print statuses that mean "levelling the bed", in this driver's own
     # numbering (see each driver). None known: never reported as levelling.
     LEVELLING_STATUSES: frozenset[int] = frozenset()
@@ -306,33 +300,60 @@ class PrinterConnection:
     capabilities: frozenset = frozenset()   # names in capabilities.py; see that registry for the meaning of each
     limits: dict = {}                       # {"nozzle": {"max": 300, "assumed": True}, ...}
     controls_verified: bool = False
+    silence_timeout_s: float | None = None
+    upload_unsupported_reason: str = "File upload is not supported for this printer type."
+
+    def _driver_or_none(self):
+        return getattr(self, "driver", None)
 
     async def set_temperature(self, heater: str, target: float) -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.set_temperature(heater, target)
         return False
 
     async def set_fan(self, fan: str, percent: int) -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.set_fan(fan, percent)
         return False
 
     async def move_axis(self, axis: str, distance_mm: float) -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.move_axis(axis, distance_mm)
         return False
 
     async def home(self, axes: str = "XYZ") -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.home(axes)
         return False
 
     async def auto_level(self) -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.auto_level()
         return False
 
     async def pid_calibrate(self, target: int) -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.pid_calibrate(target)
         return False
 
     async def shaper_calibrate(self) -> bool:
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.shaper_calibrate()
         return False
 
     async def heaters_off(self, heaters: list) -> bool:
-        # Printers that can switch everything off in one command override this
+        driver = self._driver_or_none()
+        if driver is not None:
+            return await driver.heaters_off(heaters)
         results = [await self.set_temperature(h, 0.0) for h in heaters]
         return bool(results) and all(results)
-    upload_unsupported_reason: str = "File upload is not supported for this printer type."
 
     def __init__(
         self,
@@ -349,9 +370,42 @@ class PrinterConnection:
         self.mainboard_id = mainboard_id
         self.printer_type = printer_type
         self.access_code  = access_code
+        self._snapshot: dict | None = None
+        self._last_print_state: str | None = None
+        self._last_legacy_code: int | None = None
+        self._driver_reason: str | None = None
+        self._session_connected = False
+        self._silence_drop = False
+        self._prev_active_tray_id = -2
+        self._driver_storage = _DriverStorage(printer_id, printer_type)
+        self.driver: Any = None
+        self._driver_metadata: Any = None
+        driver_cls = getattr(type(self), "driver_cls", None)
+        if driver_cls is not None:
+            self._driver_metadata = driver_cls.metadata()
+            meta = self._driver_metadata
+            self.capabilities = frozenset(meta.capabilities or self.capabilities)
+            self.limits = dict(meta.limits)
+            self.controls_verified = meta.controls_verified
+            self.estimated_filament = meta.estimated_filament
+            self.tray_slots = meta.tray_slots
+            self.LEVELLING_STATUSES = meta.levelling_statuses or self.LEVELLING_STATUSES
+            self.silence_timeout_s = meta.silence_timeout_s
+            if meta.upload_unsupported_reason:
+                self.upload_unsupported_reason = meta.upload_unsupported_reason
+            config_dict = {
+                "id": printer_id, "ip": ip, "name": name,
+                "mainboard_id": mainboard_id, "access_code": access_code,
+            }
+            self.driver = driver_cls(config_dict, None)
         # The class set is the default; a connection may narrow or extend it
         # after it knows the firmware, so capabilities are per connection.
-        self.capabilities = frozenset(self.capabilities)
+        if not isinstance(getattr(self, "capabilities", None), frozenset):
+            self.capabilities = frozenset(self.capabilities)
+        self.host: Any = _DriverHost(self) if self.driver is not None else None
+        if self.driver is not None:
+            self.driver.host = self.host
+        self._host = self.host
         self.connected    = False
         # Why the last connection attempt failed, as a code (see
         # classify_offline_reason); cleared by a successful connect. Exposed
@@ -411,8 +465,8 @@ class PrinterConnection:
         # update that reports the print as finished, so the "end" event's own
         # pi would otherwise lose the layer count right when it's needed for
         # history.
-        self._max_total_layer = 0
-        self._max_current_layer = 0
+        self._max_total_layer: float = 0.0
+        self._max_current_layer: float = 0.0
         self._notif_state: dict = {
             "last_status":      None,
             "nozzle_idle_fired": False,
@@ -456,6 +510,117 @@ class PrinterConnection:
         # timezones. Updated in _broadcast_state(), not here, so it reflects
         # the last time we actually heard from the printer, not construction.
         self.last_seen: float | None = None
+
+    # ── Canonical snapshot and legacy compatibility ────────────────────────────
+
+    @property
+    def _last_print_status(self):
+        return self._last_legacy_code
+
+    @_last_print_status.setter
+    def _last_print_status(self, value):
+        if value is None:
+            self._last_legacy_code = None
+            self._last_print_state = None
+        elif isinstance(value, str):
+            self._last_print_state = value
+            self._last_legacy_code = LEGACY_CODE_BY_STATE.get(value)
+        else:
+            self._last_legacy_code = value
+            self._last_print_state = _DISPLAY_STATE_BY_CODE.get(value, "unknown")
+
+    def _set_last_print_state(self, state: str, raw_code=None) -> None:
+        self._last_print_state = state
+        if is_number(raw_code):
+            self._last_legacy_code = raw_code
+        else:
+            self._last_legacy_code = LEGACY_CODE_BY_STATE.get(state)
+
+    def snapshot(self) -> dict:
+        """The current canonical snapshot from the driver (or legacy adapter)."""
+        if self._snapshot is not None:
+            return self._snapshot
+        if self.driver is not None:
+            translate = getattr(self.driver, "translate_status", None)
+            if translate is not None:
+                return normalize_snapshot(translate(self.status, self.attrs, self.connected))
+            return normalize_snapshot(None)
+        from printers.compat import adapter_for, snapshot_from_legacy
+        adapter = adapter_for(self.printer_type)
+        if adapter is not None:
+            return normalize_snapshot(adapter.snapshot(self))
+        return normalize_snapshot(snapshot_from_legacy(self))
+
+    def _raw_status_code(self, snapshot: dict):
+        raw = snapshot.get("raw_status") if isinstance(snapshot, dict) else None
+        if isinstance(raw, dict):
+            pi = raw.get("PrintInfo")
+            if isinstance(pi, dict):
+                code = pi.get("Status")
+                if is_number(code):
+                    return code
+        return None
+
+    async def _apply_snapshot(self, snapshot: dict) -> None:
+        """Core reaction to one driver snapshot: store it, update the legacy
+        browser shape, run the state machine and broadcast."""
+        incoming = snapshot if isinstance(snapshot, dict) else {}
+        snap = normalize_snapshot(incoming)
+        self._snapshot = snap
+        if "raw_status" in incoming and isinstance(incoming.get("raw_status"), dict):
+            self.status = incoming["raw_status"]
+        if isinstance(incoming.get("attrs"), dict):
+            self.attrs = incoming["attrs"]
+            mbid = self.attrs.get("MainboardID")
+            if mbid and not self.mainboard_id:
+                self.mainboard_id = mbid
+        if "camera_url" in incoming:
+            self.camera_url = snap.get("camera_url")
+        if "camera_connected" in incoming:
+            self.camera_connected = snap.get("camera_connected")
+        self.phase = snap.get("phase") or ""
+        self._mark_seen()
+        self._note_firmware()
+        raw_status = snap.get("raw_status") if isinstance(snap.get("raw_status"), dict) else None
+        canvas_info = raw_status.get("canvas_info") if raw_status else None
+        self._observe_canvas_info(canvas_info, snap.get("canvas"))
+        await self._check_print_transition()
+        await self._broadcast_state()
+
+    def _observe_canvas_info(self, raw_ci=None, snapshot_canvas: dict | None = None) -> None:
+        """Core reaction to a Canvas change: record it and move the accounting
+        to the newly active tray.  Works from either the legacy raw canvas_info
+        or the canonical snapshot canvas."""
+        if not (isinstance(raw_ci, dict) and raw_ci) and not isinstance(snapshot_canvas, dict):
+            return
+        if isinstance(raw_ci, dict) and "active_tray_id" in raw_ci:
+            active = raw_ci.get("active_tray_id", -1)
+        elif isinstance(snapshot_canvas, dict):
+            active = snapshot_canvas.get("active_tray", -1)
+        else:
+            active = -1
+        try:
+            active = int(active)
+        except (TypeError, ValueError):
+            active = -1
+        if active == self._prev_active_tray_id:
+            return
+        prev_active = self._prev_active_tray_id
+        self._prev_active_tray_id = active
+        from_idle = prev_active < 0
+        spool_id = (state.tray_map.get(self.id) or {}).get(str(active)) if active >= 0 else None
+        forensics.record(f"printer.{self.printer_type}", "state", "active_tray_changed",
+                         {"previous": prev_active, "active_tray": active,
+                          "spool_id": spool_id, "from_idle": from_idle},
+                         printer_id=self.id, print_id=self.forensic_print_id())
+        self._on_tray_change(spool_id, from_idle=from_idle)
+        log.info(f"[Printer {self.name}] Active tray changed → {active}, spool {spool_id}")
+
+    def _sync_spoolman_locations(self) -> None:
+        """On connect, push all tray-linked spool locations to Spoolman."""
+        for spool_id in (state.tray_map.get(self.id) or {}).values():
+            if spool_id is not None:
+                spoolman_set_location(spool_id, self.id)
 
     # ── Public interface ───────────────────────────────────────────────────────
 
@@ -504,57 +669,102 @@ class PrinterConnection:
         mode = arr[1] if arr[0] == 2 and len(arr) > 1 else arr[0]
         return mode == 0
 
-    def _decoded_printinfo(self) -> dict:
-        """Decode PrintInfo hex keys and normalise CC1 time fields.
-
-        CC1 SDCP firmware exposes elapsed/total time as CurrentTicks/TotalTicks
-        (both in seconds) instead of PrintTime/RemainTime.  Normalise here so the
-        browser and history recording can use the same field names regardless of
-        printer type.
-        """
-        pi = decode_printinfo(self.status.get("PrintInfo", {}))
-        if self.printer_type == "cc1" and not pi.get("PrintTime"):
-            ct = _first_num(pi, "CurrentTicks")
-            tt = _first_num(pi, "TotalTicks")
-            # Presence, not truthiness: a start at tick 0 is a real reading;
-            # only an actual tick pair yields the normalised time fields.
-            if ct is not None and tt is not None:
-                pi["PrintTime"]  = ct
-                pi["RemainTime"] = max(0, tt - ct)
+    def _legacy_pi_from_snapshot(self, snapshot: dict) -> dict:
+        pi: dict = {}
+        raw = snapshot.get("raw_status")
+        if isinstance(raw, dict) and isinstance(raw.get("PrintInfo"), dict):
+            pi.update(raw["PrintInfo"])
+        p = snapshot.get("print") or {}
+        if "Status" not in pi:
+            state_name = snapshot.get("state")
+            pi["Status"] = LEGACY_CODE_BY_STATE.get(state_name) if isinstance(state_name, str) else None
+        if p.get("filename") is not None:
+            pi["Filename"] = p["filename"]
+        if p.get("layer") is not None:
+            pi["CurrentLayer"] = p["layer"]
+        if p.get("total_layer") is not None:
+            pi["TotalLayer"] = p["total_layer"]
+        if p.get("time_elapsed_s") is not None:
+            pi["PrintTime"] = p["time_elapsed_s"]
+        if p.get("time_remaining_s") is not None:
+            pi["RemainTime"] = p["time_remaining_s"]
+        if p.get("time_total_s") is not None:
+            pi["TotalTicks"] = p["time_total_s"]
+        if p.get("filament_mm") is not None:
+            pi["TotalExtrusion"] = p["filament_mm"]
         return pi
 
+    def _decoded_printinfo(self) -> dict:
+        """Legacy-shaped PrintInfo for existing accounting/UI helpers; the
+        protocol-specific decoding itself lives in the driver/adapter."""
+        if self.driver is not None:
+            decoder = getattr(self.driver, "decoded_printinfo", None)
+            if decoder is not None:
+                return decoder(self.status)
+            if self._snapshot is not None:
+                return self._legacy_pi_from_snapshot(self._snapshot)
+            return {}
+        if self._snapshot is not None:
+            return self._legacy_pi_from_snapshot(self._snapshot)
+        from printers.compat import legacy_decoded_printinfo
+        return legacy_decoded_printinfo(self)
+
+    def _series_reason_hint(self) -> dict | None:
+        if self.driver is not None and self._snapshot is not None:
+            return self._snapshot.get("reason")
+        return self._protocol_reason_hint()
+
+    def _live_estimate_mm_for_snapshot(self, snapshot: dict, filename: str, state: str) -> float | None:
+        p = snapshot.get("print") or {}
+        if p.get("filament_mm") is not None or not filename or state not in ("printing", "pausing", "paused"):
+            return None
+        total = max(p.get("total_layer") or 0, self._max_total_layer)
+        if total <= 0:
+            return None
+        file_mm = self._file_mm(filename)
+        if file_mm <= 0:
+            return None
+        layer = max(p.get("layer") or 0, self._max_current_layer)
+        return file_mm * min(1.0, layer / total)
+
     def to_dict(self) -> dict:
-        pi = self._decoded_printinfo()
-        filename = self._filename_for(pi)
-        display_state = classify_display_state(self.connected, pi.get("Status"), self._is_busy_between_prints())
-        estimated_mm = self._live_estimate_mm(pi, filename, display_state)
+        snapshot = self.snapshot()
+        p = snapshot.get("print") or {}
+        filename = p.get("filename") or (self._acct.filename if self._acct is not None else "") or ""
+        display_state = "offline" if not self.connected else (snapshot.get("state") or "idle")
+        estimated_mm = self._live_estimate_mm_for_snapshot(snapshot, filename, display_state)
         has_estimate = estimated_mm is not None
-        counter_mm = _first_num(pi, "TotalExtrusion")
+        counter_mm = p.get("filament_mm")
         filament_mm = estimated_mm if has_estimate else counter_mm
         filament_g = (filament_mm_to_grams(filament_mm, self._display_density())
                       if filament_mm is not None else None)
         pauses, pause_layers = self._pauses(filename)
-        # Replace raw PrintInfo (may have hex-encoded SDCP keys) with decoded version
-        # so the browser can read plain field names like Filename directly.
-        status = {**self.status, "PrintInfo": pi} if "PrintInfo" in self.status else self.status
-        # An offline printer's status dict is its last reading — history, not
-        # a measurement. The canonical temps and fans are null.
-        temps = status if self.connected else {}
-        fans = (status.get("FanSpeed") or {}) if self.connected else {}
+        raw = snapshot.get("raw_status")
+        status = raw if isinstance(raw, dict) else (
+            {**self.status, "PrintInfo": self._decoded_printinfo()} if "PrintInfo" in self.status else self.status
+        )
         caps = self.capabilities
+        temps_block = snapshot.get("temps") or {}
+        fans_block = snapshot.get("fans") or {}
 
-        def temp(cap: str, *keys: str):
-            if cap not in caps:
+        def temp(cap: str, key: str):
+            if not self.connected or cap not in caps:
                 return None
-            return _first_num(temps, *keys)
+            return temps_block.get(key)
 
         def fan(cap: str):
-            if cap not in caps:
+            if not self.connected or cap not in caps:
                 return None
-            return _first_num(fans, cap.removeprefix("fan_"))
+            return fans_block.get(cap.removeprefix("fan_"))
 
-        layer = _first_num(pi, "CurrentLayer") if "layer" in caps else None
-        total_layer = _first_num(pi, "TotalLayer") if "layer" in caps else None
+        layer = p.get("layer") if "layer" in caps else None
+        total_layer = p.get("total_layer") if "layer" in caps else None
+        progress = p.get("progress")
+        if not is_number(progress):
+            progress = 0
+        elapsed = p.get("time_elapsed_s")
+        time_elapsed = elapsed if is_number(elapsed) else 0
+        canvas = snapshot.get("canvas")
         return {
             "id":              self.id,
             "ip":              self.ip,
@@ -569,7 +779,7 @@ class PrinterConnection:
             "state":           display_state,
             "state_reason":    self.state_reason,
             "standalone_fault": self.standalone_fault,
-            "phase":           (self.phase or None) if self.connected else None,   # stale once the printer is gone
+            "phase":           ((snapshot.get("phase") or None) if self.connected else None),   # stale once the printer is gone
             "last_seen":       self.last_seen,
             "firmware_version": self.firmware_version,
             "firmware_tested":  firmware.is_tested(self.printer_type, self.firmware_version),
@@ -592,85 +802,38 @@ class PrinterConnection:
             "dataset":         dataset.status_for(self.id),
             "filament_mm":     round(filament_mm, 1) if filament_mm is not None else None,
             "filament_g":      filament_g,
-            # True when filament_mm/filament_g are the slicer's estimate scaled to the
-            # layers printed, because the printer reports no extrusion counter.
             "filament_estimated": has_estimate,
-            # The file on the bed and what the slicer says it needs in total
-            # (None when Spooler never saw it, e.g. a slicer-direct print).
             "filename":           filename,
             "filament_planned_g": self._planned_grams(filename),
-            # "Too little filament: …" when the print started on spools with
-            # less left than it needs (#141), else None.
             "filament_notice":    state.filament_notices.get(self.id),
-            # What the loaded spools have left now, during a print (#148), as
-            # spool_watch.py estimates it: {str(spool id): grams}; None when no
-            # print runs or nothing is known.
             "spool_estimates":    state.spool_estimates.get(self.id),
-            # The slicer's pauses for the file on the bed: {layer, z} each
-            # (0-based, like the printer's layer count), plus the file's own
-            # layer total as a fallback before the printer reports one.
             "gcode_pauses":       pauses,
             "gcode_layers":       pause_layers,
-            # Everything the file plans, in print order (#396): {kind, layer,
-            # z, pct} each, kind "pause" or "filament_change" (which adds the
-            # tool it changes to and that tool's color and material). The
-            # card draws its progress-bar marks and "next" line from this.
             "gcode_events":       self._events(filename),
-            # The time left from the file's own time map at the print's
-            # measured pace (#158), steadier than the printer's time_remaining:
-            # {remaining_s, pace (printer s per slicer s), pause_in_s
-            # {"<0-based layer>": s}}. None without a dense map, before a pace
-            # is measured, or when no print runs; then time_remaining stands.
             "eta":                self._eta_view(pauses),
-            # #315: how long this printer takes to get ready before its own clock
-            # starts, as warmup.py learned it ({levelled, plain, any, left_s,
-            # finish_in_s}), or None before it has looked. Read here, not computed.
             "warmup":             state.warmups.get(self.id),
-            # #313: a print planned to start later on this printer, as planned.py
-            # keeps it (state.planned), or None. Read here, not computed.
             "planned":            state.planned.get(self.id),
-            # Canonical numeric state: protocol key differences end here.
-            # Consumers (bridge now, future channels) read these keys and
-            # own no per-protocol logic; the browser still reads the raw
-            # keys and can migrate when convenient. A reporting capability
-            # says whether a value can exist; absent means null. A present
-            # capability still has null before the first reading and while
-            # offline; a reported 0 stays 0.
-            "nozzle_temp":     temp("temp_nozzle", "TempOfNozzle", "NozzleTemp"),
-            "nozzle_target":   temp("temp_nozzle", "TempTargetNozzle", "NozzleTempTarget"),
-            "bed_temp":        temp("temp_bed", "TempOfHotbed", "BedTemp"),
-            "bed_target":      temp("temp_bed", "TempTargetHotbed", "BedTempTarget"),
-            "chamber_temp":    temp("temp_chamber", "TempOfBox", "ChamberTemp"),
-            "chamber_target":  temp("temp_chamber", "TempTargetBox"),
+            "nozzle_temp":     temp("temp_nozzle", "nozzle"),
+            "nozzle_target":   temp("temp_nozzle", "nozzle_target"),
+            "bed_temp":        temp("temp_bed", "bed"),
+            "bed_target":      temp("temp_bed", "bed_target"),
+            "chamber_temp":    temp("temp_chamber", "chamber"),
+            "chamber_target":  temp("temp_chamber", "chamber_target"),
             "fan_part":        fan("fan_part"),
             "fan_aux":         fan("fan_aux"),
             "fan_chamber":     fan("fan_chamber"),
-            "progress":        _progress_percent(pi),
+            "progress":        progress,
             "layer":           layer,
             "total_layer":     total_layer,
-            "time_remaining":  _first_num(pi, "RemainTime"),
-            # The printer's own total for the print: a CC1 reports it before its
-            # clock starts, when time_remaining is still null.
-            "time_total":      _first_num(pi, "TotalTicks"),
-            # The slicer's time for the file on the bed, None when Spooler never saw it.
-            "planned_time_s":  gcode.planned_time_s(self._file_meta(pi.get("Filename") or "")),
-            # The printer is levelling its bed now; which status says so is the
-            # driver's word (LEVELLING_STATUSES), not this class's.
-            "levelling":       bool(self.connected and pi.get("Status") in self.LEVELLING_STATUSES),
-            "time_elapsed":    _first_num(pi, "PrintTime", default=0),
-            "speed_factor":    _speed_factor(status, pi),
-            # Canonical Canvas: protocol key differences end here, same rule
-            # as the numeric keys above. None when the printer reports no
-            # tray data at all. tray_slots is the hardware slot count, so a
-            # consumer needs no per-brand check.
+            "time_remaining":  p.get("time_remaining_s") if is_number(p.get("time_remaining_s")) else None,
+            "time_total":      p.get("time_total_s") if is_number(p.get("time_total_s")) else None,
+            "planned_time_s":  gcode.planned_time_s(self._file_meta(p.get("filename") or "")),
+            "levelling":       bool(self.connected and snapshot.get("levelling")),
+            "time_elapsed":    time_elapsed,
+            "speed_factor":    snapshot.get("speed_factor"),
             "tray_slots":      self.tray_slots,
-            "canvas":          _canonical_canvas(self.status.get("canvas_info")),
-            # The joined tray→Spoolman inventory (state.tray_spools, computed
-            # by spoolman.rebuild_tray_spools). A memory read: the printer
-            # layer never talks to Spoolman. [] when no tray is linked.
+            "canvas":          canvas,
             "tray_spools":     list(state.tray_spools.get(self.id) or []),
-            # Slots whose spool a person is asked to pick, with the spools
-            # to pick from ({str(tray_id): [spool ids]}); {} when none.
             "tray_choices":    {k: list(v) for k, v in (state.tray_choices.get(self.id) or {}).items()},
         }
 
@@ -681,9 +844,9 @@ class PrinterConnection:
         private fields. The layer counts are None when the printer has not
         reported them and 0 when it reported 0 (#190)."""
         acct = self._acct
-        pi = self._decoded_printinfo()
-        current = pi.get("CurrentLayer")
-        total = pi.get("TotalLayer")
+        snap_print = self.snapshot().get("print") or {}
+        current = snap_print.get("layer")
+        total = snap_print.get("total_layer")
         started = acct.started_at if acct is not None else None
         if started is None:
             started = self._print_start_time
@@ -711,6 +874,9 @@ class PrinterConnection:
             self._observe_extrusion()
             await self._flush_accounting(force=True)
 
+    RETRY_DELAY_S = 5.0
+    RETRY_MAX_S = 60.0
+
     def stop(self) -> None:
         if self._offline_task is not None:
             self._offline_task.cancel()
@@ -718,20 +884,111 @@ class PrinterConnection:
         if self._task:
             self._task.cancel()
 
+    async def aclose(self) -> None:
+        """Cancel the session, await its driver cleanup and keep the config."""
+        if self._offline_task is not None:
+            self._offline_task.cancel()
+            self._offline_task = None
+        task = self._task
+        self._task = None
+        current = asyncio.current_task()
+        if task is not None and task is not current:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        if self.driver is not None:
+            with contextlib.suppress(Exception):
+                await self.driver.close()
+        if self.connected:
+            self.connected = False
+            with contextlib.suppress(Exception):
+                await self._broadcast_state()
+
+    async def close(self) -> None:
+        await self.aclose()
+
+    def _silence_timeout(self) -> float | None:
+        driver = self.driver
+        timeout = getattr(driver, "silence_timeout_s", None) if driver is not None else None
+        if timeout is None:
+            timeout = getattr(self, "silence_timeout_s", None)
+        return timeout
+
+    def _watchdog_enabled(self) -> bool:
+        timeout = self._silence_timeout()
+        return self.driver is not None and timeout is not None and timeout > 0
+
+    def _retry_delay(self, attempt: int) -> float:
+        return min(self.RETRY_DELAY_S * (2 ** min(attempt, 10)), self.RETRY_MAX_S)
+
+    async def _silence_watchdog(self, session_task: asyncio.Task) -> None:
+        timeout = self._silence_timeout()
+        if not timeout or timeout <= 0:
+            return
+        tick = min(1.0, max(0.01, float(timeout) / 5.0))
+        while True:
+            await asyncio.sleep(tick)
+            if session_task.done():
+                return
+            if not self.connected or self.last_seen is None:
+                continue
+            if time.time() - self.last_seen > timeout:
+                log.info(f"[Printer {self.name}] No answer for {timeout:g} s — marking disconnected")
+                self._silence_drop = True
+                self.connected = False
+                self._mark_offline("silent")
+                await self._broadcast_state()
+                if self.driver is not None:
+                    with contextlib.suppress(Exception):
+                        await self.driver.close()
+                session_task.cancel()
+                return
+
     async def start(self) -> None:
+        attempt = 0
         try:
             while True:
-                await self.connect()
+                self._silence_drop = False
+                self._session_connected = False
+                session = asyncio.create_task(self.connect())
+                watchdog = None
+                if self._watchdog_enabled():
+                    watchdog = asyncio.create_task(self._silence_watchdog(session))
+                try:
+                    await session
+                except asyncio.CancelledError:
+                    current = asyncio.current_task()
+                    if current is not None and current.cancelling():
+                        raise
+                    if not self._silence_drop:
+                        raise
+                except Exception as e:
+                    log.warning(f"[Printer {self.name}] Session error: {type(e).__name__}")
+                    if self._driver_reason is None:
+                        self._mark_offline(classify_offline_reason(e))
+                finally:
+                    if watchdog is not None:
+                        watchdog.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
+                            await watchdog
                 # The status-frame path arms the offline timer too, but a
                 # printer that is already down sends no frames: without this,
                 # printer_offline/printer_online stay silent around a
                 # Spooler restart (observed live 2026-11-28).
                 self._track_connection_for_notifications()
+                if self._session_connected or self.connected:
+                    attempt = 0
+                delay = self._retry_delay(attempt)
                 if not self.connected:
-                    self._plog("Retrying in 5 s …")
-                await asyncio.sleep(5)
+                    self._plog(f"Retrying in {delay:g} s …")
+                    attempt += 1
+                await asyncio.sleep(delay)
         except asyncio.CancelledError:
             pass
+        finally:
+            if self.driver is not None:
+                with contextlib.suppress(Exception):
+                    await self.driver.close()
 
     def _plog(self, msg: str) -> None:
         """Log a printer-lifecycle line, but at most once per heartbeat while
@@ -761,7 +1018,41 @@ class PrinterConnection:
     # ── Subclass contract ──────────────────────────────────────────────────────
 
     async def connect(self) -> None:
-        raise NotImplementedError
+        """One contract-driver session; legacy subclasses override this with
+        their own protocol loop."""
+        if self.driver is None:
+            raise NotImplementedError
+        await self._connect_driver_once()
+
+    async def _connect_driver_once(self) -> None:
+        driver = self.driver
+        if driver is None:
+            return
+        self._driver_reason = None
+        error: BaseException | None = None
+        try:
+            await driver.connect(self.host)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            error = e
+            self._plog(f"Connection failed: {type(e).__name__}")
+        finally:
+            if (error is not None and self._driver_reason is None
+                    and self.offline_reason != "silent"):
+                self._mark_offline(classify_offline_reason(error))
+            if self.connected:
+                self.connected = False
+                if self._driver_reason is None and self.offline_reason is None:
+                    self._mark_offline("error")
+            elif self._driver_reason is None and self.offline_reason is None:
+                self._mark_offline("error")
+            try:
+                await driver.close()
+            except Exception:
+                pass
+            with contextlib.suppress(Exception):
+                await self._broadcast_state()
 
     async def send_cmd(self, cmd: int, data: dict) -> bool:
         raise NotImplementedError
@@ -915,7 +1206,7 @@ class PrinterConnection:
         that was not asked) the link is saved and the accounting is left alone."""
         if self._acct is None or spool_id is None or mode not in ("correct", "swap"):
             return
-        active = (self.status.get("canvas_info") or {}).get("active_tray_id", -1)
+        active = self._canvas_active_tray()
         try:
             active = int(active)
         except (TypeError, ValueError):
@@ -961,18 +1252,43 @@ class PrinterConnection:
 
     # ── Per-print filament accounting (T22) ────────────────────────────────────
 
+    def _canvas_active_tray(self):
+        snap = self.snapshot()
+        canvas = snap.get("canvas")
+        if isinstance(canvas, dict) and "active_tray" in canvas:
+            return canvas.get("active_tray")
+        raw = snap.get("raw_status")
+        if isinstance(raw, dict):
+            ci = raw.get("canvas_info")
+            if isinstance(ci, dict):
+                return ci.get("active_tray_id", -1)
+        return -1
+
     def _tray_spool(self):
         """The Spoolman spool linked to the active Canvas/AMS slot, or None."""
-        active = (self.status.get("canvas_info") or {}).get("active_tray_id", -1)
-        return (state.tray_map.get(self.id) or {}).get(str(active)) if active is not None and active >= 0 else None
+        active = self._canvas_active_tray()
+        try:
+            active = int(active)
+        except (TypeError, ValueError):
+            return None
+        return (state.tray_map.get(self.id) or {}).get(str(active)) if active >= 0 else None
 
     def _has_trays(self) -> bool:
-        return bool((self.status.get("canvas_info") or {}).get("canvas_list"))
+        snap = self.snapshot()
+        if isinstance(snap.get("canvas"), dict) and (snap["canvas"].get("trays") or []):
+            return True
+        raw = snap.get("raw_status")
+        if isinstance(raw, dict):
+            ci = raw.get("canvas_info")
+            if isinstance(ci, dict):
+                return bool(ci.get("canvas_list"))
+        return False
 
     def _observe_extrusion(self) -> None:
         if self._acct is None:
             return
-        total = self._decoded_printinfo().get("TotalExtrusion", 0) or 0
+        snap_print = self.snapshot().get("print") or {}
+        total = _num_or_zero(snap_print.get("filament_mm"))
         reset = (self._acct.observe(total, estimated=True) if self.estimated_filament
                  else self._acct.observe(total))
         if reset:
@@ -1123,9 +1439,9 @@ class PrinterConnection:
         A slicer's M600 (after ``;PAUSE_PRINT``) has no Spooler command and no
         printer hint behind it, so without this it reads as "unknown". The
         file's pauses are the same `gcode_pauses` the card draws."""
-        pi = self._decoded_printinfo()
-        layer = pi.get("CurrentLayer")
-        filename = self._filename_for(pi)
+        snap_print = self.snapshot().get("print") or {}
+        layer = snap_print.get("layer")
+        filename = snap_print.get("filename") or (self._acct.filename if self._acct is not None else "") or ""
         if not isinstance(layer, int) or not filename:
             return False
         pauses, _ = self._pauses(filename)
@@ -1528,7 +1844,13 @@ class PrinterConnection:
             acct.start_spool = info.get("spool_id")
         await self._flush_accounting(force=True)
 
-    async def _queue_print_ended(self, cur_status: int | None,
+    @staticmethod
+    def _end_state_for(value) -> str:
+        if value in ("complete", "error", "cancelled"):
+            return value
+        return "complete" if value == 9 else ("error" if value == 14 else "cancelled")
+
+    async def _queue_print_ended(self, cur_status,
                                  acct: PrintAccounting | None = None) -> None:
         """Tell the print queue the print here is over, via the bus. Awaited
         (publish_now): the queue must be updated before the history entry
@@ -1537,7 +1859,7 @@ class PrinterConnection:
 
         `acct` lets the orphan path (the print ended while Spooler was down)
         carry the saved accounting's ids; it has no live one."""
-        end_state = "complete" if cur_status == 9 else ("error" if cur_status == 14 else "cancelled")
+        end_state = self._end_state_for(cur_status)
         reason = self.state_reason
         message = reason["message"] if reason and reason["kind"] == "error" and reason.get("message") else None
         await state.publish_now("print_ended", printer_id=self.id,
@@ -1587,8 +1909,8 @@ class PrinterConnection:
         self._acct = None
         self._current_print_owner = None
         self._current_print_via = None
-        self._max_total_layer = 0
-        self._max_current_layer = 0
+        self._max_total_layer = 0.0
+        self._max_current_layer = 0.0
         await asyncio.to_thread(state.clear_print_finishing, entry["id"])
 
     async def _retry_pending_finish(self) -> bool:
@@ -1738,16 +2060,103 @@ class PrinterConnection:
                   f"{('spool ' + str(spool_id)) if spool_id is not None else 'unknown spool'} ({st})")
         return used, entries
 
+    def _compat_adapter(self):
+        if self.driver is not None:
+            return None
+        from printers.compat import adapter_for
+        return adapter_for(self.printer_type)
+
+    async def pause(self) -> bool:
+        if self.driver is not None:
+            return await self.driver.pause()
+        from printers.protocol import CMD_PAUSE
+        return await self.send_cmd(CMD_PAUSE, {})
+
+    async def resume(self) -> bool:
+        if self.driver is not None:
+            return await self.driver.resume()
+        from printers.protocol import CMD_RESUME
+        return await self.send_cmd(CMD_RESUME, {})
+
+    async def stop_print(self) -> bool:
+        if self.driver is not None:
+            return await self.driver.stop()
+        from printers.protocol import CMD_STOP
+        return await self.send_cmd(CMD_STOP, {})
+
+    async def request_status(self) -> bool:
+        if self.driver is not None:
+            return await self.driver.request_status()
+        adapter = self._compat_adapter()
+        if adapter is not None:
+            return await adapter.request_status(self)
+        from printers.protocol import CMD_STATUS
+        return await self.send_cmd(CMD_STATUS, {})
+
+    async def camera_on(self) -> bool:
+        if self.driver is not None:
+            return await self.driver.camera_on()
+        adapter = self._compat_adapter()
+        if adapter is not None:
+            return await adapter.camera_on(self)
+        from printers.protocol import CMD_CAMERA
+        return await self.send_cmd(CMD_CAMERA, {"Enable": True})
+
     async def request_file_list(self) -> bool:
+        if self.driver is not None:
+            return await self.driver.request_file_list()
         from printers.protocol import CMD_LIST_FILES
         return await self.send_cmd(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
+        if self.driver is not None:
+            return await self.driver.start_file(filename, print_opts)
         from printers.protocol import CMD_START
         return await self.send_cmd(CMD_START, {"Filename": filename})
 
+    async def delete_files(self, names: list[str]) -> bool:
+        if self.driver is not None:
+            return await self.driver.delete_files(names)
+        adapter = self._compat_adapter()
+        if adapter is not None:
+            return await adapter.delete_files(self, names)
+        from printers.protocol import CMD_DELETE_FILES
+        return await self.send_cmd(CMD_DELETE_FILES, {"FileList": names})
+
+    async def delete_file(self, filename: str) -> bool:
+        if self.driver is not None:
+            return await self.driver.delete_file(filename)
+        adapter = self._compat_adapter()
+        if adapter is not None:
+            return await adapter.delete_file(self, filename)
+        from printers.protocol import CMD_DELETE_FILES
+        return await self.send_cmd(CMD_DELETE_FILES, {"FileList": [filename]})
+
+    async def set_speed(self, percent: int) -> bool:
+        if self.driver is not None:
+            return await self.driver.set_speed(percent)
+        adapter = self._compat_adapter()
+        if adapter is not None:
+            return await adapter.set_speed(self, percent)
+        from printers.protocol import CMD_LIGHT
+        return await self.send_cmd(CMD_LIGHT, {"PrintSpeedPct": int(percent)})
+
+    async def after_light_change(self) -> None:
+        if self.driver is not None:
+            await self.driver.after_light_change()
+            return
+        adapter = self._compat_adapter()
+        if adapter is not None:
+            await adapter.after_light_change(self)
+            return
+        await asyncio.sleep(0.4)
+        from printers.protocol import CMD_STATUS
+        await self.send_cmd(CMD_STATUS, {})
+
     async def set_light(self, on: bool) -> bool:
         """Switch the printer's light. Only meaningful where supports_light."""
+        if self.driver is not None:
+            return await self.driver.set_light(on)
         return False
 
     def _light_state(self) -> bool | None:
@@ -1782,6 +2191,16 @@ class PrinterConnection:
         starting the print. Returns True on success; raises
         uploads.UploadError with a readable message on failure."""
         from uploads import UploadError
+        if self.driver is not None:
+            try:
+                return await self.driver.upload_file(local_path, remote_name, start_after=start_after)
+            except UploadError:
+                raise
+            except Exception as e:
+                from printers.contract import DriverError
+                if isinstance(e, DriverError):
+                    raise UploadError(str(e)) from e
+                raise
         raise UploadError(self.upload_unsupported_reason)
 
     # ── Internal helpers ───────────────────────────────────────────────────────
@@ -1953,27 +2372,29 @@ class PrinterConnection:
         s = load_notif_settings()
         wanted = notifylib.key_wanted
         ns = self._notif_state
-        pi = self._decoded_printinfo()
-        status      = pi.get("Status", 0)
-        nozzle      = _first_num(self.status, "TempOfNozzle", "NozzleTemp")
-        layer       = _first_num(pi, "CurrentLayer")
-        is_idle     = status == 0
-        is_printing = status in PRINTING_STATUSES or status == 6
-        is_done     = status in (9, 8)
+        snapshot = self.snapshot()
+        snap_print = snapshot.get("print") or {}
+        temps = snapshot.get("temps") or {}
+        state_name  = snapshot.get("state") or "unknown"
+        nozzle      = temps.get("nozzle")
+        layer       = snap_print.get("layer")
+        is_idle     = state_name == "idle"
+        is_printing = state_name in ("printing", "paused")
+        is_done     = state_name in ("complete", "cancelled")
 
-        # CC2 typically goes 3→0 on completion (no 9/8 reported).
+        # CC2 typically goes printing→idle on completion (no complete report).
         # Fire "finished" on any transition away from an active print state.
         # A print that was running stays "in a print" through busy statuses at its
         # end (a CC2 shows 'busy' for a moment while it retracts/cools), so the
         # status just before the end isn't what decides.
-        if status in PRINTING_STATUSES or status in PAUSED_STATUSES or status == 7:
+        if state_name in ("printing", "pausing", "paused", "stopping"):
             ns["in_print"] = True
         _print_ended = (is_done or is_idle) and ns.get("in_print", False)
         if is_done or is_idle:
             ns["in_print"] = False
         if _print_ended and wanted("finished"):
-            fname = pi.get("Filename", "")
-            if status == 8:
+            fname = snap_print.get("filename") or ""
+            if state_name == "cancelled":
                 # Who stopped it decides whether auto power-off arms: a cancel
                 # Spooler sent is a deliberate action, not a finished print.
                 recent_cmd = (self._last_spooler_cmd_at is not None
@@ -1986,8 +2407,8 @@ class PrinterConnection:
                 state.publish("print_complete", printer_id=self.id, printer=self.to_dict(),
                               data={"filename": fname, **self._print_ids()})
 
-        # Idle for the hot-nozzle warning: no print, the machine itself idle too,
-        # and that for a while (a print starting passes through "no print").
+        # Idle for the hot-nozzle warning: the canonical state is idle and a
+        # legacy machine-level mode (CC1 CurrentStatus) is not saying busy.
         idle_now = is_idle and self._machine_idle()
         if not idle_now:
             ns["idle_since"] = None
@@ -2039,7 +2460,7 @@ class PrinterConnection:
         # Bed cooled: the bed cools far slower than the nozzle and holds the
         # part — its own threshold block, armed hot in any state, fired once
         # below threshold - 5 once the printer is no longer printing.
-        bed = _first_num(self.status, "TempOfHotbed", "BedTemp")
+        bed = temps.get("bed")
         if wanted("bed_cooled") and bed is not None:
             bthr = s.get("bed_cooled", {}).get("threshold", 40)
             if bed > bthr + 5:
@@ -2048,7 +2469,7 @@ class PrinterConnection:
             elif bed > bthr:
                 ns["bed_hot_seen"] = True
             elif bed <= bthr and ns.get("bed_hot_seen") and not ns.get("bed_cool_latched") \
-                    and not is_printing and status not in PAUSED_STATUSES:
+                    and not is_printing and state_name not in PAUSED_STATES:
                 state.publish("bed_cooled", printer_id=self.id, printer=self.to_dict(), data={"temp": bed})
                 ns["bed_hot_seen"] = False
                 ns["bed_cool_latched"] = True
@@ -2077,11 +2498,13 @@ class PrinterConnection:
         elif not is_printing:
             ns["nozzle_hot_fired"] = False
 
-        ns["last_status"] = status
+        ns["last_status"] = state_name
 
     @property
     def firmware_version(self) -> str | None:
         """The printer's firmware/software version as it reports it, if it does."""
+        if self._snapshot is not None and self._snapshot.get("firmware_version"):
+            return str(self._snapshot["firmware_version"])
         v = (self.attrs or {}).get("FirmwareVersion")
         return str(v) if v else None
 
@@ -2162,7 +2585,7 @@ class PrinterConnection:
             return
 
         if self.state_reason is None or self.state_reason["kind"] != kind:
-            hint = self._protocol_reason_hint() or {}
+            hint = self._series_reason_hint() or {}
             if self._last_spooler_cmd_at is not None and time.time() - self._last_spooler_cmd_at <= 15:
                 initiated_by = "spooler"
             elif hint.get("message") or hint.get("code"):
@@ -2227,7 +2650,7 @@ class PrinterConnection:
         clears itself once the printer is idle again with nothing reported."""
         if display_state in ("printing", "pausing", "paused", "stopping", "cancelled", "error"):
             return
-        hint = self._protocol_reason_hint() or {}
+        hint = self._series_reason_hint() or {}
         code = str(hint["code"]) if hint.get("code") not in (None, "") else ""
         if not code:
             self.standalone_fault = None
@@ -2247,57 +2670,58 @@ class PrinterConnection:
     async def _check_print_transition(self) -> None:
         if self._pending_finish is not None and not await self._retry_pending_finish():
             return
+        snapshot = self.snapshot()
+        snap_print = snapshot.get("print") or {}
+        cur_state = snapshot.get("state") or "unknown"
+        raw_code = self._raw_status_code(snapshot)
         pi = self._decoded_printinfo()
-        cur_status = pi.get("Status")
-        # A CC1 starting a print with auto-leveling reports "no print" (0) for a
-        # moment between leveling and homing, while its machine mode (CurrentStatus)
-        # is still busy. That is not the end of the print (it once logged a
-        # cancelled print, stopped the queue job and switched the light off): skip
-        # the sample and keep the status from before, so the next one isn't taken
-        # for a new start either. A real stop sets the machine idle as well.
-        if (cur_status == 0 and self._last_print_status in ACTIVE_STATUSES - PRINTING_STATUSES
-                and not self._machine_idle()):
-            return
-        event = classify_print_transition(self._last_print_status, cur_status)
+        filename = snap_print.get("filename") or ""
+        layer = snap_print.get("layer")
+        total_layer = snap_print.get("total_layer")
+        print_time = _num_or_zero(snap_print.get("time_elapsed_s"))
+        total_mm = _num_or_zero(snap_print.get("filament_mm"))
 
-        # Safety net: a print that had been extruding but whose last status was some other
-        # "busy" one (preparing, stopping, ...) still ended when the printer goes idle/complete.
-        # Also covers a start whose pre-heat was cancelled before anything printed: the start
-        # fired (accounting, queue, notifications), so the end must fire too — with a zero
-        # total, the "total_mm() > 0" guard alone would leak the open print.
-        if (event is None and cur_status in _END_STATUSES and self._acct is not None
-                and self._last_print_status in ACTIVE_STATUSES
+        event = classify_state_transition(self._last_print_state, cur_state)
+
+        # Safety net: a print that had been extruding but whose last state was
+        # some other busy one (preparing, stopping, ...) still ended when the
+        # printer goes idle/complete. Also covers a start whose pre-heat was
+        # cancelled before anything printed: the start fired (accounting,
+        # queue, notifications), so the end must fire too.
+        if (event is None and cur_state in END_STATES and self._acct is not None
+                and self._last_print_state in ACTIVE_STATES
                 and (self._acct.total_mm() > 0 or self._print_start_time is not None)):
             event = "end"
 
-        display_state = classify_display_state(self.connected, cur_status, self._is_busy_between_prints())
+        display_state = "offline" if not self.connected else cur_state
         self._update_state_reason(display_state)
         self._check_standalone_fault(display_state)
 
         extras_started = False
-        first_status = self._last_print_status is None
-        now_active = cur_status in ACTIVE_STATUSES or cur_status in PAUSED_STATUSES
+        first_status = self._last_print_state is None
+        now_active = cur_state in ACTIVE_STATES | PAUSED_STATES
         saved = (await asyncio.to_thread(load_active, self.id)
                  if first_status and not now_active else None)
 
+        layer_value = _num_or_zero(layer)
+        total_value = _num_or_zero(total_layer)
         if now_active:
-            self._max_total_layer   = max(self._max_total_layer, pi.get("TotalLayer", 0) or 0)
-            self._max_current_layer = max(self._max_current_layer, pi.get("CurrentLayer", 0) or 0)
+            self._max_total_layer   = max(self._max_total_layer, total_value or 0)
+            self._max_current_layer = max(self._max_current_layer, layer_value or 0)
 
         if first_status and not now_active and saved is not None:
             # Spooler was off while a print ended: don't lose what it used. If the
             # printer still shows that print's final figure, use it rather than
             # the last one we had time to save.
-            if cur_status == 9 and pi.get("Filename") == saved.filename:
-                total = pi.get("TotalExtrusion", 0) or 0
+            if cur_state == "complete" and filename == saved.filename:
                 if self.estimated_filament:
-                    saved.observe(total, estimated=True)
+                    saved.observe(total_mm, estimated=True)
                 else:
-                    saved.observe(total)
-            end_state = "complete" if cur_status == 9 else ("error" if cur_status == 14 else "cancelled")
-            print_time = (pi.get("PrintTime", 0) or 0) if pi.get("Filename") == saved.filename else 0
-            await self._flush_orphaned_accounting(saved, end_state, print_time)
-            await self._queue_print_ended(cur_status, saved)
+                    saved.observe(total_mm)
+            end_state = self._end_state_for(cur_state)
+            saved_time: float = print_time if filename == saved.filename else 0.0
+            await self._flush_orphaned_accounting(saved, end_state, saved_time)
+            await self._queue_print_ended(cur_state, saved)
             asyncio.create_task(self._auto_light(False))      # light-off is machine sequencing (end choreography), not a channel call
         elif first_status and now_active and self._pending_job_id is None and self._pending_owner is None:
             # First thing seen after (re)start is a print in progress: carry on
@@ -2305,7 +2729,7 @@ class PrinterConnection:
             # job/owner cannot come from before a restart (it is in memory only),
             # so it is a print the queue just started and that poll saw first.
             resumed, saved = await asyncio.to_thread(
-                self._resume_saved_accounting, pi.get("Filename") or "")
+                self._resume_saved_accounting, filename)
             if resumed and saved is not None:
                 log.info(f"[Printer {self.name}] Resumed filament accounting for the running print "
                       f"({saved.total_mm():.0f} mm so far)")
@@ -2315,7 +2739,7 @@ class PrinterConnection:
                     # Its end was not observed (a new print is already running), so it is
                     # recorded as cancelled — the bucket history uses for "did not complete".
                     await self._flush_orphaned_accounting(saved, "cancelled")
-                self._acct = PrintAccounting(current_spool=self._tray_spool(), filename=pi.get("Filename", ""),
+                self._acct = PrintAccounting(current_spool=self._tray_spool(), filename=filename,
                                              started_at=None)
                 self._print_start_time = None
                 await self._flush_accounting(force=True)
@@ -2337,24 +2761,21 @@ class PrinterConnection:
             started_by, self._pending_started_by = self._pending_started_by, None
             leveling, self._pending_leveling = self._pending_leveling, None
             self._print_start_time = time.time()
-            self._max_total_layer   = pi.get("TotalLayer", 0) or 0
-            self._max_current_layer = pi.get("CurrentLayer", 0) or 0
+            self._max_total_layer   = total_value
+            self._max_current_layer = layer_value
             # A genuinely new print: per-print bookkeeping that survived on the
-            # adapter must not leak into the fresh accounting. A print whose
-            # pre-heat phase is cancelled never reaches a state:"printing"
-            # transition, so adapters whose counters reset there would otherwise
-            # debit the previous print's figure to this one.
+            # adapter must not leak into the fresh accounting.
             self._reset_per_print_extrusion()
             self._eta_shadow, self._eta_file = None, None     # a new print measures its own pace
             # The accounting (and its print id) exists before the event, so both
             # carry the same identity the history entry will use.
-            acct = PrintAccounting(current_spool=self._tray_spool(), filename=pi.get("Filename", ""),
+            acct = PrintAccounting(current_spool=self._tray_spool(), filename=filename,
                                    started_at=self._print_start_time, job_id=job_id,
                                    owner=self._current_print_owner, labels=labels,
                                    started_by=started_by, via=self._current_print_via)
             self._acct = acct
             state.publish("print_started", printer_id=self.id, printer=self.to_dict(),
-                          data={"filename": pi.get("Filename") or "",
+                          data={"filename": filename,
                                 "print_id": acct.print_id, "job_id": job_id,
                                 # What the start asked for: True/False, or None for a
                                 # print started on the printer or from a slicer.
@@ -2364,7 +2785,7 @@ class PrinterConnection:
         elif self._acct is not None and now_active:
             self._observe_extrusion()
         if event != "end":
-            self._note_eta_shadow(pi, now_active, cur_status in PAUSED_STATUSES)
+            self._note_eta_shadow(pi, now_active, cur_state in PAUSED_STATES)
 
         if event == "end":
             # The hot-idle warning stays silent right after a print: the
@@ -2372,10 +2793,8 @@ class PrinterConnection:
             # the rest of the story (observed live 2026-11-28: "Nozzle is
             # 224°C while idle" 5 s after print_complete).
             self._notif_state["print_ended_at"] = time.time()
-            filament_mm = pi.get("TotalExtrusion", 0) or 0
-            filename    = pi.get("Filename", "")
-            print_time  = pi.get("PrintTime", 0) or 0
-            completed   = cur_status == 9
+            filament_mm: float = total_mm
+            completed = cur_state == "complete"
             # The accounting (and its id) exists before the first await of the
             # end path, so edits know the print is finishing from here on, and
             # its labels are snapshotted under the same lock `prints.edit` uses.
@@ -2387,7 +2806,7 @@ class PrinterConnection:
             # running row after it has finished.
             self._acct = None
             try:
-                await self._queue_print_ended(cur_status)
+                await self._queue_print_ended(cur_state)
                 # The print may have ended while still paused (rare — most
                 # protocols resume before stopping — but cheap to guard against
                 # leaving a pause segment with no "until"). The reason by now may
@@ -2398,8 +2817,6 @@ class PrinterConnection:
                 reason = self.state_reason  # kept as-is on the live printer; only copied into history
                 # The accounting knows the true total even if the printer's counter
                 # was reset during the print; the history should agree with it.
-                # CC2's closing figure for a stopped print can be the estimate for the
-                # whole file (129.8 g was booked for a print stopped after two minutes).
                 if completed or not self.estimated_filament:
                     if self.estimated_filament:
                         acct.observe(filament_mm, estimated=True)
@@ -2430,7 +2847,7 @@ class PrinterConnection:
                         self._remember_density(sid0, density)
                     per = acct.finish()
                     filament_g = self._grams_for_per(acct, per, density)
-                    end_state = "complete" if completed else ("error" if cur_status == 14 else "cancelled")
+                    end_state = self._end_state_for(cur_state)
                     # The accounting's id doubles as the history id, so a ledger entry
                     # ("<history id>:<spool>") points straight at its print.
                     entry = {
@@ -2485,15 +2902,15 @@ class PrinterConnection:
                     }
                     if not await self._write_finished_entry(entry, deductions):
                         self._pending_finish = pending_finish
-                        self._last_print_status = cur_status
+                        self._set_last_print_state(cur_state, raw_code)
                         return
                     extras_started = True
                     await self._complete_finished_write(pending_finish)
                 self._acct = None
                 self._current_print_owner = None
                 self._current_print_via = None
-                self._max_total_layer = 0
-                self._max_current_layer = 0
+                self._max_total_layer = 0.0
+                self._max_current_layer = 0.0
                 if not extras_started:
                     await self._wait_accounting_saves()
                     await asyncio.to_thread(clear_active, self.id, acct.print_id)
@@ -2504,4 +2921,4 @@ class PrinterConnection:
         if event == "end" and not extras_started:
             asyncio.create_task(self._finish_print_extras(None))   # no history entry, still switch the light off
 
-        self._last_print_status = cur_status
+        self._set_last_print_state(cur_state, raw_code)

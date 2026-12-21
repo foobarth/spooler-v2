@@ -1,5 +1,10 @@
 """
-CC1 printer connection via WebSocket (SDCP protocol).
+CC1 driver via WebSocket (SDCP protocol).
+
+The driver owns the CC1 protocol: WebSocket transport, status translation,
+phase/reason hints, commands, file list/upload/delete and the status poll.
+The core (printers/base.py) owns reconnect/backoff, the silence watchdog, the
+state machine and the canonical browser payload.
 """
 
 import asyncio
@@ -9,16 +14,17 @@ import re
 import time
 from typing import Any
 
-import forensics
-import state
-from persistence import dump_raw_message
-from printers.base import PrinterConnection, classify_offline_reason
-from uploads import CC1_UPLOAD_CHUNK, UploadError, forward_timeout, post_multipart_chunked
-from printers.protocol import (
-    CMD_ATTRS, CMD_CAMERA, CMD_CANVAS, CMD_HOME_AXIS, CMD_LIGHT, CMD_LIST_FILES, CMD_MOVE_AXIS, CMD_SET_STATUS,
-    CMD_PAUSE, CMD_RESUME, CMD_START, CMD_STATUS, CMD_STOP, decode_printinfo, make_msg,
+from printers.base import PrinterConnection
+from printers.contract import (
+    PrinterDriver, canonical_canvas, first_num, progress_percent,
+    speed_factor, state_from_status_code,
 )
-from spoolman import spoolman_set_location
+from printers.protocol import (
+    CMD_ATTRS, CMD_CAMERA, CMD_CANVAS, CMD_DELETE_FILES, CMD_HOME_AXIS,
+    CMD_LIGHT, CMD_LIST_FILES, CMD_MOVE_AXIS, CMD_PAUSE, CMD_RESUME,
+    CMD_SET_STATUS, CMD_START, CMD_STATUS, CMD_STOP, decode_printinfo, make_msg,
+)
+from uploads import CC1_UPLOAD_CHUNK, UploadError, forward_timeout, post_multipart_chunked
 
 log = logging.getLogger(__name__)
 
@@ -62,13 +68,14 @@ START_ACK_TIMEOUT = 5.0
 # ignores them), so the socket alone kept a powered-off CC1 "connected" for
 # about 16 minutes, until the kernel gave up retransmitting. The printer answers
 # the status request, so silence is the honest test: two missed answers and a
-# bit of margin means it is gone.
+# bit of margin means it is gone. The core's watchdog enforces this.
 POLL_INTERVAL_S  = 5
 STATUS_EVERY_S   = 20
 STATUS_SILENCE_S = 45
 _CMD_NAMES = {128: "Start print", 129: "Pause", 130: "Stop", 131: "Resume"}
 
 _TIME_RE = re.compile(r'_(?:(\d+)h)?(\d+)m(?:(\d+)s)?\.[^.]+$')
+
 
 def _parse_print_time(filename: str) -> int | None:
     """Extract estimated print time in seconds from Elegoo slicer filename."""
@@ -97,11 +104,47 @@ def _fan_percents(fans) -> dict:
     return out
 
 
-class CC1Connection(PrinterConnection):
+def _num_or_none(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _decoded_pi(raw_pi) -> dict:
+    pi = decode_printinfo(raw_pi) if isinstance(raw_pi, dict) else {}
+    if not pi.get("PrintTime"):
+        ct = first_num(pi, "CurrentTicks")
+        tt = first_num(pi, "TotalTicks")
+        if ct is not None and tt is not None:
+            pi["PrintTime"] = ct
+            pi["RemainTime"] = max(0, tt - ct)
+    return pi
+
+
+def _busy_between_prints(status: dict) -> bool:
+    arr = status.get("CurrentStatus") if isinstance(status, dict) else None
+    if not isinstance(arr, list) or not arr:
+        return False
+    mode = arr[1] if arr[0] == 2 and len(arr) > 1 else arr[0]
+    return mode in (4, 5, 6, 7, 8, 9, 10, 11)
+
+
+def _phase_for(status: dict, pi: dict) -> str:
+    label = _PHASE_BY_PRINT_STATUS.get(pi.get("Status"), "")  # type: ignore[arg-type]
+    if not label and pi.get("Status") in (0, None):
+        arr = status.get("CurrentStatus") if isinstance(status, dict) else None
+        if isinstance(arr, list) and arr:
+            mode = arr[1] if arr[0] == 2 and len(arr) > 1 else arr[0]
+            label = _PHASE_BY_MACHINE_MODE.get(mode, "")
+    return label
+
+
+class CC1Driver(PrinterDriver):
+    type = "cc1"
     # PrintInfo.Status 20 was seen on a real CC1 while it levelled (2026-10-07, with
     # nozzle 140 and bed 60 already at target; see _PHASE_BY_PRINT_STATUS). Elegoo's
     # SDK also names 15 and 19 levelling; unverified on a printer, so not counted (#325).
-    LEVELLING_STATUSES = frozenset({20})
+    levelling_statuses = frozenset({20})
+    LEVELLING_STATUSES = levelling_statuses
+    estimated_filament = False
     # Advanced control over SDCP: the commands the printer's own web page
     # (port 80) sends -- 403 for temperatures and fans, 401 to jog, 402 to home.
     # Leveling, PID and the resonance test exist in the firmware but have no
@@ -113,99 +156,46 @@ class CC1Connection(PrinterConnection):
                               "move", "home", "home_axes", "upload", "light", "layer"})
     tray_slots = 4
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True}}
+    silence_timeout_s = STATUS_SILENCE_S
+    model_hints = ("centauri carbon",)
 
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="cc1", access_code=access_code)
+    def __init__(self, config: dict, host) -> None:
+        super().__init__(config, host)
         self.ws: Any = None
-        self._cached_filename     = ""
-        self._prev_active_tray_id = -2   # sentinel: not yet seen
-        self._canvas_poll_task: asyncio.Task | None = None
-        self._warned_slots        = False
-        self._start_ack: asyncio.Future | None = None   # Future for the Ack of the pending start command
+        self.status: dict = {}
+        self.attrs: dict = {}
+        self.phase: str = ""
+        self.camera_url: str | None = None
+        self.camera_connected: bool | None = None
+        self._cached_filename = ""
+        self._warned_slots = False
+        self._start_ack: asyncio.Future | None = None
+        self._poll_task: asyncio.Task | None = None
 
-    async def connect(self) -> None:
-        self._prev_active_tray_id = -2
-        url = f"ws://{self.ip}:{PRINTER_PORT}/websocket"
-        try:
-            self._plog(f"Connecting to {url} …")
-            # Disable WS-level pings — CC1 firmware doesn't respond to them,
-            # which causes spurious disconnects. App-level keepalive handles this.
-            self.ws = await ws_connect(url, ping_interval=None)
-            self._mark_seen()       # the handshake is the printer talking
-            self.connected = True
-            self._mark_online()
-            self._warned_slots = False
-            log.info(f"[Printer {self.name}] Connected!")
-            await self._broadcast_state()
-            await self.send_cmd(CMD_ATTRS, {})
-            await self.send_cmd(CMD_STATUS, {})
-            await self.send_cmd(CMD_CAMERA, {"Enable": True})
-            await self.send_cmd(CMD_CANVAS, {})
-            loop = asyncio.get_running_loop()
-            loop.run_in_executor(None, self._sync_spoolman_locations)
-        except Exception as e:
-            self._plog(f"Connection failed: {e}")
-            self._mark_offline(classify_offline_reason(e))
-            if " 500" in str(e):
-                # The CC1 accepts at most 5 WebSocket clients and answers the
-                # 6th with HTTP 500 "too many client" (reported by pycentauri).
-                log.warning(f"[Printer {self.name}] HTTP 500 usually means the printer's 5 connection "
-                      f"slots are taken (slicer, Elegoo app, web UI, Home Assistant ...). "
-                      f"Close one of them and Spooler will connect on the next retry.")
-                if not self._warned_slots:
-                    self._warned_slots = True
-                    await state.broadcast_to_browsers({
-                        "type": "error",
-                        "message": f"{self.name}: the printer refused the connection — all 5 of its "
-                                   f"connection slots may be in use (slicer, Elegoo app, web UI, Home Assistant).",
-                    })
-            self.connected = False
-            await self._broadcast_state()
-            return
+    # ── Translation ───────────────────────────────────────────────────────────
 
-        self._canvas_poll_task = asyncio.create_task(self._keepalive_poller())
-        dropped: Exception | None = None
-        try:
-            async for raw in self.ws:
-                await self._handle_message(raw)
-        except Exception as e:
-            dropped = e
-            log.info(f"[Printer {self.name}] Disconnected: {e}")
-        finally:
-            if self._canvas_poll_task:
-                self._canvas_poll_task.cancel()
-                try:
-                    await self._canvas_poll_task
-                except asyncio.CancelledError:
-                    pass
-            self.connected = False
-            # The outage starts now, not at the next failed connect. The liveness
-            # watchdog may already have marked it "silent" before closing the
-            # socket, so a reason that is already set wins.
-            if self.offline_reason is None:
-                self._mark_offline(classify_offline_reason(dropped) if dropped else "error")
-            self.ws = None
-            await self._broadcast_state()
+    def decoded_printinfo(self, status: dict | None = None) -> dict:
+        st = self.status if status is None else status
+        raw = st.get("PrintInfo") if isinstance(st, dict) else {}
+        return _decoded_pi(raw)
 
-    def _update_phase(self) -> None:
-        pi = decode_printinfo(self.status.get("PrintInfo") or {}) if isinstance(self.status.get("PrintInfo"), dict) else {}
-        label = _PHASE_BY_PRINT_STATUS.get(pi.get("Status"), "")  # type: ignore[arg-type]  # raw payload: an absent Status is a valid miss
-        if not label and pi.get("Status") in (0, None):
-            arr = self.status.get("CurrentStatus")
-            if isinstance(arr, list) and arr:
-                mode = arr[1] if arr[0] == 2 and len(arr) > 1 else arr[0]
-                label = _PHASE_BY_MACHINE_MODE.get(mode, "")
-        self.phase = label
+    def _update_phase(self, status: dict | None = None) -> None:
+        st = self.status if status is None else status
+        if not isinstance(st, dict):
+            st = {}
+        pi = _decoded_pi(st.get("PrintInfo"))
+        self.phase = _phase_for(st, pi)
 
-    def _protocol_reason_hint(self) -> dict | None:
+    def reason_hint(self, status: dict | None = None) -> dict | None:
         # Nothing in Elegoo's SDK or the SDCP spec tells us where (or whether)
         # CC1 reports the codes its screen shows (101, 304, ...; see
         # printers/error_codes.py CC1_ERROR_CODES), so only what the status
         # itself says is used: PrintInfo.Status 14 means "stopped because of an
         # error", and a non-zero ErrorNumber (SDCP spec field) is kept raw.
-        pi = decode_printinfo(self.status.get("PrintInfo") or {}) if isinstance(self.status.get("PrintInfo"), dict) else {}
+        st = self.status if status is None else status
+        if not isinstance(st, dict):
+            st = {}
+        pi = _decoded_pi(st.get("PrintInfo"))
         err = pi.get("ErrorNumber")
         if pi.get("Status") != 14 and not err:
             return None
@@ -216,70 +206,239 @@ class CC1Connection(PrinterConnection):
                          "The details are shown on the printer's screen.") if pi.get("Status") == 14 else "",
             "action":   "",
             "raw":      {"Status": pi.get("Status"), "ErrorNumber": err,
-                         "CurrentStatus": self.status.get("CurrentStatus")},
+                         "CurrentStatus": st.get("CurrentStatus")},
         }
 
-    async def _keepalive_poller(self) -> None:
-        """Ask for status every STATUS_EVERY_S, and drop a silent connection.
+    def translate_status(self, status: dict | None = None, attrs: dict | None = None,
+                         connected: bool | None = None) -> dict:
+        st = self.status if status is None else status
+        if not isinstance(st, dict):
+            st = {}
+        at = self.attrs if attrs is None else attrs
+        if not isinstance(at, dict):
+            at = {}
+        if connected is None:
+            connected = bool(getattr(self.host, "connected", True))
+        pi = _decoded_pi(st.get("PrintInfo"))
+        raw_status = {**st, "PrintInfo": pi} if "PrintInfo" in st else dict(st)
+        code = pi.get("Status")
+        busy = _busy_between_prints(st)
+        fans_raw = st.get("FanSpeed")
+        if not isinstance(fans_raw, dict):
+            fans_raw = _fan_percents(st.get("CurrentFanSpeed"))
+        firmware = at.get("FirmwareVersion")
+        return {
+            "state": state_from_status_code(code, busy),
+            "phase": _phase_for(st, pi) or None,
+            "print": {
+                "filename": pi.get("Filename") or None,
+                "progress": progress_percent(pi),
+                "layer": first_num(pi, "CurrentLayer"),
+                "total_layer": first_num(pi, "TotalLayer"),
+                "time_elapsed_s": first_num(pi, "PrintTime"),
+                "time_remaining_s": first_num(pi, "RemainTime"),
+                "time_total_s": first_num(pi, "TotalTicks"),
+                "filament_mm": first_num(pi, "TotalExtrusion"),
+            },
+            "temps": {
+                "nozzle": _num_or_none(st.get("TempOfNozzle")),
+                "nozzle_target": _num_or_none(st.get("TempTargetNozzle")),
+                "bed": _num_or_none(st.get("TempOfHotbed")),
+                "bed_target": _num_or_none(st.get("TempTargetHotbed")),
+                "chamber": _num_or_none(st.get("TempOfBox")),
+                "chamber_target": _num_or_none(st.get("TempTargetBox")),
+            },
+            "fans": {
+                "part": _num_or_none(fans_raw.get("part")),
+                "aux": _num_or_none(fans_raw.get("aux")),
+                "chamber": _num_or_none(fans_raw.get("chamber")),
+            },
+            "speed_factor": speed_factor(st, pi),
+            "canvas": canonical_canvas(st.get("canvas_info")),
+            "reason": self.reason_hint(st),
+            "firmware_version": str(firmware) if firmware else None,
+            "camera_url": self.camera_url,
+            "camera_connected": self.camera_connected,
+            "attrs": dict(at),
+            "raw_status": raw_status,
+            "levelling": bool(connected and code in self.levelling_statuses),
+        }
 
-        `connect()` has just asked, so the first request waits a full interval.
-        """
-        last_ask = time.monotonic()
-        while True:
-            await asyncio.sleep(POLL_INTERVAL_S)
-            if not self.connected:
-                break
-            if self.last_seen is not None and time.time() - self.last_seen > STATUS_SILENCE_S:
-                await self._drop_silent_connection()
-                break
-            if time.monotonic() - last_ask >= STATUS_EVERY_S:
-                last_ask = time.monotonic()
-                await self.send_cmd(CMD_STATUS, {})
-                if self.status.get("AmsConnectStatus"):
-                    await self.send_cmd(CMD_CANVAS, {})
+    # ── Session ───────────────────────────────────────────────────────────────
 
-    async def _drop_silent_connection(self) -> None:
-        """Show the printer offline now, then close the dead socket so the
-        reconnect loop in `start()` takes over and finds it when it is back."""
-        log.info(f"[Printer {self.name}] No answer for {STATUS_SILENCE_S} s — marking disconnected")
-        self.connected = False
-        self._mark_offline("silent")
-        await self._broadcast_state()
+    async def connect(self, host=None) -> None:
+        if host is not None:
+            self.host = host
+        url = f"ws://{self.ip}:{PRINTER_PORT}/websocket"
+        log.info(f"[Printer {self.name}] Connecting to {url} …")
+        try:
+            # Disable WS-level pings — CC1 firmware doesn't respond to them,
+            # which causes spurious disconnects. App-level keepalive handles this.
+            ws = await ws_connect(url, ping_interval=None)
+        except Exception as e:
+            log.info(f"[Printer {self.name}] Connection failed: {e}")
+            if " 500" in str(e):
+                # The CC1 accepts at most 5 WebSocket clients and answers the
+                # 6th with HTTP 500 "too many client" (reported by pycentauri).
+                log.warning(f"[Printer {self.name}] HTTP 500 usually means the printer's 5 connection "
+                            f"slots are taken (slicer, Elegoo app, web UI, Home Assistant ...). "
+                            f"Close one of them and Spooler will connect on the next retry.")
+                if not self._warned_slots:
+                    self._warned_slots = True
+                    await self.host.message(
+                        f"{self.name}: the printer refused the connection — all 5 of its "
+                        f"connection slots may be in use (slicer, Elegoo app, web UI, Home Assistant).",
+                        error=True)
+            raise
+
+        self.ws = ws
+        self._warned_slots = False
+        self.host.mark_seen()       # the handshake is the printer talking
+        self.host.connected()
+        log.info(f"[Printer {self.name}] Connected!")
+        self._update_phase()
+        await self.host.update(self.translate_status(connected=True))
+        await self._send(CMD_ATTRS, {})
+        await self._send(CMD_STATUS, {})
+        await self._send(CMD_CAMERA, {"Enable": True})
+        await self._send(CMD_CANVAS, {})
+        self._poll_task = asyncio.create_task(self._status_poller())
+        try:
+            async for raw in ws:
+                await self.handle_message(raw)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.info(f"[Printer {self.name}] Disconnected: {e}")
+            raise
+        finally:
+            await self._stop_poll()
+            if self.ws is ws:
+                self.ws = None
+            try:
+                await ws.close()
+            except Exception as e:
+                log.debug("[Printer %s] closing socket: %s", self.name, e)
+
+    async def close(self) -> None:
+        await self._stop_poll()
         ws = self.ws
+        self.ws = None
         if ws is not None:
             try:
                 await ws.close()
             except Exception as e:
-                log.debug("[Printer %s] closing the silent socket: %s", self.name, e)
+                log.debug("[Printer %s] closing socket: %s", self.name, e)
+
+    async def _stop_poll(self) -> None:
+        task = self._poll_task
+        self._poll_task = None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def _status_poller(self) -> None:
+        """Ask for status every STATUS_EVERY_S (and Canvas when present).
+
+        The watchdog that marks a silent connection offline lives in the core
+        (base.py): it is driven by the driver's silence_timeout_s and last_seen.
+        """
+        last_ask = time.monotonic()
+        while True:
+            await asyncio.sleep(POLL_INTERVAL_S)
+            if self.ws is None:
+                break
+            if time.monotonic() - last_ask >= STATUS_EVERY_S:
+                last_ask = time.monotonic()
+                await self._send(CMD_STATUS, {})
+                if self.status.get("AmsConnectStatus"):
+                    await self._send(CMD_CANVAS, {})
+
+    # ── Commands ──────────────────────────────────────────────────────────────
+
+    async def _send(self, cmd: int, data: dict | None = None) -> bool:
+        host_send = getattr(self.host, "send_cmd", None)
+        if callable(host_send):
+            return await host_send(cmd, data)
+        return await self.send_cmd(cmd, data)
+
+    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
+        ws = self.ws
+        if not ws:
+            return False
+        msg = make_msg(cmd, data or {}, self.mainboard_id)
+        text = json.dumps(msg)
+        try:
+            await ws.send(text)
+            self.host.capture_raw("cc1_ws", text, direction="tx",
+                                  decoded=msg, method=cmd, correlation_id=msg.get("Id"))
+            return True
+        except Exception as e:
+            log.warning(f"[Printer {self.name}] Send error: {e}")
+            return False
+
+    async def pause(self) -> bool:
+        return await self._send(CMD_PAUSE, {})
+
+    async def resume(self) -> bool:
+        return await self._send(CMD_RESUME, {})
+
+    async def stop(self) -> bool:
+        return await self._send(CMD_STOP, {})
+
+    async def request_status(self) -> bool:
+        return await self._send(CMD_STATUS, {})
+
+    async def camera_on(self) -> bool:
+        return await self._send(CMD_CAMERA, {"Enable": True})
 
     async def set_light(self, on: bool) -> bool:
-        return await self.send_cmd(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on), "RgbLight": [0, 0, 0]}})
+        return await self._send(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on), "RgbLight": [0, 0, 0]}})
+
+    async def after_light_change(self) -> None:
+        await asyncio.sleep(0.4)
+        await self._send(CMD_STATUS, {})
+
+    async def set_speed(self, percent: int) -> bool:
+        return await self._send(CMD_LIGHT, {"PrintSpeedPct": int(percent)})
 
     async def set_temperature(self, heater: str, target: float) -> bool:
         key = {"nozzle": "TempTargetNozzle", "bed": "TempTargetHotbed"}.get(heater)
         if key is None:
             return False
-        return await self.send_cmd(CMD_SET_STATUS, {key: round(target)})
+        return await self._send(CMD_SET_STATUS, {key: round(target)})
 
     async def heaters_off(self, heaters: list) -> bool:
-        return await self.send_cmd(CMD_SET_STATUS, {"TempTargetNozzle": 0, "TempTargetHotbed": 0})
+        return await self._send(CMD_SET_STATUS, {"TempTargetNozzle": 0, "TempTargetHotbed": 0})
 
     async def set_fan(self, fan: str, percent: int) -> bool:
         key = _FAN_KEYS.get(fan)
         if key is None:
             return False
-        return await self.send_cmd(CMD_SET_STATUS, {"TargetFanSpeed": {key: int(max(0, min(100, percent)))}})
+        return await self._send(CMD_SET_STATUS, {"TargetFanSpeed": {key: int(max(0, min(100, percent)))}})
 
     async def move_axis(self, axis: str, distance_mm: float) -> bool:
-        return await self.send_cmd(CMD_MOVE_AXIS, {"Axis": axis.upper(), "Step": distance_mm})
+        return await self._send(CMD_MOVE_AXIS, {"Axis": axis.upper(), "Step": distance_mm})
 
     async def home(self, axes: str = "XYZ") -> bool:
         # The web page homes "X", "Y", "Z" or "XYZ"; anything else goes one axis at a time.
         axes = axes.upper()
         if axes in ("X", "Y", "Z", "XYZ"):
-            return await self.send_cmd(CMD_HOME_AXIS, {"Axis": axes})
-        results = [await self.send_cmd(CMD_HOME_AXIS, {"Axis": a}) for a in axes]
+            return await self._send(CMD_HOME_AXIS, {"Axis": axes})
+        results = [await self._send(CMD_HOME_AXIS, {"Axis": a}) for a in axes]
         return bool(results) and all(results)
+
+    async def request_file_list(self) -> bool:
+        return await self._send(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
+
+    async def delete_files(self, names: list[str]) -> bool:
+        return await self._send(CMD_DELETE_FILES, {"FileList": names})
+
+    async def delete_file(self, filename: str) -> bool:
+        return await self.delete_files([filename])
 
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
         # SDCP v3 upload form (S-File-MD5/Check/Offset/Uuid/TotalSize/File), in 1 MB
@@ -297,10 +456,10 @@ class CC1Connection(PrinterConnection):
             raise UploadError(f"Could not reach the printer: {e}") from e
         log.info(f"[Printer {self.name}] CC1 upload of {remote_name} ({size} bytes) done")
         if start_after:
-            return await self.start_print_file(remote_name)
+            return await self.start_file(remote_name)
         return True
 
-    async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
+    async def start_file(self, filename: str, opts: dict | None = None) -> bool:
         if filename.startswith("/usb/"):
             prefix, bare = "/usb", filename[5:]
         elif filename.startswith("/local/"):
@@ -308,7 +467,7 @@ class CC1Connection(PrinterConnection):
         else:
             prefix, bare = "/local", filename
         self._cached_filename = bare
-        opts = print_opts or {}
+        opts = opts or {}
         log.info(f"[Printer {self.name}] CC1 start print: prefix={prefix!r} file={bare!r} opts={opts}")
         data = {
             "Filename":           bare,
@@ -321,6 +480,7 @@ class CC1Connection(PrinterConnection):
         }
         # Right after an upload the printer answers "file not found" (Ack 2) for a
         # moment while it registers the new file, so wait for the Ack and retry that one.
+        ack = False
         for attempt in range(START_RETRIES + 1):
             ack = await self._send_start(data)
             if ack != 2 or attempt == START_RETRIES:
@@ -332,10 +492,8 @@ class CC1Connection(PrinterConnection):
             return True
         why = _ACK_MESSAGES.get(ack, f"error code {ack}")
         log.warning(f"[Printer {self.name}] CC1 command {CMD_START} rejected, Ack={ack}")
-        await state.broadcast_to_browsers({
-            "type": "error",
-            "message": f"{self.name}: {_CMD_NAMES[CMD_START]} was rejected — {why}.",
-        })
+        await self.host.message(
+            f"{self.name}: {_CMD_NAMES[CMD_START]} was rejected — {why}.", error=True)
         return False
 
     async def _send_start(self, data: dict):
@@ -343,7 +501,7 @@ class CC1Connection(PrinterConnection):
         time, or False if the command could not be sent at all."""
         self._start_ack = asyncio.get_running_loop().create_future()
         try:
-            if not await self.send_cmd(CMD_START, data):
+            if not await self._send(CMD_START, data):
                 return False
             try:
                 return await asyncio.wait_for(asyncio.shield(self._start_ack), START_ACK_TIMEOUT)
@@ -352,71 +510,36 @@ class CC1Connection(PrinterConnection):
         finally:
             self._start_ack = None
 
-    async def send_cmd(self, cmd: int, data: dict) -> bool:
-        if not self.ws or not self.connected:
-            return False
-        msg = make_msg(cmd, data, self.mainboard_id)
-        text = json.dumps(msg)
-        try:
-            await self.ws.send(text)
-            forensics.record_wire(self.id, "cc1_ws", "tx", text, decoded=msg,
-                                  method=cmd, correlation_id=msg.get("Id"),
-                                  print_id=self.forensic_print_id())
-            return True
-        except Exception as e:
-            log.warning(f"[Printer {self.name}] Send error: {e}")
-            return False
+    # ── Incoming frames ───────────────────────────────────────────────────────
 
-    def _sync_spoolman_locations(self) -> None:
-        for spool_id in (state.tray_map.get(self.id) or {}).values():
-            if spool_id is not None:
-                spoolman_set_location(spool_id, self.id)
-
-    def _apply_canvas(self, ci: dict) -> None:
-        """Store canvas_info in status and account for a tray change."""
-        self.status["canvas_info"] = ci
-        active_tray = ci.get("active_tray_id", -1)
-        if active_tray != self._prev_active_tray_id:
-            from_idle = self._prev_active_tray_id < 0
-            prev_active = self._prev_active_tray_id
-            self._prev_active_tray_id = active_tray
-            spool_id = (state.tray_map.get(self.id) or {}).get(str(active_tray)) if active_tray >= 0 else None
-            forensics.record("printer.cc1", "state", "active_tray_changed",
-                             {"previous": prev_active, "active_tray": active_tray,
-                              "spool_id": spool_id, "from_idle": from_idle},
-                             printer_id=self.id, print_id=self.forensic_print_id())
-            self._on_tray_change(spool_id, from_idle=from_idle)
-            log.info(f"[Printer {self.name}] Active tray changed → {active_tray}, spool {spool_id}")
-
-    async def _handle_message(self, raw: str | bytes) -> None:
-        self._mark_seen()
-        dump_raw_message(self.id, "cc1_ws", raw)
+    async def handle_message(self, raw: str | bytes) -> None:
+        self.host.mark_seen()
         try:
             msg = json.loads(raw)
         except Exception:
-            forensics.record_wire(self.id, "cc1_ws", "rx", raw, decoded=None,
-                                  print_id=self.forensic_print_id())
+            self.host.capture_raw("cc1_ws", raw, direction="rx", decoded=None)
             return
-        forensics.record_wire(self.id, "cc1_ws", "rx", raw, decoded=msg,
-                              correlation_id=msg.get("Id"),
-                              print_id=self.forensic_print_id())
+        if not isinstance(msg, dict):
+            self.host.capture_raw("cc1_ws", raw, direction="rx", decoded=None)
+            return
+        self.host.capture_raw("cc1_ws", raw, direction="rx", decoded=msg,
+                              correlation_id=msg.get("Id"))
         log.debug("[Printer %s] cc1 message: %s (%d B)", self.name,
                   ",".join(sorted(msg)[:4]) or "?", len(raw))
 
         if "Status" in msg and isinstance(msg["Status"], dict):
             prev_canvas = self.status.get("canvas_info")
-            self.status = msg["Status"]
+            self.status = dict(msg["Status"])
             self.status["FanSpeed"] = _fan_percents(self.status.get("CurrentFanSpeed"))
             # Preserve canvas_info — it comes from CMD_CANVAS, not status pushes
             if prev_canvas and "canvas_info" not in self.status:
                 self.status["canvas_info"] = prev_canvas
             if self._cached_filename and isinstance(self.status.get("PrintInfo"), dict):
-                pi_decoded = decode_printinfo(self.status["PrintInfo"])
+                pi_decoded = _decoded_pi(self.status["PrintInfo"])
                 if not pi_decoded.get("Filename"):
                     self.status["PrintInfo"]["Filename"] = self._cached_filename
             self._update_phase()
-            await self._check_print_transition()
-            await self._broadcast_state()
+            await self.host.update(self.translate_status())
             return
 
         if "Attributes" in msg and isinstance(msg["Attributes"], dict):
@@ -424,13 +547,16 @@ class CC1Connection(PrinterConnection):
             mbid = self.attrs.get("MainboardID")
             if mbid and not self.mainboard_id:
                 self.mainboard_id = mbid
-            self._note_firmware()
-            await self._broadcast_state()
+            await self.host.update(self.translate_status())
             return
 
         data    = msg.get("Data", {})
+        if not isinstance(data, dict):
+            data = {}
         cmd     = data.get("Cmd")
         payload = data.get("Data", {})
+        if not isinstance(payload, dict):
+            payload = {}
 
         if cmd == CMD_ATTRS:
             if payload and payload != {"Ack": 0}:
@@ -438,28 +564,21 @@ class CC1Connection(PrinterConnection):
                 mbid = payload.get("MainboardID")
                 if mbid and not self.mainboard_id:
                     self.mainboard_id = mbid
-                self._note_firmware()
         elif cmd == CMD_STATUS:
             if payload and payload != {"Ack": 0}:
-                self.status = payload
+                self.status = dict(payload)
                 self.status["FanSpeed"] = _fan_percents(self.status.get("CurrentFanSpeed"))
                 self._update_phase()
-                # This is the keepalive poller's CMD_STATUS response, not the
-                # printer's unsolicited "Status" push handled above — it still
-                # carries fresh PrintInfo, so transitions must be checked here
-                # too or a print start/end seen only via polling is missed.
-                await self._check_print_transition()
         elif cmd in (CMD_START, CMD_PAUSE, CMD_STOP, CMD_RESUME):
             ack = payload.get("Ack") if isinstance(payload, dict) else None
             if cmd == CMD_START and self._start_ack is not None and not self._start_ack.done():
-                self._start_ack.set_result(ack)     # start_print_file reports (and retries) it
+                self._start_ack.set_result(ack)     # start_file reports (and retries) it
             elif ack not in (0, None):
                 why = _ACK_MESSAGES.get(ack, f"error code {ack}")
                 log.warning(f"[Printer {self.name}] CC1 command {cmd} rejected, Ack={ack}")
-                await state.broadcast_to_browsers({
-                    "type": "error",
-                    "message": f"{self.name}: {_CMD_NAMES.get(cmd, 'Command')} was rejected — {why}.",
-                })
+                await self.host.message(
+                    f"{self.name}: {_CMD_NAMES.get(cmd, 'Command')} was rejected — {why}.",
+                    error=True)
         elif cmd == CMD_CAMERA:
             url = payload.get("VideoUrl") or payload.get("Url")
             if url:
@@ -469,10 +588,9 @@ class CC1Connection(PrinterConnection):
             if ack not in (0, None):
                 log.info(f"[Printer {self.name}] CC1 command {cmd} rejected, Ack={ack}")
                 what = {CMD_MOVE_AXIS: "Move", CMD_HOME_AXIS: "Homing"}.get(cmd, "Setting")
-                await state.broadcast_to_browsers({
-                    "type": "error", "message": f"{self.name}: {what} was rejected by the printer (code {ack}).",
-                })
-            await self.send_cmd(CMD_STATUS, {})
+                await self.host.message(
+                    f"{self.name}: {what} was rejected by the printer (code {ack}).", error=True)
+            await self._send(CMD_STATUS, {})
         elif cmd == CMD_CANVAS:
             ack = payload.get("Ack", 0)
             if ack != 0:
@@ -485,7 +603,7 @@ class CC1Connection(PrinterConnection):
                 if ci is None and "canvas_list" in payload:
                     ci = payload  # flat — the payload IS the canvas_info
                 if isinstance(ci, dict) and ci.get("canvas_list"):
-                    self._apply_canvas(ci)
+                    self.status["canvas_info"] = ci
                     log.debug(f"[Printer {self.name}] Canvas: {len(ci.get('canvas_list', []))} canvas(es), "
                               f"active_tray={ci.get('active_tray_id', -1)}")
                 else:
@@ -493,7 +611,7 @@ class CC1Connection(PrinterConnection):
         elif cmd == CMD_LIST_FILES:
             file_list = payload.get("FileList") or []
             if file_list and all(f.get("type") == 0 for f in file_list):
-                await self.send_cmd(CMD_LIST_FILES, {"Url": "/local", "IsDir": True})
+                await self._send(CMD_LIST_FILES, {"Url": "/local", "IsDir": True})
                 return
             if file_list:
                 log.debug(f"[CC1 file_list] first item keys: {list(file_list[0].keys())}")
@@ -516,11 +634,58 @@ class CC1Connection(PrinterConnection):
                     "filament_mm": filament_mm if filament_mm else None,
                     "filament_g":  None,
                 })
-            await state.broadcast_to_browsers({
-                "type":       "file_list",
-                "printer_id": self.id,
-                "files":      files,
-            })
+            await self.host.file_list(files)
             return
 
-        await self._broadcast_state()
+        await self.host.update(self.translate_status())
+
+
+class CC1Connection(PrinterConnection):
+    """Core printer configured with the first-party CC1 driver.
+
+    Kept as the public class for existing callers and tests; the protocol lives
+    in CC1Driver."""
+
+    driver_cls = CC1Driver
+    LEVELLING_STATUSES = CC1Driver.levelling_statuses
+    estimated_filament = CC1Driver.estimated_filament
+    capabilities = CC1Driver.capabilities
+    tray_slots = CC1Driver.tray_slots
+    limits = CC1Driver.limits
+    controls_verified = CC1Driver.controls_verified
+    silence_timeout_s = CC1Driver.silence_timeout_s
+
+    def __init__(self, printer_id: str, ip: str, name: str,
+                 mainboard_id: str = "", access_code: str = "") -> None:
+        super().__init__(printer_id, ip, name, mainboard_id,
+                         printer_type="cc1", access_code=access_code)
+
+    @property
+    def ws(self):
+        return self.driver.ws
+
+    @ws.setter
+    def ws(self, value):
+        self.driver.ws = value
+
+    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
+        return await self.driver.send_cmd(cmd, data)
+
+    def _decoded_printinfo(self) -> dict:
+        return self.driver.decoded_printinfo(self.status)
+
+    def _update_phase(self) -> None:
+        self.driver._update_phase(self.status)
+        self.phase = self.driver.phase
+
+    def _protocol_reason_hint(self) -> dict | None:
+        return self.driver.reason_hint(self.status)
+
+    def _apply_canvas(self, ci: dict) -> None:
+        """Store canvas_info and account for a tray change (compatibility)."""
+        self.driver.status["canvas_info"] = ci
+        self.status["canvas_info"] = ci
+        self._observe_canvas_info(ci)
+
+    async def _handle_message(self, raw: str | bytes) -> None:
+        await self.driver.handle_message(raw)

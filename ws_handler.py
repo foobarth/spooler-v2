@@ -519,7 +519,10 @@ async def handle_browser_message(ws, raw: str) -> None:
     if action == "remove_printer":
         p = state.printers.pop(printer_id, None)
         if p:
-            p.stop()
+            if hasattr(p, "aclose"):
+                await p.aclose()
+            else:
+                p.stop()
         # Its buttons go with it: a button placed on a removed printer would be
         # invisible, un-fireable and still count against the caps.
         orphans = [b["id"] for b in buttons.list_buttons() if b.get("placement") == printer_id]
@@ -554,7 +557,10 @@ async def handle_browser_message(ws, raw: str) -> None:
         if "auto_light" in msg:
             p.auto_light = bool(msg["auto_light"]) and p.supports_light
         if needs_reconnect:
-            p.stop()
+            if hasattr(p, "aclose"):
+                await p.aclose()
+            else:
+                p.stop()
             p._task = asyncio.create_task(p.start())
         await loop.run_in_executor(None, save_printers, state.printers)
         await p._broadcast_state()
