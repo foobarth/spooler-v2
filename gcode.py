@@ -30,7 +30,8 @@ THUMB_BYTES = 4 * 1024 * 1024      # slicers put their preview pictures at the t
 # no per-layer ``;LAYER:N`` (#173). 7: the time map per layer (#158).
 # 8: a pause counts on the layer the printer stops at, and the time map follows (#303).
 # 9: the pauses are kept as events, one ordered list for all planned events (#396).
-META_VERSION = 9
+# 10: filament changes are events too (#396).
+META_VERSION = 10
 # The cache keeps the newest parses only: one entry per uploaded file would
 # otherwise grow forever, and each holds a per-layer time map (#158). Generous,
 # because a printer can print a file uploaded long ago (cached_meta).
@@ -41,6 +42,12 @@ META_CACHE_KEEP = 500
 # The comment-only form (e.g. "; machine_pause_gcode = M600") is not a pause.
 _LAYER_RE = re.compile(r";LAYER:(\d+)")
 _PAUSE_CMD_RE = re.compile(r"^(?:M600(?:\s|$)|M0(?:\s|$)|M1(?:\s|$)|M400\s+U1(?:\s|$))")
+# A tool change: OrcaSlicer and ElegooSlicer write a bare "T<n>" inside the
+# printer profile's change-filament g-code (on the CC2 its
+# ";==========CC2_CHANGE_FILAMENT_GCODE==========" block; ElegooSlicer puts an
+# "M6211 ... T<n>" line before it, which is not a change). Both select T0 in the
+# start g-code first, so the first T is the starting filament, not a change.
+_TOOL_RE = re.compile(r"^T(\d+)\s*(?:;.*)?$")
 # The slicer's own time position, "M73 P<percent> R<min>": ElegooSlicer and
 # OrcaSlicer 2.5 write one whenever the percent or the minute changes; older
 # Orca and Prusa profiles only the first and last line.
@@ -179,8 +186,10 @@ def scan_file(path: Path) -> dict:
     """One pass over a file: {"events", "pauses", "time_map"}.
 
     events: what the file plans to happen during the print, in file order, as
-    [{"kind", "line", "layer", "z", "pct"}] (#396). Today the only kind is
-    "pause"; a tool change in a multi-colour file is not one.
+    [{"kind", "line", "layer", "z", "pct"}] (#396). The kinds: "pause", and
+    "filament_change" with the "tool" it changes to (cached_meta adds the
+    tool's "color" and "material" from the file's filament list). The first
+    tool the file selects is where it starts, not a change.
 
     pauses: the "pause" events without their kind, as before.
 
@@ -211,7 +220,8 @@ def scan_file(path: Path) -> dict:
     numbered_starts: dict = {}   # layer -> line, by ;LAYER:N
     layer_changes = 0            # ``;LAYER_CHANGE`` seen: the layer, where a file has them
     z = None
-    raw = []                     # (pause, its ;LAYER:N, its ;LAYER_CHANGE count)
+    tool = None                  # the tool the file has selected
+    raw = []                     # (event, its ;LAYER:N, its ;LAYER_CHANGE count)
     with open(path, encoding="utf-8", errors="replace") as f:
         for number, line in enumerate(f, 1):
             s = line.strip()
@@ -236,8 +246,15 @@ def scan_file(path: Path) -> dict:
                 pause = {"kind": "pause", "line": number, "layer": None, "z": z}
                 events.append(pause)
                 raw.append((pause, numbered, layer_changes))
-    for pause, n, changes in raw:
-        pause["layer"] = (changes - 1 if changes else None) if layer_changes else n
+            elif (t := _TOOL_RE.match(s)):
+                if tool is not None and int(t.group(1)) != tool:
+                    change = {"kind": "filament_change", "line": number, "layer": None, "z": z,
+                              "tool": int(t.group(1))}
+                    events.append(change)
+                    raw.append((change, numbered, layer_changes))
+                tool = int(t.group(1))
+    for event, n, changes in raw:
+        event["layer"] = (changes - 1 if changes else None) if layer_changes else n
     if not layer_changes:
         layer_starts = numbered_starts
     if len(points) >= 3:
@@ -387,6 +404,11 @@ def _public(meta: dict) -> dict:
     gone) has only pauses, which read as pause events."""
     out = {k: v for k, v in meta.items() if k != "_v"}
     if isinstance(out.get("events"), list):
+        tools = {t["t"]: t for t in filament_tools(out)}
+        out["events"] = [{**e, "color": tools.get(e.get("tool"), {}).get("color", ""),
+                          "material": tools.get(e.get("tool"), {}).get("name", "")}
+                         if isinstance(e, dict) and e.get("kind") == "filament_change" else e
+                         for e in out["events"]]
         out["pauses"] = _pauses_of(out["events"])
     elif isinstance(out.get("pauses"), list):
         out["events"] = [{"kind": "pause", **p} for p in out["pauses"] if isinstance(p, dict)]

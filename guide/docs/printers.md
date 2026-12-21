@@ -29,7 +29,7 @@ The **Printers** page has a card for each printer you may see. A card shows:
 - **Status**: idle, preparing, printing, paused, complete, cancelled or error. While a printer prepares, the card says what it's doing: heating, homing, levelling or loading filament. When a print pauses or fails, it shows the printer's reason and error code, with the text the printer shows on its own screen.
 - **Camera**: the printer's live picture, sent through Spooler behind your login (see [Camera](camera.md)).
 - **Progress**: percentage, current and total layers, time spent, time left and when it should be done.
-- **Pauses**: pauses the slicer put in the file, such as a colour change (`M600`). They are marked on the progress bar ahead of time, with when each comes up.
+- **Pauses and filament changes**: what the slicer planned in the file. A pause (`M600`) is a yellow mark on the progress bar. A filament change in a multi-colour print is a mark in the colour it changes to. Under the bar, one line says what comes next, at which layer and about when. Spooler reads these from files it has seen, such as ones sent through Spooler or the queue; filament changes are read from OrcaSlicer and ElegooSlicer files.
 - **Temperatures**: nozzle, bed and chamber, each with its target.
 - **Filament**: what this print has used so far, and the spool or Canvas slot it comes from (see [Spools](spools.md)).
 - **Errors**: a recent error with its code and the printer's own wording.

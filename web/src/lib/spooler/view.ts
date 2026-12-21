@@ -1,7 +1,7 @@
 // Turns Spooler's payloads into what the printer card shows. Pure functions,
 // so they can be unit-tested without a browser.
 
-import type { Printer, Reason, Spool } from './types';
+import type { GcodeEvent, Printer, Reason, Spool } from './types';
 
 export const STATE: Record<string, { label: string; tone: string; live: boolean }> = {
 	printing: { label: 'Printing', tone: 'bg-info/15 text-info', live: true },
@@ -181,32 +181,50 @@ export function badgeText(p: Printer): string {
 	return stateOf(p).label;
 }
 
-/** The slicer's pauses, as positions on the progress bar, and the next one with its ETA.
- *  The bar is time-based, so a pause goes where the slicer's own time position
+type Planned = { kind: GcodeEvent['kind']; layer: number; z?: number | string | null; pct?: number | null; color: string; material: string };
+
+/** What the file plans, as positions on the progress bar, and the next one with its ETA:
+ *  pauses and filament changes from one list (#396), so the card shows one "next" line.
+ *  The bar is time-based, so an event goes where the slicer's own time position
  *  puts it (pct, from its M73 P lines, #168); without one, by its share of the
- *  layers, which is only right when every layer takes the same time. */
+ *  layers, which is only right when every layer takes the same time. A server that
+ *  sends no gcode_events still sends its pauses. */
+export function fileEvents(p: Printer, now = Date.now() / 1000) {
+	const events: Planned[] = Array.isArray(p.gcode_events)
+		? p.gcode_events.map((e) => ({ ...e, color: e.color ?? '', material: e.material ?? '' }))
+		: (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '' }));
+	return timeline(p, events, now);
+}
+
+/** The slicer's pauses alone, as fileEvents() treats them. */
 export function pauses(p: Printer, now = Date.now() / 1000) {
+	const { ticks, next } = timeline(p, (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '' })), now);
+	return { ticks: ticks.map(({ at, layer }) => ({ at, layer })), next: next && { layer: next.layer, eta: next.eta, at: next.at, z: next.z } };
+}
+
+function timeline(p: Printer, events: Planned[], now: number) {
 	const total = p.total_layer || Number(p.gcode_layers) || 0;
-	const list = (p.gcode_pauses ?? []).filter((x) => Number.isInteger(x.layer) && x.layer > 0);
-	const pos = (x: (typeof list)[number]) => (Number.isFinite(x.pct) ? (x.pct as number) : total ? (x.layer / total) * 100 : null);
+	const list = events.filter((x) => Number.isInteger(x.layer) && x.layer > 0);
+	const pos = (x: Planned) => (Number.isFinite(x.pct) ? (x.pct as number) : total ? (x.layer / total) * 100 : null);
 	const ticks = list
-		.map((x) => ({ at: pos(x), layer: x.layer + 1 }))
-		.filter((t): t is { at: number; layer: number } => t.at != null && t.at > 0 && t.at < 100);
+		.map((x) => ({ at: pos(x), layer: x.layer + 1, kind: x.kind, color: x.color, material: x.material }))
+		.filter((t): t is { at: number; layer: number; kind: Planned['kind']; color: string; material: string } => t.at != null && t.at > 0 && t.at < 100);
 	const timed = list.filter((x) => Number.isFinite(x.pct));
 	const progress = p.progress;
 	const byTime = timed.length > 0 && progress != null && Number.isFinite(progress);
 	// The printer pauses when it reaches the layer, not at the slicer's time mark
-	// (#303): a pause stays next until the printer's layer (from 1) is the
-	// pause's (from 0) + 1. Without a layer from the printer, the time mark decides.
+	// (#303): an event stays next until the printer's layer (from 1) is the
+	// event's (from 0) + 1. Without a layer from the printer, the time mark decides.
+	// Sorting is stable, so on one layer the file's order stands.
 	const next = p.layer > 0
 		? list.filter((x) => x.layer + 1 > p.layer).sort((a, b) => a.layer - b.layer)[0]
 		: byTime
 			? timed.filter((x) => (x.pct as number) > progress).sort((a, b) => (a.pct as number) - (b.pct as number))[0]
 			: undefined;
 	if (!next) return { ticks, next: null };
-	// The file's own figure for this pause (#158); else the time left, shared out
+	// The file's own figure for a pause (#158); else the time left, shared out
 	// by time position, or else evenly over the layers left.
-	const fromFile = p.eta?.pause_in_s?.[String(next.layer)];
+	const fromFile = next.kind === 'pause' ? p.eta?.pause_in_s?.[String(next.layer)] : undefined;
 	const share = !(p.time_remaining > 0)
 		? null
 		: byTime && Number.isFinite(next.pct)
@@ -215,8 +233,18 @@ export function pauses(p: Printer, now = Date.now() / 1000) {
 	const raw = fromFile != null ? fromFile : share;
 	// Past its time mark but not yet reached: due any moment, not "in the past".
 	const eta = raw == null ? null : Math.max(0, raw);
-	// gcode_pauses counts layers from 0; the printer and the slicer from 1.
-	return { ticks, next: { layer: next.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: next.z ?? null } };
+	// The file's events count layers from 0; the printer and the slicer from 1.
+	return {
+		ticks,
+		next: { kind: next.kind, layer: next.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: next.z ?? null, color: next.color, material: next.material }
+	};
+}
+
+/** The card's one "next" line for fileEvents()'s next event. */
+export function nextEventText(n: { kind: Planned['kind']; layer: number; eta: number | null; at: string | null; z: number | string | null; color: string; material: string }): string {
+	const what = n.kind === 'pause' ? 'Pause' : n.material ? `Filament change to ${n.material}` : 'Filament change';
+	const when = n.eta == null ? '' : n.eta < 60 ? ' · any moment' : ` · ~${duration(n.eta)}, around ${n.at}`;
+	return `${what} at layer ${n.layer}${when}${n.z != null ? ` · z ${n.z}` : ''}`;
 }
 
 /** Data is stale when the printer has gone quiet while still connected: 30 s

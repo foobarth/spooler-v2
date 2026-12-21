@@ -93,6 +93,8 @@ export type Printer = {
 	 *  no print runs or nothing is known. */
 	spool_estimates?: Record<string, number> | null;
 	gcode_pauses: { layer: number; z?: number | string | null; pct?: number | null }[];
+	/** Everything the file plans, in print order (#396); absent from an older server. */
+	gcode_events?: GcodeEvent[];
 	/** The time left from the file's own time map at the measured pace (#158); null without one. */
 	eta?: { remaining_s: number; pace: number; pause_in_s: Record<string, number> } | null;
 	/** How long this printer takes to get ready before its own clock starts, learned from its
@@ -269,3 +271,9 @@ export type Reason = {
 	action?: string;
 	code?: string | number;
 };
+
+/** One thing the file plans (#396): layer from 0, pct the slicer's time position. A filament
+ *  change names the tool it changes to and that tool's colour and material ('' when unknown). */
+export type GcodeEvent =
+	| { kind: 'pause'; layer: number; z?: number | string | null; pct?: number | null; color?: undefined; material?: undefined }
+	| { kind: 'filament_change'; layer: number; z?: number | string | null; pct?: number | null; tool: number; color?: string; material?: string };

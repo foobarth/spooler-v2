@@ -594,6 +594,11 @@ class PrinterConnection:
             # layer total as a fallback before the printer reports one.
             "gcode_pauses":       pauses,
             "gcode_layers":       pause_layers,
+            # Everything the file plans, in print order (#396): {kind, layer,
+            # z, pct} each, kind "pause" or "filament_change" (which adds the
+            # tool it changes to and that tool's color and material). The
+            # card draws its progress-bar marks and "next" line from this.
+            "gcode_events":       self._events(filename),
             # The time left from the file's own time map at the print's
             # measured pace (#158), steadier than the printer's time_remaining:
             # {remaining_s, pace (printer s per slicer s), pause_in_s
@@ -1069,6 +1074,18 @@ class PrinterConnection:
         layers = meta.get("layers")
         layers = int(layers) if isinstance(layers, (int, float)) else None
         return pauses, layers
+
+    _EVENT_KEYS = {"pause": ("layer", "z", "pct"),
+                   "filament_change": ("layer", "z", "pct", "tool", "color", "material")}
+
+    def _events(self, filename: str) -> list:
+        """The file's planned events for the card, in print order; kinds the
+        card doesn't know are left out."""
+        return [
+            {"kind": e["kind"], **{k: e.get(k) for k in self._EVENT_KEYS[e["kind"]]}}
+            for e in (self._file_meta(filename).get("events") or [])
+            if isinstance(e, dict) and e.get("kind") in self._EVENT_KEYS and isinstance(e.get("layer"), int)
+        ]
 
     def _filename_for(self, pi: dict) -> str:
         """The file on the bed: what the printer reports, else the accounting's

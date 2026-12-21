@@ -307,11 +307,31 @@ def test_canonical_pauses_come_from_the_file_spooler_saw(monkeypatch):
     assert d["gcode_layers"] == 40
 
 
+def test_the_card_gets_the_files_events_in_print_order(monkeypatch):
+    # #396: one list for the card's progress bar and its "next event" line.
+    import gcode
+    monkeypatch.setattr(gcode, "cached_meta", lambda name: {
+        "layers": 40,
+        "events": [{"kind": "filament_change", "line": 8, "layer": 12, "z": "2.6", "pct": 20.5,
+                    "tool": 1, "color": "#C12E1F", "material": "PLA"},
+                   {"kind": "pause", "line": 10, "layer": 26, "z": "5.2", "pct": 29.0},
+                   {"kind": "surprise", "line": 11, "layer": 27}],
+        "pauses": [{"line": 10, "layer": 26, "z": "5.2", "pct": 29.0}],
+    })
+    d = _p({"PrintInfo": {"Filename": "box.gcode"}}).to_dict()
+    assert d["gcode_events"] == [
+        {"kind": "filament_change", "layer": 12, "z": "2.6", "pct": 20.5,
+         "tool": 1, "color": "#C12E1F", "material": "PLA"},
+        {"kind": "pause", "layer": 26, "z": "5.2", "pct": 29.0},
+    ]
+    assert d["gcode_pauses"] == [{"layer": 26, "z": "5.2", "pct": 29.0}]
+
+
 def test_canonical_pauses_are_empty_without_metadata(monkeypatch):
     import gcode
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {})
     d = _p({"PrintInfo": {"Filename": "slicer-direct.gcode"}}).to_dict()
-    assert d["gcode_pauses"] == [] and d["gcode_layers"] is None
+    assert d["gcode_pauses"] == [] and d["gcode_layers"] is None and d["gcode_events"] == []
 
 
 # ── A printer with no extrusion counter (the CC1 on V1.4.x: no TotalExtrusion) ──

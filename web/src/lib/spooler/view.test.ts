@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './types';
-import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, speedPicked, stateOf, swatchInk, type LastPrintEntry } from './view';
+import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, speedPicked, stateOf, swatchInk, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -486,5 +486,57 @@ describe('what a spool has left during a print (#148)', () => {
 	it('shows the estimate on the one spool of a printer without a Canvas, with its Low tag', () => {
 		const s = singleSpool(printer({ name: 'CC1', spool_estimates: { '1': 80 } }), [spool({ location: 'CC1' })]);
 		expect(s).toMatchObject({ grams: 80, pct: 8, estimated: true, low: true, none: false });
+	});
+});
+
+describe('fileEvents', () => {
+	// #396: one list of what the file plans, for the bar's marks and one "next" line.
+	const change = { kind: 'filament_change' as const, layer: 12, z: '2.6', pct: 20, tool: 1, color: '#C12E1F', material: 'PLA' };
+	const pause = { kind: 'pause' as const, layer: 26, z: '5.2', pct: 40 };
+	const file = { total_layer: 150, gcode_events: [change, pause], gcode_pauses: [{ layer: 26, z: '5.2', pct: 40 }] };
+
+	it('marks every event on the bar, a filament change in its filament’s colour', () => {
+		const pl = fileEvents(printer({ ...file, state: 'printing', layer: 5, progress: 10, time_remaining: 3600 }));
+		expect(pl.ticks).toEqual([
+			{ at: 20, layer: 13, kind: 'filament_change', color: '#C12E1F', material: 'PLA' },
+			{ at: 40, layer: 27, kind: 'pause', color: '', material: '' }
+		]);
+	});
+
+	it('shows the nearest event of any kind next', () => {
+		const pl = fileEvents(printer({ ...file, state: 'printing', layer: 5, progress: 10, time_remaining: 3600 }));
+		expect(pl.next).toMatchObject({ kind: 'filament_change', layer: 13, color: '#C12E1F', material: 'PLA', eta: 400 }); // 3600 × (20 − 10) / (100 − 10)
+	});
+
+	it('moves on to the pause once the printer is past the change’s layer', () => {
+		expect(fileEvents(printer({ ...file, state: 'printing', layer: 14, progress: 22, time_remaining: 3000 })).next).toMatchObject({ kind: 'pause', layer: 27 });
+	});
+
+	it('keeps a change next past its time mark until the printer reaches its layer, as a pause (#303)', () => {
+		expect(fileEvents(printer({ ...file, state: 'printing', layer: 12, progress: 21, time_remaining: 3000 })).next).toMatchObject({ kind: 'filament_change', layer: 13, eta: 0 });
+	});
+
+	it('reads the pauses alone from a server that sends no events', () => {
+		const pl = fileEvents(printer({ total_layer: 150, gcode_pauses: [{ layer: 26, pct: 40 }], state: 'printing', layer: 5, progress: 10, time_remaining: 3600 }));
+		expect(pl.ticks.map((t) => t.kind)).toEqual(['pause']);
+		expect(pl.next).toMatchObject({ kind: 'pause', layer: 27 });
+	});
+
+	it('gives a pause the same next line it had before', () => {
+		const pl = fileEvents(printer({ total_layer: 150, gcode_pauses: [{ layer: 18, pct: 29 }, { layer: 95, pct: 72 }], state: 'printing', layer: 20, progress: 30, time_remaining: 7000 }));
+		expect(pl.next).toMatchObject(pauses(printer({ total_layer: 150, gcode_pauses: [{ layer: 18, pct: 29 }, { layer: 95, pct: 72 }], state: 'printing', layer: 20, progress: 30, time_remaining: 7000 })).next!);
+	});
+});
+
+describe('nextEventText', () => {
+	const at = '14:05';
+	it('says a pause as the card always has', () => {
+		expect(nextEventText({ kind: 'pause', layer: 27, eta: 600, at, z: '5.2', color: '', material: '' })).toBe('Pause at layer 27 · ~10m, around 14:05 · z 5.2');
+	});
+	it('says what a filament change changes to', () => {
+		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: 30, at, z: '2.6', color: '#C12E1F', material: 'PLA' })).toBe('Filament change to PLA at layer 13 · any moment · z 2.6');
+	});
+	it('leaves out what it does not know', () => {
+		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: null, at: null, z: null, color: '', material: '' })).toBe('Filament change at layer 13');
 	});
 });
