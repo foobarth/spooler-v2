@@ -880,6 +880,11 @@ class RichPrinter(FakePrinter):
     def to_dict(self):
         self.source = {
             **super().to_dict(), "nozzle_temp": 200,
+            "gcode_events": [
+                {"kind": "pause", "layer": 26, "z": "5.2", "pct": 29.0},
+                {"kind": "filament_change", "layer": 12, "z": "2.6", "pct": 20.5,
+                 "tool": 1, "color": "#C12E1F", "material": "PLA"},
+            ],
             "ip": "10.0.0.9", "mainboard_id": "serial-1",
             "attrs": {"BrandName": "Elegoo"}, "camera_url": "http://printer/cam",
             "status": {"TempOfNozzle": 200}, "limits": self.limits,
@@ -909,6 +914,7 @@ async def test_plugins_get_canonical_printers_and_deep_snapshots(plugins_root, m
     for raw in ("ip", "mainboard_id", "attrs", "camera_url", "status"):
         assert raw not in got
     assert got["nozzle_temp"] == 200 and got["name"] == "Printer p1"
+    assert got["gcode_events"] == printer.to_dict()["gcode_events"]
     # The plugin's mutation must not reach the live state, nor the next snapshot.
     assert printer.limits == {"max_x": 220}
     assert (printer.to_dict())["limits"] == {"max_x": 220}
