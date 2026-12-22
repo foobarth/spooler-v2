@@ -41,6 +41,7 @@ from features import is_enabled
 from persistence import DATA_DIR, _atomic_write
 from gcode import filament_tools, first_value, meta_for_file, planned_time_s, thumbnail_for_file
 from uploads import UploadError, sanitize_filename
+from printers.contract import DriverError
 
 log = logging.getLogger(__name__)
 
@@ -1434,7 +1435,7 @@ async def confirm_plate_cleared(printer_id: str, print_opts: dict | None = None,
                     fail_msg = "Upload succeeded but starting the print failed."
                 else:
                     fail_msg = "Could not upload the file to the printer."
-    except UploadError as e:
+    except (UploadError, DriverError) as e:
         raise QueueError(str(e))
     finally:
         # One clearing point: every path that did not start a print must not

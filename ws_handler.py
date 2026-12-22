@@ -530,7 +530,8 @@ async def handle_browser_message(ws, raw: str) -> None:
         orphans = [b["id"] for b in buttons.list_buttons() if b.get("placement") == printer_id]
         for button_id in orphans:
             buttons.remove_button(button_id)
-        await loop.run_in_executor(None, save_printers, state.printers)
+        await loop.run_in_executor(
+            None, lambda: save_printers(state.printers, removed={printer_id}))
         await _printers_changed()
         await state.broadcast_to_browsers({"type": "printer_removed", "printer_id": printer_id})
         if orphans:

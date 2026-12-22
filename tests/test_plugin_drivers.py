@@ -632,6 +632,10 @@ async def test_a_failing_driver_factory_is_reported_per_printer_and_does_not_sto
         assert "invalid" in caplog.text or "Skipping" in caplog.text
         p = state.printers["good1"]
         await until(lambda: p.connected and p.driver.ready.is_set())
+        # Saving the good printer must keep the config whose factory failed.
+        persistence.save_printers(state.printers)
+        saved_ids = {e["id"] for e in persistence.load_printers()}
+        assert saved_ids == {"good1", "bad1"}
     finally:
         await _cleanup_printers()
         await h.uninstall("example-driver", remove_files=True)
@@ -662,12 +666,12 @@ async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, 
         async def no_broadcast(msg):
             pass
         monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
-        monkeypatch.setattr(ws_handler, "save_printers", lambda printers: None)
         monkeypatch.setattr(state, "broadcast_to_browsers", no_broadcast)
         await ws_handler.handle_browser_message(
             WS(), json.dumps({"action": "update_printer", "printer_id": "ex1",
                               "ip": "192.0.2.9"}))
         assert p.ip == "192.0.2.9"
+        assert persistence.load_printers() == [{**printer_entry(), "ip": "192.0.2.9"}]
         assert p._task is None
         assert not registry.has("example")
         await h.resume("example-driver")
@@ -675,6 +679,41 @@ async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, 
         p2 = state.printers["ex1"]
         await until(lambda: p2.connected and p2.driver.ready.is_set())
         assert p2.driver.config["ip"] == "192.0.2.9"
+    finally:
+        await _cleanup_printers()
+        await h.uninstall("example-driver", remove_files=True)
+
+
+@pytest.mark.asyncio
+async def test_removing_a_printer_while_its_driver_is_suspended_stays_removed(
+        plugins_root, monkeypatch):
+    import ws_handler
+    from printers import runtime
+    make_driver_plugin(plugins_root)
+    saved_printers([printer_entry()])
+    h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
+    try:
+        await h.load_all()
+        await runtime.load_saved_printers()
+        p = state.printers["ex1"]
+        await until(lambda: p.connected and p.driver.ready.is_set())
+        await h.suspend("example-driver")
+
+        class WS:
+            _spooler_user = ""
+            sent = []
+            async def send(self, data):
+                self.sent.append(data)
+
+        async def no_broadcast(msg):
+            pass
+        monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+        monkeypatch.setattr(state, "broadcast_to_browsers", no_broadcast)
+        await ws_handler.handle_browser_message(
+            WS(), json.dumps({"action": "remove_printer", "printer_id": "ex1"}))
+        assert persistence.load_printers() == []
+        await h.resume("example-driver")
+        assert "ex1" not in state.printers
     finally:
         await _cleanup_printers()
         await h.uninstall("example-driver", remove_files=True)
