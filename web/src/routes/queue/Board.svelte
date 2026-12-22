@@ -14,7 +14,7 @@
 	import { boardDrag, type Drop } from '#lib/spooler/drag.js';
 	import { patchJob, startOn } from '#lib/spooler/queue-api.js';
 	import { FINISHED, boardColumns, canEditLabels, linkedPrinterVisible, printerName, type Schedule } from '#lib/spooler/queue.js';
-	import type { PrintRequest, QueueJob } from '#lib/spooler/types.js';
+	import type { PrintRequest, QueueJob } from '#lib/spooler/models.js';
 
 	let {
 		jobs,

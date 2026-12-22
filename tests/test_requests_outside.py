@@ -3,7 +3,6 @@ link's token with no login, what the link shows, the request page, and when
 a request should be printed (job_queue.schedule)."""
 
 import asyncio
-import io
 import json
 
 import pytest
@@ -38,38 +37,28 @@ def setup(monkeypatch):
 
 
 def call(method, path, key=None, body=None, raw=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
+    """Hit the native ASGI app for the external requests API."""
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-    hdrs = {"Content-Length": str(len(data))}
+    headers = {"Content-Length": str(len(data))}
     if key:
-        hdrs["Authorization"] = f"Bearer {key}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.8", 1234)
-    h.rfile, h.wfile = io.BytesIO(data), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    head, _, payload = h.wfile.getvalue().partition(b"\r\n\r\n")
-    status = int(head.split(b" ")[1])
-    if b"application/json" in head:
-        return status, json.loads(payload)
-    return status, payload
+        headers["Authorization"] = f"Bearer {key}"
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.8", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=data,
+                                   follow_redirects=False)
+    r = asyncio.run(go())
+    try:
+        return r.status_code, r.json()
+    except Exception:
+        return r.status_code, r.content
 
 
 def acall(method, path, body=None, raw=None):
     """Hit the native ASGI app for routes that already moved out of SPHandler."""
-    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-    async def go():
-        app = transport.create_app()
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                     base_url="http://test") as c:
-            return await c.request(method, path, content=data, follow_redirects=False)
-    r = asyncio.run(go())
-    try:
-        payload = r.json()
-    except Exception:
-        payload = r.content
-    return r.status_code, payload
+    return call(method, path, body=body, raw=raw)
 
 
 def aget(path):

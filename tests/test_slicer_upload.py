@@ -1,16 +1,16 @@
 """Upload from a slicer: the OctoPrint calls, the multipart reader, the inbox."""
 
-import io
-import json
+import asyncio
 
+import httpx
 import pytest
 
 import api_tokens
 import features
-import http_handler
 import job_queue
 import slicer_upload
 import state
+import transport
 
 GCODE = b"; printer_model = Elegoo Centauri Carbon\n; filament_type = PETG\nG28\n" + b"G1 X1\n" * 5000
 
@@ -35,17 +35,20 @@ def _multipart(fields: dict, filename: str, data: bytes, boundary="----OrcaBound
     return out, f"multipart/form-data; boundary={boundary}"
 
 
-def call(method, path, key=None, body=b"", content_type="", client="10.0.0.7"):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
-    headers = {"X-Api-Key": key or "", "Content-Length": str(len(body)), "Content-Type": content_type}
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(headers)
-    h.client_address = (client, 1234)
-    h.rfile, h.wfile = io.BytesIO(body), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    head, _, payload = h.wfile.getvalue().partition(b"\r\n\r\n")
-    return int(head.split(b" ")[1]), json.loads(payload) if payload else None
+def call(method, path, key=None, body=b"", content_type="", client="10.0.0.7",
+         headers=None):
+    hdrs = {"X-Api-Key": key or "", "Content-Length": str(len(body)),
+            "Content-Type": content_type}
+    if headers:
+        hdrs.update(headers)
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=(client, 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=hdrs, content=body)
+    r = asyncio.run(go())
+    return r.status_code, r.json() if r.content else None
 
 
 def _key(scope="upload"):
@@ -123,17 +126,10 @@ def test_only_an_upload_key_may_upload(scope):
 
 def test_an_upload_key_cannot_read_the_external_api():
     features.set_enabled("external_api", True)
-    h = object.__new__(http_handler.SPHandler)
     key = _key()
-    headers = {"Authorization": f"Bearer {key}", "Content-Length": "0"}
-    h.command, h.path, h.request_version = "GET", "/api/external/v1/history", "HTTP/1.1"
-    h.requestline = "GET /api/external/v1/history HTTP/1.1"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(headers)
-    h.client_address = ("10.0.0.8", 1)
-    h.rfile, h.wfile = io.BytesIO(b""), io.BytesIO()
-    h.server = type("S", (), {})()
-    h.do_GET()
-    assert int(h.wfile.getvalue().split(b" ")[1]) == 403
+    status, _ = call("GET", "/api/external/v1/history", headers={
+        "Authorization": f"Bearer {key}", "X-Api-Key": ""})
+    assert status == 403
 
 
 def test_nothing_answers_when_the_feature_is_off():

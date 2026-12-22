@@ -16,7 +16,7 @@
 	import { queueCall } from './queue-api';
 	import RequestDetails from './RequestDetails.svelte';
 	import { requestWhen, requestWho } from './requests';
-	import type { PrintRequest, QueueJob } from './types';
+	import type { PrintRequest, QueueJob } from './models';
 
 	let { r, jobs, onchange }: { r: PrintRequest; jobs: QueueJob[]; onchange: () => void } = $props();
 

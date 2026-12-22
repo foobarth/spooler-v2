@@ -1,7 +1,7 @@
 // One picture viewer for the whole page (ImageViewer.svelte shows it): a
 // picture opens in a dialog in the same tab, not a new one. Several pictures
 // (a request's) can be stepped through.
-import type { QueueJob } from './types';
+import type { QueueJob } from './models';
 
 export type Picture = { src: string; alt: string };
 

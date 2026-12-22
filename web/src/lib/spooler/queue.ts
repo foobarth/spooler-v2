@@ -1,7 +1,7 @@
 // The queue page's logic, as the previous interface had it: the schedule, the
 // filters, the texts on a job card, and how jobs split into the list's
 // sections and the board's columns. Pure, so it is tested on its own.
-import type { QueueJob, QueueTool } from './types';
+import type { QueueJob, QueueTool } from './models';
 import { formatClock, printTime } from './planned';
 
 /** Only what the queue reads from a printer. */

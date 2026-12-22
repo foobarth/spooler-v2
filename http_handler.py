@@ -30,8 +30,6 @@ from http_proxy import ProxyMixin
 from http_forensics import ForensicsMixin
 from http_admin import AdminMixin
 from http_requests import RequestsMixin
-from http_moonraker import MoonrakerMixin
-import moonraker_host
 import config
 import control
 import idle_guard
@@ -105,7 +103,7 @@ def ensure_ssl_cert() -> bool:
         return False
 
 
-class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, RequestsMixin, MoonrakerMixin, SimpleHTTPRequestHandler):
+class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, RequestsMixin, SimpleHTTPRequestHandler):
     """Serve the frontend (web/build) and handle /api/ calls."""
 
     def __init__(self, *args, **kwargs):
@@ -305,15 +303,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
     # ── HTTP verbs ────────────────────────────────────────────────────────────
 
     def do_GET(self):
-        if self.path.startswith("/api/external/"):
-            self._handle_external("GET")
-            return
-        if self.path.startswith("/octoprint/"):       # a slicer, with its own API key (slicer_upload.py)
-            self._handle_octoprint("GET")
-            return
-        if self.path.startswith(moonraker_host.PATHS):   # OrcaSlicer's Moonraker printer, by API key (#145)
-            self._handle_moonraker("GET")
-            return
         # Camera endpoints sit above the session gate: they carry their own
         # guards — per-user visibility (with the session check the global gate
         # would have done). The snapshot URL carries a print's history id; the
@@ -534,9 +523,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._json({"error": "Not found"}, 404)
 
     def do_PATCH(self):
-        if self.path.startswith("/api/external/"):
-            self._handle_external("PATCH")
-            return
         if not self._check_auth():
             return
         if self.path == "/api/features":
@@ -676,15 +662,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._json({"error": "Not found"}, 404)
 
     def do_POST(self):
-        if self.path.startswith("/octoprint/"):       # a slicer, with its own API key (slicer_upload.py)
-            self._handle_octoprint("POST")
-            return
-        if self.path.startswith(moonraker_host.PATHS):   # OrcaSlicer's Moonraker printer, by API key (#145)
-            self._handle_moonraker("POST")
-            return
-        if self.path.startswith("/api/external/"):
-            self._handle_external("POST")
-            return
         if not self._check_auth():
             return
 

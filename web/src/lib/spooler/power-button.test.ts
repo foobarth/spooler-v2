@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import Controls from './Controls.svelte';
 import { live } from './live.svelte';
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 const printer = (over: Partial<Printer> = {}): Printer => ({
 	id: 'p1', name: 'CC2', printer_type: 'cc2', connected: true, state: 'idle',

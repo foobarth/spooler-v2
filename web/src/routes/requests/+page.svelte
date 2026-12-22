@@ -27,7 +27,7 @@
 	import {
 		askBody, askProblem, formStartsOpen, requestActions, requestBoard, requestWhen, requestWho, type AskForm, type RequestAction
 	} from '#lib/spooler/requests.js';
-	import type { PrintRequest } from '#lib/spooler/types.js';
+	import type { PrintRequest } from '#lib/spooler/models.js';
 
 	const FILE_TYPES = '.stl,.3mf,.step,.stp,.obj,.zip,.png,.jpg,.jpeg,.webp';
 

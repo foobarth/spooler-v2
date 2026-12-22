@@ -20,6 +20,7 @@ from pathlib import Path
 from persistence import DATA_DIR
 import plugins.checks as plugin_checks
 import state
+from starlette.requests import ClientDisconnect
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +88,45 @@ def save_stream(rfile, length: int, filename: str, max_bytes: int | None = None)
     except BaseException:
         dest.unlink(missing_ok=True)
         raise
+    return dest
+
+
+async def save_stream_async(stream, length: int, filename: str,
+                            max_bytes: int | None = None) -> Path:
+    """Copy exactly `length` bytes from an async request body stream to disk.
+
+    The ASGI counterpart of save_stream: uploads stay raw-body streams to disk
+    (#184), never buffered in memory. The same length checks and partial-file
+    cleanup apply.
+    """
+    limit = max_bytes if max_bytes is not None else max_upload_bytes()
+    if length <= 0:
+        raise UploadError("Empty upload.")
+    if length > limit:
+        raise UploadError(f"File too large (limit {limit // (1024 * 1024)} MB).")
+    await asyncio.to_thread(UPLOAD_DIR.mkdir, parents=True, exist_ok=True)
+    dest = UPLOAD_DIR / f"{uuid.uuid4().hex}-{filename}"
+    f = await asyncio.to_thread(open, dest, "wb")
+    remaining = length
+    try:
+        try:
+            async for chunk in stream:
+                if not chunk or remaining <= 0:
+                    continue
+                piece = bytes(chunk[:remaining])
+                await asyncio.to_thread(f.write, piece)
+                remaining -= len(piece)
+                if remaining <= 0:
+                    break
+        except ClientDisconnect as e:
+            raise UploadError("Upload interrupted.") from e
+        if remaining > 0:
+            raise UploadError("Upload interrupted.")
+    except BaseException:
+        await asyncio.to_thread(f.close)
+        await asyncio.to_thread(dest.unlink, missing_ok=True)
+        raise
+    await asyncio.to_thread(f.close)
     return dest
 
 

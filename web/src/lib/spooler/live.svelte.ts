@@ -10,7 +10,7 @@ import { pluginUi } from './plugin-ui.svelte';
 import { parsePrinterTypes, type PrinterTypeInfo } from './printer-types';
 import type { HistoryMessage } from './stats';
 import type { LedgerItem } from './spools';
-import type { PowerMessage, Feature, FileInfo, Printer, PrinterFile, QueueJob, QuietHoursSummary, Spool, SpoolerButton } from './types';
+import type { PowerMessage, Feature, FileInfo, Printer, PrinterFile, QueueJob, QuietHoursSummary, Spool, SpoolerButton } from './models';
 
 const RECONNECT_DELAYS = [1000, 2000, 5000, 10000, 30000];
 

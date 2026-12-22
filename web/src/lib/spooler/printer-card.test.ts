@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
 import PrinterCard from './PrinterCard.svelte';
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 const printer = (over: Partial<Printer> = {}): Printer => ({
 	id: 'p1', name: 'CC2', printer_type: 'cc2', connected: true, state: 'printing',

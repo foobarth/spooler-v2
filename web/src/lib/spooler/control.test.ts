@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { controlAvailable } from './control';
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 const printer = (capabilities: string[], control_available: boolean) =>
 	({ capabilities, control_available }) as unknown as Printer;

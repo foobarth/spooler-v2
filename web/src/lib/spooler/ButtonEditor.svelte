@@ -11,7 +11,7 @@
 	import { toast } from 'svelte-sonner';
 	import { live } from './live.svelte';
 	import { ask } from './confirm.svelte';
-	import type { SpoolerButton } from './types';
+	import type { SpoolerButton } from './models';
 
 	let { b, targets, oncancel }: { b: SpoolerButton | null; targets: Record<string, { id: string; name: string }[]>; oncancel?: () => void } = $props();
 

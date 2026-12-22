@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Spool } from './types';
+import type { Spool } from './models';
 import { groupTotals, isLow, lowCount, spoolGroups, spoolMatches, spoolSlot, spoolTag, ledgerStatusText, ledgerGroups, ledgerShown, discardWarns, type LedgerItem } from './spools';
 
 const sp = (id: number, vendor: string, material: string, name: string, color: string, left: number, location: string | null = null, total = 1000): Spool => ({

@@ -2,7 +2,7 @@
 // menu's count, as loadRequests() in the previous interface: whoever handles
 // requests gets everyone's ("manage"), the others their own.
 import { live } from './live.svelte';
-import type { PrintRequest } from './types';
+import type { PrintRequest } from './models';
 
 class Requests {
 	list = $state<PrintRequest[]>([]);

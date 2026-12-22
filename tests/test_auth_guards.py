@@ -1,16 +1,20 @@
 """I6: nothing that can act on the printers works while login is off, and the
 external API can never act on a printer, whatever its key allows."""
 
+import asyncio
 import io
 import json
 
+import httpx
 import pytest
 
 import api_tokens
 import auth
 import features
+import http_external_api
 import http_handler
 import state
+import transport
 from features import Feature, FeatureError
 
 
@@ -106,9 +110,20 @@ class _ForbiddenPrinter:
 
 
 def _call(method, path, key=None, body=None):
+    raw = json.dumps(body).encode() if body is not None else b""
+    if path.startswith("/api/external/"):
+        headers = {"Authorization": f"Bearer {key}" if key else "",
+                   "Content-Length": str(len(raw))}
+        async def go():
+            app = transport.create_app()
+            async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                    base_url="http://test") as c:
+                return await c.request(method, path, headers=headers, content=raw)
+        r = asyncio.run(go())
+        return r.status_code, r.content
     h = object.__new__(http_handler.SPHandler)
     h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
-    raw = json.dumps(body).encode() if body is not None else b""
     hdrs = {"Authorization": f"Bearer {key}" if key else "", "Content-Length": str(len(raw))}
     h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
     h.client_address = ("10.0.0.9", 1234)
@@ -153,18 +168,18 @@ def test_no_external_request_ever_reaches_a_printer_even_with_a_write_key(method
 def test_the_external_api_only_has_the_routes_it_documents():
     """If someone adds a route, this fails and forces a conscious decision."""
     import inspect
-    src = inspect.getsource(http_handler.SPHandler._handle_external)
+    src = inspect.getsource(http_external_api._serve_external)
     assert src.count('method == "PATCH"') == 1
     assert 'method == "POST"' not in src and 'method == "DELETE"' not in src
-    patched = src[src.index('if method == "PATCH"'):src.index("if path == base:")]
+    patched = src[src.index('if method == "PATCH"'):src.index("if path == BASE:")]
     for forbidden in ("send_cmd", "state.printers", "upload_file", "start_print_file", "set_light"):
         assert forbidden not in patched
     # the read side may list printers (no control), nothing else touches them
-    reads = src[src.index("if path == base:"):]
+    reads = src[src.index("if path == BASE:"):]
     assert "send_cmd" not in reads and "upload_file" not in reads and "start_print_file" not in reads
     # asking for prints (POST) goes only to the print requests, which never touch a printer either
-    assert src.count("self._external_requests(") == 1
-    asking = inspect.getsource(http_handler.SPHandler._external_requests)
+    assert src.count("_external_requests(") == 1
+    asking = inspect.getsource(http_external_api._external_requests)
     for forbidden in ("send_cmd", "state.printers", "upload_file", "start_print_file", "set_light", "job_queue"):
         assert forbidden not in asking
 

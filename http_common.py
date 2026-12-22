@@ -108,7 +108,7 @@ class HandlerBase(SimpleHTTPRequestHandler):
     behind TYPE_CHECKING) keeps the mixins importable on their own.
     """
 
-    # Set by ExternalRoutesMixin._handle_external_api; read by SPHandler._json.
+    # Set by route handlers that answer with CORS; read by SPHandler._json.
     _cors: bool = False
 
     def _json(self, data, code: int = 200) -> None:
@@ -133,7 +133,4 @@ class HandlerBase(SimpleHTTPRequestHandler):
         raise NotImplementedError
 
     def _token_printer_scope(self):
-        raise NotImplementedError
-
-    def _external_requests(self, method: str, owner: dict, rest: str, read_body) -> None:   # RequestsMixin
         raise NotImplementedError
