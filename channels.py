@@ -207,9 +207,14 @@ def _wire_job_queue() -> None:
     async def logging(payload: dict) -> None:
         job_queue.label_history_entry(payload["data"]["entry"])
 
+    async def queue_changed(payload: dict) -> None:
+        if features.is_enabled("job_queue"):
+            await state.broadcast_to_browsers({"type": "queue_changed"})
+
     state.subscribe("print_started", started)
     state.subscribe("print_ended", ended)
     state.subscribe("print_logging", logging)
+    state.subscribe("queue_changed", queue_changed)
 
 
 def _wire_auto_light() -> None:

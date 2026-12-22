@@ -239,6 +239,10 @@ class Live {
 				if (typeof msg.attention === 'number') this.ledgerAttention = msg.attention;
 				this.loadLedger();
 				break;
+			// The queue assignment or contents changed on the server.
+			case 'queue_changed':
+				if (this.enabled('job_queue')) this.loadQueue();
+				break;
 			// A print was logged: a queued job may have finished, as the previous interface reloaded it.
 			case 'history_entry':
 				if (this.enabled('job_queue')) this.loadQueue();
