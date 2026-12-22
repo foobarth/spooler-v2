@@ -56,3 +56,17 @@ describe('the live WebSocket URL', () => {
 		expect(wsUrl()).toBe('wss://spooler.test:8443/ws');
 	});
 });
+
+describe('the queue reloads when the server announces a change', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('refetches the queue on queue_changed while the feature is on', async () => {
+		const fetch = vi.fn(async () => new Response(JSON.stringify({ jobs: [{ id: 'j1', status: 'assigned' }] }), { status: 200 }));
+		vi.stubGlobal('fetch', fetch);
+		live.applyFeatures([{ key: 'job_queue', enabled: true } as never]);
+		live.queue = [];
+		live.handle({ type: 'queue_changed' });
+		await vi.waitFor(() => expect(live.queue).toEqual([{ id: 'j1', status: 'assigned' }]));
+		expect(fetch.mock.calls.map((c) => String((c as unknown[])[0]))).toContain('/api/queue');
+	});
+});

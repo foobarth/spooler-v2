@@ -1534,6 +1534,13 @@ class CC2Connection(PrinterConnection):
     def _reset_per_print_extrusion(self) -> None:
         self.driver._reset_per_print_extrusion()
 
+    def _drop_stale_temperatures(self) -> None:
+        super()._drop_stale_temperatures()
+        # A small update deep-merges into _cc2_state; drop the old readings
+        # there too or _apply_cc2_status would rebuild them from the stale dict.
+        self.driver._cc2_state.pop("extruder", None)
+        self.driver._cc2_state.pop("heater_bed", None)
+
     def _apply_cc2_status(self) -> None:
         self.driver._apply_cc2_status()
         self.status = self.driver.status
