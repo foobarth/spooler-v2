@@ -44,6 +44,7 @@ class FakeHost:
         self.storage = Storage()
         self.ui = UI()
         self.notify = Notify(notify_results if notify_results is not None else notify_result)
+        self.drivers = Drivers()
         self._checks = dict(checks or {})
         self._handlers: dict[str, list] = {}
         self._closed = False
@@ -304,6 +305,19 @@ class Notify:
             raise ValueError(f"configured notification result {outcome!r} is not valid")
         self.sent.append(copy.deepcopy(intent))
         return str(outcome)
+
+
+class Drivers:
+    """In-memory stand-in for `core.drivers.register` (records factories)."""
+
+    def __init__(self):
+        self.registered: list = []
+
+    def register(self, factory, **metadata):
+        if not callable(factory):
+            raise TypeError("driver factory must be callable")
+        self.registered.append(factory)
+        return factory
 
 
 class Storage:

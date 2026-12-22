@@ -15,7 +15,6 @@ import time
 import uuid
 
 from persistence import DATA_DIR, _atomic_write, load_history
-from printers.error_codes import reference_table
 from stats import end_state_of
 
 SERVICE_FILE = DATA_DIR / "service_log.json"
@@ -145,10 +144,18 @@ def _printer_info(printers: dict, pid: str) -> dict:
     return {"name": v} if v else {}
 
 
+def _error_code_reference(printer_type: str) -> list:
+    from printers import registry as driver_registry
+    descriptor = driver_registry.get(printer_type)
+    if descriptor is None:
+        return []
+    return [dict(item) for item in descriptor.metadata.error_codes]
+
+
 def overview(printers: dict | None = None) -> dict:
     """Everything the page shows. `printers` maps id -> {"name", "type"}
-    (type is "cc1"/"cc2"/etc., used only to pick the right error code
-    reference table; missing/unknown types just get no reference list)."""
+    (type picks the driver descriptor's error code reference table; missing or
+    unknown types get an empty list)."""
     d = _load()
     hist = load_history()
     data = d
@@ -168,7 +175,7 @@ def overview(printers: dict | None = None) -> dict:
         "tasks": [_task_view(t, hours.get(t["printer_id"], 0.0)) for t in d["tasks"]],
         "log": sorted(d["log"], key=lambda e: (e.get("date", ""), e.get("created_at", 0)), reverse=True),
         "errors": error_history(hist),
-        "error_code_reference": {t: reference_table(t) for t in types_in_use},
+        "error_code_reference": {t: _error_code_reference(t) for t in types_in_use},
     }
 
 

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import capabilities
 import diagnostics
@@ -191,6 +192,10 @@ class LoadedPlugin:
     in_flight: set[asyncio.Future] = field(default_factory=set)
     #: Set while stop() is draining, so dispatch stops selecting this plugin.
     stopping: bool = False
+    #: A plugin driver's staged descriptor (registered during setup) and
+    #: whether its type is currently active in the core driver registry.
+    driver_descriptor: Any | None = None
+    driver_active: bool = False
 
     @property
     def id(self) -> str:
@@ -227,6 +232,7 @@ class PluginHost:
         self._ui_broadcast_pending = False
         self._ui_card_signatures: dict[str, tuple] = {}
         self.notifications = notifications_mod.PluginNotifications(self)
+        self._loading_all = False
 
     # ── loading ──────────────────────────────────────────────────────────────
 
@@ -240,6 +246,8 @@ class PluginHost:
         A broken plugin is recorded in `errors` (and shows as failed); it never
         stops the others from loading.
         """
+        for old in list(self.plugins.values()):
+            await self._deactivate_driver(old)
         for plugin_id in list(self.plugins):
             self.notifications.forget(plugin_id)
         self.plugins.clear()
@@ -247,19 +255,23 @@ class PluginHost:
         self.ui.clear_all()
         self._ui_card_signatures.clear()
         self._loop = asyncio.get_running_loop()
+        self._loading_all = True
         try:
-            found = await asyncio.to_thread(self._discover)
-        except OSError as e:
-            # An unreadable directory is a plugin failure too; the log alone is
-            # not a report surface.
-            self._record_failure(
-                self.directory,
-                f"cannot read the plugins directory: {_without_path(str(e), self.directory)}",
-                "discovery_failed")
-            log.exception("[Plugins] cannot read %s", self.directory)
-            return []
-        for m in self._ordered(found):
-            await self._load_one(m)
+            try:
+                found = await asyncio.to_thread(self._discover)
+            except OSError as e:
+                # An unreadable directory is a plugin failure too; the log alone is
+                # not a report surface.
+                self._record_failure(
+                    self.directory,
+                    f"cannot read the plugins directory: {_without_path(str(e), self.directory)}",
+                    "discovery_failed")
+                log.exception("[Plugins] cannot read %s", self.directory)
+                return []
+            for m in self._ordered(found):
+                await self._load_one(m)
+        finally:
+            self._loading_all = False
         self._reset_card_signatures()
         return [p.id for p in self.plugins.values() if p.state == STARTED]
 
@@ -309,6 +321,7 @@ class PluginHost:
         """Read every manifest (blocking; `load_all` runs this in a thread)."""
         found: list[manifest_mod.Manifest] = []
         seen: dict[str, Path] = {}
+        driver_types: dict[str, str] = {}
         for path in sorted(self.directory.iterdir() if self.directory.is_dir() else []):
             if not path.is_dir() or path.name.startswith("."):
                 continue
@@ -325,6 +338,22 @@ class PluginHost:
                 log.warning("[Plugins] %s", message)
                 continue
             seen[m.id] = path
+            if m.driver is not None:
+                from printers import registry as driver_registry
+                try:
+                    self.check_driver_type_available(m.driver.type, plugin_id=m.id)
+                except driver_registry.DriverRegistryError as e:
+                    message = f"{m.id}: {e}"
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    continue
+                if m.driver.type in driver_types:
+                    message = (f"{m.id}: driver type {m.driver.type!r} is also declared by "
+                               f"plugin {driver_types[m.driver.type]!r}")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    continue
+                driver_types[m.driver.type] = m.id
             found.append(m)
         return found
 
@@ -390,6 +419,10 @@ class PluginHost:
                 raise PluginLoadError(f"{m.id}: {m.entry} has no setup(core)")
             in_lifecycle = True
             await self._run_sync(setup, core, timeout=self.long_timeout, plugin=loaded)
+            if m.driver is not None and loaded.driver_descriptor is None:
+                raise PluginLoadError(
+                    f"{m.id}: manifest declares [driver] {m.driver.type!r}, but setup(core) "
+                    "did not call core.drivers.register(factory)")
             loaded.state = LOADED
             self.plugins[m.id] = loaded
             steps: list[tuple[str, dict]] = []
@@ -411,6 +444,8 @@ class PluginHost:
                     raise PluginLoadError(f"{m.id}: lifecycle:{name} failed")
             if loaded.state == LOADED:
                 loaded.state = STARTED
+            if loaded.driver_descriptor is not None:
+                await self._activate_driver(loaded)
             await asyncio.to_thread(_write_marker, m)
             self._reset_card_signatures()
             if (m.ui.nav_page is not None or m.ui.card_actions
@@ -424,6 +459,10 @@ class PluginHost:
             already_recorded = loaded.state in (DISABLED, FAILED)
             loaded.state = DISABLED if in_lifecycle else FAILED
             loaded.error = loaded.error or f"{type(e).__name__}: {e}"
+            try:
+                await self._deactivate_driver(loaded)
+            except Exception:
+                log.exception("[Plugins] %s: could not clean up a driver after failure", m.id)
             self.notifications.forget(m.id)
             self._cancel_tasks(loaded)
             self._clear_plugin_ui(m.id)
@@ -442,6 +481,12 @@ class PluginHost:
         """The startup loader's manifest and import checks, without loading."""
         m = manifest_mod.load(directory, notify_ceiling=notifications_mod.notify_ceiling())
         _refuse_forbidden_imports(m)
+        if m.driver is not None:
+            from printers import registry as driver_registry
+            try:
+                self.check_driver_type_available(m.driver.type, plugin_id=m.id)
+            except driver_registry.DriverRegistryError as e:
+                raise manifest_mod.PluginError(f"{m.id}: {e}") from e
         return m
 
     def missing_plugin_requires(self, m: manifest_mod.Manifest) -> list[str]:
@@ -525,6 +570,7 @@ class PluginHost:
             return
         loaded.stopping = True
         self.notifications.forget(plugin_id)
+        await self._deactivate_driver(loaded)
         await self._cancel_and_wait_calls(loaded)
         await self._drain_tasks(loaded)
         self._drop_plugin_ui(loaded)
@@ -805,6 +851,7 @@ class PluginHost:
             "plugin", "disabled", _without_path(message, loaded.manifest.directory))
         log.warning("[Plugins] %s disabled after %d consecutive failures (%s)",
                     loaded.id, failures, reason)
+        await self._deactivate_driver(loaded)
         await self._run_control(loaded, "lifecycle:stop", {"reason": reason},
                                 timeout=self.short_timeout)
         self._cancel_tasks(loaded)
@@ -820,6 +867,7 @@ class PluginHost:
         loaded.stopping = True
         self.notifications.drop_pending(plugin_id)
         try:
+            await self._deactivate_driver(loaded)
             await self._run_control(loaded, "lifecycle:stop", {}, timeout=self.short_timeout)
             await self._cancel_and_wait_calls(loaded)
             await self._drain_tasks(loaded)
@@ -839,6 +887,7 @@ class PluginHost:
         if loaded.core is not None:
             loaded.core._suspended = True
         self.notifications.drop_pending(plugin_id)
+        await self._deactivate_driver(loaded)
         await self._run_control(loaded, "lifecycle:suspend", {"reason": reason},
                                 timeout=self.short_timeout)
         await self._drain_tasks(loaded)
@@ -852,6 +901,13 @@ class PluginHost:
         loaded.suspended_reason = None
         if loaded.core is not None:
             loaded.core._suspended = False
+        if loaded.driver_descriptor is not None:
+            try:
+                await self._activate_driver(loaded)
+            except Exception as e:
+                log.warning("[Plugins] %s: could not reactivate its driver: %s", loaded.id, e)
+                await self._disable(loaded, f"driver activation failed: {e}")
+                return
         await self._run_control(loaded, "lifecycle:resume", {}, timeout=self.short_timeout)
         self._reset_card_signatures()
         if loaded.manifest.ui.nav_page is not None or loaded.manifest.ui.card_actions:
@@ -877,6 +933,7 @@ class PluginHost:
                 "remove the dependent plugin first.")
         if loaded.state != STOPPED:
             await self.stop(plugin_id)
+        await self._deactivate_driver(loaded)
         await self._run_control(loaded, "lifecycle:uninstall", {}, timeout=self.short_timeout)
         self._drop_plugin_ui(loaded)
         self.notifications.forget(plugin_id)
@@ -905,6 +962,93 @@ class PluginHost:
         self._reset_card_signatures()
         if self._ui_affected_by_printers():
             self._schedule_ui_broadcast()
+
+    # ── plugin drivers (#183 slice 2) ────────────────────────────────────────
+
+    def check_driver_type_available(self, driver_type: str,
+                                    plugin_id: str | None = None) -> None:
+        """Check a driver type against built-ins, active drivers and loaded plugins."""
+        from printers import registry as driver_registry
+        driver_registry.REGISTRY.check_plugin_driver_type(driver_type, plugin_id=plugin_id)
+        for other in self.plugins.values():
+            if other.id == plugin_id:
+                continue
+            spec = other.manifest.driver
+            if spec is not None and spec.type == driver_type:
+                raise driver_registry.DriverRegistryError(
+                    f"driver type {driver_type!r} is already declared by loaded "
+                    f"plugin {other.id!r}")
+
+    def register_plugin_driver(self, loaded: LoadedPlugin, factory):
+        """Stage a plugin's driver factory during setup(core).
+
+        The type becomes active in the core registry only when the plugin
+        reaches STARTED; the descriptor is kept so resume/reload can restore it."""
+        if loaded.manifest.driver is None:
+            raise PluginLoadError(
+                f"{loaded.id}: core.drivers.register() needs a [driver] block in plugin.toml")
+        if loaded.state != INSTALLED:
+            raise PluginLoadError(
+                f"{loaded.id}: core.drivers.register() must be called from setup(core)")
+        if loaded.driver_descriptor is not None:
+            raise PluginLoadError(f"{loaded.id}: the driver factory was already registered")
+        if not callable(factory):
+            raise PluginLoadError(f"{loaded.id}: driver factory must be callable")
+        from printers import registry as driver_registry
+        spec = loaded.manifest.driver
+        try:
+            self.check_driver_type_available(spec.type, plugin_id=loaded.id)
+            metadata = driver_registry.metadata_from_factory(
+                factory, spec.capabilities, label=loaded.manifest.name)
+            descriptor = driver_registry.DriverDescriptor(
+                type=spec.type, factory=factory, connection_cls=None,
+                metadata=metadata, builtin=False, plugin=loaded.id)
+        except driver_registry.DriverRegistryError as e:
+            raise PluginLoadError(f"{loaded.id}: {e}") from e
+        loaded.driver_descriptor = descriptor
+        return descriptor
+
+    async def _activate_driver(self, loaded: LoadedPlugin) -> None:
+        descriptor = loaded.driver_descriptor
+        if descriptor is None or loaded.driver_active:
+            return
+        from printers import registry as driver_registry
+        from printers import runtime as printer_runtime
+        try:
+            driver_registry.REGISTRY.register_descriptor(descriptor)
+        except driver_registry.DriverRegistryError as e:
+            raise PluginLoadError(f"{loaded.id}: {e}") from e
+        loaded.driver_active = True
+        if self._loading_all:
+            # Startup order: all plugins load first, then configured printers
+            # are constructed and started by the server's runtime pass.
+            return
+        try:
+            started = await printer_runtime.start_driver_printers(descriptor.type)
+        except Exception:
+            await self._deactivate_driver(loaded)
+            raise
+        if started:
+            log.info("[Plugins] %s: driver %r started %d printer(s)",
+                     loaded.id, descriptor.type, len(started))
+
+    async def _deactivate_driver(self, loaded: LoadedPlugin) -> None:
+        if not loaded.driver_active:
+            return
+        descriptor = loaded.driver_descriptor
+        loaded.driver_active = False
+        from printers import registry as driver_registry
+        from printers import runtime as printer_runtime
+        if descriptor is not None:
+            try:
+                driver_registry.REGISTRY.unregister(descriptor.type)
+            except Exception:
+                log.exception("[Plugins] %s: could not unregister driver %r",
+                              loaded.id, descriptor.type)
+            stopped = await printer_runtime.stop_driver_printers(descriptor.type)
+            if stopped:
+                log.info("[Plugins] %s: driver %r stopped %d printer(s)",
+                         loaded.id, descriptor.type, len(stopped))
 
     def _cancel_tasks(self, loaded: LoadedPlugin) -> None:
         for task in list(loaded.tasks):
@@ -1558,6 +1702,7 @@ class Core:
         self.storage = StorageAPI(self)
         self.ui = UIAPI(self)
         self.notify = NotifyAPI(self)
+        self.drivers = DriversAPI(self)
 
     def on(self, name: str, handler):
         """Register a handler for one signal. The only core→plugin path."""
@@ -1580,6 +1725,17 @@ class Core:
         if self._suspended or self._loaded.state in (SUSPENDED, STOPPED, DISABLED, FAILED):
             raise PluginSuspended(
                 f"plugin {self._loaded.id!r} is {self._loaded.state}; calls into core are refused")
+
+
+class DriversAPI:
+    """Register the plugin's printer driver during setup(core)."""
+
+    def __init__(self, core: Core):
+        self._core = core
+
+    def register(self, factory):
+        self._core._check()
+        return self._core._host.register_plugin_driver(self._core._loaded, factory)
 
 
 class PrintsAPI:

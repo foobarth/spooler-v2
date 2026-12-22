@@ -27,6 +27,7 @@
 		uploadEnabled = d.upload_enabled !== false;
 		plugins = d.plugins ?? [];
 		refused = d.refused ?? [];
+		void live.loadPrinterTypes();
 	}
 
 	onMount(load);

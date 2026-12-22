@@ -8,22 +8,17 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { toast } from 'svelte-sonner';
 	import { Search, Plus, LoaderCircle } from '@lucide/svelte';
+	import { untrack } from 'svelte';
 	import { live } from './live.svelte';
-
-	const TYPES = [
-		['cc1', 'CC1 – Centauri Carbon 1 (WebSocket/SDCP)'],
-		['cc2', 'CC2 – Centauri Carbon 2 (MQTT)'],
-		['prusa', 'Prusa – PrusaLink HTTP API'],
-		['moonraker', 'Klipper – Moonraker HTTP API']
-	] as const;
+	import { accessCodeHint, accessCodeLabel, typeNeedsAccessCode } from './printer-types';
 
 	let name = $state('');
 	let ip = $state('');
 	let type = $state('cc1');
 	let code = $state('');
-	const needsKey = $derived(type !== 'cc1');
-	const keyLabel = $derived(type === 'cc2' ? 'MQTT password' : 'API key');
-	const keyHint = $derived(type === 'moonraker' ? 'API key (optional)' : type === 'prusa' ? 'API key from PrusaLink settings' : '12345');
+	const needsKey = $derived(typeNeedsAccessCode(live.printerTypes, type));
+	const keyLabel = $derived(accessCodeLabel(live.printerTypes, type));
+	const keyHint = $derived(accessCodeHint(live.printerTypes, type));
 
 	let codeInput = $state<HTMLInputElement | null>(null);
 	$effect(() => {
@@ -31,11 +26,18 @@
 		if (!a) return;
 		name = a.name ?? '';
 		ip = a.ip ?? '';
-		type = a.type ?? 'cc1';
+		void live.loadPrinterTypes();
+		const fallback = untrack(() => live.printerTypes.some((t) => t.type === 'cc1') ? 'cc1' : (live.printerTypes[0]?.type ?? 'cc1'));
+		type = a.type ?? fallback;
 		code = '';
 		if (a.scan) live.discover();
 		// A CC2 from a scan only needs its access code.
 		if (a.ip && a.type === 'cc2') setTimeout(() => codeInput?.focus(), 100);
+	});
+	$effect(() => {
+		const types = live.printerTypes;
+		if (!live.addPrinter || !types.length) return;
+		if (!types.some((t) => t.type === type)) type = types[0].type;
 	});
 
 	function add() {
@@ -68,7 +70,7 @@
 			<div class="space-y-1.5">
 				<Label for="ap-type">Printer type</Label>
 				<select id="ap-type" bind:value={type} class="border-input bg-background h-9 w-full rounded-md border px-3 text-sm">
-					{#each TYPES as [v, label] (v)}<option value={v}>{label}</option>{/each}
+					{#each live.printerTypes as t (t.type)}<option value={t.type}>{t.name}</option>{/each}
 				</select>
 			</div>
 			{#if needsKey}

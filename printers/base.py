@@ -398,9 +398,13 @@ class PrinterConnection:
         self.driver: Any = None
         self._driver_metadata: Any = None
         driver_cls = getattr(type(self), "driver_cls", None)
-        if driver_cls is not None:
-            self._driver_metadata = driver_cls.metadata()
-            meta = self._driver_metadata
+        driver_factory = getattr(self, "driver_factory", None)
+        metadata = getattr(self, "driver_metadata", None)
+        if metadata is None and driver_cls is not None:
+            metadata = driver_cls.metadata()
+        if metadata is not None and (driver_cls is not None or driver_factory is not None):
+            self._driver_metadata = metadata
+            meta = metadata
             self.capabilities = frozenset(meta.capabilities or self.capabilities)
             self.limits = dict(meta.limits)
             self.controls_verified = meta.controls_verified
@@ -414,7 +418,17 @@ class PrinterConnection:
                 "id": printer_id, "ip": ip, "name": name,
                 "mainboard_id": mainboard_id, "access_code": access_code,
             }
-            self.driver = driver_cls(config_dict, None)
+            if driver_cls is not None:
+                self.driver = driver_cls(config_dict, None)
+            else:
+                if driver_factory is None:
+                    raise TypeError("plugin driver is missing its factory")
+                self.driver = driver_factory(config_dict)
+                if self.driver is None:
+                    raise TypeError("driver factory returned no driver")
+                for attr in ("silence_timeout_s", "upload_unsupported_reason"):
+                    if getattr(self.driver, attr, None) is None:
+                        setattr(self.driver, attr, getattr(meta, attr))
         # The class set is the default; a connection may narrow or extend it
         # after it knows the firmware, so capabilities are per connection.
         if not isinstance(getattr(self, "capabilities", None), frozenset):
@@ -782,6 +796,8 @@ class PrinterConnection:
         elapsed = p.get("time_elapsed_s")
         time_elapsed = elapsed if is_number(elapsed) else 0
         canvas = snapshot.get("canvas")
+        fw_tested = self._firmware_tested(self.firmware_version)
+        fw_note = self._firmware_note(self.firmware_version)
         return {
             "id":              self.id,
             "ip":              self.ip,
@@ -799,8 +815,8 @@ class PrinterConnection:
             "phase":           ((snapshot.get("phase") or None) if self.connected else None),   # stale once the printer is gone
             "last_seen":       self.last_seen,
             "firmware_version": self.firmware_version,
-            "firmware_tested":  firmware.is_tested(self.printer_type, self.firmware_version),
-            "firmware_note":    firmware.note_for(self.printer_type, self.firmware_version),
+            "firmware_tested":  fw_tested,
+            "firmware_note":    fw_note,
             # The server's clock when this was sent, so a browser whose clock
             # differs can compare last_seen against the server's "now".
             "server_time":     time.time(),
@@ -2542,6 +2558,18 @@ class PrinterConnection:
         v = (self.attrs or {}).get("FirmwareVersion")
         return str(v) if v else None
 
+    def _firmware_tested(self, version: str | None) -> bool | None:
+        meta = self._driver_metadata
+        if meta is not None and (meta.firmware_tested or meta.firmware_notes):
+            return firmware.is_tested_in(meta.firmware_tested, version)
+        return firmware.is_tested(self.printer_type, version)
+
+    def _firmware_note(self, version: str | None) -> str | None:
+        meta = self._driver_metadata
+        if meta is not None and (meta.firmware_tested or meta.firmware_notes):
+            return firmware.note_for_in(meta.firmware_notes, version)
+        return firmware.note_for(self.printer_type, version)
+
     def _note_firmware(self) -> None:
         """Log (and optionally notify about) the first time a firmware version
         is seen on this printer, and whenever it changes -- the moment things
@@ -2557,7 +2585,7 @@ class PrinterConnection:
             firmware.remember(self.id, version)
         except OSError:
             pass
-        tested = firmware.is_tested(self.printer_type, version)
+        tested = self._firmware_tested(version)
         verdict = "" if tested else " It has not been tested with this version of Spooler." if tested is False else ""
         if previous is None:
             log.info(f"[Printer {self.name}] Firmware {version}.{verdict}")
@@ -2965,3 +2993,18 @@ class PrinterConnection:
             asyncio.create_task(self._finish_print_extras(None))   # no history entry, still switch the light off
 
         self._set_last_print_state(cur_print_state, raw_code)
+
+
+class PluginDriverConnection(PrinterConnection):
+    """Core lifecycle around a driver created by a plugin's registered factory.
+
+    The factory receives the connection config dict; the core keeps ownership
+    of connect/reconnect, the watchdog, the state machine and broadcast."""
+
+    def __init__(self, printer_id: str, ip: str, name: str, *,
+                 printer_type: str, driver_factory, metadata,
+                 mainboard_id: str = "", access_code: str = "") -> None:
+        self.driver_factory = driver_factory
+        self.driver_metadata = metadata
+        super().__init__(printer_id, ip, name, mainboard_id,
+                         printer_type=printer_type, access_code=access_code)

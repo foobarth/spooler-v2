@@ -451,6 +451,9 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._handle_history_export()
         elif self.path.startswith("/api/thumbnail/"):
             self._proxy_thumbnail()
+        elif self.path.split("?")[0] == "/api/printer-types":
+            if self._require("view"):
+                self._handle_printer_types()
         elif self.path == "/api/printers":
             visible = self._visible_printer_ids()
             # Versionless route kept for the 2.5 client during the #186 window:

@@ -7,19 +7,14 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { Plus, Search, Pencil } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import AddPrinterDialog from '#lib/spooler/AddPrinterDialog.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
-
-	const TYPE_LABEL: Record<string, string> = {
-		cc1: 'CC1 – Centauri Carbon 1 (WebSocket/SDCP)',
-		cc2: 'CC2 – Centauri Carbon 2 (MQTT)',
-		prusa: 'Prusa – PrusaLink HTTP API',
-		moonraker: 'Klipper – Moonraker HTTP API'
-	};
+	import { accessCodeHint, accessCodeLabel, typeHasCapability, typeLabel, typeNeedsAccessCode } from '#lib/spooler/printer-types.js';
 	const printers = $derived(Object.values(live.printers).sort((a, b) => a.name.localeCompare(b.name)));
 	const canManage = $derived(live.perms.includes('printers.manage'));
 
@@ -37,9 +32,11 @@
 		code = '';
 		autoLight = !!x.auto_light;
 	});
-	const needsKey = $derived(!!p && p.printer_type !== 'cc1');
+	const needsKey = $derived(!!p && typeNeedsAccessCode(live.printerTypes, p.printer_type));
+	const codeLabel = $derived(p ? accessCodeLabel(live.printerTypes, p.printer_type) : 'Access code');
+	const codeHint = $derived(p ? accessCodeHint(live.printerTypes, p.printer_type) : '');
 	// Automatic light applies to the printers that have a light Spooler can switch.
-	const lightOption = $derived(!!p && ['cc1', 'cc2'].includes(p.printer_type));
+	const lightOption = $derived(!!p && ((p.capabilities ?? []).includes('light') || typeHasCapability(live.printerTypes, p.printer_type, 'light')));
 
 	function save(e: SubmitEvent) {
 		e.preventDefault();
@@ -49,6 +46,8 @@
 		live.send({ action: 'update_printer', printer_id: p.id, name: name.trim(), ip: ip.trim(), access_code: code.trim(), auto_light: autoLight });
 		editId = null;
 	}
+	onMount(() => { void live.loadPrinterTypes(); });
+
 	async function remove() {
 		if (!p) return;
 		if (!(await ask({ title: `Remove ${p.name}?`, description: 'Its buttons on the card go with it.', action: 'Remove', destructive: true }))) return;
@@ -74,7 +73,7 @@
 			<span class="size-2 shrink-0 rounded-full {x.connected ? 'bg-info' : 'bg-muted-foreground'}"></span>
 			<div class="min-w-0 flex-1">
 				<div class="text-sm font-medium">{x.name}</div>
-				<div class="text-muted-foreground text-xs">{x.ip} · {x.printer_type.toUpperCase()}</div>
+				<div class="text-muted-foreground text-xs">{x.ip} · {typeLabel(live.printerTypes, x.printer_type)}</div>
 			</div>
 			{#if canManage}<Button size="sm" variant="secondary" onclick={() => (editId = x.id)}><Pencil />Edit</Button>{/if}
 		</div>
@@ -89,12 +88,12 @@
 		<form class="space-y-3" onsubmit={save}>
 			<div class="space-y-1.5"><Label for="ep-name">Name</Label><Input id="ep-name" bind:value={name} /></div>
 			<div class="space-y-1.5"><Label for="ep-ip">IP address</Label><Input id="ep-ip" bind:value={ip} /></div>
-			<div class="space-y-1.5"><Label>Printer type</Label><p class="text-muted-foreground text-sm">{p ? (TYPE_LABEL[p.printer_type] ?? p.printer_type) : ''}</p></div>
+			<div class="space-y-1.5"><Label>Printer type</Label><p class="text-muted-foreground text-sm">{p ? typeLabel(live.printerTypes, p.printer_type) : ''}</p></div>
 			{#if needsKey && p}
 				<div class="space-y-1.5">
-					<Label for="ep-code">{p.printer_type === 'cc2' ? 'MQTT password' : 'API key'}</Label>
+					<Label for="ep-code">{codeLabel}</Label>
 					<Input id="ep-code" type="password" maxlength={64} bind:value={code}
-						placeholder={p.has_access_code ? 'Leave blank to keep current' : p.printer_type === 'moonraker' ? 'API key (optional)' : p.printer_type === 'prusa' ? 'API key from PrusaLink settings' : '12345'} />
+						placeholder={p.has_access_code ? 'Leave blank to keep current' : (codeHint || codeLabel)} />
 				</div>
 			{/if}
 			{#if lightOption}
