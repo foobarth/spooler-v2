@@ -32,7 +32,9 @@ ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,38}[a-z0-9]")
 MAX_NAME_LEN = 80
 
 REQUIRED_KEYS = ("id", "name", "version", "api_version")
-KNOWN_KEYS = frozenset({*REQUIRED_KEYS, "entry", "requires", "settings", "ui", "check", "notify"})
+KNOWN_KEYS = frozenset({*REQUIRED_KEYS, "entry", "requires", "settings", "ui", "check",
+                        "notify", "driver"})
+DRIVER_TYPE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 SETTINGS_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 SETTINGS_TYPES = frozenset({"string", "url", "int", "float", "bool", "choice", "password"})
@@ -132,6 +134,14 @@ class CheckSpec:
 
 
 @dataclass(frozen=True)
+class DriverSpec:
+    """The `[driver]` block: one printer protocol a plugin registers."""
+
+    type: str
+    capabilities: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class NotifyTemplate:
     id: str
     label: str
@@ -187,6 +197,7 @@ class Manifest:
     ui: ui_mod.UISpec = field(default_factory=ui_mod.UISpec)
     checks: tuple[CheckSpec, ...] = ()
     notify: NotifySpec | None = None
+    driver: DriverSpec | None = None
 
     @property
     def entry_path(self) -> Path:
@@ -266,10 +277,11 @@ def parse(raw: bytes, directory: Path, *, notify_ceiling: int | None = None) -> 
         raise PluginError(str(e)) from e
     notify = (_notify(data["notify"], directory, notify_ceiling)
               if "notify" in data else None)
+    driver = _driver(data["driver"], directory) if "driver" in data else None
 
     return Manifest(id=plugin_id, name=name, version=version, api_version=api_version,
                     entry=entry, requires=requires, directory=directory, settings=settings,
-                    ui=ui, checks=checks, notify=notify)
+                    ui=ui, checks=checks, notify=notify, driver=driver)
 
 
 def _refuse_unknown_keys(data: dict, directory: Path) -> None:
@@ -333,6 +345,38 @@ def _requires(value, plugin_id: str) -> tuple[str, ...]:
                 f"requires entry {name!r} must be a printer/file capability or 'plugin:<id>'")
         out.append(name)
     return tuple(out)
+
+
+# ── [driver] ────────────────────────────────────────────────────────────────
+
+def _driver(raw, directory: Path) -> DriverSpec:
+    where = f"{directory / MANIFEST_NAME} [driver]"
+    if not isinstance(raw, dict):
+        raise PluginError(f"{where} must be a table")
+    _only_keys(raw, {"type", "capabilities"}, where)
+    if "type" not in raw:
+        raise PluginError(f"{where} needs type")
+    dtype = raw["type"]
+    if not isinstance(dtype, str) or not DRIVER_TYPE_RE.fullmatch(dtype):
+        raise PluginError(
+            f"{where}: invalid driver type {dtype!r}: use lowercase letters, digits, "
+            "'_' and '-', up to 32 characters, starting with a letter")
+    if "capabilities" not in raw:
+        raise PluginError(f"{where} needs capabilities")
+    raw_caps = raw["capabilities"]
+    if not isinstance(raw_caps, list):
+        raise PluginError(f"{where}.capabilities must be a list of capability names")
+    caps: list[str] = []
+    for item in raw_caps:
+        if not isinstance(item, str) or not item.strip():
+            raise PluginError(f"{where}.capabilities must contain non-empty names")
+        name = item.strip()
+        if name in caps:
+            raise PluginError(f"{where}.capabilities lists {name!r} twice")
+        if capabilities.get(f"printer.{name}") is None:
+            raise PluginError(f"{where}: unknown printer capability {name!r}")
+        caps.append(name)
+    return DriverSpec(type=dtype, capabilities=tuple(caps))
 
 
 # ── [[check]] ────────────────────────────────────────────────────────────────

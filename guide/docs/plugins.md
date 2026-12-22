@@ -121,6 +121,83 @@ route keeps the 2.5 `0`/`""` defaults during the compatibility window
 through a translation, and external API v1 keeps its documented response
 shape (`gcode_pauses` and `gcode_events` stay `[]` when the file was never seen).
 
+## Printer drivers
+
+A plugin can provide one printer protocol. Declare it in `plugin.toml` with a
+`[driver]` block (the plugin API version stays `1`):
+
+```toml
+[driver]
+type = "example"                 # lowercase letters, digits, '_' and '-' (max 32)
+capabilities = ["temp_nozzle", "temp_bed", "layer", "light"]
+```
+
+- `type` is the persisted `printer_type` (and the value saved in
+  `printers.json`). It must be unique and cannot shadow a built-in type
+  (`cc1`, `cc2`, `prusa`, `moonraker`). The type is reserved and checked before
+  an install/upgrade replaces a plugin.
+- `capabilities` are printer capability names from `capabilities.py` (the
+  short names, without the `printer.` prefix). Unknown names refuse the
+  manifest.
+- There is at most one `[driver]` per plugin.
+
+During `setup(core)` the plugin must register one driver factory:
+
+```python
+def setup(core):
+    core.drivers.register(ExampleDriver)
+```
+
+The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
+`access_code`) and returns an object implementing the driver contract:
+
+- `async connect(host)` opens the transport. It reports `host.connected()` and
+  sends canonical snapshots with `await host.update(snapshot)` (and
+  `host.mark_seen()`, `host.disconnect_reason(...)`, `host.file_list(...)`,
+  `host.message(...)`, ...). `async close()` releases the transport and must be
+  idempotent.
+- Semantic operations (`pause`, `resume`, `stop`, `start_file`, `set_light`,
+  `set_temperature`, `set_fan`, `move_axis`, `home`, upload/file operations,
+  ...) return `True` or raise `core.drivers.DriverError("a readable message")`
+  (capture the class in `setup(core)` if the driver class needs it). The core
+  shows that message to the user; any other exception raised by a plugin
+  driver operation is passed on with its message too. Operations a driver
+  leaves undefined return `False` (unsupported).
+- The core owns connect/reconnect/backoff, the silence watchdog, the state
+  machine, accounting, history, notifications and browser broadcasts. A
+  plugin driver never imports Spooler modules and never opens a browser
+  connection itself.
+
+Optional descriptor metadata is read from attributes on the factory: `label`
+(the type-list display name),
+`limits`, `controls_verified`, `estimated_filament`, `tray_slots`,
+`silence_timeout_s`, `access_code_label`, `access_code_required`,
+`access_code_hint`, `model_hints`, `levelling_statuses`,
+`upload_unsupported_reason`, `firmware_tested`, `firmware_notes` and
+`error_codes`. Unknown metadata values are refused with the field named. If
+the factory declares `capabilities`, it must match the manifest.
+
+A driver's type is active only while its plugin is `STARTED`. Stopping,
+suspending, disabling or uninstalling the plugin removes the type and stops
+its printers' sessions; their saved configs and offline cards stay, and
+resuming or reinstalling the plugin reconnects them. A plugin driver's
+`host.storage` lives in the plugin's own data folder
+(`plugin-data/<plugin_id>/drivers/`), so uninstalling with **Remove data**
+removes it too. An upgrade stops the old
+copy and its sessions before the new copy loads; a failed upgrade restores the
+old plugin and reconnects its printers. Uninstalling never deletes printer
+configs.
+
+`GET /api/printer-types` (any user with `view`) returns the registry list used
+by Settings → Printers:
+`[{type, name, capabilities, access_code_label, access_code_required,
+access_code_hint, builtin, plugin}]`. The Add printer dialog's types, labels
+and access-code fields come from that list (refreshed when the dialog opens),
+so a plugin driver appears there as soon as it is running.
+
+`examples/plugins/example-driver/` is a working simulated driver. Copy it into
+`DATA_DIR/plugins/example-driver/` and add a printer of type `example`.
+
 ## Uninstall
 
 The host stops the plugin, delivers `lifecycle:uninstall` and unloads it. Its

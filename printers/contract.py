@@ -311,9 +311,14 @@ class DriverMetadata:
     silence_timeout_s: float | None = None
     access_code_label: str | None = None
     access_code_required: bool = False
+    access_code_hint: str | None = None
     model_hints: tuple[str, ...] = ()
     levelling_statuses: frozenset[int] = frozenset()
     upload_unsupported_reason: str = "File upload is not supported for this printer type."
+    label: str | None = None
+    firmware_tested: tuple[str, ...] = ()
+    firmware_notes: dict[str, str] = field(default_factory=dict)
+    error_codes: tuple[dict, ...] = ()
 
 
 class DriverError(Exception):
@@ -355,9 +360,14 @@ class PrinterDriver:
     silence_timeout_s: float | None = None
     access_code_label: str | None = None
     access_code_required: bool = False
+    access_code_hint: str | None = None
     model_hints: tuple[str, ...] = ()
     levelling_statuses: frozenset[int] = frozenset()
     upload_unsupported_reason: str = "File upload is not supported for this printer type."
+    label: str | None = None
+    firmware_tested: tuple[str, ...] = ()
+    firmware_notes: dict[str, str] = {}
+    error_codes: tuple[dict, ...] = ()
 
     @classmethod
     def metadata(cls) -> DriverMetadata:
@@ -370,9 +380,14 @@ class PrinterDriver:
             silence_timeout_s=cls.silence_timeout_s,
             access_code_label=cls.access_code_label,
             access_code_required=bool(cls.access_code_required),
+            access_code_hint=cls.access_code_hint,
             model_hints=tuple(cls.model_hints),
             levelling_statuses=frozenset(cls.levelling_statuses),
             upload_unsupported_reason=cls.upload_unsupported_reason,
+            label=cls.label,
+            firmware_tested=tuple(cls.firmware_tested),
+            firmware_notes=dict(cls.firmware_notes),
+            error_codes=tuple(dict(item) for item in cls.error_codes),
         )
 
     def __init__(self, config: dict, host: DriverHost | None = None):

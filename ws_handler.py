@@ -530,7 +530,8 @@ async def handle_browser_message(ws, raw: str) -> None:
         orphans = [b["id"] for b in buttons.list_buttons() if b.get("placement") == printer_id]
         for button_id in orphans:
             buttons.remove_button(button_id)
-        await loop.run_in_executor(None, save_printers, state.printers)
+        await loop.run_in_executor(
+            None, lambda: save_printers(state.printers, removed={printer_id}))
         await _printers_changed()
         await state.broadcast_to_browsers({"type": "printer_removed", "printer_id": printer_id})
         if orphans:
@@ -561,11 +562,19 @@ async def handle_browser_message(ws, raw: str) -> None:
         if needs_reconnect:
             if hasattr(p, "sync_driver_config"):
                 p.sync_driver_config()
-            if hasattr(p, "aclose"):
-                await p.aclose()
-            else:
-                p.stop()
-            p._task = asyncio.create_task(p.start())
+            if p.printer_type in PRINTER_TYPES:
+                if hasattr(p, "aclose"):
+                    await p.aclose()
+                else:
+                    p.stop()
+                p._task = asyncio.create_task(p.start())
+            elif p._task is not None:
+                # The driver is stopped or uninstalled: keep the updated config
+                # offline and let resume/reinstall start it again.
+                if hasattr(p, "aclose"):
+                    await p.aclose()
+                else:
+                    p.stop()
         await loop.run_in_executor(None, save_printers, state.printers)
         await p._broadcast_state()
         return

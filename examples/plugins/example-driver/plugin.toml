@@ -1,0 +1,11 @@
+# An example driver plugin (#183): a simulated printer protocol on the driver
+# contract. It registers through `core.drivers.register()` during setup(core).
+id = "example-driver"
+name = "Example driver"
+version = "1.0.0"
+api_version = 1
+entry = "driver.py"
+
+[driver]
+type = "example"
+capabilities = ["temp_nozzle", "temp_bed", "layer", "light"]

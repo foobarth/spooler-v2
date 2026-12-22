@@ -759,6 +759,22 @@ def test_confirm_plate_cleared_leaves_job_assigned_when_start_fails(tmp_path):
     assert printer._pending_leveling is None
 
 
+def test_confirm_plate_cleared_keeps_a_driver_error_message(tmp_path):
+    from printers.contract import DriverError
+    printer = FakePrinter("p1")
+    state.printers["p1"] = printer
+    job_queue.add_existing_job("p1", "/local/benchy.gcode", {"quantity": 1})
+    job_queue.assign_ready_jobs()
+
+    async def refuse(*args, **kwargs):
+        raise DriverError("Nozzle is too cold to start")
+
+    printer.start_print_file = refuse
+    with pytest.raises(job_queue.QueueError, match="Nozzle is too cold to start"):
+        run(job_queue.confirm_plate_cleared("p1", permissions=PERMS))
+    assert printer._pending_job_id is None and printer._pending_owner is None
+
+
 def test_confirm_clears_the_pending_ids_on_an_unexpected_error(tmp_path):
     printer = FakePrinter("p1")
     state.printers["p1"] = printer

@@ -52,9 +52,7 @@ import auth
 import state
 from auth import AUTH_ENABLED, BCRYPT_AVAILABLE, session_cleanup_loop
 
-from notify import channels
 import diagnostics
-import http_common
 import spaghetti
 import dataset
 import job_queue
@@ -66,15 +64,14 @@ from notify import telegram_commands
 import update_check
 import logs
 import uploads
-from plugins import host as plugin_host
 from backup import check_startup_backup, daily_backup_loop
 from persistence import (DATA_DIR, acquire_instance_lock, cleanup_orphan_snapshots,
-                         current_version, load_printers, load_tray_map, migrate_history_ids,
+                         current_version, load_tray_map, migrate_history_ids,
                          open_store, release_instance_lock, version_channel)
 import printaccount
 import prints
 import transport
-from printers import PRINTER_TYPES, make_printer
+from printers import runtime as printer_runtime
 from notify.push import init_vapid
 
 # Suppress the noisy-but-harmless "did not receive a valid HTTP request"
@@ -197,41 +194,16 @@ async def main() -> None:
         log.info(f"[Snapshots] Removed {removed} orphaned picture file(s)")
     uploads.remove_stale_uploads()
 
-    # Load saved printers
-    for entry in load_printers():
-        ptype = entry.get("printer_type", "cc1")
-        if ptype not in PRINTER_TYPES:
-            log.warning(f"[Config] Skipping unknown printer type '{ptype}' for {entry.get('name')}")
-            continue
-        pc = make_printer(
-            ptype,
-            entry["id"],
-            entry["ip"],
-            entry["name"],
-            access_code=entry.get("access_code", ""),
-        )
-        pc.auto_light = bool(entry.get("auto_light", False))
-        state.printers[pc.id] = pc
-        pc._task = asyncio.create_task(pc.start())
-    if state.printers:
-        log.info(f"[Config] Loaded {len(state.printers)} saved printer(s)")
-
     state.tray_map = load_tray_map()
     # Keep the shared Spoolman inventory fresh in the background; the config,
     # the external API and the MQTT/HA projection all read the same snapshot.
     spoolman.start_refresher()
 
-    # Event bus: record the main loop (publish from threads) and
-    # subscribe the channels. Before any printer task starts, so the very
-    # first events have their subscribers.
-    state.remember_loop()
-    http_common.set_ws_loop(asyncio.get_running_loop())
-    channels.wire()
-    try:
-        await plugin_host.host.load_all()
-    except Exception:
-        # A host bug must be visible with its traceback; Spooler still starts.
-        log.exception("[Plugins] loading failed; continuing without plugins")
+    # Event bus first, then plugins (driver plugins register their types),
+    # then the saved printers; see printers.runtime.startup().
+    await printer_runtime.startup()
+    if state.printers:
+        log.info(f"[Config] Loaded {len(state.printers)} saved printer(s)")
 
     asyncio.create_task(session_cleanup_loop())
     asyncio.create_task(daily_backup_loop())

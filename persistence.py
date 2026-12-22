@@ -284,7 +284,7 @@ def _atomic_write(path: Path, text: "str | bytes", mode: int | None = None) -> N
         raise
 
 
-def save_printers(printers: dict) -> None:
+def save_printers(printers: dict, removed=()) -> None:
     data = [
         {
             "id":           p.id,
@@ -296,7 +296,18 @@ def save_printers(printers: dict) -> None:
         }
         for p in printers.values()
     ]
+    removed_ids = set(removed)
     with _PRINTERS_LOCK:
+        # A saved printer that never entered state.printers (its plugin/driver
+        # is not installed, failed to load or its factory failed) keeps its
+        # config unless the user explicitly removed it.
+        current_ids = {entry["id"] for entry in data}
+        for entry in load_printers():
+            if not isinstance(entry, dict) or not entry.get("id"):
+                continue
+            if entry["id"] in current_ids or entry["id"] in removed_ids:
+                continue
+            data.append(entry)
         _atomic_write(PRINTERS_FILE, json.dumps(data, indent=2), mode=0o600)  # contains access_code
 
 

@@ -20,9 +20,10 @@ class _PrinterTypesView(Mapping):
 
     def items(self):
         for key in registry.REGISTRY.types():
-            entry = registry.REGISTRY.get(key)
-            if entry is not None and entry.connection_cls is not None:
-                yield key, entry.connection_cls
+            try:
+                yield key, registry.REGISTRY.connection_class(key)
+            except KeyError:
+                continue
 
 
 PRINTER_TYPES = _PrinterTypesView()

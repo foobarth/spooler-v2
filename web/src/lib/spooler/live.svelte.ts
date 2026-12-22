@@ -7,6 +7,7 @@ import { controlAvailable as controlPanelAvailable } from './control';
 import { service } from './service.svelte';
 import { history } from './history.svelte';
 import { pluginUi } from './plugin-ui.svelte';
+import { parsePrinterTypes, type PrinterTypeInfo } from './printer-types';
 import type { HistoryMessage } from './stats';
 import type { LedgerItem } from './spools';
 import type { PowerMessage, Feature, FileInfo, Printer, PrinterFile, QueueJob, QuietHoursSummary, Spool, SpoolerButton } from './types';
@@ -48,6 +49,7 @@ class Live {
 	printJob = $state<QueueJob | null>(null);
 	fileInfo = $state<FileInfo | null>(null);
 	features = $state<Record<string, Feature>>({});
+	printerTypes = $state<PrinterTypeInfo[]>([]);
 	buttons = $state<SpoolerButton[]>([]);
 	// The button settings page listens for its Detect / Load switches / Test answers,
 	// and for the server confirming a save.
@@ -77,6 +79,7 @@ class Live {
 	start() {
 		this.connect();
 		this.loadUser();
+		this.loadPrinterTypes();
 		// Spools and the ledger wait for the features: with Spoolman off its routes answer 403.
 		this.loadFeatures().then(() => this.loadOptional());
 		setInterval(() => (this.now = Date.now() / 1000), 5000);
@@ -124,6 +127,7 @@ class Live {
 	// Whatever happened while disconnected must not linger: fetch it all again.
 	refresh() {
 		this.send({ action: 'list_printers' });
+		this.loadPrinterTypes();
 		if (this.enabled('webhook_buttons')) this.send({ action: 'list_buttons' });
 		this.loadSpools();
 		this.loadQueue();
@@ -334,6 +338,12 @@ class Live {
 	async loadFeatures() {
 		const r = await fetch('/api/features').catch(() => null);
 		if (r?.ok) this.applyFeatures(await r.json());
+	}
+
+	async loadPrinterTypes() {
+		const r = await fetch('/api/printer-types').catch(() => null);
+		if (!r?.ok) return;
+		this.printerTypes = parsePrinterTypes(await r.json().catch(() => []));
 	}
 
 	// CC1 by UDP broadcast, CC2 by an MQTT port scan; the server answers with

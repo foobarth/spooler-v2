@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import {
+	accessCodeHint,
+	accessCodeLabel,
+	parsePrinterTypes,
+	typeHasCapability,
+	typeLabel,
+	typeNeedsAccessCode,
+	typeShowsAccessCode,
+	type PrinterTypeInfo
+} from './printer-types';
+
+const types: PrinterTypeInfo[] = [
+	{
+		type: 'cc1', name: 'CC1 – Centauri Carbon 1 (WebSocket/SDCP)', capabilities: ['temp_nozzle', 'light'],
+		access_code_label: null, access_code_required: false, access_code_hint: null, builtin: true, plugin: null
+	},
+	{
+		type: 'cc2', name: 'CC2 – Centauri Carbon 2 (MQTT)', capabilities: ['temp_nozzle', 'light'],
+		access_code_label: 'MQTT password', access_code_required: true, access_code_hint: '12345', builtin: true, plugin: null
+	},
+	{
+		type: 'moonraker', name: 'Klipper – Moonraker HTTP API', capabilities: ['temp_nozzle'],
+		access_code_label: 'API key', access_code_required: false, access_code_hint: 'API key (optional)', builtin: true, plugin: null
+	},
+	{
+		type: 'example', name: 'Example driver', capabilities: ['temp_nozzle'],
+		access_code_label: 'Access code', access_code_required: true, access_code_hint: 'From the printer', builtin: false, plugin: 'example-driver'
+	}
+];
+
+describe('printer types', () => {
+	it('parses the server list and drops malformed entries', () => {
+		const parsed = parsePrinterTypes([
+			{ type: 'example', name: 'Example', capabilities: ['layer', 3], access_code_required: true },
+			{ name: 'no type' },
+			'bad'
+		]);
+		expect(parsed).toHaveLength(1);
+		expect(parsed[0]).toMatchObject({
+			type: 'example', name: 'Example', capabilities: ['layer'], access_code_required: true,
+			builtin: false, plugin: null
+		});
+		expect(parsePrinterTypes({})).toEqual([]);
+	});
+
+	it('reads labels, access-code fields and capabilities from the registry list', () => {
+		expect(typeLabel(types, 'cc1')).toBe('CC1 – Centauri Carbon 1 (WebSocket/SDCP)');
+		expect(typeLabel(types, 'unknown')).toBe('UNKNOWN');
+		expect(typeNeedsAccessCode(types, 'cc1')).toBe(false);
+		expect(typeNeedsAccessCode(types, 'cc2')).toBe(true);
+		expect(typeNeedsAccessCode(types, 'moonraker')).toBe(false);
+		expect(typeShowsAccessCode(types, 'cc1')).toBe(false);
+		expect(typeShowsAccessCode(types, 'moonraker')).toBe(true);
+		expect(typeShowsAccessCode(types, 'example')).toBe(true);
+		expect(accessCodeLabel(types, 'cc2')).toBe('MQTT password');
+		expect(accessCodeLabel(types, 'cc1')).toBe('Access code');
+		expect(accessCodeHint(types, 'example')).toBe('From the printer');
+		expect(accessCodeHint(types, 'cc1')).toBe('');
+		expect(typeHasCapability(types, 'example', 'light')).toBe(false);
+		expect(typeHasCapability(types, 'cc2', 'light')).toBe(true);
+		expect(typeHasCapability(types, 'unknown', 'light')).toBe(false);
+	});
+});

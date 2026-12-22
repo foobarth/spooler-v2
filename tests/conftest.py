@@ -103,6 +103,19 @@ def isolated_data_dir(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def reset_plugin_drivers():
+    """A test's plugin driver registration must not leak into the next one."""
+    yield
+    from printers import registry
+    for descriptor in list(registry.descriptors()):
+        if descriptor.plugin is not None:
+            try:
+                registry.unregister(descriptor.type)
+            except Exception:
+                pass
+
+
+@pytest.fixture(autouse=True)
 def fast_password_hashing(monkeypatch):
     """Keep bcrypt fast in tests: cost 4, not production's 12."""
     import bcrypt

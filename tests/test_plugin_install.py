@@ -519,3 +519,48 @@ def test_macos_archive_junk_is_ignored(host, login):
     status, result = _confirm(login["boss"], preview["token"])
     assert status == 200 and result["state"] == "started"
     assert "macjunk" in host.plugins
+
+
+# ── plugin drivers (#183 slice 2) ───────────────────────────────────────────
+
+DRIVER_ENTRY = """
+class ExampleDriver:
+    access_code_label = "Access code"
+    access_code_required = True
+    limits = {"nozzle": {"max": 300, "assumed": True}}
+
+    def __init__(self, config):
+        self.config = config
+
+    async def connect(self, host=None):
+        if host is not None:
+            self.host = host
+
+    async def close(self):
+        pass
+
+
+def setup(core):
+    core.drivers.register(ExampleDriver)
+"""
+
+
+def test_plugin_driver_preview_and_reserved_or_duplicate_type_refusal(host, login):
+    driver_block = '[driver]\ntype = "example"\ncapabilities = ["temp_nozzle", "layer"]\n'
+    status, preview = _upload(login["boss"], plugin_zip(
+        "example-driver", entry=DRIVER_ENTRY, extra_manifest=driver_block))
+    assert status == 200, preview
+    status, result = _confirm(login["boss"], preview["token"])
+    assert status == 200 and result["state"] == "started", result
+
+    status, data = _upload(login["boss"], plugin_zip(
+        "second-driver", extra_manifest=driver_block, entry=DRIVER_ENTRY))
+    assert status == 400 and "already registered" in data["error"].lower()
+    assert not (host.directory / "second-driver").exists()
+    asyncio.run(host.uninstall("example-driver", remove_files=True))
+
+    reserved = '[driver]\ntype = "cc1"\ncapabilities = ["layer"]\n'
+    status, data = _upload(login["boss"], plugin_zip(
+        "shadow", extra_manifest=reserved, entry=DRIVER_ENTRY))
+    assert status == 400 and "reserved" in data["error"].lower()
+    assert not (host.directory / "shadow").exists()

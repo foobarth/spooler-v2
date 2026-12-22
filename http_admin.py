@@ -685,6 +685,23 @@ class AdminMixin(HandlerBase):
             log.warning(f"[Queue] confirm failed for {printer_id}: {e}")
             self._json({"error": f"Could not start the print: {e}"}, 500)
 
+    def _handle_printer_types(self):
+        """GET /api/printer-types — the registry-backed list for Settings → Printers."""
+        from printers import registry as driver_registry
+        self._json([
+            {
+                "type": d.type,
+                "name": d.metadata.label or d.type,
+                "capabilities": sorted(d.capabilities),
+                "access_code_label": d.metadata.access_code_label,
+                "access_code_required": bool(d.metadata.access_code_required),
+                "access_code_hint": d.metadata.access_code_hint,
+                "builtin": bool(d.builtin),
+                "plugin": d.plugin,
+            }
+            for d in driver_registry.REGISTRY.descriptors()
+        ])
+
     # ── plugin settings, secrets and actions (#144 §7) ──────────────────────
 
     def _plugin_error(self, exc: Exception, code: int = 400):
