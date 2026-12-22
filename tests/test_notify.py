@@ -743,6 +743,95 @@ def test_cooled_notification_does_not_repeat_after_a_short_drop_and_hover():
     assert p.emitted.count("bed_cooled") == 1
 
 
+async def test_cooled_notifications_stay_quiet_after_a_long_outage_even_when_reconnect_broadcasts(monkeypatch):
+    """The real reconnect path broadcasts state right after _mark_online().
+    The old temperatures must not re-arm the hot flags during that broadcast."""
+    import printers.base as base_mod
+    t = [1000.0]
+    monkeypatch.setattr(base_mod.time, "time", lambda: t[0])
+    push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
+                              "bed_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    def at(status, nozzle, bed):
+        p.status = {"PrintInfo": {"Status": status},
+                    "TempOfNozzle": nozzle, "TempOfHotbed": bed}
+        p._check_notifications()
+
+    at(3, 210, 60)          # hot before the outage
+    p._mark_offline("silent")
+    t[0] += 11 * 60
+    p._mark_online()
+    p.connected = True
+    await p._broadcast_state()
+    assert "TempOfNozzle" not in p.status and "TempOfHotbed" not in p.status
+    at(0, 25, 25)           # first cold reading after hours off
+    assert p.emitted.count("nozzle_cooled") == 0
+    assert p.emitted.count("bed_cooled") == 0
+
+
+@pytest.mark.asyncio
+async def test_cooled_notifications_stay_quiet_after_a_long_cc2_outage_across_registration(monkeypatch):
+    """A CC2 reconnects via register_response, which broadcasts before any
+    status arrives; clearing only self.status would let the deep-merged
+    _cc2_state's old extruder/heater_bed rebuild stale hot temperatures."""
+    import printers.base as base_mod
+    from printers.cc2 import CC2Connection
+    t = [1000.0]
+    monkeypatch.setattr(base_mod.time, "time", lambda: t[0])
+    push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
+                              "bed_cooled": {"enabled": True, "threshold": 50}})
+    p = CC2Connection("pid1", "10.0.0.5", "Test CC2")
+    p.connected = True
+    p._mqtt_serial = "SN123"
+    p._mqtt_client_id = "cli1"
+    p._mqtt_request_id = "req1"
+    p._mqtt_registered = True
+    p.emitted = []
+    _record_events(p)
+    p._cc2_state = {
+        "print_status": {"state": "printing", "print_duration": 100, "remaining_time_sec": 100},
+        "machine_status": {"status": 2, "sub_status": 2075},
+        "extruder": {"temperature": 210, "target": 210},
+        "heater_bed": {"temperature": 70, "target": 70},
+    }
+    p._apply_cc2_status()
+    p._check_notifications()        # hot seen
+    p._mark_offline("silent")
+    p._mqtt_registered = False
+    t[0] += 11 * 60
+
+    async def fake_send(cmd, data=None):
+        return True
+    monkeypatch.setattr(p, "send_cmd", fake_send)
+
+    class Msg:
+        def __init__(self, topic, data):
+            self.topic = topic
+            self.payload = json.dumps(data).encode()
+    await p._handle_mqtt_message(Msg(
+        "elegoo/SN123/cli1/register_response", {"client_id": "cli1", "error": "ok"}))
+    assert p.connected is True
+    assert "extruder" not in p._cc2_state and "heater_bed" not in p._cc2_state
+    assert "TempOfNozzle" not in p.status and "TempOfHotbed" not in p.status
+
+    # A small status update must not rebuild the stale hot values from _cc2_state.
+    await p._handle_mqtt_message(Msg(
+        "elegoo/SN123/api_status", {"result": {"machine_status": {"status": 1, "sub_status": 0}}}))
+    # Then the first real cold reading arrives.
+    await p._handle_mqtt_message(Msg(
+        "elegoo/SN123/api_status", {"result": {
+            "machine_status": {"status": 1, "sub_status": 0},
+            "print_status": {"state": "", "print_duration": 0, "remaining_time_sec": 0},
+            "extruder": {"temperature": 24, "target": 0},
+            "heater_bed": {"temperature": 23, "target": 0},
+        }}))
+    assert p.emitted.count("nozzle_cooled") == 0
+    assert p.emitted.count("bed_cooled") == 0
+
+
 def test_cooled_notifications_still_fire_if_the_printer_is_hot_after_reconnecting():
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
                               "bed_cooled": {"enabled": True, "threshold": 50}})

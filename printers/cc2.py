@@ -641,6 +641,13 @@ class CC2Connection(PrinterConnection):
             "color_map":    meta.get("color_map"),
         })
 
+    def _drop_stale_temperatures(self) -> None:
+        super()._drop_stale_temperatures()
+        # A small update deep-merges into _cc2_state; drop the old readings
+        # there too or _apply_cc2_status would rebuild them from the stale dict.
+        self._cc2_state.pop("extruder", None)
+        self._cc2_state.pop("heater_bed", None)
+
     def _sync_spoolman_locations(self) -> None:
         """On connect, push all tray-linked spool locations to Spoolman."""
         for spool_id in (state.tray_map.get(self.id) or {}).values():

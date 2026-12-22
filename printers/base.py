@@ -723,8 +723,16 @@ class PrinterConnection:
         if self.offline_since is not None and time.time() - self.offline_since >= COOLED_STALE_OFFLINE_S:
             self._notif_state["nozzle_hot_seen"] = False
             self._notif_state["bed_hot_seen"] = False
+            self._drop_stale_temperatures()
         self.offline_reason = None
         self.offline_since = None
+
+    def _drop_stale_temperatures(self) -> None:
+        """Forget pre-outage temperature readings after a long outage: the
+        next broadcast must not re-arm the hot flags from them, and the card
+        shows no temperature until the first real reading arrives."""
+        for key in ("TempOfNozzle", "TempOfHotbed", "BedTemp"):
+            self.status.pop(key, None)
 
     # ── Subclass contract ──────────────────────────────────────────────────────
 
