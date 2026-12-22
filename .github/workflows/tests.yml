@@ -81,8 +81,9 @@ jobs:
       - name: Build (fails on broken links)
         run: npm run build
 
-  # A browser against the mock Spooler (made-up printers, no real ones): every page opens without
-  # a console error or a refused call, as an admin and as a family member. See web/README.md.
+  # The short browser smoke (every page opens without a console error or a refused call, as an
+  # admin and as a family member) runs on every PR/push against the mock Spooler. The longer
+  # flows are opt-in in .github/workflows/e2e.yml. See web/README.md.
   web-e2e:
     # Pinned: the rolling image moved to a newer Ubuntu whose apt sources included a broken
     # third-party mirror, and the browser install failed before any test ran (2026-12-12).
@@ -112,8 +113,8 @@ jobs:
       - name: Install the browser
         run: npx playwright install chromium
         working-directory: web
-      - name: Browser tests (Playwright)
-        run: npm run e2e
+      - name: Browser smoke (Playwright)
+        run: npm run e2e:smoke
         working-directory: web
       - uses: actions/upload-artifact@v4
         if: failure()

@@ -15,10 +15,21 @@ npm run dev        # http://localhost:5173/, against Spooler on http://localhost
 npm run check      # type check (svelte-check)
 npm test           # unit tests (Vitest), e.g. src/lib/spooler/view.test.ts
 npm run build      # static files in web/build, which Spooler serves at /
-npm run e2e        # browser tests against the mock Spooler (needs the build; once: npx playwright install chromium)
+npm run e2e        # all browser tests against the mock Spooler (needs the build; once: npx playwright install chromium)
+npm run e2e:smoke  # only the page-load and plugin smoke checks
+npm run e2e:flows  # only the user flows (auth, printers, queue, settings, stats, mobile)
 ```
 
 Sign in on Spooler (http://localhost:8080) first. The session cookie belongs to the host, not the port, so the dev page uses it too. Use `localhost` for both, not `127.0.0.1`. To use another Spooler, set `SPOOLER_URL=http://host:8080` for the API and `VITE_SPOOLER_WS=ws://host:8080/ws` for the WebSocket.
+
+The browser suite starts the mock Spooler on its own ports and uses a fresh data folder per run; set `MOCK_DATA` to keep a folder, or `PLAYWRIGHT_CHROMIUM` to use an existing Chrome/Chromium. Each test is independent and cleans up after itself.
+
+### Browser tests in CI
+
+The short **smoke** suite (`npm run e2e:smoke`) runs on every pull request and push to `dev`/`main`. The longer **flows** (`npm run e2e:flows`) are opt-in; run them deliberately:
+
+- On a pull request: add the `e2e` label. The **Browser E2E** workflow runs the flows on the current head; remove and re-add the label to rerun after a new commit.
+- Manually: **Actions → Browser E2E → Run workflow** and choose the branch. Manual dispatch appears once the workflow is on the default branch (`main`); on other branches use the label on a pull request.
 
 ## Layout
 
