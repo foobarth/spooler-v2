@@ -43,7 +43,7 @@
 	const inboxCount = $derived(cols.inbox.length + reqs.length);
 	// The Inbox is a strip above the board, newest first: files from a slicer and requests together.
 	type InboxItem = { at: number; job?: QueueJob; req?: PrintRequest };
-	const time = (s?: string) => new Date(s ?? '').getTime() || 0;
+	const time = (s?: string | null) => new Date(s ?? '').getTime() || 0;
 	// The strip shows a short line per item; tapping it opens the whole card.
 	let peek = $state<string | null>(null);
 	const when = (at: number) => (at ? new Date(at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');

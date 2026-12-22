@@ -32,10 +32,12 @@ def _session(username: str) -> str:
 def _is_ported(path: str) -> bool:
     p = path.split("?", 1)[0]
     if p in ("/api/printers", "/api/printer-types", "/api/control/log",
-             "/api/control/idle-guard", "/spoolman", "/api/spoolman"):
+             "/api/control/idle-guard", "/api/queue", "/api/requests",
+             "/api/planned", "/spoolman", "/api/spoolman"):
         return True
     return p.startswith(("/api/camera/", "/api/snapshot/", "/api/thumbnail/",
-                         "/api/upload/", "/api/spoolman/", "/api/v1/", "/spoolman/"))
+                         "/api/upload/", "/api/spoolman/", "/api/v1/", "/spoolman/",
+                         "/api/queue/", "/api/requests/", "/api/planned/"))
 
 
 def _asgi(method, path, cookie=None, raw=b""):
@@ -188,7 +190,6 @@ def _fake_job(owner):
 
 def test_operator_can_cancel_own_job_only(people, monkeypatch):
     import features
-    monkeypatch.setattr(http_admin, "job_queue", job_queue)
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
 
     deleted = []

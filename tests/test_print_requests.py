@@ -1,9 +1,10 @@
 """Print requests: who may ask, who sees what, the board's actions, following
 the linked queue job, files, and who gets told."""
 
-import io
+import asyncio
 import json
 
+import httpx
 import pytest
 
 import auth
@@ -46,24 +47,25 @@ def people():
 
 
 def _call(method, path, cookie=None, body=None, raw=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-    hdrs = {"Content-Length": str(len(data))}
+    headers = {"Content-Length": str(len(data))}
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(data), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    head, _, payload = out.partition(b"\r\n\r\n")
-    status = int(out.split(b" ")[1]) if out else 0
-    try:
-        return status, json.loads(payload)
-    except Exception:
-        return status, (head, payload)
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        import transport
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=data)
+
+    r = asyncio.run(go())
+    if r.headers.get("content-type", "").startswith("application/json"):
+        return r.status_code, r.json()
+    head = f"HTTP/1.1 {r.status_code}\r\n" + "\r\n".join(
+        f"{k.title()}: {v}" for k, v in r.headers.items())
+    return r.status_code, (head.encode(), r.content)
 
 
 def _ask(cookie, **body):

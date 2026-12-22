@@ -278,6 +278,155 @@ class UploadResponse(BaseModel):
     started: bool
 
 
+# ── UI REST: queue, planned starts and print requests (#184 slice 4 group 2) ─
+
+
+class OkResponse(BaseModel):
+    ok: bool
+
+
+class QuietHoursSummary(BaseModel):
+    enabled: bool
+    queue: bool
+    start: str
+    end: str
+    timezone: str
+    open: bool
+
+
+class QueueColorTool(BaseModel):
+    t: int | None = None
+    color: str | None = None
+    name: str | None = None
+    g: float | None = None
+
+
+class QueuePrintInfo(BaseModel):
+    version: int | None = None
+    print_time: float | None = None
+    filament_g: float | None = None
+    filament_m: float | None = None
+    layers: int | None = None
+    layer_height: float | None = None
+    height_mm: float | None = None
+    color_map: list[QueueColorTool] | None = None
+
+
+class QueueJob(BaseModel):
+    id: str
+    status: str
+    inbox: bool | None = None
+    ready_on: str | None = None
+    quiet_hours_wait: str | None = None
+    quiet_hours_override_on: str | None = None
+    quiet_hours_override: bool | None = None
+    source: str | None = None
+    filename: str | None = None
+    added_at: str | None = None
+    owner: str | None = None
+    via: str | None = None
+    printer_type: str | None = None
+    printer_id: str | None = None
+    assigned_printer_id: str | None = None
+    material: str | None = None
+    colour: str | None = None
+    quantity: int | None = None
+    priority: int | None = None
+    due: float | None = None
+    not_before: float | None = None
+    finish_by: float | None = None
+    project: str | None = None
+    reference: str | None = None
+    note: str | None = None
+    result: Literal["ok", "failed"] | None = None
+    error: str | None = None
+    filament_warning: str | None = None
+    thumbnail: bool | str | None = None
+    history_id: str | None = None
+    print_id: str | None = None
+    run_of: str | None = None
+    gcode_printer_model: str | None = None
+    gcode_filament_type: str | None = None
+    print_info: QueuePrintInfo | None = None
+    finished_at: str | None = None
+
+
+class QueueList(BaseModel):
+    jobs: list[QueueJob]
+    quiet_hours: QuietHoursSummary
+
+
+class QueueJobResponse(BaseModel):
+    ok: bool
+    job: QueueJob
+
+
+class PlannedResponse(BaseModel):
+    ok: bool
+    planned: PlannedPrint | None = None
+
+
+class PrintRequestFile(BaseModel):
+    name: str
+    size: int | None = None
+
+
+class PrintRequestJob(BaseModel):
+    id: str
+    status: str
+    filename: str | None = None
+    printer_id: str | None = None
+
+
+class PrintRequestEstimate(BaseModel):
+    start: float | None = None
+    end: float | None = None
+
+
+class PrintRequestHistoryEntry(BaseModel):
+    at: str
+    stage: str
+    by: str | None = None
+    note: str | None = None
+
+
+class PrintRequest(BaseModel):
+    id: str
+    title: str
+    stage: str
+    created_at: str
+    status: str | None = None
+    owner: str | None = None
+    source: str | None = None
+    name: str | None = None
+    email: str | None = None
+    link: str | None = None
+    note: str | None = None
+    colour: str | None = None
+    material: str | None = None
+    quantity: int | None = None
+    needed_by: float | None = None
+    notify: bool | None = None
+    files: list[PrintRequestFile] | None = None
+    reply: str | None = None
+    problem: str | None = None
+    job_id: str | None = None
+    job: PrintRequestJob | None = None
+    estimate: PrintRequestEstimate | None = None
+    history: list[PrintRequestHistoryEntry] | None = None
+    token: str | None = None
+
+
+class PrintRequestList(BaseModel):
+    requests: list[PrintRequest]
+    manage: bool
+
+
+class PrintRequestResponse(BaseModel):
+    ok: bool
+    request: PrintRequest
+
+
 # ── external API (/api/external/v1) ─────────────────────────────────────────
 
 ExternalResult = Literal["complete", "cancelled", "error"]

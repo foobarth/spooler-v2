@@ -38,6 +38,7 @@ import http_external_api
 import http_handler
 import http_moonraker
 import http_ui_printers
+import http_ui_queue
 import moonraker_host
 import persistence
 import spaghetti
@@ -377,11 +378,10 @@ def _spaghetti_image(token: str) -> Response:
 
 def _ask_page():
     from features import is_enabled
-    from http_requests import RequestsMixin
 
     if not is_enabled("print_requests"):
         return _response_json({"error": "Not found"}, 404)
-    page = RequestsMixin._ask_page_file()
+    page = http_ui_queue.ask_page_file()
     if page is None:
         return _response_json({"error": "Not found"}, 404)
     data = page.read_bytes()
@@ -825,6 +825,8 @@ def create_app() -> FastAPI:
             {"name": "control", "description": "UI API: advanced-control log and idle guard"},
             {"name": "camera", "description": "UI API: camera streams, snapshots and thumbnails"},
             {"name": "proxy", "description": "UI proxy: Spoolman API and UI"},
+            {"name": "queue", "description": "UI API: print queue, planned starts and uploads"},
+            {"name": "requests", "description": "UI API: print requests, board and files"},
         ],
     )
 
@@ -884,6 +886,7 @@ def create_app() -> FastAPI:
     app.include_router(http_external_api.octoprint_router)
     app.include_router(http_moonraker.router)
     app.include_router(http_ui_printers.router)
+    app.include_router(http_ui_queue.router)
 
     app.router.routes.append(Route(
         "/{full_path:path}", _FallbackApp(), include_in_schema=False,

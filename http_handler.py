@@ -27,7 +27,6 @@ import http_common
 from http_external import ExternalRoutesMixin
 from http_forensics import ForensicsMixin
 from http_admin import AdminMixin
-from http_requests import RequestsMixin
 import config
 import control
 import auth
@@ -93,7 +92,7 @@ def ensure_ssl_cert() -> bool:
         return False
 
 
-class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, RequestsMixin, SimpleHTTPRequestHandler):
+class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPRequestHandler):
     """Serve the frontend (web/build) and handle /api/ calls."""
 
     def __init__(self, *args, **kwargs):
@@ -321,14 +320,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, RequestsMixin, 
             self._handle_history_export()
         elif self.path == "/api/history":
             self._json(load_history(printer_ids=self._visible_history_printer_ids()))
-        elif self.path == "/api/queue":
-            self._handle_queue_list()
-        elif self.path.startswith("/api/queue/") and self.path.split("?")[0].endswith("/thumbnail"):
-            self._handle_queue_thumbnail()
-        elif self.path == "/api/requests":
-            self._handle_requests_list()
-        elif self.path.startswith("/api/requests/") and "/files/" in self.path:
-            self._handle_requests_file_get()
         elif self.path.startswith("/api/lookup-ean"):
             if not is_enabled("spoolman"):
                 self._json({"error": "feature_disabled", "feature": "spoolman"}, 403)
@@ -421,12 +412,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, RequestsMixin, 
             if self._require("history.edit"):
                 self._handle_history_update()
             return
-        if self.path.startswith("/api/queue/"):
-            self._handle_queue_update()
-            return
-        if self.path.startswith("/api/requests/"):
-            self._handle_requests_update()
-            return
         self._json({"error": "Not found"}, 404)
 
     def do_DELETE(self):
@@ -476,16 +461,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, RequestsMixin, 
         if self.path.startswith("/api/service/"):
             if self._require("maintenance"):
                 self._handle_service_delete()
-            return
-        if self.path.startswith("/api/planned/"):
-            if self._require("print.start"):
-                self._handle_planned("DELETE")
-            return
-        if self.path.startswith("/api/queue/"):
-            self._handle_queue_delete()
-            return
-        if self.path.startswith("/api/requests/"):
-            self._handle_requests_delete()
             return
         if self.path.startswith("/api/users/"):
             if self._require("users.manage"):
@@ -598,25 +573,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, RequestsMixin, 
             else:
                 self._handle_plugin_action(urllib.parse.unquote(plugin_id),
                                            urllib.parse.unquote(action_key))
-        elif self.path.split("?")[0] == "/api/queue/upload":     # the file's name and requirements come in the query
-            if self._require("print.queue"):
-                self._handle_queue_upload()
-        elif self.path == "/api/queue/from-printer":
-            if self._require("print.queue"):
-                self._handle_queue_from_printer()
-        elif self.path.startswith("/api/queue/") and self.path.endswith("/again"):
-            if self._require("print.queue"):
-                self._handle_queue_again()
-        elif self.path.startswith("/api/queue/") and self.path.endswith("/confirm"):
-            if self._require("print.start"):
-                self._handle_queue_confirm()
-        elif self.path.startswith("/api/planned/"):
-            if self._require("print.start"):
-                self._handle_planned("POST")
-        elif self.path == "/api/requests":
-            self._handle_requests_create()
-        elif self.path.startswith("/api/requests/") and self.path.split("?")[0].endswith("/files"):
-            self._handle_requests_file_upload()
         else:
             self._json({"error": "Not found"}, 404)
 

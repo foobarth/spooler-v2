@@ -75,6 +75,12 @@ export interface paths {
     /** Logout */
     post: operations["_logout_api_logout_post"];
   };
+  "/api/planned/{printer_id}": {
+    /** Plan a print start */
+    post: operations["planned_add_api_planned__printer_id__post"];
+    /** Cancel a planned print start */
+    delete: operations["planned_delete_api_planned__printer_id__delete"];
+  };
   "/api/printer-types": {
     /** List printer driver types */
     get: operations["printer_types_api_printer_types_get"];
@@ -90,6 +96,56 @@ export interface paths {
   "/api/push-public-key": {
     /** <Lambda> */
     get: operations["_lambda__api_push_public_key_get"];
+  };
+  "/api/queue": {
+    /** List queued jobs and the quiet-hours summary */
+    get: operations["queue_list_api_queue_get"];
+  };
+  "/api/queue/from-printer": {
+    /** Queue a file already on a printer */
+    post: operations["queue_from_printer_api_queue_from_printer_post"];
+  };
+  "/api/queue/upload": {
+    /** Add an uploaded G-code file to the print queue */
+    post: operations["queue_upload_api_queue_upload_post"];
+  };
+  "/api/queue/{job_id}": {
+    /** Remove a queued job */
+    delete: operations["queue_delete_api_queue__job_id__delete"];
+    /** Edit, move or cancel a queued job */
+    patch: operations["queue_update_api_queue__job_id__patch"];
+  };
+  "/api/queue/{job_id}/again": {
+    /** Queue a finished job's file again */
+    post: operations["queue_again_api_queue__job_id__again_post"];
+  };
+  "/api/queue/{job_id}/thumbnail": {
+    /** The slicer's preview picture of a queued file */
+    get: operations["queue_thumbnail_api_queue__job_id__thumbnail_get"];
+  };
+  "/api/queue/{printer_id}/confirm": {
+    /** Confirm the plate is clear and start the job */
+    post: operations["queue_confirm_api_queue__printer_id__confirm_post"];
+  };
+  "/api/requests": {
+    /** List print requests the caller may see */
+    get: operations["requests_list_api_requests_get"];
+    /** Ask for a print */
+    post: operations["requests_create_api_requests_post"];
+  };
+  "/api/requests/{req_id}": {
+    /** Withdraw or delete a print request */
+    delete: operations["requests_delete_api_requests__req_id__delete"];
+    /** Edit or move a print request along */
+    patch: operations["requests_update_api_requests__req_id__patch"];
+  };
+  "/api/requests/{req_id}/files": {
+    /** Add a model file or picture to a request */
+    post: operations["requests_file_upload_api_requests__req_id__files_post"];
+  };
+  "/api/requests/{req_id}/files/{name}": {
+    /** Download a file sent with a request */
+    get: operations["requests_file_get_api_requests__req_id__files__name__get"];
   };
   "/api/setup": {
     /** Setup */
@@ -759,6 +815,11 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** OkResponse */
+    OkResponse: {
+      /** Ok */
+      ok: boolean;
+    };
     /** PlannedPrint */
     PlannedPrint: {
       /** Filename */
@@ -767,6 +828,110 @@ export interface components {
       finish_at?: number | null;
       /** Start At */
       start_at: number;
+    };
+    /** PlannedResponse */
+    PlannedResponse: {
+      /** Ok */
+      ok: boolean;
+      planned?: components["schemas"]["PlannedPrint"] | null;
+    };
+    /** PrintRequest */
+    PrintRequest: {
+      /** Colour */
+      colour?: string | null;
+      /** Created At */
+      created_at: string;
+      /** Email */
+      email?: string | null;
+      estimate?: components["schemas"]["PrintRequestEstimate"] | null;
+      /** Files */
+      files?: components["schemas"]["PrintRequestFile"][] | null;
+      /** History */
+      history?: components["schemas"]["PrintRequestHistoryEntry"][] | null;
+      /** Id */
+      id: string;
+      job?: components["schemas"]["PrintRequestJob"] | null;
+      /** Job Id */
+      job_id?: string | null;
+      /** Link */
+      link?: string | null;
+      /** Material */
+      material?: string | null;
+      /** Name */
+      name?: string | null;
+      /** Needed By */
+      needed_by?: number | null;
+      /** Note */
+      note?: string | null;
+      /** Notify */
+      notify?: boolean | null;
+      /** Owner */
+      owner?: string | null;
+      /** Problem */
+      problem?: string | null;
+      /** Quantity */
+      quantity?: number | null;
+      /** Reply */
+      reply?: string | null;
+      /** Source */
+      source?: string | null;
+      /** Stage */
+      stage: string;
+      /** Status */
+      status?: string | null;
+      /** Title */
+      title: string;
+      /** Token */
+      token?: string | null;
+    };
+    /** PrintRequestEstimate */
+    PrintRequestEstimate: {
+      /** End */
+      end?: number | null;
+      /** Start */
+      start?: number | null;
+    };
+    /** PrintRequestFile */
+    PrintRequestFile: {
+      /** Name */
+      name: string;
+      /** Size */
+      size?: number | null;
+    };
+    /** PrintRequestHistoryEntry */
+    PrintRequestHistoryEntry: {
+      /** At */
+      at: string;
+      /** By */
+      by?: string | null;
+      /** Note */
+      note?: string | null;
+      /** Stage */
+      stage: string;
+    };
+    /** PrintRequestJob */
+    PrintRequestJob: {
+      /** Filename */
+      filename?: string | null;
+      /** Id */
+      id: string;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Status */
+      status: string;
+    };
+    /** PrintRequestList */
+    PrintRequestList: {
+      /** Manage */
+      manage: boolean;
+      /** Requests */
+      requests: components["schemas"]["PrintRequest"][];
+    };
+    /** PrintRequestResponse */
+    PrintRequestResponse: {
+      /** Ok */
+      ok: boolean;
+      request: components["schemas"]["PrintRequest"];
     };
     /**
      * Printer
@@ -1003,6 +1168,137 @@ export interface components {
       plugin?: string | null;
       /** Type */
       type: string;
+    };
+    /** QueueColorTool */
+    QueueColorTool: {
+      /** Color */
+      color?: string | null;
+      /** G */
+      g?: number | null;
+      /** Name */
+      name?: string | null;
+      /** T */
+      t?: number | null;
+    };
+    /** QueueJob */
+    QueueJob: {
+      /** Added At */
+      added_at?: string | null;
+      /** Assigned Printer Id */
+      assigned_printer_id?: string | null;
+      /** Colour */
+      colour?: string | null;
+      /** Due */
+      due?: number | null;
+      /** Error */
+      error?: string | null;
+      /** Filament Warning */
+      filament_warning?: string | null;
+      /** Filename */
+      filename?: string | null;
+      /** Finish By */
+      finish_by?: number | null;
+      /** Finished At */
+      finished_at?: string | null;
+      /** Gcode Filament Type */
+      gcode_filament_type?: string | null;
+      /** Gcode Printer Model */
+      gcode_printer_model?: string | null;
+      /** History Id */
+      history_id?: string | null;
+      /** Id */
+      id: string;
+      /** Inbox */
+      inbox?: boolean | null;
+      /** Material */
+      material?: string | null;
+      /** Not Before */
+      not_before?: number | null;
+      /** Note */
+      note?: string | null;
+      /** Owner */
+      owner?: string | null;
+      /** Print Id */
+      print_id?: string | null;
+      print_info?: components["schemas"]["QueuePrintInfo"] | null;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Printer Type */
+      printer_type?: string | null;
+      /** Priority */
+      priority?: number | null;
+      /** Project */
+      project?: string | null;
+      /** Quantity */
+      quantity?: number | null;
+      /** Quiet Hours Override */
+      quiet_hours_override?: boolean | null;
+      /** Quiet Hours Override On */
+      quiet_hours_override_on?: string | null;
+      /** Quiet Hours Wait */
+      quiet_hours_wait?: string | null;
+      /** Ready On */
+      ready_on?: string | null;
+      /** Reference */
+      reference?: string | null;
+      /** Result */
+      result?: ("ok" | "failed") | null;
+      /** Run Of */
+      run_of?: string | null;
+      /** Source */
+      source?: string | null;
+      /** Status */
+      status: string;
+      /** Thumbnail */
+      thumbnail?: boolean | string | null;
+      /** Via */
+      via?: string | null;
+    };
+    /** QueueJobResponse */
+    QueueJobResponse: {
+      job: components["schemas"]["QueueJob"];
+      /** Ok */
+      ok: boolean;
+    };
+    /** QueueList */
+    QueueList: {
+      /** Jobs */
+      jobs: components["schemas"]["QueueJob"][];
+      quiet_hours: components["schemas"]["QuietHoursSummary"];
+    };
+    /** QueuePrintInfo */
+    QueuePrintInfo: {
+      /** Color Map */
+      color_map?: components["schemas"]["QueueColorTool"][] | null;
+      /** Filament G */
+      filament_g?: number | null;
+      /** Filament M */
+      filament_m?: number | null;
+      /** Height Mm */
+      height_mm?: number | null;
+      /** Layer Height */
+      layer_height?: number | null;
+      /** Layers */
+      layers?: number | null;
+      /** Print Time */
+      print_time?: number | null;
+      /** Version */
+      version?: number | null;
+    };
+    /** QuietHoursSummary */
+    QuietHoursSummary: {
+      /** Enabled */
+      enabled: boolean;
+      /** End */
+      end: string;
+      /** Open */
+      open: boolean;
+      /** Queue */
+      queue: boolean;
+      /** Start */
+      start: string;
+      /** Timezone */
+      timezone: string;
     };
     /** Reason */
     Reason: {
@@ -2020,6 +2316,146 @@ export interface operations {
       };
     };
   };
+  /** Plan a print start */
+  planned_add_api_planned__printer_id__post: {
+    parameters: {
+      path: {
+        printer_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PlannedResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Cancel a planned print start */
+  planned_delete_api_planned__printer_id__delete: {
+    parameters: {
+      path: {
+        printer_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** List printer driver types */
   printer_types_api_printer_types_get: {
     responses: {
@@ -2191,6 +2627,990 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** List queued jobs and the quiet-hours summary */
+  queue_list_api_queue_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueList"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Queue a file already on a printer */
+  queue_from_printer_api_queue_from_printer_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueJobResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Add an uploaded G-code file to the print queue */
+  queue_upload_api_queue_upload_post: {
+    parameters: {
+      query?: {
+        /** @description File name */
+        name?: string | null;
+        printer_type?: string | null;
+        printer_id?: string | null;
+        material?: string | null;
+        colour?: string | null;
+        quantity?: string | null;
+        priority?: string | null;
+        note?: string | null;
+        project?: string | null;
+        reference?: string | null;
+        due?: string | null;
+        not_before?: string | null;
+        finish_by?: string | null;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/octet-stream": string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueJobResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Remove a queued job */
+  queue_delete_api_queue__job_id__delete: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Edit, move or cancel a queued job */
+  queue_update_api_queue__job_id__patch: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueJobResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Queue a finished job's file again */
+  queue_again_api_queue__job_id__again_post: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueJobResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** The slicer's preview picture of a queued file */
+  queue_thumbnail_api_queue__job_id__thumbnail_get: {
+    parameters: {
+      path: {
+        job_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Confirm the plate is clear and start the job */
+  queue_confirm_api_queue__printer_id__confirm_post: {
+    parameters: {
+      path: {
+        printer_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueJobResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** List print requests the caller may see */
+  requests_list_api_requests_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PrintRequestList"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Ask for a print */
+  requests_create_api_requests_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PrintRequestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Withdraw or delete a print request */
+  requests_delete_api_requests__req_id__delete: {
+    parameters: {
+      path: {
+        req_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Edit or move a print request along */
+  requests_update_api_requests__req_id__patch: {
+    parameters: {
+      path: {
+        req_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PrintRequestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Add a model file or picture to a request */
+  requests_file_upload_api_requests__req_id__files_post: {
+    parameters: {
+      query?: {
+        /** @description File name */
+        name?: string | null;
+      };
+      path: {
+        req_id: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/octet-stream": string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PrintRequestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download a file sent with a request */
+  requests_file_get_api_requests__req_id__files__name__get: {
+    parameters: {
+      path: {
+        req_id: string;
+        name: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
     };

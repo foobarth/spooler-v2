@@ -8,8 +8,10 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
+import auth
 import config
 import features
 import job_queue
@@ -73,6 +75,32 @@ class FakePrinter:
 
 def run(coro):
     return asyncio.new_event_loop().run_until_complete(coro)
+
+
+def _admin_cookie(monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("polly", "secret1", "admin")
+    return auth._create_session("polly")
+
+
+def _asgi(method, path, *, monkeypatch, body=None, raw=None, cookie=None):
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
+    headers = {"Content-Length": str(len(data))}
+    if cookie:
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        import transport
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=data)
+
+    r = asyncio.run(go())
+    return r.status_code, r.json()
 
 
 @pytest.fixture(autouse=True)
@@ -848,30 +876,25 @@ def test_confirm_plate_cleared_starts_with_the_dialog_choices(tmp_path):
 
 
 def test_confirm_route_passes_the_dialog_choices(monkeypatch):
-    import http_admin
-    import http_handler
-    h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-    h.path = "/api/queue/p1/confirm"
-    h._can_see_printer = lambda pid: True
-    h._read_body = lambda: b'{"print_opts": {"leveling": true}}'
-    h.headers = {}
-    got = []
-    h._json = lambda body, code=200: got.append((code, body))
-
+    import http_common
+    cookie = _admin_cookie(monkeypatch)
     kwargs_seen = {}
 
     async def confirm(printer_id, print_opts=None, job_id=None, **kwargs):
         kwargs_seen.update(kwargs)
         return {"printer": printer_id, "opts": print_opts, "started_by": kwargs.get("started_by")}
     monkeypatch.setattr(job_queue, "confirm_plate_cleared", confirm)
-    monkeypatch.setattr(http_admin, "current_user", lambda handler: "polly")    # who pressed start
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
-    monkeypatch.setattr(http_admin.http_common, "ws_loop", lambda: loop)
-    h._handle_queue_confirm()
-    loop.call_soon_threadsafe(loop.stop)
-    assert got == [(200, {"ok": True, "job": {"printer": "p1", "started_by": "polly",
-                                              "opts": {"leveling": True, "timelapse": False, "smooth_plate": False}}})]
+    monkeypatch.setattr(http_common, "ws_loop", lambda: loop)
+    try:
+        status, body = _asgi("POST", "/api/queue/p1/confirm", monkeypatch=monkeypatch,
+                             body={"print_opts": {"leveling": True}}, cookie=cookie)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+    assert status == 200 and body == {
+        "ok": True, "job": {"printer": "p1", "started_by": "polly",
+                            "opts": {"leveling": True, "timelapse": False, "smooth_plate": False}}}
     assert "permissions" in kwargs_seen
 
 
@@ -879,38 +902,27 @@ def test_confirm_route_answers_503_before_the_ws_loop_exists(monkeypatch):
     """Startup: the asyncio loop is not adopted yet. Handing None to
     run_coroutine_threadsafe used to fall through to the generic handler and
     answer 500; say "Server not ready" and start nothing instead."""
-    import http_admin
-    import http_handler
-    h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-    h.path = "/api/queue/p1/confirm"
-    h._can_see_printer = lambda pid: True
-    h._read_body = lambda: b'{"print_opts": {"leveling": true}}'
-    got = []
-    h._json = lambda body, code=200: got.append((code, body))
+    import http_common
+    cookie = _admin_cookie(monkeypatch)
     started = []
 
     async def confirm(*args, **kwargs):
         started.append(args)
     monkeypatch.setattr(job_queue, "confirm_plate_cleared", confirm)
-    monkeypatch.setattr(http_admin.http_common, "ws_loop", lambda: None)
-    h._handle_queue_confirm()
-    assert got == [(503, {"error": "Server not ready"})]
+    monkeypatch.setattr(http_common, "ws_loop", lambda: None)
+    status, body = _asgi("POST", "/api/queue/p1/confirm", monkeypatch=monkeypatch,
+                         body={"print_opts": {"leveling": True}}, cookie=cookie)
+    assert status == 503 and body == {"error": "Server not ready"}
     assert started == []
 
 
-def test_queue_upload_route_takes_its_query():
+def test_queue_upload_route_takes_its_query(monkeypatch):
     """The app posts files to /api/queue/upload?name=...&printer_id=...: the route must match
     with the query on, or every upload answers 404 Not found."""
-    import http_handler
-    h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-    h.path = "/api/queue/upload?name=part.gcode&printer_id=abc&quantity=1"
-    calls = []
-    h._check_auth = lambda: True
-    h._require = lambda perm: calls.append(perm) or True
-    h._handle_queue_upload = lambda: calls.append("upload")
-    h._json = lambda body, code=200: calls.append((code, body))
-    h.do_POST()
-    assert calls == ["print.queue", "upload"]
+    cookie = _admin_cookie(monkeypatch)
+    status, body = _asgi("POST", "/api/queue/upload?name=part.gcode&printer_id=missing&quantity=1",
+                         monkeypatch=monkeypatch, raw=b"G28\n", cookie=cookie)
+    assert status == 400 and body == {"error": "No such printer."}
 
 
 def test_jobs_keep_their_owner_in_the_list(tmp_path):
@@ -1257,25 +1269,21 @@ def test_the_list_says_which_free_printer_a_waiting_job_can_start_on(tmp_path):
 
 
 def test_confirm_route_returns_a_plugin_block_as_400(monkeypatch):
-    import http_admin
-    import http_handler
-    h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-    h.path = "/api/queue/p1/confirm"
-    h._can_see_printer = lambda pid: True
-    h._read_body = lambda: b'{}'
-    h.headers = {}
-    got = []
-    h._json = lambda body, code=200: got.append((code, body))
+    import http_common
+    cookie = _admin_cookie(monkeypatch)
 
     async def confirm(*args, **kwargs):
         raise job_queue.QueueError("Plate not clear")
     monkeypatch.setattr(job_queue, "confirm_plate_cleared", confirm)
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
-    monkeypatch.setattr(http_admin.http_common, "ws_loop", lambda: loop)
-    h._handle_queue_confirm()
-    loop.call_soon_threadsafe(loop.stop)
-    assert got == [(400, {"error": "Plate not clear"})]
+    monkeypatch.setattr(http_common, "ws_loop", lambda: loop)
+    try:
+        status, body = _asgi("POST", "/api/queue/p1/confirm", monkeypatch=monkeypatch,
+                             body={}, cookie=cookie)
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+    assert status == 400 and body == {"error": "Plate not clear"}
 
 
 # ── queue job time windows (#327) ──────────────────────────────────────────
@@ -1641,19 +1649,8 @@ def test_scheduled_plan_ignores_quiet_hours(tmp_path, monkeypatch):
 
 
 def test_confirm_route_passes_and_validates_override_quiet_hours(monkeypatch):
-    import http_admin
-    import http_handler
-
-    def _handler(body):
-        h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-        h.path = "/api/queue/p1/confirm"
-        h._can_see_printer = lambda pid: True
-        h._read_body = lambda: body
-        h.headers = {}
-        got = []
-        h._json = lambda b, code=200: got.append((code, b))
-        return h, got
-
+    import http_common
+    cookie = _admin_cookie(monkeypatch)
     kwargs_seen = {}
 
     async def confirm(printer_id, print_opts=None, job_id=None, **kwargs):
@@ -1661,32 +1658,28 @@ def test_confirm_route_passes_and_validates_override_quiet_hours(monkeypatch):
         return {"printer": printer_id}
 
     monkeypatch.setattr(job_queue, "confirm_plate_cleared", confirm)
-    monkeypatch.setattr(http_admin, "current_user", lambda handler: "polly")
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     try:
-        monkeypatch.setattr(http_admin.http_common, "ws_loop", lambda: loop)
-        h, got = _handler(b'{"override_quiet_hours": true}')
-        h._handle_queue_confirm()
-        assert got[0][0] == 200 and kwargs_seen["override_quiet_hours"] is True
-        h, got = _handler(b'{"override_quiet_hours": "yes"}')
-        h._handle_queue_confirm()
-        assert got == [(400, {"error": "override_quiet_hours must be true or false"})]
+        monkeypatch.setattr(http_common, "ws_loop", lambda: loop)
+        status, body = _asgi("POST", "/api/queue/p1/confirm", monkeypatch=monkeypatch,
+                             body={"override_quiet_hours": True}, cookie=cookie)
+        assert status == 200 and kwargs_seen["override_quiet_hours"] is True
+        status, body = _asgi("POST", "/api/queue/p1/confirm", monkeypatch=monkeypatch,
+                             body={"override_quiet_hours": "yes"}, cookie=cookie)
+        assert status == 400 and body == {
+            "error": "override_quiet_hours must be true or false"}
     finally:
         loop.call_soon_threadsafe(loop.stop)
 
 
 def test_queue_list_route_includes_the_quiet_hours_summary(monkeypatch):
-    import http_handler
+    cookie = _admin_cookie(monkeypatch)
     config.set("quiet_hours.enabled", True)
     config.set("quiet_hours.queue", True)
     config.set("quiet_hours.timezone", "UTC")
-    h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-    got = []
-    h._json = lambda b, code=200: got.append((code, b))
-    h._handle_queue_list()
-    body = got[0][1]
-    assert body["jobs"] == []
+    status, body = _asgi("GET", "/api/queue", monkeypatch=monkeypatch, cookie=cookie)
+    assert status == 200 and body["jobs"] == []
     assert set(body["quiet_hours"]) == {"enabled", "queue", "start", "end", "timezone", "open"}
     assert body["quiet_hours"]["enabled"] is True and body["quiet_hours"]["queue"] is True
     assert body["quiet_hours"]["start"] == "22:00"
