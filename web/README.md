@@ -37,7 +37,9 @@ The short **smoke** suite (`npm run e2e:smoke`) runs on every pull request and p
 - `src/lib/spooler/`: Spooler's own code:
   - `live.svelte.ts`: the WebSocket and API state
   - `view.ts`: payload to what the card shows
-  - `types.ts`: the payload shapes
+  - `models.ts`: the hand-written payload shapes for the current UI
+  - `types.ts`: generated OpenAPI types (do not edit; run `npm run generate:types` after `python scripts/export_openapi.py`)
+  - `api-types.ts`: hand-written aliases onto generated schemas, so components don't use `components["schemas"]` directly
   - components: `PrinterCard`, `Controls`, `Reel`, and the dialogs `SpoolPicker`, `ControlDialog`, `FileBrowser`, `PrintOptions` and `ConfirmHost`
   - `confirm.svelte.ts`: one confirmation dialog, used instead of `window.confirm`
 - `src/lib/components/ui/`: shadcn-svelte components, added with `npx shadcn-svelte add <name>`

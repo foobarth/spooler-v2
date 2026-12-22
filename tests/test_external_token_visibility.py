@@ -5,9 +5,10 @@ route honours it. Keys made before that field existed keep their old, full
 access until they are recreated.
 """
 
-import io
+import asyncio
 import json
 
+import httpx
 import pytest
 
 import api_tokens
@@ -16,6 +17,7 @@ import features
 import http_handler
 import persistence
 import state
+import transport
 import users
 
 A, B, C = "a" * 32, "b" * 32, "c" * 32
@@ -70,21 +72,20 @@ def history():
 
 
 def _raw_call(method, path, key=None, cookie=None, body=None):
-    """Run one request through the real SPHandler without opening a socket."""
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
+    """Run one request through the ASGI app in-process."""
     raw = json.dumps(body).encode() if body is not None else b""
-    hdrs = {"Authorization": f"Bearer {key}" if key else "", "Content-Length": str(len(raw))}
+    headers = {"Authorization": f"Bearer {key}" if key else "",
+               "Content-Length": str(len(raw))}
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    head, _, payload = out.partition(b"\r\n\r\n")
-    return int(head.split(b" ")[1]), payload
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+    r = asyncio.run(go())
+    return r.status_code, r.content
 
 
 def _call(method, path, key=None, cookie=None, body=None):

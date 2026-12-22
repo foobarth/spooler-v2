@@ -36,6 +36,38 @@ jobs:
       - name: Run tests
         run: pytest -n auto
 
+  # The OpenAPI contract: regenerate openapi.json and the frontend types from it;
+  # either being stale fails on the PR that should have regenerated it (#184).
+  openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install Python dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Export OpenAPI
+        run: python scripts/export_openapi.py
+
+      - name: Generate frontend types
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run generate:types
+
+      - name: Contract files are in sync
+        run: git diff --exit-code openapi.json web/src/lib/spooler/types.ts
+
   # The new frontend (web/): type check and build. Spooler serves the build at /.
   web:
     runs-on: ubuntu-latest

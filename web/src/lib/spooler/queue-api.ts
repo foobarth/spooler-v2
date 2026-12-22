@@ -2,7 +2,7 @@
 // in the previous interface: a failed call becomes a toast, and the queue reloads.
 import { toast } from 'svelte-sonner';
 import { live } from './live.svelte';
-import type { QueueJob } from './types';
+import type { QueueJob } from './models';
 
 export async function queueCall<T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<T> {
 	const r = await fetch(path, {

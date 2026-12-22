@@ -27,7 +27,7 @@
 	import {
 		PRIORITIES, timeFromInput, projectsByState, finishAt, jobMaterials, listSections, printerName, queueFiltered, queueLength, queueProjects, queueSchedule, timeBoundsText
 	} from '#lib/spooler/queue.js';
-	import type { PrintRequest, QueueJob } from '#lib/spooler/types.js';
+	import type { PrintRequest, QueueJob } from '#lib/spooler/models.js';
 
 	// Print requests waiting for a decision or their g-code, for whoever handles
 	// them. New ones show up while the page is open, as in the previous interface.

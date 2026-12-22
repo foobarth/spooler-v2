@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { QueueJob } from './types';
+import type { QueueJob } from './models';
 import {
 	canEditLabels,
 	addedText,

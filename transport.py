@@ -34,12 +34,15 @@ from starlette.routing import Route
 import auth
 import diagnostics
 import http_common
+import http_external_api
 import http_handler
+import http_moonraker
 import moonraker_host
 import persistence
 import spaghetti
 import state
 import users
+from api_models import ErrorResponse
 from notify.push import WEBPUSH_AVAILABLE, get_public_key
 from spoolman import spoolman_ui_url
 
@@ -802,7 +805,18 @@ async def legacy_browser_handler(websocket: Any) -> None:
 # ── app factory ────────────────────────────────────────────────────────────
 
 def create_app() -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="Spooler API",
+        version="3.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        openapi_tags=[
+            {"name": "external", "description": "External API v1 (/api/external/v1)"},
+            {"name": "octoprint", "description": "OctoPrint upload routes for slicers"},
+            {"name": "moonraker", "description": "Moonraker host routes for OrcaSlicer"},
+        ],
+    )
 
     @app.middleware("http")
     async def _cors_options(request: Request, call_next):
@@ -813,6 +827,10 @@ def create_app() -> FastAPI:
                 "Access-Control-Allow-Headers": "Content-Type, Authorization",
             })
         response = await call_next(request)
+        if (request.url.path.startswith("/api/external/")
+                and not request.scope.get("_spooler_delegated")
+                and "access-control-allow-origin" not in response.headers):
+            response.headers["Access-Control-Allow-Origin"] = "*"
         if response.status_code >= 500 and not request.scope.get("_spooler_delegated"):
             _record_error(response.status_code, request.method, request.url.path)
         return response
@@ -841,9 +859,9 @@ def create_app() -> FastAPI:
     app.add_api_route("/api/change-password", _change_password, methods=["POST"])
     app.add_api_route("/api/push-public-key", lambda: _push_public_key(), methods=["GET"])
     app.add_api_route("/api/spaghetti-image/{token}", lambda token: _spaghetti_image(token),
-                      methods=["GET"])
+                      methods=["GET"], responses={"default": {"model": ErrorResponse}})
     app.add_api_route("/api/public/requests/{token}", lambda token: _public_request(token),
-                      methods=["GET"])
+                      methods=["GET"], responses={"default": {"model": ErrorResponse}})
     app.add_api_route("/ask", lambda: _ask_page(), methods=["GET"])
     app.add_api_route("/ask.html", lambda: _ask_page(), methods=["GET"])
     app.add_api_route("/config.js", lambda: _config_js(), methods=["GET"])
@@ -851,6 +869,10 @@ def create_app() -> FastAPI:
 
     app.add_api_websocket_route("/ws", _ws_endpoint)
     app.add_api_websocket_route("/", _ws_endpoint)
+
+    app.include_router(http_external_api.router)
+    app.include_router(http_external_api.octoprint_router)
+    app.include_router(http_moonraker.router)
 
     app.router.routes.append(Route(
         "/{full_path:path}", _FallbackApp(), include_in_schema=False,

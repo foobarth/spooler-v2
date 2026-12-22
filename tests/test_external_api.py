@@ -1,15 +1,17 @@
 """The external API: API keys, the read/write scopes, and what it exposes."""
 
-import io
+import asyncio
 import json
 
+import httpx
 import pytest
 
 import api_tokens
 import features
-import http_handler
 import http_external
+import http_handler
 import persistence
+import transport
 
 JPEG = b"\xff\xd8" + b"x" * 40 + b"\xff\xd9"
 A, B, C = "a" * 32, "b" * 32, "c" * 32
@@ -34,22 +36,20 @@ def history():
     persistence.save_snapshot(A, JPEG)
 
 
-def call(method, path, key=None, body=None, client="10.0.0.9"):
-    """Run one request through the real SPHandler without opening a socket."""
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
+def call(method, path, key=None, body=None, client="10.0.0.9", length=None):
+    """Run one request through the ASGI app in-process."""
     raw = json.dumps(body).encode() if body is not None else b""
-    h.headers = {"Authorization": f"Bearer {key}" if key else "", "Content-Length": str(len(raw))}
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(h.headers)
-    h.client_address = (client, 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    head, _, payload = out.partition(b"\r\n\r\n")
-    status = int(head.split(b" ")[1])
-    hdrs = {l.split(b": ", 1)[0].decode().lower(): l.split(b": ", 1)[1].decode() for l in head.split(b"\r\n")[1:]}
-    return status, hdrs, payload
+    headers = {"Authorization": f"Bearer {key}" if key else "",
+               "Content-Length": str(len(raw)) if length is None else length}
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=(client, 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+    r = asyncio.run(go())
+    hdrs = {k.lower(): v for k, v in r.headers.items()}
+    return r.status_code, hdrs, r.content
 
 
 def jcall(*a, **k):

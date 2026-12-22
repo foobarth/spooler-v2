@@ -1,7 +1,7 @@
 // Print requests as the queue's Inbox shows them, like the previous interface:
 // whoever handles requests meets the new and approved ones there, beside the
 // files sent from a slicer. Pure, so it is tested on its own.
-import type { PrintRequest, QueueJob } from './types';
+import type { PrintRequest, QueueJob } from './models';
 
 export const IMAGE = /\.(png|jpe?g|webp)$/i;
 

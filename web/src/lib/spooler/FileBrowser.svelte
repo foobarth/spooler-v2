@@ -10,7 +10,7 @@
 	import { FileText, Folder, RefreshCw, Upload, LoaderCircle } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { ask } from './confirm.svelte';
-	import type { PrinterFile } from './types';
+	import type { PrinterFile } from './models';
 
 	const p = $derived(live.filesFor ? live.printers[live.filesFor] : undefined);
 	const uploadOn = $derived(live.enabled('file_upload'));

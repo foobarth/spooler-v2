@@ -8,7 +8,7 @@
 	import { pluginUi } from './plugin-ui.svelte';
 	import { Layers, Spool as SpoolIcon, Timer, VideoOff, FolderOpen, TriangleAlert, Wrench, Lightbulb, CalendarClock, Bug } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import type { Printer, Spool } from './types';
+	import type { Printer, Spool } from './models';
 	import { live } from './live.svelte';
 	import { history } from './history.svelte';
 	import { service } from './service.svelte';

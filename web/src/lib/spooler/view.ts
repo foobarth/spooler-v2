@@ -1,7 +1,7 @@
 // Turns Spooler's payloads into what the printer card shows. Pure functions,
 // so they can be unit-tested without a browser.
 
-import type { GcodeEvent, Printer, Reason, Spool } from './types';
+import type { GcodeEvent, Printer, Reason, Spool } from './models';
 
 export const STATE: Record<string, { label: string; tone: string; live: boolean }> = {
 	printing: { label: 'Printing', tone: 'bg-info/15 text-info', live: true },

@@ -11,7 +11,7 @@ GET    /api/requests/<id>/files/<name>     download one (pictures are shown inli
 From outside, with no login (the request page, web/static/ask.html):
 GET    /ask                                the request page
 GET    /api/public/requests/<token>        one request by its follow-link token
-and through the external API with a key (http_external.py):
+and through the external API with a key (http_external_api.py):
 POST   /api/external/v1/requests           ask for a print {title, name, email?, link?, note?, colour?,
                                            material?, quantity?, needed_by?} -> {request, token}
 POST   /api/external/v1/requests/<token>/files?name=   a model file or picture, while it's new
@@ -24,14 +24,12 @@ from pathlib import Path
 import shutil
 import urllib.parse
 
-import api_tokens
-
 import http_common
 from http_common import HandlerBase
 import print_requests
 import uploads
 from auth import current_user, has_permission
-from features import is_enabled, requires_feature
+from features import requires_feature
 
 MANAGE = "requests.manage"
 REQUEST = "print.request"
@@ -192,66 +190,3 @@ class RequestsMixin(HandlerBase):
             if (folder / "ask.html").is_file():
                 return folder / "ask.html"
         return None
-
-    def _external_requests(self, method: str, owner: dict, rest: str, read_body) -> None:
-        """/api/external/v1/requests[/<token>[/files]] for a key. Any key may
-        follow a request by its token; asking needs `print.request` (the
-        `requests` scope, and `write`, which keeps it for 2.x keys)."""
-        if not is_enabled("print_requests"):
-            self._json({"error": "feature_disabled", "feature": "print_requests"}, 403)
-            return
-        token, _, sub = rest.strip("/").partition("/")
-        if method == "GET" and token and not sub:
-            view = print_requests.public_view(token)
-            self._json(view if view is not None else {"error": "No such request"}, 200 if view else 404)
-            return
-        if method != "POST":
-            self._json({"error": "Not found"}, 404)
-            return
-        if not api_tokens.has_scope(owner, "print.request"):
-            self._json({"error": "This key can't ask for prints: make one with the scope 'requests'"}, 403)
-            return
-        if not token:
-            body = read_body()
-            if body is None:
-                return
-            try:
-                req = print_requests.create(None, body, external=True)
-            except print_requests.RequestError as e:
-                self._json({"error": str(e)}, 400)
-                return
-            self._json({"ok": True, "token": req["token"], "follow": f"/ask?r={req['token']}",
-                        "request": print_requests.public_view(req["token"])})
-            return
-        if sub != "files":
-            self._json({"error": "Not found"}, 404)
-            return
-        req_id = print_requests.id_for_token(token)
-        found = print_requests.get_request(req_id) if req_id else None
-        if found is None:
-            self._json({"error": "No such request"}, 404)
-            return
-        if found.get("stage") != "new":
-            self._json({"error": "This request has already been looked at, so files can't be added."}, 400)
-            return
-        params = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-        local_path = None
-        try:
-            name = print_requests.clean_filename(params.get("name", [""])[0])
-            length = int(self.headers.get("Content-Length", 0) or 0)
-            try:
-                local_path = uploads.save_stream(self.rfile, length, name,
-                                                 max_bytes=print_requests.MAX_FILE_BYTES)
-            except uploads.UploadError as e:
-                self.close_connection = True
-                self._json({"error": str(e)}, 413 if "too large" in str(e) else 400)
-                return
-            print_requests.add_file(found["id"], local_path, name)
-            local_path = None
-            self._json({"ok": True, "request": print_requests.public_view(token)})
-        except (print_requests.RequestError, ValueError) as e:
-            self.close_connection = True
-            self._json({"error": str(e)}, 400)
-        finally:
-            if local_path is not None:
-                local_path.unlink(missing_ok=True)

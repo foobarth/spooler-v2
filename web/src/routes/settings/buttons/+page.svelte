@@ -9,7 +9,7 @@
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import ButtonEditor from '#lib/spooler/ButtonEditor.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
-	import type { PowerMessage } from '#lib/spooler/types.js';
+	import type { PowerMessage } from '#lib/spooler/models.js';
 
 	let adding = $state(false);
 	let open = $state<Set<string>>(new Set());

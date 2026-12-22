@@ -1,5 +1,5 @@
 // Formatting helpers for Settings -> Storage (read-only inventory).
-import type { PrinterStorage } from './types.js';
+import type { PrinterStorage } from './models.js';
 
 export function formatBytes(value: number | null | undefined): string {
 	if (value == null || !Number.isFinite(value)) return '—';

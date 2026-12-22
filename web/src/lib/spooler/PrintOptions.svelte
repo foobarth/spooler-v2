@@ -16,7 +16,7 @@
 	import { queueCall } from './queue-api';
 	import { readySeconds, readyText, swatchInk } from './view';
 	import { overrunText, planTimes, plannedText, type When } from './planned';
-	import type { PrinterFile } from './types';
+	import type { PrinterFile } from './models';
 
 	const job = $derived(live.printJob);
 	// A queue job reads like a file: its name, and what the slicer wrote (job_queue.print_info).

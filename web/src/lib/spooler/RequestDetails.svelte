@@ -8,7 +8,7 @@
 	import { Clock, Download, ExternalLink, Image, Printer, TriangleAlert } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { IMAGE, requestDates, requestHost } from './requests';
-	import type { PrintRequest } from './types';
+	import type { PrintRequest } from './models';
 	import { viewer } from './viewer.svelte';
 
 	let { r, compact = false }: { r: PrintRequest; compact?: boolean } = $props();

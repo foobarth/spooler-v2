@@ -5,7 +5,7 @@
 // any path in the address.
 // A reading key ('read', 'write') may cover all printers or one, and reads those
 // printers' cameras as the HTTP Basic password, e.g. for Home Assistant (#149).
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 export type PrinterChoice = { id: string; name: string; disabled: boolean };
 
