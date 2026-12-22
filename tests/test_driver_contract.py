@@ -268,6 +268,22 @@ async def test_clean_drop_and_exception_offline_reasons(broadcasts):
 
 
 @pytest.mark.asyncio
+async def test_a_new_driver_session_rechecks_the_active_tray(broadcasts):
+    p = make_printer()
+    p.driver.drop_after_connect = True
+    p._prev_active_tray_id = 0
+    changes = []
+    p._on_tray_change = lambda spool, from_idle=False: changes.append((spool, from_idle))
+    await p._connect_driver_once()
+    assert p._prev_active_tray_id == -2
+    snap = empty_snapshot()
+    snap["state"] = "idle"
+    snap["canvas"] = {"active_tray": 0, "trays": [{"id": 0, "status": 1, "material": "PLA"}]}
+    await p.host.update(snap)
+    assert changes == [(None, True)]
+
+
+@pytest.mark.asyncio
 async def test_silence_watchdog_marks_silent_then_reconnects(broadcasts):
     p = make_printer()
     p.driver.silence_timeout_s = 0.05
