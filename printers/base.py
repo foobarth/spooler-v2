@@ -1101,6 +1101,9 @@ class PrinterConnection:
         driver = self.driver
         if driver is None:
             return
+        # A new session re-reads the active tray: the first snapshot after a
+        # reconnect must call _on_tray_change even when the slot is unchanged.
+        self._prev_active_tray_id = -2
         self._driver_reason = None
         self.sync_driver_config()
         error: BaseException | None = None
