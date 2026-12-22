@@ -20,6 +20,10 @@ class _Printer:
     name = "Bench"
     printer_type = "cc1"
     connected = True
+    ip = "10.0.0.2"
+    access_code = ""
+    mainboard_id = ""
+    attrs = {}
 
     def to_dict(self):
         return {"id": self.id, "name": self.name, "state": "idle", "capabilities": ["upload"],
@@ -146,3 +150,60 @@ def test_octoprint_and_moonraker_keep_feature_and_key_errors_without_cors():
         "X-Api-Key": _key("print.start", ["p1"]), "Content-Length": str(70_000)},
         content=b"x")
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+def test_a_dropped_slicer_upload_is_a_400_not_a_server_error(monkeypatch):
+    """A slicer closing the connection mid-upload is an interrupted client
+    upload (400, no diagnostics error), not a Spooler 500."""
+    import diagnostics
+    import uploads
+
+    diagnostics.clear_records()
+    key = _key("upload")
+    boundary = "----OrcaBoundary7MA4YWxk"
+    body = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"print\"\r\n\r\nfalse\r\n"
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"part.gcode\"\r\n"
+        f"Content-Type: application/octet-stream\r\n\r\n"
+    ).encode() + b"G28\n" * 200 + f"\r\n--{boundary}--\r\n".encode()
+    first = body[: len(body) // 2]
+    headers = [
+        [b"host", b"test"],
+        [b"content-type", f"multipart/form-data; boundary={boundary}".encode()],
+        [b"content-length", str(len(body)).encode()],
+        [b"x-api-key", key.encode()],
+    ]
+
+    async def go():
+        app = transport.create_app()
+        sent = []
+        calls = [0]
+
+        async def receive():
+            if calls[0] == 0:
+                calls[0] += 1
+                return {"type": "http.request", "body": first, "more_body": True}
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http",
+            "path": "/octoprint/api/files/local",
+            "raw_path": b"/octoprint/api/files/local",
+            "query_string": b"", "root_path": "", "headers": headers,
+            "client": ("10.0.0.9", 1234), "server": ("test", 80),
+        }
+        await app(scope, receive, send)
+        status = next(m["status"] for m in sent if m["type"] == "http.response.start")
+        payload = b"".join(m.get("body", b"") for m in sent
+                           if m["type"] == "http.response.body")
+        return status, json.loads(payload)
+
+    status, payload = asyncio.run(go())
+    assert status == 400
+    assert payload == {"error": "Upload interrupted."}
+    assert not [r for r in diagnostics.recent_records() if r.get("source") == "http"]
+    assert not list(uploads.UPLOAD_DIR.glob("*slicer-body*"))

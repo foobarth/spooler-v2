@@ -20,6 +20,7 @@ from pathlib import Path
 from persistence import DATA_DIR
 import plugins.checks as plugin_checks
 import state
+from starlette.requests import ClientDisconnect
 
 log = logging.getLogger(__name__)
 
@@ -108,14 +109,17 @@ async def save_stream_async(stream, length: int, filename: str,
     f = await asyncio.to_thread(open, dest, "wb")
     remaining = length
     try:
-        async for chunk in stream:
-            if not chunk or remaining <= 0:
-                continue
-            piece = bytes(chunk[:remaining])
-            await asyncio.to_thread(f.write, piece)
-            remaining -= len(piece)
-            if remaining <= 0:
-                break
+        try:
+            async for chunk in stream:
+                if not chunk or remaining <= 0:
+                    continue
+                piece = bytes(chunk[:remaining])
+                await asyncio.to_thread(f.write, piece)
+                remaining -= len(piece)
+                if remaining <= 0:
+                    break
+        except ClientDisconnect as e:
+            raise UploadError("Upload interrupted.") from e
         if remaining > 0:
             raise UploadError("Upload interrupted.")
     except BaseException:
