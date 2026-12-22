@@ -1732,6 +1732,8 @@ class DriversAPI:
 
     def __init__(self, core: Core):
         self._core = core
+        from printers.contract import DriverError
+        self.DriverError = DriverError
 
     def register(self, factory):
         self._core._check()

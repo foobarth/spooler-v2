@@ -14,7 +14,7 @@
 	import AddPrinterDialog from '#lib/spooler/AddPrinterDialog.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
-	import { accessCodeHint, accessCodeLabel, typeHasCapability, typeLabel, typeNeedsAccessCode } from '#lib/spooler/printer-types.js';
+	import { accessCodeHint, accessCodeLabel, typeHasCapability, typeLabel, typeShowsAccessCode } from '#lib/spooler/printer-types.js';
 	const printers = $derived(Object.values(live.printers).sort((a, b) => a.name.localeCompare(b.name)));
 	const canManage = $derived(live.perms.includes('printers.manage'));
 
@@ -32,7 +32,7 @@
 		code = '';
 		autoLight = !!x.auto_light;
 	});
-	const needsKey = $derived(!!p && typeNeedsAccessCode(live.printerTypes, p.printer_type));
+	const needsKey = $derived(!!p && typeShowsAccessCode(live.printerTypes, p.printer_type));
 	const codeLabel = $derived(p ? accessCodeLabel(live.printerTypes, p.printer_type) : 'Access code');
 	const codeHint = $derived(p ? accessCodeHint(live.printerTypes, p.printer_type) : '');
 	// Automatic light applies to the printers that have a light Spooler can switch.

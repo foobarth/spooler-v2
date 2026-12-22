@@ -46,6 +46,11 @@ export function typeNeedsAccessCode(types: PrinterTypeInfo[], type: string): boo
 	return findType(types, type)?.access_code_required ?? false;
 }
 
+export function typeShowsAccessCode(types: PrinterTypeInfo[], type: string): boolean {
+	const info = findType(types, type);
+	return !!info && (info.access_code_required || !!info.access_code_label);
+}
+
 export function accessCodeLabel(types: PrinterTypeInfo[], type: string): string {
 	return findType(types, type)?.access_code_label ?? 'Access code';
 }

@@ -52,9 +52,7 @@ import auth
 import state
 from auth import AUTH_ENABLED, BCRYPT_AVAILABLE, session_cleanup_loop
 
-from notify import channels
 import diagnostics
-import http_common
 import spaghetti
 import dataset
 import job_queue
@@ -66,7 +64,6 @@ from notify import telegram_commands
 import update_check
 import logs
 import uploads
-from plugins import host as plugin_host
 from backup import check_startup_backup, daily_backup_loop
 from persistence import (DATA_DIR, acquire_instance_lock, cleanup_orphan_snapshots,
                          current_version, load_tray_map, migrate_history_ids,
@@ -202,21 +199,9 @@ async def main() -> None:
     # the external API and the MQTT/HA projection all read the same snapshot.
     spoolman.start_refresher()
 
-    # Event bus: record the main loop (publish from threads) and
-    # subscribe the channels. Before any printer task starts, so the very
-    # first events have their subscribers.
-    state.remember_loop()
-    http_common.set_ws_loop(asyncio.get_running_loop())
-    channels.wire()
-    # Load plugins before constructing printers: driver plugins register their
-    # types during setup, and their configured printers start when active.
-    try:
-        await plugin_host.host.load_all()
-    except Exception:
-        # A host bug must be visible with its traceback; Spooler still starts.
-        log.exception("[Plugins] loading failed; continuing without plugins")
-
-    await printer_runtime.load_saved_printers()
+    # Event bus first, then plugins (driver plugins register their types),
+    # then the saved printers; see printers.runtime.startup().
+    await printer_runtime.startup()
     if state.printers:
         log.info(f"[Config] Loaded {len(state.printers)} saved printer(s)")
 

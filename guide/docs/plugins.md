@@ -158,8 +158,11 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
   idempotent.
 - Semantic operations (`pause`, `resume`, `stop`, `start_file`, `set_light`,
   `set_temperature`, `set_fan`, `move_axis`, `home`, upload/file operations,
-  ...) return `True` or raise an error with a user-readable message. Defaults
-  return `False` (unsupported).
+  ...) return `True` or raise `core.drivers.DriverError("a readable message")`
+  (capture the class in `setup(core)` if the driver class needs it). The core
+  shows that message to the user; any other exception raised by a plugin
+  driver operation is passed on with its message too. Operations a driver
+  leaves undefined return `False` (unsupported).
 - The core owns connect/reconnect/backoff, the silence watchdog, the state
   machine, accounting, history, notifications and browser broadcasts. A
   plugin driver never imports Spooler modules and never opens a browser
@@ -177,7 +180,10 @@ the factory declares `capabilities`, it must match the manifest.
 A driver's type is active only while its plugin is `STARTED`. Stopping,
 suspending, disabling or uninstalling the plugin removes the type and stops
 its printers' sessions; their saved configs and offline cards stay, and
-resuming or reinstalling the plugin reconnects them. An upgrade stops the old
+resuming or reinstalling the plugin reconnects them. A plugin driver's
+`host.storage` lives in the plugin's own data folder
+(`plugin-data/<plugin_id>/drivers/`), so uninstalling with **Remove data**
+removes it too. An upgrade stops the old
 copy and its sessions before the new copy loads; a failed upgrade restores the
 old plugin and reconnects its printers. Uninstalling never deletes printer
 configs.

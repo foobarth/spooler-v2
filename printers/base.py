@@ -32,7 +32,7 @@ from persistence import (
 )
 from printers.contract import (
     ACTIVE_STATES, END_STATES, KIND_BY_STATE as _KIND_BY_DISPLAY_STATE,
-    LEGACY_CODE_BY_STATE, OFFLINE_REASONS, PAUSED_STATES,
+    LEGACY_CODE_BY_STATE, OFFLINE_REASONS, PAUSED_STATES, DriverError,
     STATE_BY_LEGACY_CODE as _DISPLAY_STATE_BY_CODE,
     classify_offline_reason, classify_state_transition, first_num as _first_num,
     is_number, normalize_snapshot, print_state_from_status_code, progress_percent,
@@ -138,13 +138,19 @@ _DRIVER_STORAGE_MAX_VALUE_BYTES = 64 * 1024
 class _DriverStorage:
     """Bounded per-printer JSON namespace for a driver's persistent state."""
 
-    def __init__(self, printer_id: str, driver_type: str):
+    def __init__(self, printer_id: str, driver_type: str, plugin_id: str | None = None):
         safe = "".join(c if c.isalnum() or c in "._-" else "_" for c in printer_id) or "_"
         self._safe_type = "".join(c if c.isalnum() or c in "._-" else "_" for c in driver_type) or "driver"
         self._safe_id = safe
+        self._plugin_id = ("".join(c if c.isalnum() or c in "._-" else "_" for c in plugin_id)
+                           if plugin_id else None)
 
     def _path(self) -> Path:
         import persistence
+        if self._plugin_id:
+            from plugins import data as plugin_data
+            return (plugin_data.plugin_data_dir(self._plugin_id) / "drivers"
+                    / self._safe_type / f"{self._safe_id}.json")
         return persistence.DATA_DIR / "drivers" / self._safe_type / f"{self._safe_id}.json"
 
     def _load(self) -> dict:
@@ -323,52 +329,69 @@ class PrinterConnection:
     def _driver_or_none(self):
         return getattr(self, "driver", None)
 
+    async def _driver_op(self, name: str, *args, default=False, **kwargs):
+        driver = self._driver_or_none()
+        fn = getattr(driver, name, None)
+        if not callable(fn):
+            if getattr(self, "_plugin_driver", False):
+                return default
+            raise AttributeError(name)
+        try:
+            return await fn(*args, **kwargs)
+        except DriverError:
+            raise
+        except Exception as e:
+            if getattr(self, "_plugin_driver", False):
+                message = str(e).strip() or f"{name} failed"
+                raise DriverError(message) from e
+            raise
+
     async def set_temperature(self, heater: str, target: float) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.set_temperature(heater, target)
+            return await self._driver_op("set_temperature", heater, target)
         return False
 
     async def set_fan(self, fan: str, percent: int) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.set_fan(fan, percent)
+            return await self._driver_op("set_fan", fan, percent)
         return False
 
     async def move_axis(self, axis: str, distance_mm: float) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.move_axis(axis, distance_mm)
+            return await self._driver_op("move_axis", axis, distance_mm)
         return False
 
     async def home(self, axes: str = "XYZ") -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.home(axes)
+            return await self._driver_op("home", axes)
         return False
 
     async def auto_level(self) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.auto_level()
+            return await self._driver_op("auto_level")
         return False
 
     async def pid_calibrate(self, target: int) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.pid_calibrate(target)
+            return await self._driver_op("pid_calibrate", target)
         return False
 
     async def shaper_calibrate(self) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.shaper_calibrate()
+            return await self._driver_op("shaper_calibrate")
         return False
 
     async def heaters_off(self, heaters: list) -> bool:
         driver = self._driver_or_none()
         if driver is not None:
-            return await driver.heaters_off(heaters)
+            return await self._driver_op("heaters_off", heaters)
         results = [await self.set_temperature(h, 0.0) for h in heaters]
         return bool(results) and all(results)
 
@@ -394,7 +417,8 @@ class PrinterConnection:
         self._session_connected = False
         self._silence_drop = False
         self._prev_active_tray_id = -2
-        self._driver_storage = _DriverStorage(printer_id, printer_type)
+        self._driver_storage = _DriverStorage(
+            printer_id, printer_type, plugin_id=getattr(self, "_plugin_id", None))
         self.driver: Any = None
         self._driver_metadata: Any = None
         driver_cls = getattr(type(self), "driver_cls", None)
@@ -2118,25 +2142,25 @@ class PrinterConnection:
 
     async def pause(self) -> bool:
         if self.driver is not None:
-            return await self.driver.pause()
+            return await self._driver_op("pause")
         from printers.protocol import CMD_PAUSE
         return await self.send_cmd(CMD_PAUSE, {})
 
     async def resume(self) -> bool:
         if self.driver is not None:
-            return await self.driver.resume()
+            return await self._driver_op("resume")
         from printers.protocol import CMD_RESUME
         return await self.send_cmd(CMD_RESUME, {})
 
     async def stop_print(self) -> bool:
         if self.driver is not None:
-            return await self.driver.stop()
+            return await self._driver_op("stop")
         from printers.protocol import CMD_STOP
         return await self.send_cmd(CMD_STOP, {})
 
     async def request_status(self) -> bool:
         if self.driver is not None:
-            return await self.driver.request_status()
+            return await self._driver_op("request_status")
         adapter = self._compat_adapter()
         if adapter is not None:
             return await adapter.request_status(self)
@@ -2145,7 +2169,7 @@ class PrinterConnection:
 
     async def camera_on(self) -> bool:
         if self.driver is not None:
-            return await self.driver.camera_on()
+            return await self._driver_op("camera_on")
         adapter = self._compat_adapter()
         if adapter is not None:
             return await adapter.camera_on(self)
@@ -2154,19 +2178,19 @@ class PrinterConnection:
 
     async def request_file_list(self) -> bool:
         if self.driver is not None:
-            return await self.driver.request_file_list()
+            return await self._driver_op("request_file_list")
         from printers.protocol import CMD_LIST_FILES
         return await self.send_cmd(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
         if self.driver is not None:
-            return await self.driver.start_file(filename, print_opts)
+            return await self._driver_op("start_file", filename, print_opts)
         from printers.protocol import CMD_START
         return await self.send_cmd(CMD_START, {"Filename": filename})
 
     async def delete_files(self, names: list[str]) -> bool:
         if self.driver is not None:
-            return await self.driver.delete_files(names)
+            return await self._driver_op("delete_files", names)
         adapter = self._compat_adapter()
         if adapter is not None:
             return await adapter.delete_files(self, names)
@@ -2175,7 +2199,7 @@ class PrinterConnection:
 
     async def delete_file(self, filename: str) -> bool:
         if self.driver is not None:
-            return await self.driver.delete_file(filename)
+            return await self._driver_op("delete_file", filename)
         adapter = self._compat_adapter()
         if adapter is not None:
             return await adapter.delete_file(self, filename)
@@ -2184,7 +2208,7 @@ class PrinterConnection:
 
     async def set_speed(self, percent: int) -> bool:
         if self.driver is not None:
-            return await self.driver.set_speed(percent)
+            return await self._driver_op("set_speed", percent)
         adapter = self._compat_adapter()
         if adapter is not None:
             return await adapter.set_speed(self, percent)
@@ -2193,7 +2217,7 @@ class PrinterConnection:
 
     async def after_light_change(self) -> None:
         if self.driver is not None:
-            await self.driver.after_light_change()
+            await self._driver_op("after_light_change", default=None)
             return
         adapter = self._compat_adapter()
         if adapter is not None:
@@ -2206,7 +2230,7 @@ class PrinterConnection:
     async def set_light(self, on: bool) -> bool:
         """Switch the printer's light. Only meaningful where supports_light."""
         if self.driver is not None:
-            return await self.driver.set_light(on)
+            return await self._driver_op("set_light", on)
         return False
 
     def _light_state(self) -> bool | None:
@@ -2243,7 +2267,7 @@ class PrinterConnection:
         from uploads import UploadError
         if self.driver is not None:
             try:
-                return await self.driver.upload_file(local_path, remote_name, start_after=start_after)
+                return await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
             except UploadError:
                 raise
             except Exception as e:
@@ -3003,8 +3027,11 @@ class PluginDriverConnection(PrinterConnection):
 
     def __init__(self, printer_id: str, ip: str, name: str, *,
                  printer_type: str, driver_factory, metadata,
+                 plugin_id: str | None = None,
                  mainboard_id: str = "", access_code: str = "") -> None:
         self.driver_factory = driver_factory
         self.driver_metadata = metadata
+        self._plugin_driver = True
+        self._plugin_id = plugin_id
         super().__init__(printer_id, ip, name, mainboard_id,
                          printer_type=printer_type, access_code=access_code)

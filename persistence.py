@@ -297,6 +297,18 @@ def save_printers(printers: dict) -> None:
         for p in printers.values()
     ]
     with _PRINTERS_LOCK:
+        # A saved printer whose driver is not registered (its plugin is not
+        # installed or failed to load) never enters state.printers. Keep its
+        # config so saving another printer does not delete it.
+        current_ids = {entry["id"] for entry in data}
+        from printers import registry as driver_registry
+        for entry in load_printers():
+            if not isinstance(entry, dict) or not entry.get("id"):
+                continue
+            if entry["id"] in current_ids:
+                continue
+            if not driver_registry.has(entry.get("printer_type", "cc1")):
+                data.append(entry)
         _atomic_write(PRINTERS_FILE, json.dumps(data, indent=2), mode=0o600)  # contains access_code
 
 

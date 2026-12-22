@@ -217,7 +217,7 @@ class DriverRegistry:
         return PluginDriverConnection(
             config["id"], config["ip"], config["name"],
             printer_type=driver_type, driver_factory=entry.factory,
-            metadata=entry.metadata,
+            metadata=entry.metadata, plugin_id=entry.plugin,
             mainboard_id=config["mainboard_id"], access_code=config["access_code"])
 
 

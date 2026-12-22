@@ -48,15 +48,25 @@ async def load_saved_printers(entries: list[dict] | None = None) -> list[str]:
     started: list[str] = []
     for entry in loaded_entries:
         if not isinstance(entry, dict):
+            log.warning("[Config] Skipping invalid saved printer entry")
             continue
         ptype = entry.get("printer_type", "cc1")
         pid = entry.get("id")
+        if not _valid_entry(entry):
+            name = entry.get("name") or pid or "?"
+            log.warning("[Config] Skipping invalid saved printer entry %r", name)
+            continue
         if not registry.has(ptype):
             log.warning(f"[Config] Skipping unknown printer type '{ptype}' for {entry.get('name')}")
             continue
-        if not _valid_entry(entry) or pid in state.printers:
+        if pid in state.printers:
             continue
-        pc = make_configured_printer(entry)
+        try:
+            pc = make_configured_printer(entry)
+        except Exception as e:
+            log.warning("[Config] Could not create printer %r (%s): %s: %s",
+                        entry.get("name") or pid, ptype, type(e).__name__, e)
+            continue
         state.printers[pc.id] = pc
         pc._task = asyncio.create_task(pc.start())
         started.append(pc.id)
@@ -94,7 +104,12 @@ async def start_driver_printers(driver_type: str) -> list[str]:
         task = getattr(existing, "_task", None) if existing is not None else None
         if task is not None and not task.done():
             continue
-        pc = make_configured_printer(entry)
+        try:
+            pc = make_configured_printer(entry)
+        except Exception as e:
+            log.warning("[Config] Could not create printer %r (%s): %s: %s",
+                        entry.get("name") or pid, driver_type, type(e).__name__, e)
+            continue
         state.printers[pid] = pc
         pc._task = asyncio.create_task(pc.start())
         try:
@@ -129,3 +144,19 @@ async def stop_driver_printers(driver_type: str) -> list[str]:
                 log.warning("[Config] Could not broadcast stopped printer %s: %s", printer.id, e)
         stopped.append(printer.id)
     return stopped
+
+
+async def startup() -> list[str]:
+    """The server's ordered printer startup: wire the event bus, load plugins
+    (which register driver types), then construct and start saved printers."""
+    import http_common
+    from notify import channels
+    from plugins import host as plugin_host
+    state.remember_loop()
+    http_common.set_ws_loop(asyncio.get_running_loop())
+    channels.wire()
+    try:
+        await plugin_host.host.load_all()
+    except Exception:
+        log.exception("[Plugins] loading failed; continuing without plugins")
+    return await load_saved_printers()

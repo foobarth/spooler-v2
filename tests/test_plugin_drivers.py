@@ -34,6 +34,7 @@ import asyncio
 
 
 class ExampleDriver:
+    error_class = None
     label = "Example - simulated printer"
     limits = {"nozzle": {"max": 300, "assumed": True}}
     controls_verified = True
@@ -55,6 +56,7 @@ class ExampleDriver:
         self.events = []
         self._stop = None
         self.ready = asyncio.Event()
+        self.error = None
 
     async def connect(self, host=None):
         if host is not None:
@@ -77,6 +79,8 @@ class ExampleDriver:
             self._stop.set()
 
     async def set_light(self, on):
+        if self.error:
+            raise self.error_class(self.error)
         self.commands.append(("light", on))
         return True
 
@@ -86,6 +90,7 @@ class ExampleDriver:
 
 
 def setup(core):
+    ExampleDriver.error_class = core.drivers.DriverError
     core.drivers.register(ExampleDriver)
 '''
 
@@ -394,13 +399,30 @@ async def test_driver_plugin_upgrade_reconnects_printers_and_rollback_restores_t
         await h.uninstall("example-driver", remove_files=True)
 
 
-def test_fake_host_records_driver_registration(tmp_path):
+def test_fake_host_records_driver_registration_and_matches_the_real_contract(tmp_path):
     from plugins.testing import FakeHost
     entry = tmp_path / "driver_plugin.py"
-    entry.write_text("class D:\n    pass\ndef setup(core):\n    core.drivers.register(D)\n")
+    entry.write_text(
+        "class D:\n    pass\ndef setup(core):\n"
+        "    core.drivers.register(D)\n")
     host = FakeHost()
     host.load(entry)
     assert host.drivers.registered and callable(host.drivers.registered[0])
+    assert hasattr(host.drivers, "DriverError")
+
+    kwargs_entry = tmp_path / "kwargs_driver.py"
+    kwargs_entry.write_text(
+        "class D:\n    pass\ndef setup(core):\n"
+        "    core.drivers.register(D, label='no')\n")
+    with pytest.raises(TypeError):
+        FakeHost().load(kwargs_entry)
+
+    twice_entry = tmp_path / "twice_driver.py"
+    twice_entry.write_text(
+        "class D:\n    pass\ndef setup(core):\n"
+        "    core.drivers.register(D)\n    core.drivers.register(D)\n")
+    with pytest.raises((ValueError, RuntimeError), match="already"):
+        FakeHost().load(twice_entry)
 
 
 @pytest.mark.asyncio
@@ -489,27 +511,27 @@ def test_driver_metadata_checks_capabilities_and_label_default():
 async def test_startup_wiring_loads_plugins_then_printers_and_wires_the_bus(plugins_root, monkeypatch):
     import shutil
     from pathlib import Path
-    from notify import channels
     from printers import runtime
     source = Path(__file__).resolve().parent.parent / "examples" / "plugins" / "example-driver"
     shutil.copytree(source, plugins_root / "example-driver")
     saved_printers([printer_entry()])
     h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
     monkeypatch.setattr(host_mod, "host", h)
+    import http_common
+    monkeypatch.setattr(state, "remember_loop", lambda: None)
+    monkeypatch.setattr(http_common, "set_ws_loop", lambda loop: None)
     state.reset_subscriptions()
-    channels.wire()
     try:
-        await h.load_all()
-        assert registry.has("example")
-        assert "ex1" not in state.printers
-        assert await runtime.load_saved_printers() == ["ex1"]
-        assert await runtime.load_saved_printers() == []
+        started = await runtime.startup()
+        assert started == ["ex1"]
+        assert registry.has("example") and "ex1" in state.printers
         p = state.printers["ex1"]
         await until(lambda: p.connected and p.driver.ready.is_set())
     finally:
         await _cleanup_printers()
         await h.uninstall("example-driver", remove_files=True)
         state.reset_subscriptions()
+        from notify import channels
         channels.wire()
 
 
@@ -568,6 +590,135 @@ async def test_plugin_driver_metadata_drives_firmware_verdicts_and_error_referen
         assert p._firmware_tested("2.0") is False
         ref = service.overview({"ex1": {"name": "Example one", "type": "example"}})
         assert [c["code"] for c in ref["error_code_reference"]["example"]] == [7]
+    finally:
+        await _cleanup_printers()
+        await h.uninstall("example-driver", remove_files=True)
+
+
+@pytest.mark.asyncio
+async def test_skipped_plugin_printer_survives_another_printer_save(plugins_root):
+    from types import SimpleNamespace
+    saved_printers([printer_entry("missing1", "example")])
+    assert await __import__("printers.runtime", fromlist=["load_saved_printers"]).load_saved_printers() == []
+    other = SimpleNamespace(id="b1", ip="192.0.2.8", name="Built in", printer_type="cc1",
+                            access_code="", auto_light=False)
+    persistence.save_printers({"b1": other})
+    entries = {e["id"]: e for e in persistence.load_printers()}
+    assert "b1" in entries
+    assert entries["missing1"] == printer_entry("missing1", "example")
+
+
+@pytest.mark.asyncio
+async def test_a_failing_driver_factory_is_reported_per_printer_and_does_not_stop_others(
+        plugins_root, caplog):
+    from printers import runtime
+    code = DRIVER_CODE.replace(
+        '        self.config = dict(config)\n',
+        '        self.config = dict(config)\n'
+        '        if self.config.get("ip") == "bad":\n'
+        '            raise RuntimeError("factory broke")\n')
+    make_driver_plugin(plugins_root, entry=code)
+    saved_printers([
+        {**printer_entry("bad1"), "ip": "bad"},
+        printer_entry("good1"),
+        {"id": "", "ip": "192.0.2.1", "name": "invalid", "printer_type": "example"},
+    ])
+    h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
+    try:
+        await h.load_all()
+        assert await runtime.load_saved_printers() == ["good1"]
+        assert "bad1" not in state.printers and "good1" in state.printers
+        assert "factory broke" in caplog.text
+        assert "invalid" in caplog.text or "Skipping" in caplog.text
+        p = state.printers["good1"]
+        await until(lambda: p.connected and p.driver.ready.is_set())
+    finally:
+        await _cleanup_printers()
+        await h.uninstall("example-driver", remove_files=True)
+
+
+@pytest.mark.asyncio
+async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, monkeypatch):
+    import ws_handler
+    from printers import runtime
+    make_driver_plugin(plugins_root)
+    saved_printers([printer_entry()])
+    h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
+    try:
+        await h.load_all()
+        await runtime.load_saved_printers()
+        p = state.printers["ex1"]
+        await until(lambda: p.connected and p.driver.ready.is_set())
+        await h.suspend("example-driver")
+        assert not registry.has("example")
+        assert p._task is None
+
+        class WS:
+            _spooler_user = ""
+            sent = []
+            async def send(self, data):
+                self.sent.append(data)
+
+        async def no_broadcast(msg):
+            pass
+        monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+        monkeypatch.setattr(ws_handler, "save_printers", lambda printers: None)
+        monkeypatch.setattr(state, "broadcast_to_browsers", no_broadcast)
+        await ws_handler.handle_browser_message(
+            WS(), json.dumps({"action": "update_printer", "printer_id": "ex1",
+                              "ip": "192.0.2.9"}))
+        assert p.ip == "192.0.2.9"
+        assert p._task is None
+        assert not registry.has("example")
+        await h.resume("example-driver")
+        await until(lambda: "ex1" in state.printers and state.printers["ex1"].driver is not None)
+        p2 = state.printers["ex1"]
+        await until(lambda: p2.connected and p2.driver.ready.is_set())
+        assert p2.driver.config["ip"] == "192.0.2.9"
+    finally:
+        await _cleanup_printers()
+        await h.uninstall("example-driver", remove_files=True)
+
+
+@pytest.mark.asyncio
+async def test_plugin_driver_errors_reach_the_user_message(plugins_root):
+    import printer_actions as pa
+    from printers import runtime
+    make_driver_plugin(plugins_root)
+    saved_printers([printer_entry()])
+    h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
+    try:
+        await h.load_all()
+        await runtime.load_saved_printers()
+        p = state.printers["ex1"]
+        await until(lambda: p.connected and p.driver.ready.is_set())
+        assert p.driver.error_class is not None
+        p.driver.error = "The light is not supported on this printer"
+        assert await pa.set_light(p, True) == "The light is not supported on this printer"
+        p.driver.error_class = ValueError
+        p.driver.error = "Light broke while switching"
+        assert await pa.set_light(p, False) == "Light broke while switching"
+    finally:
+        await _cleanup_printers()
+        await h.uninstall("example-driver", remove_files=True)
+
+
+@pytest.mark.asyncio
+async def test_plugin_driver_storage_lives_in_the_plugin_data_folder(plugins_root):
+    from printers import runtime
+    make_driver_plugin(plugins_root)
+    saved_printers([printer_entry()])
+    h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
+    try:
+        await h.load_all()
+        await runtime.load_saved_printers()
+        p = state.printers["ex1"]
+        p.host.storage.set("serial", "ABC")
+        data_root = persistence.DATA_DIR / "plugin-data" / "example-driver"
+        assert list(data_root.rglob("*.json")), "driver storage should be under plugin-data/<id>"
+        assert not list((persistence.DATA_DIR / "drivers").rglob("*.json"))
+        await h.uninstall("example-driver", remove_data=True)
+        assert not data_root.exists()
     finally:
         await _cleanup_printers()
         await h.uninstall("example-driver", remove_files=True)

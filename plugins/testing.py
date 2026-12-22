@@ -308,14 +308,19 @@ class Notify:
 
 
 class Drivers:
-    """In-memory stand-in for `core.drivers.register` (records factories)."""
+    """In-memory stand-in for `core.drivers.register` (records one factory)."""
+
+    class DriverError(Exception):
+        """Fake of the real `core.drivers.DriverError`."""
 
     def __init__(self):
         self.registered: list = []
 
-    def register(self, factory, **metadata):
+    def register(self, factory):
         if not callable(factory):
             raise TypeError("driver factory must be callable")
+        if self.registered:
+            raise ValueError("the driver factory was already registered")
         self.registered.append(factory)
         return factory
 

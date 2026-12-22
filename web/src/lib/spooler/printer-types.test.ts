@@ -6,6 +6,7 @@ import {
 	typeHasCapability,
 	typeLabel,
 	typeNeedsAccessCode,
+	typeShowsAccessCode,
 	type PrinterTypeInfo
 } from './printer-types';
 
@@ -17,6 +18,10 @@ const types: PrinterTypeInfo[] = [
 	{
 		type: 'cc2', name: 'CC2 – Centauri Carbon 2 (MQTT)', capabilities: ['temp_nozzle', 'light'],
 		access_code_label: 'MQTT password', access_code_required: true, access_code_hint: '12345', builtin: true, plugin: null
+	},
+	{
+		type: 'moonraker', name: 'Klipper – Moonraker HTTP API', capabilities: ['temp_nozzle'],
+		access_code_label: 'API key', access_code_required: false, access_code_hint: 'API key (optional)', builtin: true, plugin: null
 	},
 	{
 		type: 'example', name: 'Example driver', capabilities: ['temp_nozzle'],
@@ -44,6 +49,10 @@ describe('printer types', () => {
 		expect(typeLabel(types, 'unknown')).toBe('UNKNOWN');
 		expect(typeNeedsAccessCode(types, 'cc1')).toBe(false);
 		expect(typeNeedsAccessCode(types, 'cc2')).toBe(true);
+		expect(typeNeedsAccessCode(types, 'moonraker')).toBe(false);
+		expect(typeShowsAccessCode(types, 'cc1')).toBe(false);
+		expect(typeShowsAccessCode(types, 'moonraker')).toBe(true);
+		expect(typeShowsAccessCode(types, 'example')).toBe(true);
 		expect(accessCodeLabel(types, 'cc2')).toBe('MQTT password');
 		expect(accessCodeLabel(types, 'cc1')).toBe('Access code');
 		expect(accessCodeHint(types, 'example')).toBe('From the printer');

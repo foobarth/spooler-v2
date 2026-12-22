@@ -53,7 +53,10 @@ def bad_filename(filename: str) -> bool:
 
 
 async def pause(printer) -> str | None:
-    ok = await printer.pause()
+    try:
+        ok = await printer.pause()
+    except DriverError as e:
+        return str(e) or ERR_NOT_CONNECTED
     if not ok:
         return ERR_NOT_CONNECTED
     # So state_reason attributes the resulting pause/stop to "spooler"
@@ -63,11 +66,17 @@ async def pause(printer) -> str | None:
 
 
 async def resume(printer) -> str | None:
-    return None if await printer.resume() else ERR_NOT_CONNECTED
+    try:
+        return None if await printer.resume() else ERR_NOT_CONNECTED
+    except DriverError as e:
+        return str(e) or ERR_NOT_CONNECTED
 
 
 async def stop(printer) -> str | None:
-    ok = await printer.stop_print()
+    try:
+        ok = await printer.stop_print()
+    except DriverError as e:
+        return str(e) or ERR_NOT_CONNECTED
     if not ok:
         return ERR_NOT_CONNECTED
     printer.mark_spooler_command()
@@ -75,15 +84,24 @@ async def stop(printer) -> str | None:
 
 
 async def request_status(printer) -> str | None:
-    return None if await printer.request_status() else ERR_NOT_CONNECTED
+    try:
+        return None if await printer.request_status() else ERR_NOT_CONNECTED
+    except DriverError as e:
+        return str(e) or ERR_NOT_CONNECTED
 
 
 async def camera_on(printer) -> str | None:
-    return None if await printer.camera_on() else ERR_NOT_CONNECTED
+    try:
+        return None if await printer.camera_on() else ERR_NOT_CONNECTED
+    except DriverError as e:
+        return str(e) or ERR_NOT_CONNECTED
 
 
 async def set_light(printer, on: bool) -> str | None:
-    ok = await printer.set_light(bool(on))
+    try:
+        ok = await printer.set_light(bool(on))
+    except DriverError as e:
+        return str(e) or ERR_NOT_CONNECTED
     if not ok:
         return ERR_NOT_CONNECTED
     _schedule_light_refresh(printer)
@@ -102,7 +120,10 @@ async def set_speed(printer, speed) -> str | None:
 
 
 async def list_files(printer) -> str | None:
-    return None if await printer.request_file_list() else "Could not retrieve file list"
+    try:
+        return None if await printer.request_file_list() else "Could not retrieve file list"
+    except DriverError as e:
+        return str(e) or "Could not retrieve file list"
 
 
 async def start_print(printer, filename, print_opts=None, *,
@@ -140,6 +161,8 @@ async def start_print(printer, filename, print_opts=None, *,
         ok = await printer.start_print_file(filename, print_opts=print_opts)
         if not ok:
             error = getattr(printer, "start_error", "") or "Could not start print"
+    except DriverError as e:
+        error = str(e) or "Could not start print"
     finally:
         if not ok:      # refused or raised: the next print must not be taken for this one
             printer.clear_pending_print()
@@ -155,7 +178,10 @@ async def delete_files(printer, files) -> str | None:
     if not (isinstance(files, list) and len(files) <= MAX_DELETE_FILES
             and all(isinstance(f, str) and f for f in files)):
         return None
-    await printer.delete_files(files)
+    try:
+        await printer.delete_files(files)
+    except DriverError as e:
+        return str(e)
     return None
 
 
@@ -163,7 +189,10 @@ async def delete_file(printer, filename) -> str | None:
     filename = (filename or "").strip()
     if not filename or bad_filename(filename):
         return ERR_BAD_FILENAME
-    await printer.delete_file(filename)
+    try:
+        await printer.delete_file(filename)
+    except DriverError as e:
+        return str(e)
     return None
 
 
@@ -184,8 +213,12 @@ def get_file_info(printer, filename) -> None:
 async def _advanced(printer, action: str, params: dict, run) -> str | None:
     err = control.validate_command(printer, action, params, features.is_enabled("advanced_control"))
     if err is None:
-        ok = await run()
-        err = None if ok else "Not supported by this printer yet"
+        try:
+            ok = await run()
+        except DriverError as e:
+            err = str(e) or "Not supported by this printer yet"
+        else:
+            err = None if ok else "Not supported by this printer yet"
     control.log_command(ACTOR.get() or "web", printer, action, params, err or "ok")
     return err
 

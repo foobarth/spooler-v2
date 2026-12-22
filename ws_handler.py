@@ -561,11 +561,19 @@ async def handle_browser_message(ws, raw: str) -> None:
         if needs_reconnect:
             if hasattr(p, "sync_driver_config"):
                 p.sync_driver_config()
-            if hasattr(p, "aclose"):
-                await p.aclose()
-            else:
-                p.stop()
-            p._task = asyncio.create_task(p.start())
+            if p.printer_type in PRINTER_TYPES:
+                if hasattr(p, "aclose"):
+                    await p.aclose()
+                else:
+                    p.stop()
+                p._task = asyncio.create_task(p.start())
+            elif p._task is not None:
+                # The driver is stopped or uninstalled: keep the updated config
+                # offline and let resume/reinstall start it again.
+                if hasattr(p, "aclose"):
+                    await p.aclose()
+                else:
+                    p.stop()
         await loop.run_in_executor(None, save_printers, state.printers)
         await p._broadcast_state()
         return

@@ -10,13 +10,13 @@
 	import { Search, Plus, LoaderCircle } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { live } from './live.svelte';
-	import { accessCodeHint, accessCodeLabel, typeNeedsAccessCode } from './printer-types';
+	import { accessCodeHint, accessCodeLabel, typeShowsAccessCode } from './printer-types';
 
 	let name = $state('');
 	let ip = $state('');
 	let type = $state('cc1');
 	let code = $state('');
-	const needsKey = $derived(typeNeedsAccessCode(live.printerTypes, type));
+	const needsKey = $derived(typeShowsAccessCode(live.printerTypes, type));
 	const keyLabel = $derived(accessCodeLabel(live.printerTypes, type));
 	const keyHint = $derived(accessCodeHint(live.printerTypes, type));
 
