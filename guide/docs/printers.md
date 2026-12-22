@@ -15,7 +15,7 @@ The printers Spooler supports, what each printer's card shows, and what you can 
 | Klipper (Moonraker) | Moonraker's HTTP API (port 7125) | Experimental |
 | Prusa (PrusaLink) | PrusaLink's HTTP API | Experimental |
 
-**Experimental** means status, the file list and the basic controls work, but they haven't been tested on many real printers, and some features are missing. [Getting started](getting-started.md#add-your-printers) shows how to add each type.
+**Experimental** means status, the file list and the basic controls work, but they haven't been tested on many real printers, and some features are missing. [Getting started](getting-started.md#add-your-printers) shows how to add each type. Have one of these? [Help test Klipper and Prusa](testing-printers.md).
 
 Not every printer can do everything. Each printer type tells Spooler what it supports, and most controls only show when the printer can use them: the advanced control only shows for the Centauri Carbon printers, and the calibration tools only for the CC2. The speed control shows on every printer card while a print runs, but only the Centauri Carbon printers act on it.
 

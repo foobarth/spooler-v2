@@ -19,7 +19,8 @@ const sidebars: SidebarsConfig = {
 		'plugins',
 		'history',
 		'backup',
-		'storage'
+		'storage',
+		'testing-printers'
 	]
 };
 
