@@ -1,8 +1,8 @@
 """The one driver registry/factory.
 
-Built-in protocols and future plugin drivers register here.  Slice 1 keeps CC1
-on the driver contract; CC2, Prusa and Moonraker are registered through the
-temporary compatibility adapter until slices 3/4.
+Built-in protocols and future plugin drivers register here.  CC1, Prusa and
+Moonraker are on the driver contract; CC2 is registered through the temporary
+compatibility adapter until its own change lands.
 """
 
 from __future__ import annotations
@@ -429,8 +429,8 @@ def _builtin_metadata(kind: str, metadata: DriverMetadata, **extra: Any) -> Driv
 def _register_builtins() -> None:
     from printers.cc1 import CC1Connection, CC1Driver
     from printers.cc2 import CC2Connection
-    from printers.moonraker import MoonrakerConnection
-    from printers.prusa import PrusaConnection
+    from printers.moonraker import MoonrakerConnection, MoonrakerDriver
+    from printers.prusa import PrusaConnection, PrusaDriver
 
     REGISTRY.register_descriptor(DriverDescriptor(
         type="cc1",
@@ -443,8 +443,8 @@ def _register_builtins() -> None:
         builtin=True,
     ))
 
-    # Temporary compatibility adapter: these three keep their legacy
-    # connection classes until slices 3/4 move them onto the driver contract.
+    # Temporary compatibility adapter: CC2 keeps its legacy connection class
+    # until its own change lands.
     REGISTRY.register_descriptor(DriverDescriptor(
         type="cc2",
         factory=CC2Connection,
@@ -472,40 +472,18 @@ def _register_builtins() -> None:
         factory=PrusaConnection,
         connection_cls=PrusaConnection,
         metadata=_builtin_metadata(
-            "prusa",
-            DriverMetadata(
-                capabilities=frozenset(PrusaConnection.capabilities),
-                limits=dict(getattr(PrusaConnection, "limits", {})),
-                controls_verified=bool(getattr(PrusaConnection, "controls_verified", False)),
-                estimated_filament=bool(getattr(PrusaConnection, "estimated_filament", False)),
-                tray_slots=int(getattr(PrusaConnection, "tray_slots", 0)),
-                model_hints=("prusa",),
-            ),
-            label="Prusa – PrusaLink HTTP API",
-            access_code_label="API key", access_code_required=True,
-            access_code_hint="API key from PrusaLink settings"),
+            "prusa", PrusaDriver.metadata(),
+            label="Prusa – PrusaLink HTTP API"),
         builtin=True,
-        compat=True,
     ))
     REGISTRY.register_descriptor(DriverDescriptor(
         type="moonraker",
         factory=MoonrakerConnection,
         connection_cls=MoonrakerConnection,
         metadata=_builtin_metadata(
-            "moonraker",
-            DriverMetadata(
-                capabilities=frozenset(MoonrakerConnection.capabilities),
-                limits=dict(getattr(MoonrakerConnection, "limits", {})),
-                controls_verified=bool(getattr(MoonrakerConnection, "controls_verified", False)),
-                estimated_filament=bool(getattr(MoonrakerConnection, "estimated_filament", False)),
-                tray_slots=int(getattr(MoonrakerConnection, "tray_slots", 0)),
-                model_hints=("klipper", "voron", "ratrig"),
-            ),
-            label="Klipper – Moonraker HTTP API",
-            access_code_label="API key", access_code_required=False,
-            access_code_hint="API key (optional)"),
+            "moonraker", MoonrakerDriver.metadata(),
+            label="Klipper – Moonraker HTTP API"),
         builtin=True,
-        compat=True,
     ))
 
 

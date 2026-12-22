@@ -1,6 +1,11 @@
 """
 Klipper/Moonraker printer connection via Moonraker HTTP API.
 
+The driver owns the Moonraker protocol: HTTP polling session, status
+translation, reason hints, commands, file list/upload/delete and metadata
+fetches. The core (printers/base.py) owns reconnect/backoff, the silence
+watchdog, the state machine and the canonical browser payload.
+
 Polls /printer/objects/query every 2 seconds — Moonraker supports WebSocket push
 but HTTP polling is simpler and consistent with the Prusa implementation.
 API key is optional (sent as X-Api-Key header if provided).
@@ -14,10 +19,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import state
-from printers.base import PrinterConnection, classify_offline_reason
+from printers.base import PrinterConnection
+from printers.contract import (
+    PrinterDriver, canonical_canvas, first_num, print_state_from_status_code,
+    progress_percent, speed_factor, state_from_status_code,
+)
+from printers.protocol import decode_printinfo
 from uploads import UploadError, forward_timeout, post_multipart_file
-from printers.protocol import CMD_PAUSE, CMD_RESUME, CMD_STOP
 
 log = logging.getLogger(__name__)
 
@@ -70,22 +78,33 @@ def categorize_moonraker_message(message: str) -> str:
     return "unknown"
 
 
-class MoonrakerConnection(PrinterConnection):
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="moonraker", access_code=access_code)
-        self._base = f"http://{self.ip}:7125"
+class MoonrakerDriver(PrinterDriver):
+    type = "moonraker"
+    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
+    model_hints = ("klipper", "voron", "ratrig")
+    access_code_label = "API key"
+    access_code_required = False
+    access_code_hint = "API key (optional)"
+
+    def __init__(self, config: dict, host=None) -> None:
+        super().__init__(config, host)
+        self.status: dict = {}
+        self.attrs: dict = {}
         self._expected_filament_mm = 0.0
         self._expected_print_time_s = 0
         self._last_filename = ""
         self._print_stats_message = ""
         self._webhooks_state_message = ""
+        self._tasks: set[asyncio.Task] = set()
+
+    @property
+    def _base(self) -> str:
+        return f"http://{self.ip}:7125"
 
     # ── HTTP helpers ──────────────────────────────────────────────────────────
 
     def _request(self, method: str, path: str, body: dict | None = None):
-        url = f"{self._base}{path}"
+        url = f"http://{self.ip}:7125{path}"
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         if self.access_code:
@@ -105,38 +124,33 @@ class MoonrakerConnection(PrinterConnection):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._request, method, path, body)
 
-    # ── Connection loop ───────────────────────────────────────────────────────
+    # ── Session ───────────────────────────────────────────────────────────────
 
-    async def connect(self) -> None:
+    async def connect(self, host=None) -> None:
+        if host is not None:
+            self.host = host
         log.info(f"[Printer {self.name}] Connecting to Moonraker at {self._base} …")
-        fail_streak = 0
+        raw = await self._req("GET", _QUERY_PATH)
+        self.host.connected()
+        log.info(f"[Printer {self.name}] Connected!")
+        await self._fetch_version()
+        await self.host.broadcast()
+        self._apply_status(raw.get("result", {}).get("status", {}))
+        await self.host.update(self.translate_status())
         while True:
-            try:
-                raw = await self._req("GET", _QUERY_PATH)
-                self._mark_seen()
-                fail_streak = 0
-                if not self.connected:
-                    self.connected = True
-                    self._mark_online()
-                    log.info(f"[Printer {self.name}] Connected!")
-                    self._track_connection_for_notifications()
-                    await self._fetch_version()
-                    await self._broadcast_state()
-                self._apply_status(raw.get("result", {}).get("status", {}))
-                await self._check_print_transition()
-                await self._broadcast_state()
-            except Exception as e:
-                fail_streak += 1
-                if self.connected or fail_streak == 1:
-                    log.warning(f"[Printer {self.name}] Error: {e}")
-                self._mark_offline(classify_offline_reason(e))
-                if self.connected:
-                    self.connected = False
-                    await self._broadcast_state()
-                self._track_connection_for_notifications()
-                await asyncio.sleep(POLL_INTERVAL * 3)
-                continue
             await asyncio.sleep(POLL_INTERVAL)
+            raw = await self._req("GET", _QUERY_PATH)
+            self.host.mark_seen()
+            self._apply_status(raw.get("result", {}).get("status", {}))
+            await self.host.update(self.translate_status())
+
+    async def close(self) -> None:
+        tasks = list(self._tasks)
+        self._tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _fetch_version(self) -> None:
         """Klipper's own version from /printer/info (software_version). Not yet
@@ -147,7 +161,8 @@ class MoonrakerConnection(PrinterConnection):
             version = ((info or {}).get("result") or {}).get("software_version")
             if version:
                 self.attrs = {**(self.attrs or {}), "FirmwareVersion": str(version)}
-                self._note_firmware()
+                if self.host is not None:
+                    self.host.update_metadata(attrs=dict(self.attrs))
         except Exception as e:
             log.warning(f"[Printer {self.name}] Could not read the Klipper version: {type(e).__name__}")
 
@@ -184,9 +199,12 @@ class MoonrakerConnection(PrinterConnection):
             self._expected_print_time_s = 0
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(self._fetch_file_metadata(filename))
+                task = loop.create_task(self._fetch_file_metadata(filename))
             except RuntimeError:
                 pass
+            else:
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
 
         # Estimate remaining time from metadata + progress
         remaining = None
@@ -217,7 +235,12 @@ class MoonrakerConnection(PrinterConnection):
             "SpeedFactor":      None,
         }
 
-    def _protocol_reason_hint(self) -> dict | None:
+    def decoded_printinfo(self, status: dict | None = None) -> dict:
+        st = self.status if status is None else status
+        raw = st.get("PrintInfo") if isinstance(st, dict) else {}
+        return decode_printinfo(raw) if isinstance(raw, dict) else {}
+
+    def reason_hint(self) -> dict | None:
         msg = self._print_stats_message or self._webhooks_state_message
         if not msg:
             return None
@@ -228,6 +251,66 @@ class MoonrakerConnection(PrinterConnection):
                 "print_stats_message":    self._print_stats_message,
                 "webhooks_state_message": self._webhooks_state_message,
             },
+        }
+
+    def _protocol_reason_hint(self) -> dict | None:
+        return self.reason_hint()
+
+    def translate_status(self, status: dict | None = None, attrs: dict | None = None,
+                         connected: bool | None = None) -> dict:
+        st = self.status if status is None else status
+        if not isinstance(st, dict):
+            st = {}
+        at = self.attrs if attrs is None else attrs
+        if not isinstance(at, dict):
+            at = {}
+        if connected is None:
+            printer = getattr(self.host, "printer", None)
+            connected = bool(getattr(printer, "connected", True))
+        raw_pi = st.get("PrintInfo")
+        pi = decode_printinfo(raw_pi) if isinstance(raw_pi, dict) else {}
+        raw_status = {**st, "PrintInfo": pi} if "PrintInfo" in st else dict(st)
+        code = pi.get("Status")
+        fans_raw = st.get("FanSpeed")
+        if not isinstance(fans_raw, dict):
+            fans_raw = {}
+        firmware = at.get("FirmwareVersion")
+        return {
+            "state": state_from_status_code(code),
+            "print_state": print_state_from_status_code(code),
+            "phase": None,
+            "print": {
+                "filename": pi.get("Filename") or None,
+                "progress": progress_percent(pi),
+                "layer": first_num(pi, "CurrentLayer"),
+                "total_layer": first_num(pi, "TotalLayer"),
+                "time_elapsed_s": first_num(pi, "PrintTime"),
+                "time_remaining_s": first_num(pi, "RemainTime"),
+                "time_total_s": first_num(pi, "TotalTicks"),
+                "filament_mm": first_num(pi, "TotalExtrusion"),
+            },
+            "temps": {
+                "nozzle": first_num(st, "TempOfNozzle", "NozzleTemp"),
+                "nozzle_target": first_num(st, "TempTargetNozzle", "NozzleTempTarget"),
+                "bed": first_num(st, "TempOfHotbed", "BedTemp"),
+                "bed_target": first_num(st, "TempTargetHotbed", "BedTempTarget"),
+                "chamber": first_num(st, "TempOfBox", "ChamberTemp"),
+                "chamber_target": first_num(st, "TempTargetBox"),
+            },
+            "fans": {
+                "part": first_num(fans_raw, "part"),
+                "aux": first_num(fans_raw, "aux"),
+                "chamber": first_num(fans_raw, "chamber"),
+            },
+            "speed_factor": speed_factor(st, pi),
+            "canvas": canonical_canvas(st.get("canvas_info")),
+            "reason": self.reason_hint(),
+            "firmware_version": str(firmware) if firmware else None,
+            "camera_url": None,
+            "camera_connected": None,
+            "attrs": dict(at),
+            "raw_status": raw_status,
+            "levelling": bool(connected and code in self.levelling_statuses),
         }
 
     async def _fetch_file_metadata(self, filename: str) -> None:
@@ -249,14 +332,25 @@ class MoonrakerConnection(PrinterConnection):
 
     # ── Commands ───────────────────────────────────────────────────────────────
 
-    async def send_cmd(self, cmd, data=None) -> bool:
+    async def pause(self) -> bool:
         try:
-            if cmd == CMD_PAUSE:
-                await self._req("POST", "/printer/print/pause")
-            elif cmd == CMD_RESUME:
-                await self._req("POST", "/printer/print/resume")
-            elif cmd == CMD_STOP:
-                await self._req("POST", "/printer/print/cancel")
+            await self._req("POST", "/printer/print/pause")
+            return True
+        except Exception as e:
+            log.warning(f"[Printer {self.name}] Command failed: {e}")
+            return False
+
+    async def resume(self) -> bool:
+        try:
+            await self._req("POST", "/printer/print/resume")
+            return True
+        except Exception as e:
+            log.warning(f"[Printer {self.name}] Command failed: {e}")
+            return False
+
+    async def stop(self) -> bool:
+        try:
+            await self._req("POST", "/printer/print/cancel")
             return True
         except Exception as e:
             log.warning(f"[Printer {self.name}] Command failed: {e}")
@@ -268,15 +362,10 @@ class MoonrakerConnection(PrinterConnection):
         try:
             raw   = await self._req("GET", "/server/files/list")
             files = self._parse_files(raw.get("result") or [])
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": files,
-            })
+            await self.host.file_list(files)
             return True
         except Exception as e:
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": [],
-                "error": f"Could not load files: {e}",
-            })
+            await self.host.file_list([], error=f"Could not load files: {e}")
             return False
 
     def _parse_files(self, items) -> list:
@@ -300,8 +389,6 @@ class MoonrakerConnection(PrinterConnection):
             })
         return result
 
-    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
-
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
         size = local_path.stat().st_size
         loop = asyncio.get_running_loop()
@@ -323,7 +410,7 @@ class MoonrakerConnection(PrinterConnection):
                               f"{body.decode('utf-8', errors='replace')[:300]}")
         return True
 
-    async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
+    async def start_file(self, filename: str, print_opts: dict | None = None) -> bool:
         name = filename.lstrip("/")
         try:
             path = f"/printer/print/start?filename={urllib.parse.quote(name)}"
@@ -333,7 +420,7 @@ class MoonrakerConnection(PrinterConnection):
             log.warning(f"[Printer {self.name}] Start print failed: {e}")
             return False
 
-    async def delete_file_moonraker(self, filename: str) -> bool:
+    async def delete_file(self, filename: str) -> bool:
         name = filename.lstrip("/")
         try:
             await self._req("DELETE", f"/server/files/gcodes/{urllib.parse.quote(name)}")
@@ -341,3 +428,65 @@ class MoonrakerConnection(PrinterConnection):
         except Exception as e:
             log.warning(f"[Printer {self.name}] Delete failed: {e}")
             return False
+
+    async def delete_files(self, names: list[str]) -> bool:
+        if not names:
+            return False
+        results = [await self.delete_file(name) for name in names]
+        return all(results)
+
+
+class MoonrakerConnection(PrinterConnection):
+    """Core printer configured with the first-party Moonraker driver.
+
+    Kept as the public class for existing callers and tests; the protocol lives
+    in MoonrakerDriver."""
+
+    driver_cls = MoonrakerDriver
+    capabilities = MoonrakerDriver.capabilities
+    limits = MoonrakerDriver.limits
+    controls_verified = MoonrakerDriver.controls_verified
+    estimated_filament = MoonrakerDriver.estimated_filament
+    tray_slots = MoonrakerDriver.tray_slots
+    silence_timeout_s = MoonrakerDriver.silence_timeout_s
+    # HTTP polling keeps the old fixed retry cadence.
+    retry_backoff = False
+
+    def __init__(self, printer_id: str, ip: str, name: str,
+                 mainboard_id: str = "", access_code: str = "") -> None:
+        super().__init__(printer_id, ip, name, mainboard_id,
+                         printer_type="moonraker", access_code=access_code)
+
+    def __getattr__(self, name: str):
+        driver = self.__dict__.get("driver")
+        if driver is not None and not name.startswith("__"):
+            return getattr(driver, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        driver = self.__dict__.get("driver")
+        if driver is not None and name in _MOONRAKER_DRIVER_ATTRS:
+            setattr(driver, name, value)
+            return
+        object.__setattr__(self, name, value)
+
+    def _apply_status(self, status: dict) -> None:
+        self.driver._apply_status(status)
+        self.status = self.driver.status
+        self.attrs = self.driver.attrs
+        self._snapshot = None
+
+    async def _fetch_version(self) -> None:
+        await self.driver._fetch_version()
+        self.attrs = self.driver.attrs
+        self._snapshot = None
+        self._note_firmware()
+
+    def _protocol_reason_hint(self) -> dict | None:
+        return self.driver.reason_hint()
+
+
+_MOONRAKER_DRIVER_ATTRS = frozenset({
+    "_req", "_expected_filament_mm", "_expected_print_time_s",
+    "_last_filename", "_print_stats_message", "_webhooks_state_message",
+})

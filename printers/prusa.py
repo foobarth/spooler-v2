@@ -1,6 +1,11 @@
 """
 Prusa printer connection via PrusaLink HTTP API (v1).
 
+The driver owns the PrusaLink protocol: HTTP polling session, status
+translation, commands and file list/upload/delete. The core
+(printers/base.py) owns reconnect/backoff, the silence watchdog, the state
+machine and the canonical browser payload.
+
 Authenticates with X-Api-Key header (the API key set in PrusaLink settings).
 Polls /api/v1/status and /api/v1/job every 2 seconds — PrusaLink has no push.
 """
@@ -13,10 +18,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import state
-from printers.base import PrinterConnection, classify_offline_reason
+from printers.base import PrinterConnection
+from printers.contract import (
+    PrinterDriver, canonical_canvas, first_num, print_state_from_status_code,
+    progress_percent, speed_factor, state_from_status_code,
+)
+from printers.protocol import decode_printinfo
 from uploads import UploadError, forward_timeout, put_file
-from printers.protocol import CMD_PAUSE, CMD_RESUME, CMD_STOP
 
 log = logging.getLogger(__name__)
 
@@ -50,19 +58,30 @@ def _int(value):
     return int(n) if n is not None else None
 
 
-class PrusaConnection(PrinterConnection):
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="prusa", access_code=access_code)
-        self._base = f"http://{self.ip}"
+class PrusaDriver(PrinterDriver):
+    type = "prusa"
+    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed"})
+    model_hints = ("prusa",)
+    access_code_label = "API key"
+    access_code_required = True
+    access_code_hint = "API key from PrusaLink settings"
+
+    def __init__(self, config: dict, host=None) -> None:
+        super().__init__(config, host)
+        self.status: dict = {}
+        self.attrs: dict = {}
         self._expected_filament_g = 0.0
-        self._last_filename       = ""
+        self._last_filename = ""
+        self._tasks: set[asyncio.Task] = set()
+
+    @property
+    def _base(self) -> str:
+        return f"http://{self.ip}"
 
     # ── HTTP helpers ──────────────────────────────────────────────────────────
 
     def _request(self, method: str, path: str, body: dict | None = None):
-        url  = f"{self._base}{path}"
+        url  = f"http://{self.ip}{path}"
         data = json.dumps(body).encode() if body is not None else None
         req  = urllib.request.Request(url, data=data, method=method)
         req.add_header("X-Api-Key", self.access_code)
@@ -81,41 +100,39 @@ class PrusaConnection(PrinterConnection):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._request, method, path, body)
 
-    # ── Connection loop ───────────────────────────────────────────────────────
+    # ── Session ───────────────────────────────────────────────────────────────
 
-    async def connect(self) -> None:
+    async def connect(self, host=None) -> None:
+        if host is not None:
+            self.host = host
         log.info(f"[Printer {self.name}] Connecting to PrusaLink at {self._base} …")
-        fail_streak = 0
+        status_data, job_data = await asyncio.gather(
+            self._req("GET", "/api/v1/status"),
+            self._safe_job(),
+        )
+        self.host.connected()
+        log.info(f"[Printer {self.name}] Connected!")
+        await self._fetch_version()
+        await self.host.broadcast()
+        self._apply_status(status_data, job_data)
+        await self.host.update(self.translate_status())
         while True:
-            try:
-                status_data, job_data = await asyncio.gather(
-                    self._req("GET", "/api/v1/status"),
-                    self._safe_job(),
-                )
-                self._mark_seen()
-                fail_streak = 0
-                if not self.connected:
-                    self.connected = True
-                    self._mark_online()
-                    log.info(f"[Printer {self.name}] Connected!")
-                    self._track_connection_for_notifications()
-                    await self._fetch_version()
-                    await self._broadcast_state()
-                self._apply_status(status_data, job_data)
-                await self._check_print_transition()
-                await self._broadcast_state()
-            except Exception as e:
-                fail_streak += 1
-                if self.connected or fail_streak == 1:
-                    log.warning(f"[Printer {self.name}] Error: {e}")
-                self._mark_offline(classify_offline_reason(e))
-                if self.connected:
-                    self.connected = False
-                    await self._broadcast_state()
-                self._track_connection_for_notifications()
-                await asyncio.sleep(POLL_INTERVAL * 3)
-                continue
             await asyncio.sleep(POLL_INTERVAL)
+            status_data, job_data = await asyncio.gather(
+                self._req("GET", "/api/v1/status"),
+                self._safe_job(),
+            )
+            self.host.mark_seen()
+            self._apply_status(status_data, job_data)
+            await self.host.update(self.translate_status())
+
+    async def close(self) -> None:
+        tasks = list(self._tasks)
+        self._tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _fetch_version(self) -> None:
         """Firmware from PrusaLink's /api/v1/info ("firmware"). Not yet confirmed
@@ -125,7 +142,8 @@ class PrusaConnection(PrinterConnection):
             version = (info or {}).get("firmware")
             if version:
                 self.attrs = {**(self.attrs or {}), "FirmwareVersion": str(version)}
-                self._note_firmware()
+                if self.host is not None:
+                    self.host.update_metadata(attrs=dict(self.attrs))
         except Exception as e:
             log.warning(f"[Printer {self.name}] Could not read the firmware version: {type(e).__name__}")
 
@@ -154,11 +172,18 @@ class PrusaConnection(PrinterConnection):
         if filename and filename != self._last_filename and status_code in (1, 3, 7):
             self._last_filename       = filename
             self._expected_filament_g = 0.0
-            asyncio.get_event_loop().create_task(self._fetch_file_filament(filename))
+            try:
+                loop = asyncio.get_running_loop()
+                task = loop.create_task(self._fetch_file_filament(filename))
+            except RuntimeError:
+                pass
+            else:
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
 
         filament_mm = None
         if self._expected_filament_g > 0 and progress is not None:
-            density     = self._estimate_density(filename)
+            density     = self._estimate_density()
             expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
             filament_mm = (progress / 100.0) * expected_mm
 
@@ -186,6 +211,10 @@ class PrusaConnection(PrinterConnection):
             "SpeedFactor":      _int(printer.get("speed")),
         }
 
+    def _estimate_density(self) -> float:
+        printer = getattr(self.host, "printer", None)
+        return getattr(printer, "filament_density", None) or 1.24
+
     async def _fetch_file_filament(self, filename: str) -> None:
         try:
             for storage in ("usb", "local"):
@@ -201,23 +230,85 @@ class PrusaConnection(PrinterConnection):
                             log.info(f"[Printer {self.name}] Expected filament: {wt}g")
                             return
                         if vol:
-                            self._expected_filament_g = float(vol) * (self.filament_density or 1.24)
+                            self._expected_filament_g = float(vol) * self._estimate_density()
                             return
                 except urllib.error.HTTPError:
                     continue
         except Exception:
             pass
 
+    def decoded_printinfo(self, status: dict | None = None) -> dict:
+        st = self.status if status is None else status
+        raw = st.get("PrintInfo") if isinstance(st, dict) else {}
+        return decode_printinfo(raw) if isinstance(raw, dict) else {}
+
+    def translate_status(self, status: dict | None = None, attrs: dict | None = None,
+                         connected: bool | None = None) -> dict:
+        st = self.status if status is None else status
+        if not isinstance(st, dict):
+            st = {}
+        at = self.attrs if attrs is None else attrs
+        if not isinstance(at, dict):
+            at = {}
+        if connected is None:
+            printer = getattr(self.host, "printer", None)
+            connected = bool(getattr(printer, "connected", True))
+        raw_pi = st.get("PrintInfo")
+        pi = decode_printinfo(raw_pi) if isinstance(raw_pi, dict) else {}
+        raw_status = {**st, "PrintInfo": pi} if "PrintInfo" in st else dict(st)
+        code = pi.get("Status")
+        fans_raw = st.get("FanSpeed")
+        if not isinstance(fans_raw, dict):
+            fans_raw = {}
+        firmware = at.get("FirmwareVersion")
+        return {
+            "state": state_from_status_code(code),
+            "print_state": print_state_from_status_code(code),
+            "phase": None,
+            "print": {
+                "filename": pi.get("Filename") or None,
+                "progress": progress_percent(pi),
+                "layer": first_num(pi, "CurrentLayer"),
+                "total_layer": first_num(pi, "TotalLayer"),
+                "time_elapsed_s": first_num(pi, "PrintTime"),
+                "time_remaining_s": first_num(pi, "RemainTime"),
+                "time_total_s": first_num(pi, "TotalTicks"),
+                "filament_mm": first_num(pi, "TotalExtrusion"),
+            },
+            "temps": {
+                "nozzle": first_num(st, "TempOfNozzle", "NozzleTemp"),
+                "nozzle_target": first_num(st, "TempTargetNozzle", "NozzleTempTarget"),
+                "bed": first_num(st, "TempOfHotbed", "BedTemp"),
+                "bed_target": first_num(st, "TempTargetHotbed", "BedTempTarget"),
+                "chamber": first_num(st, "TempOfBox", "ChamberTemp"),
+                "chamber_target": first_num(st, "TempTargetBox"),
+            },
+            "fans": {
+                "part": first_num(fans_raw, "part"),
+                "aux": first_num(fans_raw, "aux"),
+                "chamber": first_num(fans_raw, "chamber"),
+            },
+            "speed_factor": speed_factor(st, pi),
+            "canvas": canonical_canvas(st.get("canvas_info")),
+            "reason": None,
+            "firmware_version": str(firmware) if firmware else None,
+            "camera_url": None,
+            "camera_connected": None,
+            "attrs": dict(at),
+            "raw_status": raw_status,
+            "levelling": bool(connected and code in self.levelling_statuses),
+        }
+
     # ── Commands ───────────────────────────────────────────────────────────────
 
-    async def send_cmd(self, cmd, data=None) -> bool:
-        if cmd == CMD_PAUSE:
-            return await self._job_action("pause")
-        if cmd == CMD_RESUME:
-            return await self._job_action("resume")
-        if cmd == CMD_STOP:
-            return await self._job_delete()
-        return True  # ignore unsupported commands (light, speed, etc.)
+    async def pause(self) -> bool:
+        return await self._job_action("pause")
+
+    async def resume(self) -> bool:
+        return await self._job_action("resume")
+
+    async def stop(self) -> bool:
+        return await self._job_delete()
 
     async def _job_action(self, action: str) -> bool:
         try:
@@ -241,15 +332,10 @@ class PrusaConnection(PrinterConnection):
         try:
             raw   = await self._req("GET", "/api/v1/files/usb")
             files = self._parse_files(raw)
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": files,
-            })
+            await self.host.file_list(files)
             return True
         except Exception as e:
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": [],
-                "error": f"Could not load files: {e}",
-            })
+            await self.host.file_list([], error=f"Could not load files: {e}")
             return False
 
     def _parse_files(self, raw) -> list:
@@ -281,8 +367,6 @@ class PrusaConnection(PrinterConnection):
                 result.extend(self._parse_files(f["children"]))
         return result
 
-    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed"})
-
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
         # PrusaLink v1: PUT /api/v1/files/{storage}/{path}. Not yet verified
         # against a real printer.
@@ -304,7 +388,7 @@ class PrusaConnection(PrinterConnection):
                               f"{body.decode('utf-8', errors='replace')[:300]}")
         return True
 
-    async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
+    async def start_file(self, filename: str, print_opts: dict | None = None) -> bool:
         name = filename.lstrip("/").removeprefix("usb/").removeprefix("local/")
         for storage in ("usb", "local"):
             try:
@@ -321,7 +405,7 @@ class PrusaConnection(PrinterConnection):
         log.info(f"[Printer {self.name}] File not found for print: {filename}")
         return False
 
-    async def delete_file_prusa(self, filename: str) -> bool:
+    async def delete_file(self, filename: str) -> bool:
         name = filename.lstrip("/").removeprefix("usb/").removeprefix("local/")
         for storage in ("usb", "local"):
             try:
@@ -334,3 +418,61 @@ class PrusaConnection(PrinterConnection):
                 return False
         log.info(f"[Printer {self.name}] File not found for delete: {filename}")
         return False
+
+    async def delete_files(self, names: list[str]) -> bool:
+        if not names:
+            return False
+        results = [await self.delete_file(name) for name in names]
+        return all(results)
+
+
+class PrusaConnection(PrinterConnection):
+    """Core printer configured with the first-party Prusa driver.
+
+    Kept as the public class for existing callers and tests; the protocol lives
+    in PrusaDriver."""
+
+    driver_cls = PrusaDriver
+    capabilities = PrusaDriver.capabilities
+    limits = PrusaDriver.limits
+    controls_verified = PrusaDriver.controls_verified
+    estimated_filament = PrusaDriver.estimated_filament
+    tray_slots = PrusaDriver.tray_slots
+    silence_timeout_s = PrusaDriver.silence_timeout_s
+    # HTTP polling keeps the old fixed retry cadence.
+    retry_backoff = False
+
+    def __init__(self, printer_id: str, ip: str, name: str,
+                 mainboard_id: str = "", access_code: str = "") -> None:
+        super().__init__(printer_id, ip, name, mainboard_id,
+                         printer_type="prusa", access_code=access_code)
+
+    def __getattr__(self, name: str):
+        driver = self.__dict__.get("driver")
+        if driver is not None and not name.startswith("__"):
+            return getattr(driver, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        driver = self.__dict__.get("driver")
+        if driver is not None and name in _PRUSA_DRIVER_ATTRS:
+            setattr(driver, name, value)
+            return
+        object.__setattr__(self, name, value)
+
+    def _apply_status(self, status_data: dict, job_data: dict) -> None:
+        self.driver._apply_status(status_data, job_data)
+        self.status = self.driver.status
+        self.attrs = self.driver.attrs
+        self._snapshot = None
+
+    async def _fetch_version(self) -> None:
+        await self.driver._fetch_version()
+        self.attrs = self.driver.attrs
+        self._snapshot = None
+        self._note_firmware()
+
+
+_PRUSA_DRIVER_ATTRS = frozenset({
+    "_req", "_expected_filament_g", "_last_filename",
+})

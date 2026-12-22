@@ -1,11 +1,10 @@
 """Temporary compatibility adapter for the drivers not yet on the contract.
 
-Slice 1 moves CC1 to the driver contract.  CC2, PrusaLink and Moonraker keep
-their existing legacy ``PrinterConnection`` subclasses until slices 3/4, but
-they are described and translated through this adapter so the registry, the
-canonical snapshot and the semantic operations have one seam.  Slice 5 deletes
-this module once every built-in driver pushes snapshots and implements the
-operations itself.
+CC1, PrusaLink and Moonraker run on the driver contract.  CC2 keeps its legacy
+``PrinterConnection`` subclass until its own change lands, but it is described
+and translated through this adapter so the registry, the canonical snapshot and
+the semantic operations have one seam.  Slice 5 deletes this module once every
+built-in driver pushes snapshots and implements the operations itself.
 """
 
 from __future__ import annotations
@@ -169,26 +168,8 @@ class CC2CompatibilityAdapter(CompatibilityAdapter):
         await printer.send_cmd(1002)
 
 
-class PrusaCompatibilityAdapter(CompatibilityAdapter):
-    type = "prusa"
-
-    # Bulk delete stays the legacy no-op send_cmd path until slice 4; only the
-    # per-file delete existed before this refactor.
-    async def delete_file(self, printer, filename: str) -> bool:
-        return await printer.delete_file_prusa(filename)
-
-
-class MoonrakerCompatibilityAdapter(CompatibilityAdapter):
-    type = "moonraker"
-
-    async def delete_file(self, printer, filename: str) -> bool:
-        return await printer.delete_file_moonraker(filename)
-
-
 _ADAPTERS: dict[str, CompatibilityAdapter] = {
     "cc2": CC2CompatibilityAdapter(),
-    "prusa": PrusaCompatibilityAdapter(),
-    "moonraker": MoonrakerCompatibilityAdapter(),
 }
 
 
