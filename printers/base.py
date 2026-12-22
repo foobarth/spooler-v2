@@ -1096,6 +1096,11 @@ class PrinterConnection:
             if isinstance(status, dict):
                 for key in ("TempOfNozzle", "TempOfHotbed", "BedTemp"):
                     status.pop(key, None)
+        # Notifications read the last snapshot, which the reconnect broadcasts
+        # again before the printer has said anything.
+        if self._snapshot is not None:
+            temps = self._snapshot.get("temps") or {}
+            self._snapshot = {**self._snapshot, "temps": {**temps, "nozzle": None, "bed": None}}
 
     # ── Subclass contract ──────────────────────────────────────────────────────
 
