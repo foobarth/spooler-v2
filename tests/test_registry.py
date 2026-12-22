@@ -9,9 +9,8 @@ from printers.compat import (
     CC2CompatibilityAdapter, adapter_for, snapshot_from_legacy,
 )
 from printers.contract import DriverError, DriverMetadata, PrinterDriver
-from printers.moonraker import MoonrakerConnection
-from printers.prusa import PrusaConnection
-from printers.protocol import CMD_DELETE_FILES
+from printers.moonraker import MoonrakerConnection, MoonrakerDriver
+from printers.prusa import PrusaConnection, PrusaDriver
 
 
 def test_builtin_types_are_registered_descriptors():
@@ -27,7 +26,7 @@ def test_builtin_types_are_registered_descriptors():
     assert registry.get("moonraker").connection_cls is MoonrakerConnection
 
 
-def test_cc1_is_on_the_contract_and_the_others_are_compat_adapters():
+def test_builtin_drivers_on_the_contract_and_cc2_is_the_only_compat_adapter():
     cc1 = registry.descriptor("cc1")
     assert cc1.compat is False
     assert cc1.silence_timeout_s == CC1Driver.silence_timeout_s == 45
@@ -37,14 +36,23 @@ def test_cc1_is_on_the_contract_and_the_others_are_compat_adapters():
     assert isinstance(p, CC1Connection)
     assert isinstance(p.driver, CC1Driver)
 
-    for kind, cls in (("cc2", CC2Connection), ("prusa", PrusaConnection),
-                      ("moonraker", MoonrakerConnection)):
+    for kind, cls, driver_cls in (
+            ("prusa", PrusaConnection, PrusaDriver),
+            ("moonraker", MoonrakerConnection, MoonrakerDriver)):
         entry = registry.descriptor(kind)
-        assert entry.compat is True
-        assert adapter_for(kind) is not None
+        assert entry.compat is False
+        assert adapter_for(kind) is None
         assert entry.capabilities == frozenset(cls.capabilities)
         obj = make_printer(kind, "p1", "192.0.2.1", "Bench")
         assert isinstance(obj, cls)
+        assert isinstance(obj.driver, driver_cls)
+
+    entry = registry.descriptor("cc2")
+    assert entry.compat is True
+    assert adapter_for("cc2") is not None
+    assert entry.capabilities == frozenset(CC2Connection.capabilities)
+    obj = make_printer("cc2", "p1", "192.0.2.1", "Bench")
+    assert isinstance(obj, CC2Connection)
 
 
 def test_unknown_type_raises_readable_error():
@@ -140,35 +148,24 @@ async def test_cc2_compat_adapter_speed_modes_and_delete(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prusa_and_moonraker_compat_adapters_delete(monkeypatch):
+async def test_prusa_and_moonraker_delete_through_their_drivers(monkeypatch):
     pr = PrusaConnection("p1", "192.0.2.1", "Prusa")
     mr = MoonrakerConnection("p2", "192.0.2.2", "Moonraker")
     called = []
-    sent = []
 
-    async def prusa_delete(name):
-        called.append(("prusa", name))
-        return True
+    async def prusa_req(method, path, body=None):
+        called.append(("prusa", method, path))
+        return {}
 
-    async def moon_delete(name):
-        called.append(("moonraker", name))
-        return True
+    async def moon_req(method, path, body=None):
+        called.append(("moonraker", method, path))
+        return {}
 
-    async def send_cmd(cmd, data=None):
-        sent.append((cmd, data))
-        return True
-
-    monkeypatch.setattr(pr, "delete_file_prusa", prusa_delete)
-    monkeypatch.setattr(mr, "delete_file_moonraker", moon_delete)
-    monkeypatch.setattr(pr, "send_cmd", send_cmd)
-    monkeypatch.setattr(mr, "send_cmd", send_cmd)
+    monkeypatch.setattr(pr.driver, "_req", prusa_req)
+    monkeypatch.setattr(mr.driver, "_req", moon_req)
     assert await pr.delete_file("a.gcode") is True
     assert await mr.delete_file("b.gcode") is True
-    # Bulk delete keeps the old send_cmd path on these two legacy adapters.
-    assert await pr.delete_files(["a.gcode", "b.gcode"]) is True
-    assert await mr.delete_files(["c.gcode"]) is True
-    assert called == [("prusa", "a.gcode"), ("moonraker", "b.gcode")]
-    assert sent == [
-        (CMD_DELETE_FILES, {"FileList": ["a.gcode", "b.gcode"]}),
-        (CMD_DELETE_FILES, {"FileList": ["c.gcode"]}),
+    assert called == [
+        ("prusa", "DELETE", "/api/v1/files/usb/a.gcode"),
+        ("moonraker", "DELETE", "/server/files/gcodes/b.gcode"),
     ]
