@@ -2,7 +2,6 @@
 external API can never act on a printer, whatever its key allows."""
 
 import asyncio
-import io
 import json
 
 import httpx
@@ -13,6 +12,7 @@ import auth
 import features
 import http_external_api
 import http_handler
+import http_ui_printers
 import state
 import transport
 from features import Feature, FeatureError
@@ -111,33 +111,18 @@ class _ForbiddenPrinter:
 
 def _call(method, path, key=None, body=None):
     raw = json.dumps(body).encode() if body is not None else b""
-    if path.startswith("/api/external/"):
-        headers = {"Authorization": f"Bearer {key}" if key else "",
-                   "Content-Length": str(len(raw))}
-        async def go():
-            app = transport.create_app()
-            async with httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
-                    base_url="http://test") as c:
-                return await c.request(method, path, headers=headers, content=raw)
-        r = asyncio.run(go())
-        return r.status_code, r.content
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
-    hdrs = {"Authorization": f"Bearer {key}" if key else "", "Content-Length": str(len(raw))}
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    try:
-        getattr(h, f"do_{method}")()
-    except AttributeError as e:         # a method this handler doesn't implement
-        if "do_" not in str(e):
-            raise
-        return 405, b""
-    out = h.wfile.getvalue()
-    head, _, payload = out.partition(b"\r\n\r\n")
-    return (int(out.split(b" ")[1]) if out else 0), payload
+    headers = {"Authorization": f"Bearer {key}" if key else "",
+               "Content-Length": str(len(raw))}
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    r = asyncio.run(go())
+    return r.status_code, r.content
 
 
 PRINTER_ID = "0" * 32
@@ -200,38 +185,52 @@ def test_external_printer_list_exposes_state_only(monkeypatch):
 
 # ── Spoolman through the proxy is only as private as Spooler ─────────────────
 
+async def _fake_proxy(method, sm_path, body=None):
+    from api_models import json_response
+    return json_response({"proxied": sm_path, "method": method})
+
+
 @pytest.mark.parametrize("path, status", [
     ("/api/v1/spool", 401), ("/api/v1/filament?limit=5", 401),
     ("/spoolman/", 302), ("/spoolman/spool", 302), ("/spoolman", 302),
 ])
 def test_the_spoolman_proxy_needs_login(path, status, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: True)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     proxied = []
-    monkeypatch.setattr(http_handler.SPHandler, "_proxy_spoolman_ui",
-                        lambda self, *a, **k: proxied.append(a))
+
+    async def fake(*a, **k):
+        proxied.append(a)
+        return await _fake_proxy(*a, **k)
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", fake)
     got, _ = _call("GET", path)
     assert got == status and proxied == []
 
 
 def test_the_spoolman_proxy_still_works_when_signed_in(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: True)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda h: True)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    monkeypatch.setattr(auth, "_auth_ok", lambda h: True)
     proxied = []
-    monkeypatch.setattr(http_handler.SPHandler, "_proxy_spoolman_ui",
-                        lambda self, *a, **k: proxied.append(a))
+
+    async def fake(method, path, body=None):
+        proxied.append((method, path))
+        return await _fake_proxy(method, path, body)
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", fake)
     _call("GET", "/api/v1/spool")
     _call("GET", "/spoolman/")
     assert proxied == [("GET", "/api/v1/spool"), ("GET", "/")]
 
 
 def test_posting_to_spoolman_needs_the_proxy_switched_on(monkeypatch):
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda h: True)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: False)
+    monkeypatch.setattr(auth, "_auth_ok", lambda h: True)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     proxied = []
-    monkeypatch.setattr(http_handler.SPHandler, "_proxy_spoolman_ui",
-                        lambda self, *a, **k: proxied.append(a))
+
+    async def fake(*a, **k):
+        proxied.append(a)
+        return await _fake_proxy(*a, **k)
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", fake)
     status, _ = _call("POST", "/api/v1/spool", body={"filament_id": 1})
     assert status == 404 and proxied == []
 
@@ -239,17 +238,19 @@ def test_posting_to_spoolman_needs_the_proxy_switched_on(monkeypatch):
 # ── backups need backup.manage; old sessions end with the account or password ──
 
 def _call_as(method, path, token, body=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
     raw = json.dumps(body).encode() if body is not None else b""
-    hdrs = {"Cookie": f"{auth.SESSION_COOKIE}={token}" if token else "", "Content-Length": str(len(raw))}
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    return int(out.split(b" ")[1]), out.partition(b"\r\n\r\n")[2]
+    headers = {"Cookie": f"{auth.SESSION_COOKIE}={token}" if token else "",
+               "Content-Length": str(len(raw))}
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    r = asyncio.run(go())
+    return r.status_code, r.content
 
 
 @pytest.fixture

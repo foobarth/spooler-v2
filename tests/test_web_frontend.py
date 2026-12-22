@@ -8,6 +8,7 @@ import pytest
 
 import http_common
 import http_handler
+import http_ui_printers
 import transport
 
 
@@ -43,7 +44,7 @@ def build(tmp_path, monkeypatch):
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", b)
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
     monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: False)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     return b
 
 
@@ -118,11 +119,17 @@ def test_the_old_frontends_folder_is_gone():
 
 def test_our_pages_win_over_the_spoolman_proxy(build, monkeypatch):
     """With the Spoolman UI proxied, an unknown page used to go to Spoolman. /spools is ours."""
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: True)
+    from starlette.responses import Response
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     _, body = _get("/spools")
     assert b"<title>spools</title>" in body
     called = []
-    monkeypatch.setattr(http_handler.SPHandler, "_proxy_spoolman_ui", lambda self, m, p: called.append(p))
+
+    async def proxy(method, path, body=None):
+        called.append(path)
+        return Response(content=b'{"ok": true}', status_code=200,
+                        headers={"Content-Type": "application/json"})
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", proxy)
     _get("/spool/show/3")
     assert called == ["/"]
 
@@ -131,7 +138,7 @@ def test_without_a_build_the_pages_say_how_to_build_it(tmp_path, monkeypatch):
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", tmp_path / "missing")
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
     monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: False)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     for path in ("/", "/login", "/queue"):
         head, body = _get(path)
         assert _status(head) == "503" and "text/html" in head, (path, head)
@@ -210,7 +217,7 @@ def test_the_changelog_is_served_without_a_web_build_too(tmp_path, monkeypatch):
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", tmp_path / "nothing-built")
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
     monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: False)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     f = tmp_path / "changelog.json"
     f.write_text('[{"version": "9.9.9"}]')
     monkeypatch.setattr(persistence, "CHANGELOG_FILE", f)
@@ -229,6 +236,7 @@ def test_the_version_file_lives_at_the_repo_root():
     """Release tooling (docker.yml, the smoke test, install-web.sh) reads it
     from here, so it does not depend on which frontend is shipped."""
     import persistence
-    root = http_handler.Path(http_handler.__file__).parent
+    from pathlib import Path
+    root = Path(http_handler.__file__).parent
     assert (root / "changelog.json") == persistence.CHANGELOG_FILE
     assert persistence.CHANGELOG_FILE.is_file()

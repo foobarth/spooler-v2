@@ -1,9 +1,11 @@
 """HTTP-level checks for RBAC: the permission gate, the users/roles admin API,
 auth-status exposing the caller's role, and job-cancel ownership."""
 
+import asyncio
 import io
 import json
 
+import httpx
 import pytest
 
 import auth
@@ -27,10 +29,41 @@ def _session(username: str) -> str:
     return auth._create_session(username)
 
 
+def _is_ported(path: str) -> bool:
+    p = path.split("?", 1)[0]
+    if p in ("/api/printers", "/api/printer-types", "/api/control/log",
+             "/api/control/idle-guard", "/spoolman", "/api/spoolman"):
+        return True
+    return p.startswith(("/api/camera/", "/api/snapshot/", "/api/thumbnail/",
+                         "/api/upload/", "/api/spoolman/", "/api/v1/", "/spoolman/"))
+
+
+def _asgi(method, path, cookie=None, raw=b""):
+    headers = {"Content-Length": str(len(raw))}
+    if cookie:
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        import transport
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+    return asyncio.run(go())
+
+
 def _call(method, path, cookie=None, body=None):
+    raw = json.dumps(body).encode() if body is not None else b""
+    if _is_ported(path):
+        r = _asgi(method, path, cookie, raw)
+        try:
+            data = r.json() if r.content else None
+        except Exception:
+            data = None
+        return r.status_code, data
     h = object.__new__(http_handler.SPHandler)
     h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
-    raw = json.dumps(body).encode() if body is not None else b""
     hdrs = {"Content-Length": str(len(raw))}
     if cookie:
         hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
@@ -792,7 +825,7 @@ def test_history_pictures_need_visibility_of_the_prints_printer(two_printers):
 
 
 def test_the_thumbnail_of_a_hidden_printer_is_not_fetched(two_printers, monkeypatch):
-    import http_proxy
+    import http_ui_printers
     import state
 
     class _Connection:
@@ -816,7 +849,7 @@ def test_the_thumbnail_of_a_hidden_printer_is_not_fetched(two_printers, monkeypa
 
     p2 = state.printers["p2"]
     p2.printer_type, p2.ip = "cc1", "192.0.2.20"
-    monkeypatch.setattr(http_proxy.http.client, "HTTPConnection", lambda *a, **k: _Connection())
+    monkeypatch.setattr(http_ui_printers.http.client, "HTTPConnection", lambda *a, **k: _Connection())
     worker = _restricted_user()
 
     status, _, _ = _raw_call("GET", "/api/thumbnail/p2/x.gcode", worker)
@@ -836,6 +869,11 @@ def test_per_user_printer_override_in_api(two_printers):
 # ── the queue's preview pictures ─────────────────────────────────────────────
 
 def _raw_call(method, path, cookie=None):
+    if _is_ported(path):
+        r = _asgi(method, path, cookie)
+        head = f"HTTP/1.1 {r.status_code}\r\n" + "\r\n".join(
+            f"{k.title()}: {v}" for k, v in r.headers.items())
+        return r.status_code, head, r.content
     h = object.__new__(http_handler.SPHandler)
     h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
     hdrs = {"Content-Length": "0"}

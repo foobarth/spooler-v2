@@ -2,17 +2,20 @@
 password. Only the camera and snapshot reads take it; a key with `view` (the
 read and write scopes) for that printer may, nothing else changes."""
 
+import asyncio
 import base64
-import io
 
+import httpx
 import pytest
 
 import api_tokens
 import auth
 import features
 import http_handler
+import http_ui_printers
 import persistence
 import state
+import transport
 import users
 
 A, B = "a" * 32, "b" * 32
@@ -25,6 +28,7 @@ class _FakePrinter:
         self.name = pid
         self.printer_type = "cc2"
         self.connected = True
+        self.camera_url = "http://192.0.2.10/cam"
         self.status = {}
 
     def to_dict(self):
@@ -45,10 +49,12 @@ def world(monkeypatch):
     # The stream itself is the camera proxy's: here it only says who got through.
     streamed = []
 
-    def fake_proxy(self):
-        streamed.append(self.path)
-        self._json({"streamed": self.path}, 200)
-    monkeypatch.setattr(http_handler.SPHandler, "_proxy_camera", fake_proxy)
+    async def fake_stream(printer):
+        path = f"/api/camera/{printer.id}"
+        streamed.append(path)
+        from api_models import json_response
+        return json_response({"streamed": path}, 200)
+    monkeypatch.setattr(http_ui_printers, "_stream_camera", fake_stream)
     persistence.append_history({"id": A, "timestamp": "2026-10-06T21:00:00", "printer_id": "p1",
                                 "printer_name": "p1", "filename": "a.gcode", "end_state": "complete",
                                 "snapshot": True})
@@ -67,22 +73,22 @@ def _basic(password, user="spooler"):
 
 
 def _call(method, path, authorization=None, cookie=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
     hdrs = {"Content-Length": "0"}
     if authorization is not None:
         hdrs["Authorization"] = authorization
     if cookie:
         hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(b""), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    head, _, payload = h.wfile.getvalue().partition(b"\r\n\r\n")
-    lines = head.decode("latin-1").split("\r\n")
-    headers = dict(line.split(": ", 1) for line in lines[1:] if ": " in line)
-    return int(lines[0].split(" ")[1]), headers, payload
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=hdrs)
+
+    r = asyncio.run(go())
+    headers = {k.lower(): v for k, v in r.headers.items()}
+    return r.status_code, headers, r.content
 
 
 def _key(scope="read", printers=("p1",)):
@@ -136,7 +142,7 @@ def test_a_revoked_key_is_refused_at_once(world):
     assert _call("GET", "/api/camera/p1", _basic(key))[0] == 200
     api_tokens.revoke(record["id"])
     status, headers, _ = _call("GET", "/api/camera/p1", _basic(key))
-    assert status == 401 and headers["WWW-Authenticate"] == 'Basic realm="Spooler"'
+    assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
 
 
 @pytest.mark.parametrize("authorization", [
@@ -148,13 +154,13 @@ def test_a_revoked_key_is_refused_at_once(world):
 ])
 def test_a_bad_or_malformed_credential_is_refused_with_a_basic_challenge(world, authorization):
     status, headers, _ = _call("GET", "/api/camera/p1", authorization)
-    assert status == 401 and headers["WWW-Authenticate"] == 'Basic realm="Spooler"'
+    assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
     assert world == []
 
 
 def test_no_credential_at_all_gets_the_basic_challenge(world):
     status, headers, _ = _call("GET", "/api/camera/p1")
-    assert status == 401 and headers["WWW-Authenticate"] == 'Basic realm="Spooler"'
+    assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
 
 
 def test_wrong_keys_count_toward_the_lock_out(world):

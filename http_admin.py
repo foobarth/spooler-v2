@@ -45,7 +45,6 @@ from backup import (
 from features import FeatureError
 from features import describe_all as describe_all_features, is_enabled, requires_feature, set_enabled
 from pathlib import Path
-import plugins.checks as plugin_checks
 from plugins import host as plugin_host
 from plugins import install as plugin_install
 import me
@@ -352,65 +351,6 @@ class AdminMixin(HandlerBase):
             return
         self._json(storage_inventory.build_report(visible_printer_ids=self._visible_printer_ids()))
 
-    @requires_feature("file_upload")
-    def _handle_upload(self):
-        """POST /api/upload/<printer_id>?name=<file>&start=0|1 with the raw
-        file as the request body. The body is streamed to DATA_DIR/uploads/
-        in chunks, then handed to the printer connection."""
-        parsed = urllib.parse.urlparse(self.path)
-        params = urllib.parse.parse_qs(parsed.query)
-        printer_id = urllib.parse.unquote(parsed.path[len("/api/upload/"):])
-        printer = state.printers.get(printer_id)
-        if not printer or not self._can_see_printer(printer_id):
-            self._json({"error": "Printer not found"}, 404)
-            return
-        start_after = params.get("start", ["0"])[0] in ("1", "true")
-        refused = uploads.refusal(printer, start_after)
-        if refused:
-            self._json({"error": refused[1]}, refused[0])
-            return
-        with uploads.reserved(printer_id) as got:
-            if not got:
-                self._json({"error": "An upload to this printer is already in progress"}, 409)
-                return
-            self._upload_to_printer(printer, printer_id, params, start_after)
-
-    def _upload_to_printer(self, printer, printer_id: str, params: dict, start_after: bool) -> None:
-        local_path = None
-        try:
-            name = uploads.sanitize_filename(params.get("name", [""])[0])
-            length = int(self.headers.get("Content-Length", 0))
-            try:
-                local_path = uploads.save_stream(self.rfile, length, name)
-            except uploads.UploadError as e:
-                # An oversized/invalid body was not read; the connection can't
-                # be reused safely.
-                self.close_connection = True
-                self._json({"error": str(e)}, 413 if "too large" in str(e) else 400)
-                return
-            uploads.on_file_uploaded(printer_id, local_path, name)
-            loop = http_common.ws_loop()
-            if loop is None:
-                self._json({"error": "Server not ready"}, 503)
-                return
-            # the owner attributes the print in history (Me page)
-            if uploads.send(printer, local_path, name, start_after, current_user(self), loop,
-                            source="upload", permissions=auth.caller_permissions(self)):
-                self._json({"ok": True, "filename": name, "started": start_after})
-            else:
-                self._json({"error": "Upload succeeded but starting the print failed",
-                            "filename": name}, 502)
-        except plugin_checks.PrintStartBlocked as e:
-            self._json({"error": str(e)}, 409)
-        except uploads.UploadError as e:
-            self._json({"error": str(e)}, 400 if str(e).startswith(("Invalid", "Unsupported")) else 502)
-        except Exception as e:
-            log.warning(f"[Upload] {printer_id} failed: {e}")
-            self._json({"error": f"Upload failed: {e}"}, 500)
-        finally:
-            if local_path is not None:
-                local_path.unlink(missing_ok=True)
-
     @requires_feature("job_queue")
     def _handle_queue_list(self):
         jobs = job_queue.list_jobs()
@@ -684,23 +624,6 @@ class AdminMixin(HandlerBase):
         except Exception as e:
             log.warning(f"[Queue] confirm failed for {printer_id}: {e}")
             self._json({"error": f"Could not start the print: {e}"}, 500)
-
-    def _handle_printer_types(self):
-        """GET /api/printer-types — the registry-backed list for Settings → Printers."""
-        from printers import registry as driver_registry
-        self._json([
-            {
-                "type": d.type,
-                "name": d.metadata.label or d.type,
-                "capabilities": sorted(d.capabilities),
-                "access_code_label": d.metadata.access_code_label,
-                "access_code_required": bool(d.metadata.access_code_required),
-                "access_code_hint": d.metadata.access_code_hint,
-                "builtin": bool(d.builtin),
-                "plugin": d.plugin,
-            }
-            for d in driver_registry.REGISTRY.descriptors()
-        ])
 
     # ── plugin settings, secrets and actions (#144 §7) ──────────────────────
 

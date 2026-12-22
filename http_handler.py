@@ -10,7 +10,6 @@ import urllib.parse
 import urllib.request
 import urllib.error
 from http.server import SimpleHTTPRequestHandler
-from pathlib import Path
 
 import os
 import diagnostics
@@ -23,16 +22,14 @@ import users
 from backup import list_auto_backups
 from features import describe_all as describe_all_features, is_enabled
 from persistence import DATA_DIR, load_history
-from spoolman import get_spoolman_db, get_spoolman_url
+from spoolman import get_spoolman_db
 import http_common
 from http_external import ExternalRoutesMixin
-from http_proxy import ProxyMixin
 from http_forensics import ForensicsMixin
 from http_admin import AdminMixin
 from http_requests import RequestsMixin
 import config
 import control
-import idle_guard
 import auth
 import job_queue
 import me
@@ -50,13 +47,6 @@ KEY_FILE  = DATA_DIR / "key.pem"
 
 MAX_BODY = 100 * 1024 * 1024  # 100 MB
 EXTERNAL_MAX_BODY = 16 * 1024  # the external API only ever takes a few bytes of JSON
-
-
-def proxy_spoolman_enabled() -> bool:
-    # Read live (not a module constant) so a change in Settings -> Integrations
-    # takes effect immediately -- every call site below already calls this
-    # function rather than checking a cached value.
-    return config.get("spoolman.proxy")
 
 
 def _server_settings_readonly() -> dict:
@@ -103,7 +93,7 @@ def ensure_ssl_cert() -> bool:
         return False
 
 
-class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, RequestsMixin, SimpleHTTPRequestHandler):
+class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, RequestsMixin, SimpleHTTPRequestHandler):
     """Serve the frontend (web/build) and handle /api/ calls."""
 
     def __init__(self, *args, **kwargs):
@@ -155,42 +145,9 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
         self._json({"error": "forbidden", "need": perm}, 403)
         return False
 
-    # The API key reading a camera or snapshot (#149), set by _camera_gate on
-    # this request only; None everywhere else.
-    _camera_key: dict | None = None
-
-    def _camera_gate(self) -> bool:
-        """The camera and snapshot reads' login check: a browser session as
-        before, or an API key with `view` as the Basic password (#149). Sends
-        the refusal and returns False otherwise."""
-        reader = auth.camera_reader(self, keys_on=is_enabled("external_api"))
-        if reader.kind == "refused":
-            if reader.status == 429:
-                self._json({"error": "Too many failed attempts, try again later"}, 429)
-                return False
-            body = json.dumps({"error": "Unauthorized"}).encode()
-            self._record_server_error(401)
-            self.send_response(401)
-            if reader.challenge:
-                self.send_header("WWW-Authenticate", 'Basic realm="Spooler"')
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return False
-        if reader.kind == "key":
-            if not api_tokens.has_scope(reader.key or {}, "view"):
-                self._json({"error": "This key can't read cameras: make one with the scope 'read'"}, 403)
-                return False
-            self._camera_key = reader.key
-        return True
-
     def _can_see_printer(self, printer_id: str) -> bool:
         """Whether the signed-in user is allowed to see/act on this printer.
-        Login off or no bound identity (single-admin/tests) → yes. A camera
-        read by API key (#149): the key's own printer set."""
-        if self._camera_key is not None:
-            return api_tokens.covers(self._camera_key, printer_id)
+        Login off or no bound identity (single-admin/tests) → yes."""
         if not AUTH_ENABLED:
             return True
         user = current_user(self)
@@ -271,14 +228,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             return users.ALL_PRINTERS
         return users.printer_scope_for(user, state.printers)
 
-    def _require_printer(self, printer_id: str) -> bool:
-        """Guard a per-printer endpoint; 403 (as 'not found' so hidden printers
-        stay invisible) when the user may not see it."""
-        if self._can_see_printer(printer_id):
-            return True
-        self._json({"error": "Printer not found"}, 404)
-        return False
-
     def _session_cookie(self, token: str, clear: bool = False) -> str:
         is_secure = SECURE_COOKIES or getattr(self.server, "_is_https", False)
         return auth.session_cookie(token, clear=clear, secure=is_secure)
@@ -290,35 +239,9 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             return None
         return self.rfile.read(raw) if raw else None
 
-    # ── Camera proxy ──────────────────────────────────────────────────────────
-
-    # ── External API (other programs, API-key auth) ──────────────────────────
-
-    # ── Thumbnail proxy ───────────────────────────────────────────────────────
-    # CC1: http://{ip}:80/thumbnail/{bare_filename}  (no auth needed)
-    # CC2: no accessible thumbnail endpoint — skipped client-side
-
-    # ── Spoolman proxy ────────────────────────────────────────────────────────
-
     # ── HTTP verbs ────────────────────────────────────────────────────────────
 
     def do_GET(self):
-        # Camera endpoints sit above the session gate: they carry their own
-        # guards — per-user visibility (with the session check the global gate
-        # would have done). The snapshot URL carries a print's history id; the
-        # handler resolves its printer and checks visibility. Home Assistant
-        # gets the camera through MQTT instead.
-        if self.path.startswith("/api/snapshot/"):
-            # The id is a print's history id, not a printer id: the handler
-            # resolves it and checks whether its printer is visible.
-            if self._camera_gate():
-                self._handle_snapshot()
-            return
-        if self.path.startswith("/api/camera/"):
-            pid = urllib.parse.unquote(self.path[len("/api/camera/"):].split("?")[0])
-            if self._camera_gate() and self._require_printer(pid):
-                self._proxy_camera()
-            return
         if self.path == "/api/notification-settings":
             if not self._check_auth():
                 return
@@ -328,52 +251,10 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
         if not self._check_auth():
             return
 
-        # Spoolman — either proxy through our server or redirect directly to it.
-        # After the login check: Spoolman has no login of its own, so through the
-        # proxy it is only as private as Spooler is.
-        if self.path in ("/spoolman", "/spoolman/"):
-            if proxy_spoolman_enabled():
-                if self.path == "/spoolman":
-                    self.send_response(302)
-                    self.send_header("Location", "/spoolman/")
-                    self.end_headers()
-                else:
-                    self._proxy_spoolman_ui("GET", "/")
-            else:
-                self.send_response(302)
-                self.send_header("Location", get_spoolman_url() + "/")
-                self.end_headers()
-            return
-        if proxy_spoolman_enabled() and self.path.startswith("/spoolman/"):
-            sm_path = self.path[len("/spoolman"):]
-            self._proxy_spoolman_ui("GET", sm_path or "/")
-            return
-        # Spoolman's own JS calls /api/v1/ directly — only proxy when enabled
-        if proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("GET", self.path)
-            return
-
         if self.path == "/api/my-notifications":
             self._handle_my_notifications_get()
-        elif self.path.split("?")[0] == "/api/control/log":
-            # Advanced-control command log, for one printer (?printer=<id>) or all the user can see.
-            if self._require("printer.advanced"):
-                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                ids = self._visible_printer_ids()
-                want_list = q.get("printer") or []
-                want = want_list[0] if want_list else None
-                if want:
-                    ids = ids & {want}
-                names = {pid: p.name for pid, p in state.printers.items()}
-                self._json(control.read_log(ids, names))
         elif self.path == "/api/me":
             self._json(self._me_profile())
-        elif self.path == "/api/control/idle-guard":
-            # Idle guard setting and, per visible printer, seconds until its heaters turn off.
-            if self._require("printer.advanced"):
-                self._json({"minutes": idle_guard.minutes(),
-                            "can_edit": has_permission(self, "settings.manage"),
-                            "printers": {pid: idle_guard.seconds_left(pid) for pid in self._visible_printer_ids()}})
         elif self.path == "/api/my-channels":
             self._handle_my_channels_get()
         elif self.path == "/api/features":
@@ -438,17 +319,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._handle_history_csv()
         elif self.path.split("?")[0] == "/api/history/export":
             self._handle_history_export()
-        elif self.path.startswith("/api/thumbnail/"):
-            self._proxy_thumbnail()
-        elif self.path.split("?")[0] == "/api/printer-types":
-            if self._require("view"):
-                self._handle_printer_types()
-        elif self.path == "/api/printers":
-            visible = self._visible_printer_ids()
-            # Versionless route kept for the 2.5 client during the #186 window:
-            # null becomes the old 0/"" defaults; canonical state keeps null.
-            self._json([http_common.legacy_printer_payload(p.to_dict())
-                        for p in state.printers.values() if p.id in visible])
         elif self.path == "/api/history":
             self._json(load_history(printer_ids=self._visible_history_printer_ids()))
         elif self.path == "/api/queue":
@@ -503,22 +373,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
         elif self.path.startswith("/api/backups/"):
             if self._require("backup.manage"):
                 self._handle_backup_file_download()
-        elif self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("GET", self.path[len("/api/spoolman"):], None)
-        elif (
-            # Spoolman's own client-side routes, when its UI is proxied.
-            proxy_spoolman_enabled()
-            and "text/html" in self.headers.get("Accept", "")
-            and self.path not in ("/", "")
-            and not Path(self.path.split("?")[0]).suffix
-        ):
-            self._proxy_spoolman_ui("GET", "/")
-        elif (
-            # Spoolman's static assets (favicon, logos) when its UI is proxied.
-            proxy_spoolman_enabled()
-            and Path(self.path.lstrip("/").split("?")[0] or "index.html").suffix
-        ):
-            self._proxy_spoolman_ui("GET", self.path.split("?")[0])
         else:
             self._json({"error": "Not found"}, 404)
 
@@ -573,13 +427,7 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
         if self.path.startswith("/api/requests/"):
             self._handle_requests_update()
             return
-        if proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("PATCH", self.path, self._read_body())
-            return
-        if self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("PATCH", self.path[len("/api/spoolman"):], self._read_body())
-        else:
-            self._json({"error": "Not found"}, 404)
+        self._json({"error": "Not found"}, 404)
 
     def do_DELETE(self):
         if not self._check_auth():
@@ -653,13 +501,7 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             ok = api_tokens.revoke(urllib.parse.unquote(self.path[len("/api/api-tokens/"):]))
             self._json({"ok": True} if ok else {"error": "No such key"}, 200 if ok else 404)
             return
-        if proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("DELETE", self.path)
-            return
-        if self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("DELETE", self.path[len("/api/spoolman"):], None)
-        else:
-            self._json({"error": "Not found"}, 404)
+        self._json({"error": "Not found"}, 404)
 
     def do_POST(self):
         if not self._check_auth():
@@ -756,13 +598,6 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             else:
                 self._handle_plugin_action(urllib.parse.unquote(plugin_id),
                                            urllib.parse.unquote(action_key))
-        elif proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("POST", self.path, self._read_body())
-        elif self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("POST", self.path[len("/api/spoolman"):], self._read_body())
-        elif self.path.startswith("/api/upload/"):
-            if self._require("print.start"):
-                self._handle_upload()
         elif self.path.split("?")[0] == "/api/queue/upload":     # the file's name and requirements come in the query
             if self._require("print.queue"):
                 self._handle_queue_upload()

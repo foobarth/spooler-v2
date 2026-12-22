@@ -179,8 +179,11 @@ def test_put_file_sends_raw_body_and_headers(tmp_path, server):
 
 def test_file_upload_feature_registered_and_gates_handler():
     assert features.FEATURES["file_upload"].default is True
-    import http_handler
-    assert http_handler.SPHandler._handle_upload._feature_gate == "file_upload"
+    import http_ui_printers
+    assert http_ui_printers._feature_gate("file_upload") is None
+    features.set_enabled("file_upload", False)
+    err = http_ui_printers._feature_gate("file_upload")
+    assert err is not None and err.status_code == 403
 
 
 def test_supports_upload_flags():

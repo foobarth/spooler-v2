@@ -37,7 +37,7 @@ ROOT_MODULES = {
     "http_forensics.py",
     "http_handler.py",
     "http_moonraker.py",
-    "http_proxy.py",
+    "http_ui_printers.py",
     "http_requests.py",
     "idle_guard.py",
     "job_queue.py",
