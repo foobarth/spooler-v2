@@ -226,9 +226,14 @@ def _wire_job_queue() -> None:
         if print_id and job_id:
             await asyncio.to_thread(job_queue.link_print, print_id, job_id)
 
+    async def queue_changed(payload: dict) -> None:
+        if features.is_enabled("job_queue"):
+            await state.broadcast_to_browsers({"type": "queue_changed"})
+
     state.subscribe("print_started", started)
     state.subscribe("print_ended", ended)
     state.subscribe("print_record_changed", linked)
+    state.subscribe("queue_changed", queue_changed)
 
 
 def _wire_auto_light() -> None:
