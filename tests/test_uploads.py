@@ -286,7 +286,7 @@ async def test_cc2_upload_start_reports_why_the_start_was_refused(tmp_path, monk
     async def refuse(name, print_opts=None):
         p.start_error = "Choose a Canvas slot for each filament in the Print dialog before starting."
         return False
-    monkeypatch.setattr(p, "start_print_file", refuse)
+    monkeypatch.setattr(p.driver, "start_file", refuse)
     f = tmp_path / "a.gcode"; f.write_bytes(b"G28\n")
     with pytest.raises(uploads.UploadError, match="Choose a Canvas slot"):
         await p.upload_file(f, "a.gcode", start_after=True)

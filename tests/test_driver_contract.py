@@ -444,6 +444,6 @@ async def test_host_callbacks_and_storage(tmp_path, monkeypatch, broadcasts):
 
 
 def test_legacy_compat_drivers_keep_the_fixed_five_second_retry_delay():
-    from printers.cc2 import CC2Connection
-    p = CC2Connection("p1", "192.0.2.10", "CC2")
+    from printers.prusa import PrusaConnection
+    p = PrusaConnection("p1", "192.0.2.10", "Prusa")
     assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5

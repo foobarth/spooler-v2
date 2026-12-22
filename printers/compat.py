@@ -1,11 +1,11 @@
 """Temporary compatibility adapter for the drivers not yet on the contract.
 
-Slice 1 moves CC1 to the driver contract.  CC2, PrusaLink and Moonraker keep
-their existing legacy ``PrinterConnection`` subclasses until slices 3/4, but
-they are described and translated through this adapter so the registry, the
-canonical snapshot and the semantic operations have one seam.  Slice 5 deletes
-this module once every built-in driver pushes snapshots and implements the
-operations itself.
+CC1 and CC2 run on the driver contract. PrusaLink and Moonraker keep their
+existing legacy ``PrinterConnection`` subclasses until slice 4, but they are
+described and translated through this adapter so the registry, the canonical
+snapshot and the semantic operations have one seam. Slice 5 deletes this module
+once every built-in driver pushes snapshots and implements the operations
+itself.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 
 from printers.contract import (
-    DriverError, canonical_canvas, first_num, print_state_from_status_code,
+    canonical_canvas, first_num, print_state_from_status_code,
     progress_percent, speed_factor, state_from_status_code,
 )
 from printers.protocol import (
@@ -121,7 +121,6 @@ class CompatibilityAdapter:
     """The clearly named temporary adapter for a legacy protocol."""
 
     type: str = ""
-    CC2_SPEED_MODES = {50: 0, 100: 1, 130: 2, 160: 3}
 
     def snapshot(self, printer) -> dict:
         return snapshot_from_legacy(printer)
@@ -147,28 +146,6 @@ class CompatibilityAdapter:
         await printer.send_cmd(CMD_STATUS, {})
 
 
-class CC2CompatibilityAdapter(CompatibilityAdapter):
-    type = "cc2"
-
-    async def set_speed(self, printer, percent: int) -> bool:
-        mode = self.CC2_SPEED_MODES.get(int(percent))
-        if mode is None:
-            raise DriverError("Speed must be 50, 100, 130 or 160 % on this printer")
-        return await printer.send_cmd(1031, {"mode": mode})
-
-    async def delete_files(self, printer, names: list[str]) -> bool:
-        return await printer.delete_files(names)
-
-    async def delete_file(self, printer, filename: str) -> bool:
-        return await printer.delete_files([filename])
-
-    async def after_light_change(self, printer) -> None:
-        await asyncio.sleep(0.5)
-        await printer.send_cmd(1002)
-        await asyncio.sleep(1.5)
-        await printer.send_cmd(1002)
-
-
 class PrusaCompatibilityAdapter(CompatibilityAdapter):
     type = "prusa"
 
@@ -186,7 +163,6 @@ class MoonrakerCompatibilityAdapter(CompatibilityAdapter):
 
 
 _ADAPTERS: dict[str, CompatibilityAdapter] = {
-    "cc2": CC2CompatibilityAdapter(),
     "prusa": PrusaCompatibilityAdapter(),
     "moonraker": MoonrakerCompatibilityAdapter(),
 }

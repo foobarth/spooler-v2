@@ -4,11 +4,9 @@ import pytest
 
 from printers import PRINTER_TYPES, make_printer, registry
 from printers.cc1 import CC1Connection, CC1Driver
-from printers.cc2 import CC2Connection
-from printers.compat import (
-    CC2CompatibilityAdapter, adapter_for, snapshot_from_legacy,
-)
-from printers.contract import DriverError, DriverMetadata, PrinterDriver
+from printers.cc2 import CC2Connection, CC2Driver
+from printers.compat import adapter_for, snapshot_from_legacy
+from printers.contract import DriverMetadata, PrinterDriver
 from printers.moonraker import MoonrakerConnection
 from printers.prusa import PrusaConnection
 from printers.protocol import CMD_DELETE_FILES
@@ -27,7 +25,7 @@ def test_builtin_types_are_registered_descriptors():
     assert registry.get("moonraker").connection_cls is MoonrakerConnection
 
 
-def test_cc1_is_on_the_contract_and_the_others_are_compat_adapters():
+def test_cc1_and_cc2_are_on_the_contract_and_the_others_are_compat_adapters():
     cc1 = registry.descriptor("cc1")
     assert cc1.compat is False
     assert cc1.silence_timeout_s == CC1Driver.silence_timeout_s == 45
@@ -37,14 +35,24 @@ def test_cc1_is_on_the_contract_and_the_others_are_compat_adapters():
     assert isinstance(p, CC1Connection)
     assert isinstance(p.driver, CC1Driver)
 
-    for kind, cls in (("cc2", CC2Connection), ("prusa", PrusaConnection),
-                      ("moonraker", MoonrakerConnection)):
+    cc2 = registry.descriptor("cc2")
+    assert cc2.compat is False
+    assert cc2.silence_timeout_s == CC2Driver.silence_timeout_s == 15
+    assert cc2.capabilities == CC2Connection.capabilities
+    assert cc2.tray_slots == 4
+    assert cc2.access_code_label == "MQTT password" and cc2.access_code_required is True
+    obj2 = make_printer("cc2", "p1", "192.0.2.1", "Bench")
+    assert isinstance(obj2, CC2Connection)
+    assert isinstance(obj2.driver, CC2Driver)
+
+    for kind, cls in (("prusa", PrusaConnection), ("moonraker", MoonrakerConnection)):
         entry = registry.descriptor(kind)
         assert entry.compat is True
         assert adapter_for(kind) is not None
         assert entry.capabilities == frozenset(cls.capabilities)
         obj = make_printer(kind, "p1", "192.0.2.1", "Bench")
         assert isinstance(obj, cls)
+    assert adapter_for("cc2") is None
 
 
 def test_unknown_type_raises_readable_error():
@@ -89,8 +97,8 @@ def test_builtin_driver_cannot_be_unregistered_or_shadowed_by_a_plugin():
     assert registry.has("cc1")
 
 
-def test_compatibility_adapter_translates_a_legacy_snapshot_and_speed():
-    p = CC2Connection("p1", "192.0.2.1", "Bench")
+def test_compatibility_adapter_translates_a_legacy_snapshot():
+    p = PrusaConnection("p1", "192.0.2.1", "Bench")
     p.connected = True
     p.status = {
         "PrintInfo": {"Status": 3, "Filename": "box.gcode", "CurrentLayer": 10,
@@ -106,37 +114,11 @@ def test_compatibility_adapter_translates_a_legacy_snapshot_and_speed():
     assert snap["print"]["progress"] == 40
     assert snap["temps"]["nozzle"] == 210 and snap["temps"]["bed_target"] == 65
     assert snap["speed_factor"] == 130
-    assert adapter_for("cc2").snapshot(p)["state"] == "printing"
+    assert adapter_for("prusa").snapshot(p)["state"] == "printing"
     d = p.to_dict()
     assert d["state"] == "printing" and d["progress"] == 40
     assert d["nozzle_temp"] == 210 and d["speed_factor"] == 130
     assert d["status"]["PrintInfo"]["Filename"] == "box.gcode"
-
-
-@pytest.mark.asyncio
-async def test_cc2_compat_adapter_speed_modes_and_delete(monkeypatch):
-    p = CC2Connection("p1", "192.0.2.1", "Bench")
-    sent = []
-    deleted = []
-
-    async def send_cmd(cmd, data=None):
-        sent.append((cmd, data))
-        return True
-
-    async def delete_files(names):
-        deleted.append(list(names))
-        return True
-
-    monkeypatch.setattr(p, "send_cmd", send_cmd)
-    monkeypatch.setattr(p, "delete_files", delete_files)
-    adapter = adapter_for("cc2")
-    assert isinstance(adapter, CC2CompatibilityAdapter)
-    assert await p.set_speed(130) is True
-    assert sent[-1] == (1031, {"mode": 2})
-    with pytest.raises(DriverError, match="50, 100, 130 or 160"):
-        await p.set_speed(120)
-    await p.delete_file("a.gcode")
-    assert deleted == [["a.gcode"]]
 
 
 @pytest.mark.asyncio
