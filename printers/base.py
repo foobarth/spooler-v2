@@ -86,6 +86,11 @@ HOT_IDLE_AFTER_PRINT_END_S = 15 * 60
 # A hot nozzle must have been idle this long before the warning: a CC1 starting
 # a print reports "no print" for a moment between auto-leveling and homing.
 HOT_IDLE_SETTLE_S = 60
+# After an outage this long, a pre-outage hot reading is old news: the printer
+# may have cooled while Spooler was disconnected, so coming back cold must not
+# announce a cool-down. Short drops keep the hot state so a cooling across the
+# gap is still reported, and the hover latches are never cleared by an outage.
+COOLED_STALE_OFFLINE_S = 10 * 60
 
 
 def classify_print_transition(prev_status, cur_status) -> str | None:
@@ -1070,9 +1075,27 @@ class PrinterConnection:
         self.offline_reason = reason
 
     def _mark_online(self) -> None:
-        """A connection succeeded: the previous outage's reason no longer applies."""
+        """A connection succeeded: the previous outage's reason no longer applies.
+        After a long outage a pre-outage hot reading is stale -- the printer may
+        have cooled while disconnected -- so clear only the hot flags, leaving
+        the hover latches alone. A short drop changes neither."""
+        if self.offline_since is not None and time.time() - self.offline_since >= COOLED_STALE_OFFLINE_S:
+            self._notif_state["nozzle_hot_seen"] = False
+            self._notif_state["bed_hot_seen"] = False
+            self._drop_stale_temperatures()
         self.offline_reason = None
         self.offline_since = None
+
+    def _drop_stale_temperatures(self) -> None:
+        """Forget pre-outage temperature readings after a long outage: the
+        next broadcast must not re-arm the hot flags from them, and the card
+        shows no temperature until the first real reading arrives. A contract
+        driver has its own status and publishes it with the next message,
+        which can be attributes only, so the readings go there too."""
+        for status in (self.status, getattr(self.driver, "status", None)):
+            if isinstance(status, dict):
+                for key in ("TempOfNozzle", "TempOfHotbed", "BedTemp"):
+                    status.pop(key, None)
 
     # ── Subclass contract ──────────────────────────────────────────────────────
 
@@ -1101,6 +1124,9 @@ class PrinterConnection:
         driver = self.driver
         if driver is None:
             return
+        # A new session re-reads the active tray: the first snapshot after a
+        # reconnect must call _on_tray_change even when the slot is unchanged.
+        self._prev_active_tray_id = -2
         self._driver_reason = None
         self.sync_driver_config()
         error: BaseException | None = None
