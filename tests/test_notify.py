@@ -674,6 +674,48 @@ def test_bed_cooled_fires_once_when_the_bed_crosses_below_the_threshold():
     assert p.emitted.count("bed_cooled") == 1   # once
 
 
+def test_cooled_notifications_do_not_fire_after_the_printer_was_offline():
+    """A printer powered off hot and powered on cold hours later must not
+    announce a cool-down: Spooler did not see the bed/nozzle cool, and the
+    hot state from before the outage is stale."""
+    push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
+                              "bed_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    def at(status, nozzle, bed):
+        p.status = {"PrintInfo": {"Status": status},
+                    "TempOfNozzle": nozzle, "TempOfHotbed": bed}
+        p._check_notifications()
+
+    at(3, 210, 60)          # printing hot, armed
+    p._mark_offline("silent")
+    at(0, 25, 25)           # powered back on hours later, already cold
+    assert p.emitted.count("nozzle_cooled") == 0
+    assert p.emitted.count("bed_cooled") == 0
+
+
+def test_cooled_notifications_still_fire_if_the_printer_is_hot_after_reconnecting():
+    push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
+                              "bed_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    def at(status, nozzle, bed):
+        p.status = {"PrintInfo": {"Status": status},
+                    "TempOfNozzle": nozzle, "TempOfHotbed": bed}
+        p._check_notifications()
+
+    at(3, 210, 60)          # hot before a connection blip
+    p._mark_offline("timeout")
+    at(0, 120, 55)          # still hot after reconnect: arms the new watch
+    at(0, 45, 39)           # then cools while Spooler is connected
+    assert p.emitted.count("nozzle_cooled") == 1
+    assert p.emitted.count("bed_cooled") == 1
+
+
 def test_bed_cooled_does_not_refire_while_hovering_at_the_threshold():
     """Tonight's live finding: the bed hovered at the threshold and each dip
     re-fired (10.5 min apart — past the spam guard). After a fire, re-arming

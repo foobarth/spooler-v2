@@ -709,6 +709,13 @@ class PrinterConnection:
         if self.offline_since is None:
             self.offline_since = time.time()
         self.offline_reason = reason
+        # The hot state was last seen before the outage. If the printer is
+        # powered off hot and comes back cold hours later, that is not an
+        # observed cool-down: re-arm only from readings after reconnecting.
+        self._notif_state["nozzle_hot_seen"] = False
+        self._notif_state["nozzle_cool_latched"] = False
+        self._notif_state["bed_hot_seen"] = False
+        self._notif_state["bed_cool_latched"] = False
 
     def _mark_online(self) -> None:
         """A connection succeeded: the previous outage's reason no longer applies."""
