@@ -43,4 +43,15 @@ describe('theme contrast', () => {
 	it.each([':root', '.dark'] as const)('text on the orange main button is readable in %s', (mode) => {
 		expect(contrast(token(mode, 'primary-foreground'), token(mode, 'primary'))).toBeGreaterThanOrEqual(4.5);
 	});
+
+	// The active menu item: orange text on the page, on a card, and on its own 15 % orange fill.
+	it.each([':root', '.dark'] as const)('orange text is readable in %s', (mode) => {
+		const ink = token(mode, 'primary-ink');
+		const linear = (a: number, b: number) => a * 0.15 + b * 0.85;
+		const toSrgb = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+		const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+		const orange = token(mode, 'primary').map(toSrgb);
+		const tint = token(mode, 'sidebar').map((v, i) => toLinear(linear(orange[i], toSrgb(v)))) as Rgb;
+		for (const ground of [token(mode, 'background'), token(mode, 'card'), tint]) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+	});
 });

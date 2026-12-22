@@ -13,8 +13,9 @@
 	import Footer from '#lib/spooler/Footer.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { navItems } from '#lib/spooler/nav.svelte.js';
+	import { splitTabs } from '#lib/spooler/tabs.js';
 	import { requests } from '#lib/spooler/requests.svelte.js';
-	import { Menu, WifiOff } from '@lucide/svelte';
+	import { Ellipsis, WifiOff } from '@lucide/svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -34,7 +35,7 @@
 		if (requests.allowed) requests.load();
 	});
 
-	const tabs = $derived(navItems().filter((n) => n.tab));
+	const bar = $derived(splitTabs(navItems()));
 	let menuOpen = $state(false);
 </script>
 
@@ -52,15 +53,8 @@
 	</aside>
 
 	<div class="flex min-w-0 flex-1 flex-col">
-		<!-- Phones: a top bar with the menu, and a tab bar at the bottom. -->
-		<div class="bg-background/90 sticky top-0 z-30 flex items-center gap-2 border-b px-3 py-2 backdrop-blur md:hidden">
-			<Sheet.Root bind:open={menuOpen}>
-				<Sheet.Trigger class="hover:bg-accent grid size-10 place-items-center rounded-md" aria-label="Menu"><Menu class="size-5" /></Sheet.Trigger>
-				<Sheet.Content side="left" class="bg-sidebar flex w-72 flex-col px-3 py-4">
-					<Sheet.Title class="sr-only">Menu</Sheet.Title>
-					<NavContent onnavigate={() => (menuOpen = false)} />
-				</Sheet.Content>
-			</Sheet.Root>
+		<!-- Phones: a top bar with the logo, and a tab bar at the bottom; its More opens the whole menu. -->
+		<div class="bg-background/90 sticky top-0 z-30 flex items-center gap-2 border-b px-4 py-2.5 backdrop-blur md:hidden">
 			<img src={asset('icon.svg')} alt="" class="size-7" />
 			<span class="font-semibold">Spooler</span>
 			<div class="flex-1"></div>
@@ -72,14 +66,24 @@
 			<Footer />
 		</main>
 
-		<nav class="bg-background/95 fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Main">
-			{#each tabs as n (n.label)}
+		<nav class="bg-background/95 fixed inset-x-0 bottom-0 z-30 grid auto-cols-fr grid-flow-col border-t pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden" aria-label="Main">
+			{#each bar.tabs as n (n.label)}
 				<a href={n.href} aria-current={n.active ? 'page' : undefined}
-					class="relative flex flex-col items-center gap-1 py-2 text-2xs {n.active ? 'text-primary' : 'text-muted-foreground'}">
+					class="relative flex flex-col items-center gap-1 py-2 text-2xs {n.active ? 'text-primary-ink' : 'text-muted-foreground'}">
 					<n.icon class="size-5" />{n.label}
 					{#if n.count}<Badge class="absolute left-1/2 top-1 ml-2 h-4 min-w-4 justify-center px-1 py-0 text-3xs leading-none">{n.count}</Badge>{/if}
 				</a>
 			{/each}
+			<Sheet.Root bind:open={menuOpen}>
+				<Sheet.Trigger class="relative flex flex-col items-center gap-1 py-2 text-2xs {bar.more.active ? 'text-primary-ink' : 'text-muted-foreground'}">
+					<Ellipsis class="size-5" />More
+					{#if bar.more.count}<Badge class="absolute left-1/2 top-1 ml-2 h-4 min-w-4 justify-center px-1 py-0 text-3xs leading-none">{bar.more.count}</Badge>{/if}
+				</Sheet.Trigger>
+				<Sheet.Content side="right" class="bg-sidebar flex w-72 flex-col px-3 py-4">
+					<Sheet.Title class="sr-only">Menu</Sheet.Title>
+					<NavContent onnavigate={() => (menuOpen = false)} />
+				</Sheet.Content>
+			</Sheet.Root>
 		</nav>
 	</div>
 </div>

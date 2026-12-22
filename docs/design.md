@@ -29,6 +29,7 @@ The interface colours are tokens in `layout.css`, written in OKLCH. Light values
 | Token | What it is for | Dark | Light |
 |---|---|---|---|
 | `primary` | Main action, active item, progress | `#f96119` | `#ea5300` |
+| `primary-ink` | Orange text and icons on a page, a card or a 15 % orange fill | `#ff823f` | `#992f00` |
 | `background` | Page | `#0a0a0a` | `#fafafa` |
 | `card` | Cards, dialogs, menus | `#141416` | `#ffffff` |
 | `foreground` | Text | `#f5f5f5` | `#18181b` |
@@ -37,7 +38,7 @@ The interface colours are tokens in `layout.css`, written in OKLCH. Light values
 | `border` | Lines and outlines | white 10 % | ink 12 % |
 | `destructive` | Destructive buttons (Delete, Stop) | `#f14445` | `#df2225` |
 
-The orange is a step darker in light mode so it stays readable on white. Text and icons on an orange fill (`primary-foreground`) are near-black in both modes: white on the orange is only about 3:1.
+The orange is a step darker in light mode so it stays readable on white. Text and icons on an orange fill (`primary-foreground`) are near-black in both modes: white on the orange is only about 3:1. Orange *text* is `primary-ink`, darker in light mode and lighter in dark mode: `primary` itself is too weak for text.
 
 ### State colours
 
@@ -85,7 +86,10 @@ Filament colours come from the spool and are shown as they are, in a round swatc
 - **Badges and pills use sentence case:** capitalise the first word and proper names or firmware identifiers (`Service due`, `Untested`, `In queue`); keep compact prefixes such as `fw 02.02.00.03` as they are.
 - A control keeps its place. A state change may add or hide an action (Pause and Stop appear
   while printing), but the controls already there do not move — on the printer card the power
-  button stays at the far left, with pause and stop next to it.
+  button stays at the far left, with pause and stop next to it, right under the picture. Messages
+  and planned events go below the controls, so they never push them down.
+- Text on the camera picture sits on a dark gradient inside a `dark` wrapper, in both modes, so it
+  reads on a bright picture too.
 - A destructive action always asks first, with the shared confirm dialog (`ask()`).
 - Results show as a toast (svelte-sonner): short, one line where possible.
 

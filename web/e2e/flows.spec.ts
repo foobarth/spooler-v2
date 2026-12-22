@@ -318,7 +318,7 @@ test('at 360 px the menu opens and closes and bottom navigation reaches the queu
 	await page.goto('/');
 	await expect(page.getByRole('heading', { name: 'Printers', exact: true })).toBeVisible();
 
-	const menuButton = page.getByRole('button', { name: 'Menu' });
+	const menuButton = page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /More/ });
 	await expect(menuButton).toBeVisible();
 	await menuButton.click();
 	const sheet = page.getByRole('dialog');

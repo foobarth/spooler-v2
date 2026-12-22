@@ -60,13 +60,6 @@ export function effectiveSpeed(p: Printer): number | null {
 	return Math.round((move * factor) / 100);
 }
 
-/** Whether a committed slider value is a stop the user moved to. Bits UI updates and commits
- *  on a plain click of the thumb too, which must not become a printer command; a keyboard step
- *  has no pointer-down (null) and always counts as a move. */
-export function speedPicked(start: number | null, value: number): boolean {
-	return start === null || value !== start;
-}
-
 export const isActive = (p: Printer) => ['printing', 'preparing', 'pausing', 'paused', 'stopping'].includes(p.state);
 
 /** What the power button's tooltip says: switch state, auto-off, or why it is disabled. */
@@ -192,8 +185,8 @@ export function badgeText(p: Printer): string {
 
 type Planned = { kind: GcodeEvent['kind']; layer: number; z?: number | string | null; pct?: number | null; color: string; material: string };
 
-/** What the file plans, as positions on the progress bar, and the next one with its ETA:
- *  pauses and filament changes from one list (#396), so the card shows one "next" line.
+/** What the file plans, as positions on the progress bar, and the next two with their ETA:
+ *  pauses and filament changes from one list (#396), so the card lists the nearest ones together.
  *  The bar is time-based, so an event goes where the slicer's own time position
  *  puts it (pct, from its M73 P lines, #168); without one, by its share of the
  *  layers, which is only right when every layer takes the same time. A server that
@@ -226,31 +219,32 @@ function timeline(p: Printer, events: Planned[], now: number) {
 	// (#303): an event stays next until the printer's layer (from 1) is the
 	// event's (from 0) + 1. Without a layer from the printer, the time mark decides.
 	// Sorting is stable, so on one layer the file's order stands.
-	const next = layer > 0
-		? list.filter((x) => x.layer + 1 > layer).sort((a, b) => a.layer - b.layer)[0]
+	const ahead = layer > 0
+		? list.filter((x) => x.layer + 1 > layer).sort((a, b) => a.layer - b.layer)
 		: byTime
-			? timed.filter((x) => (x.pct as number) > progress).sort((a, b) => (a.pct as number) - (b.pct as number))[0]
-			: undefined;
-	if (!next) return { ticks, next: null };
-	// The file's own figure for a pause (#158); else the time left, shared out
-	// by time position, or else evenly over the layers left.
-	const fromFile = next.kind === 'pause' ? p.eta?.pause_in_s?.[String(next.layer)] : undefined;
-	const share = !(p.time_remaining != null && p.time_remaining > 0)
-		? null
-		: byTime && Number.isFinite(next.pct)
-			? progress < 100 ? Math.round((p.time_remaining * ((next.pct as number) - progress)) / (100 - progress)) : null
-			: total > layer ? Math.round(((p.time_remaining ?? 0) * (next.layer - layer)) / (total - layer)) : null;
-	const raw = fromFile != null ? fromFile : share;
-	// Past its time mark but not yet reached: due any moment, not "in the past".
-	const eta = raw == null ? null : Math.max(0, raw);
-	// The file's events count layers from 0; the printer and the slicer from 1.
-	return {
-		ticks,
-		next: { kind: next.kind, layer: next.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: next.z ?? null, color: next.color, material: next.material }
+			? timed.filter((x) => (x.pct as number) > progress).sort((a, b) => (a.pct as number) - (b.pct as number))
+			: [];
+	const timedEvent = (x: Planned) => {
+		// The file's own figure for a pause (#158); else the time left, shared out
+		// by time position, or else evenly over the layers left. Nothing while
+		// paused: like the finish time, it only counts again on resume.
+		const fromFile = x.kind === 'pause' ? p.eta?.pause_in_s?.[String(x.layer)] : undefined;
+		const share = !(p.time_remaining != null && p.time_remaining > 0)
+			? null
+			: byTime && Number.isFinite(x.pct)
+				? progress < 100 ? Math.round((p.time_remaining * ((x.pct as number) - progress)) / (100 - progress)) : null
+				: total > layer ? Math.round(((p.time_remaining ?? 0) * (x.layer - layer)) / (total - layer)) : null;
+		const raw = isPaused(p) ? null : fromFile != null ? fromFile : share;
+		// Past its time mark but not yet reached: due any moment, not "in the past".
+		const eta = raw == null ? null : Math.max(0, raw);
+		// The file's events count layers from 0; the printer and the slicer from 1.
+		return { kind: x.kind, layer: x.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: x.z ?? null, color: x.color, material: x.material };
 	};
+	const upcoming = ahead.slice(0, 2).map(timedEvent);
+	return { ticks, next: upcoming[0] ?? null, upcoming };
 }
 
-/** The card's one "next" line for fileEvents()'s next event. */
+/** The card's line for one of fileEvents()'s upcoming events. */
 export function nextEventText(n: { kind: Planned['kind']; layer: number; eta: number | null; at: string | null; z: number | string | null; color: string; material: string }): string {
 	const what = n.kind === 'pause' ? 'Pause' : n.material ? `Filament change to ${n.material}` : 'Filament change';
 	const when = n.eta == null ? '' : n.eta < 60 ? ' · any moment' : ` · ~${duration(n.eta)}, around ${n.at}`;
@@ -511,4 +505,20 @@ export function lastPrint(entries: LastPrintEntry[], printerId: string, now = ne
 		layers: e.total_layers != null ? `${e.current_layer ?? '—'} / ${e.total_layers}` : null,
 		filament: e.filament_g ? `${e.filament_g.toFixed(1)} g` : null
 	};
+}
+
+// Above this a switched-off nozzle or bed is still worth keeping fingers away from.
+const HOT = 45;
+
+/** How the card shows a temperature: what the heater is doing, and its tone. "own" is the
+ *  sensor's own colour, for a printer in use; "hot" warns about one that is off but not
+ *  yet cold; "plain" needs no attention. An unreported target says nothing. */
+export function tempView(now: number | null | undefined, target: number | null | undefined, inUse: boolean): { tone: 'own' | 'hot' | 'plain'; note: string } {
+	const on = target != null && target > 0;
+	const hot = now != null && now >= HOT;
+	const tone = inUse || on ? 'own' : hot ? 'hot' : 'plain';
+	if (now == null || target == null) return { tone, note: '' };
+	if (!on) return { tone, note: hot ? 'cooling, hot' : 'off' };
+	const verb = now < target - 3 ? 'heating to' : now > target + 3 ? 'cooling to' : 'holding';
+	return { tone, note: `${verb} ${Math.round(target)}°` };
 }

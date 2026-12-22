@@ -27,10 +27,10 @@ The **Printers** page has a card for each printer you may see. A card shows:
 
 
 - **Status**: idle, preparing, printing, paused, complete, cancelled or error. While a printer prepares, the card says what it's doing: heating, homing, levelling or loading filament. When a print pauses or fails, it shows the printer's reason and error code, with the text the printer shows on its own screen.
-- **Camera**: the printer's live picture, sent through Spooler behind your login (see [Camera](camera.md)).
+- **Camera**: the printer's live picture, with the printer's name and the print's progress on it, sent through Spooler behind your login (see [Camera](camera.md)).
 - **Progress**: percentage, current and total layers, time spent, time left and when it should be done.
-- **Pauses and filament changes**: what the slicer planned in the file. A pause (`M600`) is a yellow mark on the progress bar. A filament change in a multi-colour print is a mark in the colour it changes to. Under the bar, one line says what comes next, at which layer and about when. Spooler reads these from files it has seen, such as ones sent through Spooler or the queue; filament changes are read from OrcaSlicer and ElegooSlicer files.
-- **Temperatures**: nozzle, bed and chamber, each with its target.
+- **Pauses and filament changes**: what the slicer planned in the file. A pause (`M600`) is a yellow mark on the progress bar. A filament change in a multi-colour print is a mark in the colour it changes to. Under the controls, the next two are listed: what, at which layer and about when. While the print is paused the times are left out. Spooler reads these from files it has seen, such as ones sent through Spooler or the queue; filament changes are read from OrcaSlicer and ElegooSlicer files.
+- **Temperatures**: nozzle, bed and chamber, and what each heater is doing: heating to or holding its target, off, or off but still hot. The numbers have colour while the printer is in use or still hot.
 - **Filament**: what this print has used so far, and the spool or Canvas slot it comes from (see [Spools](spools.md)).
 - **Errors**: a recent error with its code and the printer's own wording.
 
@@ -50,7 +50,7 @@ Under **Settings → Notifications** you can choose to be told when a printer's 
 
 From the card:
 
-- **Pause**, **Resume** and **Stop** the print. Stop asks first.
+- **Pause**, **Resume** and **Stop** the print. Stop asks first. While the printer is idle, **Print a file** takes their place.
 - **Speed**: silent, balanced, sport or ludicrous (Centauri Carbon printers).
 - **Light**: on and off.
 

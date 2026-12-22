@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { PASSWORD, signIn, watch } from './helpers';
+import { PASSWORD, dress, signIn, watch } from './helpers';
 
 const PAGES = [
 	'/', '/queue', '/requests', '/spools', '/stats', '/service', '/me', '/settings',
@@ -106,14 +106,14 @@ test('a user without the permission gets "no access" on admin pages and does not
 test("a request someone makes shows up in the Inbox count on the Printers page", async ({ page, browser }) => {
 	await signIn(page, 'boss');
 	await page.goto('/');
-	const inbox = page.getByText('Inbox', { exact: true }).locator('xpath=..');
-	await expect(inbox).toContainText('0 waiting');
+	const inbox = page.getByRole('list', { name: 'Summary' });
+	await expect(inbox).toContainText('0 in inbox');
 	const emma = await (await browser.newContext()).newPage();
 	await signIn(emma, 'emma');
 	const r = await emma.request.post('/api/requests', { data: { title: 'Garmin mount', url: 'https://example.com/model', quantity: 1 } });
 	expect(r.ok()).toBeTruthy();
 	await page.reload();
-	await expect(inbox).toContainText('1 waiting');
+	await expect(inbox).toContainText('1 in inbox');
 });
 
 // Everything a thumb needs must be inside its card, its dialog and the screen (docs/design.md: 360 px).
@@ -174,4 +174,72 @@ test('every switch in Settings has a name', async ({ page }) => {
 		await expect(page.getByRole('switch').first()).toBeVisible();
 		await expect(page.getByRole('switch', { name: /^$/ }), path).toHaveCount(0);
 	}
+});
+
+test.describe('the printer card', () => {
+	const events = [
+		{ kind: 'pause', layer: 79, z: '16.0', pct: 67 },
+		{ kind: 'filament_change', layer: 99, z: '20.0', pct: 83, tool: 1, color: '#e06a2b', material: 'PETG' }
+	];
+	const print = { filename: 'a-really-long-file-name-for-the-shelf-bracket_0.2mm_PLA_2h30m.gcode', progress: 42, layer: 51, total_layer: 120, time_elapsed: 2460, time_remaining: 3360, gcode_events: events, nozzle_temp: 220, nozzle_target: 220 };
+	const states = [
+		{ state: 'idle' },
+		{ ...print, state: 'printing' },
+		{ ...print, state: 'paused', state_reason: { kind: 'pause', initiated_by: 'printer', message: 'Filament ran out', code: 1 } },
+		{ ...print, state: 'error', state_reason: { kind: 'error', initiated_by: 'printer', message: 'Nozzle clog detected', code: 103 } }
+	];
+
+	for (const width of [360, 1500]) {
+		test(`keeps every control in its place from idle to error at ${width} px`, async ({ page }) => {
+			await page.setViewportSize({ width, height: 900 });
+			const show = await dress(page, 'mock-cc1');
+			await signIn(page, 'boss');
+			await page.goto('/');
+			const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' });
+			const places: Record<string, unknown> = {};
+			for (const s of states) {
+				await show(s);
+				await expect(card.getByText(new RegExp(`^${s.state}\\b`, 'i')).first()).toBeVisible();
+				const top = (await card.boundingBox())!;
+				const at = async (name: RegExp) => {
+					const b = (await card.getByRole('button', { name }).boundingBox())!;
+					return [Math.round(b.x - top.x), Math.round(b.y - top.y)];
+				};
+				places[s.state] = [await at(/^Light o/), await at(/^Advanced control$/)];
+				expect(await cutOff(page), s.state).toEqual([]);
+				// The picture stays in its own column, clear of the spools beside it.
+				const picture = card.locator('.picture');
+				expect(await picture.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 1), `${s.state}: picture`).toBe(true);
+			}
+			expect(places).toEqual(Object.fromEntries(states.map((s) => [s.state, places.idle])));
+		});
+	}
+
+	test('sends the speed that was picked, and nothing for the one it already has', async ({ page }) => {
+		const sent: { action?: string; speed?: number }[] = [];
+		const show = await dress(page, 'mock-cc1', (m) => sent.push(m));
+		await signIn(page, 'boss');
+		await page.goto('/');
+		await show({ ...print, state: 'printing', speed_factor: 100 });
+		const speed = page.getByLabel('Print speed');
+		await expect(speed).toHaveText('Balanced 100%');
+		await speed.click();
+		await page.getByRole('option', { name: 'Balanced 100%' }).click();
+		await speed.click();
+		await page.getByRole('option', { name: 'Sport 130%' }).click();
+		await expect.poll(() => sent.filter((m) => JSON.stringify(m).includes('speed')).length).toBe(1);
+		expect(JSON.stringify(sent)).toContain('130');
+	});
+});
+
+test('at 360 px More opens the pages the tab bar has no room for', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'boss');
+	await page.goto('/');
+	const bar = page.getByRole('navigation', { name: 'Main' });
+	await expect(bar.getByRole('link')).toHaveCount(4);
+	await bar.getByRole('button', { name: /More/ }).click();
+	await page.getByRole('dialog').getByRole('link', { name: 'Settings', exact: true }).click();
+	await expect(page).toHaveURL(/\/settings$/);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
 });

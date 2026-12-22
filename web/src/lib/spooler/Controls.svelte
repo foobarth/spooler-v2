@@ -2,18 +2,20 @@
 	import * as AlertDialog from '#lib/components/ui/alert-dialog/index.js';
 	import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
-	import { Slider } from '#lib/components/ui/slider/index.js';
-	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis } from '@lucide/svelte';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import type { Snippet } from 'svelte';
+	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis, FolderOpen } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
 	import { pluginIcon } from './plugin-icons';
 	import type { UIComponent, UIItem } from './plugin-ui';
 	import type { Printer } from './types';
-	import { SPEED_MODES, effectiveSpeed, isActive, isPaused, isPrinting, powerButtonHint, speed, speedPicked } from './view';
+	import { SPEED_MODES, effectiveSpeed, isActive, isPaused, isPrinting, powerButtonHint, speed } from './view';
 
 	type CardAction = { item: UIItem; data: Extract<UIComponent, { component: 'button' }>['data'] };
 
-	let { p }: { p: Printer } = $props();
+	// children sit between the controls and the rest: messages below the row, so it keeps its place.
+	let { p, children }: { p: Printer; children?: Snippet } = $props();
 
 	const pluginActions = $derived(
 		pluginUi.of('printer.card.actions', p.id).flatMap((item) =>
@@ -27,46 +29,23 @@
 	const paused = $derived(isPaused(p));
 	const lightOn = $derived(live.lightOn(p));
 	const pct = $derived(speed(p));
-	const shownPct = $derived(pct ?? 100);
-	// The slider has one stop per mode; a speed set elsewhere lands on the nearest one and
-	// keeps showing as a number, so the card never calls a 75 % speed "Balanced".
-	const exact = $derived(pct != null && SPEED_MODES.some(([value]) => value === pct));
-	const speedIndex = $derived(
-		SPEED_MODES.reduce((best, [value], i) => (Math.abs(value - shownPct) < Math.abs(SPEED_MODES[best][0] - shownPct) ? i : best), 0)
-	);
-	// The slider's own stop while the user moves it; the printer's reported speed wins after.
+	// A speed set elsewhere (75 % on the printer) shows as that number, never as a mode it isn't.
+	const mode = $derived(SPEED_MODES.find(([value]) => value === pct));
+	// What the user just picked; the printer's reported speed wins after.
 	let picked = $state<number | null>(null);
 	$effect(() => {
 		pct;
 		picked = null;
 	});
-	const shownText = $derived.by(() => {
-		if (picked !== null) return `${SPEED_MODES[picked][1]}, ${SPEED_MODES[picked][0]}%`;
-		if (pct == null) return '—';
-		return exact ? `${SPEED_MODES[speedIndex][1]}, ${pct}%` : `${pct}%`;
-	});
+	const shownMode = $derived(picked == null ? mode : SPEED_MODES.find(([value]) => value === picked));
+	const pickSpeed = (v: string) => {
+		const value = Number(v);
+		if (!value || value === pct) return;
+		picked = value;
+		live.setSpeed(p.id, value);
+	};
 	// PrintSpeed is the last move's feed in mm/s before the speed factor; the factor scales it.
 	const realSpeed = $derived(effectiveSpeed(p));
-	// bits-ui touches the value on pointer-down and commits on pointer-up, so a click that does
-	// not move the thumb would become a printer command. Only a stop the user actually moved to
-	// is sent; a keyboard step (no pointer-down) counts as a move.
-	let speedStart = $state<number | null>(null);
-	let speedMoved = $state(false);
-	const speedDown = () => {
-		speedStart = picked ?? speedIndex;
-		speedMoved = false;
-	};
-	const speedChange = (v: number) => {
-		// A click on the thumb reports the stop it already showed: not a pick.
-		if (v !== speedIndex) picked = v;
-		if (speedPicked(speedStart, v)) speedMoved = true;
-	};
-	const pickSpeed = (v: number) => {
-		const moved = speedMoved;
-		speedStart = null;
-		speedMoved = false;
-		if (moved) live.setSpeed(p.id, SPEED_MODES[v]?.[0] ?? shownPct);
-	};
 	const webhooks = $derived(
 		live.enabled('webhook_buttons') ? live.buttons.filter((b) => (b.kind ?? 'webhook') !== 'power' && b.placement === p.id) : []
 	);
@@ -82,6 +61,7 @@
 	);
 	// bits-ui's Action button doesn't close the dialog by itself.
 	let confirmStop = $state(false);
+	const wide = 'min-w-0 flex-1 gap-1 rounded-sm px-1 @min-[360px]:gap-1.5';
 </script>
 
 {#snippet actionButton(a: CardAction)}
@@ -93,12 +73,13 @@
 	</Button>
 {/snippet}
 
-<div class="flex flex-wrap items-center gap-2">
+<!-- Power at the far left, light and advanced control at the far right; what the print needs fills the middle. -->
+<div class="flex items-center gap-1.5 px-4 py-3 @min-[360px]:gap-2">
 	{#if power}
 		<Button
 			variant="outline"
 			size="icon"
-			class="relative size-8 rounded-sm {powerState === 'on' ? 'border-success/60 bg-success/10' : ''} {autoOff ? 'animate-pulse border-warning/70' : ''} {powerLocked ? 'cursor-not-allowed opacity-50' : ''}"
+			class="relative size-9 shrink-0 rounded-sm {powerState === 'on' ? 'border-success/60 bg-success/10' : ''} {autoOff ? 'animate-pulse border-warning/70' : ''} {powerLocked ? 'cursor-not-allowed opacity-50' : ''}"
 			aria-disabled={powerLocked}
 			aria-label="{power.label || 'Power'}: {powerHint}"
 			aria-pressed={powerState === 'on' ? true : powerState === 'off' ? false : 'mixed'}
@@ -111,14 +92,14 @@
 	{/if}
 
 	{#if printing}
-		<Button variant="secondary" size="sm" class="rounded-sm" onclick={() => live.action(p.id, 'pause')}><Pause />Pause</Button>
+		<Button variant="secondary" class={wide} onclick={() => live.action(p.id, 'pause')}><Pause />Pause</Button>
 	{:else if paused}
-		<Button size="sm" class="rounded-sm" onclick={() => live.action(p.id, 'resume')}><Play />Resume</Button>
+		<Button class={wide} onclick={() => live.action(p.id, 'resume')}><Play />Resume</Button>
 	{/if}
 
 	{#if printing || paused}
 		<AlertDialog.Root bind:open={confirmStop}>
-			<AlertDialog.Trigger class={buttonVariants({ variant: 'destructive', size: 'sm', class: 'rounded-sm' })}><Square />Stop</AlertDialog.Trigger>
+			<AlertDialog.Trigger class={buttonVariants({ variant: 'destructive', class: wide })}><Square />Stop</AlertDialog.Trigger>
 			<AlertDialog.Content>
 				<AlertDialog.Header>
 					<AlertDialog.Title>Stop the print on {p.name}?</AlertDialog.Title>
@@ -135,13 +116,17 @@
 		</AlertDialog.Root>
 	{/if}
 
-	<div class="flex-1"></div>
+	{#if !isActive(p)}
+		<Button variant="secondary" class={wide} disabled={!p.connected} onclick={() => live.openFiles(p.id)}><FolderOpen />Print a file</Button>
+	{:else if !printing && !paused}
+		<div class="flex-1"></div>
+	{/if}
 
 	{#if p.supports_light !== false}
 		<Button
 			variant="ghost"
 			size="icon"
-			class="size-8 rounded-sm {lightOn ? 'bg-warning/15' : ''}"
+			class="size-9 shrink-0 rounded-sm {lightOn ? 'bg-warning/15' : ''}"
 			disabled={!p.connected}
 			aria-pressed={lightOn}
 			aria-label={lightOn ? 'Light on' : 'Light off'}
@@ -153,14 +138,16 @@
 	{/if}
 
 	{#if live.controlAvailable(p)}
-		<Button variant="ghost" size="icon" class="size-8 rounded-sm" disabled={!p.connected} title="Advanced control" aria-label="Advanced control" onclick={() => (live.controlFor = p.id)}>
+		<Button variant="ghost" size="icon" class="size-9 shrink-0 rounded-sm" disabled={!p.connected} title="Advanced control" aria-label="Advanced control" onclick={() => (live.controlFor = p.id)}>
 			<SlidersHorizontal class="size-4" />
 		</Button>
 	{/if}
 </div>
 
+{@render children?.()}
+
 {#if pluginActions.length}
-	<div class="mt-2">
+	<div class="border-t px-4 py-2.5">
 		<div class="plugin-actions-wide flex flex-wrap items-center gap-1.5">
 			{#each pluginActions as a (a.item.plugin_id + '/' + a.data.action)}
 				{@render actionButton(a)}
@@ -191,7 +178,7 @@
 {/if}
 
 {#if webhooks.length}
-	<div class="mt-2 flex flex-wrap gap-1.5">
+	<div class="flex flex-wrap gap-1.5 border-t px-4 py-2.5">
 		{#each webhooks as b (b.id)}
 			<Button variant="secondary" size="sm" class="rounded-sm" title={b.confirm ? 'Asks for confirmation' : undefined} onclick={() => live.runButton(b.id, p.id)}>{b.label}</Button>
 		{/each}
@@ -199,30 +186,17 @@
 {/if}
 
 {#if printing || paused}
-	<div class="mt-3">
-		<div class="mb-2 flex items-baseline justify-between gap-2">
-			<span class="text-muted-foreground text-xs">Speed</span>
-			<span class="flex items-baseline gap-1.5 text-xs font-medium tabular-nums">
-				{#if exact}<span>{SPEED_MODES[speedIndex][1]}</span><span class="text-muted-foreground">·</span>{/if}<span>{pct == null ? '—' : `${pct}%`}</span>
-				{#if realSpeed != null}<span class="text-muted-foreground">·</span><span title="The last move's speed times the speed factor">{realSpeed} mm/s</span>{/if}
-			</span>
-		</div>
-		<Slider
-			type="single"
-			min={0}
-			max={SPEED_MODES.length - 1}
-			step={1}
-			value={speedIndex}
-			disabled={!p.connected}
-			label="Print speed"
-			valueText={shownText}
-			onpointerdown={speedDown}
-			onValueChange={speedChange}
-			onValueCommit={pickSpeed}
-		/>
-		<div class="text-muted-foreground mt-1.5 flex justify-between text-3xs">
-			{#each SPEED_MODES as [, label]}<span>{label}</span>{/each}
-		</div>
+	<div class="flex items-center gap-2 border-t px-4 py-2.5">
+		<span class="text-muted-foreground flex-1 text-xs">Speed</span>
+		{#if realSpeed != null}<span class="text-muted-foreground text-xs tabular-nums" title="The last move's speed times the speed factor">{realSpeed} mm/s</span>{/if}
+		<Select.Root type="single" value={shownMode ? String(shownMode[0]) : ''} onValueChange={pickSpeed} disabled={!p.connected}>
+			<Select.Trigger class="rounded-sm tabular-nums" aria-label="Print speed">
+				{#if shownMode}{shownMode[1]} {shownMode[0]}%{:else}{pct == null ? '—' : `${pct}%`}{/if}
+			</Select.Trigger>
+			<Select.Content align="end">
+				{#each SPEED_MODES as [value, label] (value)}<Select.Item value={String(value)} label="{label} {value}%">{label} {value}%</Select.Item>{/each}
+			</Select.Content>
+		</Select.Root>
 	</div>
 {/if}
 

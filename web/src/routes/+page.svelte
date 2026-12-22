@@ -38,11 +38,13 @@
 		loadOnboarding().then((s) => (onboarding = s));
 	});
 
-	const stats = $derived([
-		{ icon: Printer, label: 'Printing', value: `${printing} of ${printers.length}` },
-		{ icon: Wifi, label: 'Online', value: `${online} of ${printers.length}` },
-		{ icon: ListOrdered, label: 'In the queue', value: `${q.waiting} ${q.waiting === 1 ? 'job' : 'jobs'}` },
-		{ icon: Inbox, label: 'Inbox', value: `${inboxCount(q.inbox, requests.list, requests.manage)} waiting` }
+	const inbox = $derived(inboxCount(q.inbox, requests.list, requests.manage));
+	// One line on a phone, so the printers come first; tiles where there is room. "of" only when some are missing.
+	const summary = $derived([
+		{ icon: Printer, value: `${printing}`, label: 'printing' },
+		{ icon: Wifi, value: online === printers.length ? `${online}` : `${online} of ${printers.length}`, label: 'online' },
+		{ icon: ListOrdered, value: `${q.waiting}`, label: 'in queue' },
+		{ icon: Inbox, value: `${inbox}`, label: 'in inbox' }
 	]);
 
 	// Today's date and the time, in the browser's own language and clock (24 h or 12 h).
@@ -51,13 +53,13 @@
 		const t = setInterval(() => (now = new Date()), 10_000);
 		return () => clearInterval(t);
 	});
+	const today = $derived(now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }));
+	const clock = $derived(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 	// The printer cards show the last finished print while idle; one fetch, kept
 	// current by the live history messages (see history.svelte.ts).
 	onMount(() => {
 		if (!history.loaded) history.load();
 	});
-	const today = $derived(now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }));
-	const clock = $derived(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 	const loginUrl = `${resolve('/login')}?next=${encodeURIComponent(resolve('/'))}`;
 
 	// Fewer, roomier cards rather than squeezed ones: the grid's smallest column follows the count.
@@ -100,16 +102,19 @@
 				<SetupCard bind:status={onboarding} />
 			{/if}
 
-			<div class="mb-4 grid grid-cols-2 gap-3 md:mb-6 md:gap-4 lg:grid-cols-4">
-				{#each stats as s (s.label)}
-					<Card.Root size="sm" class="py-3 md:py-4">
-						<Card.Content class="flex flex-row items-center justify-start gap-3 text-left">
-							<div class="bg-muted grid size-9 shrink-0 place-items-center rounded-lg"><s.icon class="text-muted-foreground size-4" /></div>
-							<div class="min-w-0"><div class="text-muted-foreground truncate text-xs">{s.label}</div><div class="truncate font-semibold">{s.value}</div></div>
-						</Card.Content>
-					</Card.Root>
-				{/each}
-			</div>
+			{#if printers.length}
+				<ul class="mb-4 flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm md:mb-6 md:grid md:grid-cols-4 md:gap-4" aria-label="Summary">
+					{#each summary as s (s.label)}
+						<li class="md:bg-card md:ring-foreground/10 md:flex md:items-center md:gap-3 md:rounded-xl md:px-4 md:py-3.5 md:ring-1">
+							<span class="bg-muted hidden size-9 shrink-0 place-items-center rounded-lg md:grid"><s.icon class="text-muted-foreground size-4" aria-hidden="true" /></span>
+							<span class="md:flex md:min-w-0 md:flex-col-reverse">
+								<b class="font-semibold tabular-nums md:text-lg md:leading-tight">{s.value}</b>
+								<span class="text-muted-foreground md:first-letter:uppercase">{s.label}</span>
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 
 			<!-- As many columns as fit, each card at least 560 px (420 with four or more printers),
 			     so cards are roomy instead of squeezed. -->

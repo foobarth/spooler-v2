@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './types';
-import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, speedPicked, stateOf, swatchInk, type LastPrintEntry } from './view';
+import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -224,12 +224,6 @@ describe('filament and speed', () => {
 		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80 } }))).toBeNull();
 	});
 
-	it('sends a speed only for a stop the user moved to', () => {
-		// A click on the thumb commits the stop it already showed; a keyboard step has no start.
-		expect(speedPicked(1, 1)).toBe(false);
-		expect(speedPicked(1, 2)).toBe(true);
-		expect(speedPicked(null, 1)).toBe(true);
-	});
 });
 
 describe('null values are formatted as unknown, never as zero', () => {
@@ -565,5 +559,45 @@ describe('nextEventText', () => {
 	});
 	it('leaves out what it does not know', () => {
 		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: null, at: null, z: null, color: '', material: '' })).toBe('Filament change at layer 13');
+	});
+});
+
+describe('the next things a file does', () => {
+	const events = [
+		{ kind: 'filament_change' as const, layer: 12, pct: 20, tool: 1, color: '#C12E1F', material: 'PLA' },
+		{ kind: 'pause' as const, layer: 26, pct: 40 },
+		{ kind: 'filament_change' as const, layer: 99, pct: 80, tool: 1, color: '#fff', material: 'PETG' }
+	];
+	const at = (over: object) => fileEvents(printer({ total_layer: 150, gcode_events: events, state: 'printing', layer: 5, progress: 10, time_remaining: 3600, ...over })).upcoming;
+
+	it('gives the two nearest, each with its own time', () => {
+		expect(at({}).map((e) => [e.kind, e.layer, e.eta])).toEqual([['filament_change', 13, 400], ['pause', 27, 1200]]);
+	});
+	it('gives one when one is left, and none after the last', () => {
+		expect(at({ layer: 40, progress: 50 }).map((e) => e.layer)).toEqual([100]);
+		expect(at({ layer: 120, progress: 90 })).toEqual([]);
+	});
+	it('gives no time while paused: it only counts again on resume', () => {
+		expect(at({ state: 'paused' }).map((e) => [e.layer, e.eta, e.at])).toEqual([[13, null, null], [27, null, null]]);
+	});
+});
+
+describe('a temperature on the card', () => {
+	it('says what the heater is doing', () => {
+		expect(tempView(142, 220, true).note).toBe('heating to 220°');
+		expect(tempView(219, 220, true).note).toBe('holding 220°');
+		expect(tempView(240, 200, true).note).toBe('cooling to 200°');
+		expect(tempView(24, 0, false).note).toBe('off');
+		expect(tempView(96, 0, false).note).toBe('cooling, hot');
+	});
+	it('has its own colour while the printer is in use or heating, warns while hot, and is plain when cold', () => {
+		expect(tempView(220, 220, true).tone).toBe('own');
+		expect(tempView(60, 200, false).tone).toBe('own');
+		expect(tempView(96, 0, false).tone).toBe('hot');
+		expect(tempView(24, 0, false).tone).toBe('plain');
+	});
+	it('says nothing about a target or a reading the printer does not report', () => {
+		expect(tempView(31, null, true)).toEqual({ tone: 'own', note: '' });
+		expect(tempView(null, null, false)).toEqual({ tone: 'plain', note: '' });
 	});
 });
