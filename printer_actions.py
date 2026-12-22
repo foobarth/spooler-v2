@@ -14,10 +14,7 @@ import control
 import features
 import forensics
 
-from printers.protocol import (
-    CMD_CAMERA, CMD_DELETE_FILES, CMD_LIGHT,
-    CMD_PAUSE, CMD_RESUME, CMD_STATUS, CMD_STOP,
-)
+from printers.contract import DriverError
 
 # Who sent the action, for the control log. Set by the caller (ws_handler) for
 # the duration of one request; an asyncio task keeps its own copy.
@@ -29,9 +26,6 @@ ERR_BAD_FILENAME = "Invalid filename"
 
 MAX_DELETE_FILES = 50
 SPEED_MIN, SPEED_MAX = 10, 200
-# CC2 method 1031 takes a speed mode, not a percentage. The firmware indexes a
-# table (50/100/130/160 %) with it without a bounds check, so only these go out.
-CC2_SPEED_MODES = {50: 0, 100: 1, 130: 2, 160: 3}
 
 # One pending light-refresh task per printer — cancelled when a new light command arrives
 _light_refresh_tasks: dict = {}
@@ -39,14 +33,7 @@ _light_refresh_tasks: dict = {}
 
 async def _run_light_refresh(printer) -> None:
     try:
-        if printer.printer_type == "cc2":
-            await asyncio.sleep(0.5)
-            await printer.send_cmd(1002)
-            await asyncio.sleep(1.5)
-            await printer.send_cmd(1002)
-        else:
-            await asyncio.sleep(0.4)
-            await printer.send_cmd(CMD_STATUS, {})
+        await printer.after_light_change()
     except asyncio.CancelledError:
         pass
     finally:
@@ -65,56 +52,52 @@ def bad_filename(filename: str) -> bool:
     return ".." in filename.replace("\\", "/").split("/")
 
 
-async def _send(printer, cmd: int, data: dict) -> str | None:
-    return None if await printer.send_cmd(cmd, data) else ERR_NOT_CONNECTED
-
-
 async def pause(printer) -> str | None:
-    err = await _send(printer, CMD_PAUSE, {})
-    if err is None:
-        # So state_reason attributes the resulting pause/stop to "spooler"
-        # rather than "printer"/"unknown" when it's observed shortly after.
-        printer.mark_spooler_command()
-    return err
+    ok = await printer.pause()
+    if not ok:
+        return ERR_NOT_CONNECTED
+    # So state_reason attributes the resulting pause/stop to "spooler"
+    # rather than "printer"/"unknown" when it's observed shortly after.
+    printer.mark_spooler_command()
+    return None
 
 
 async def resume(printer) -> str | None:
-    return await _send(printer, CMD_RESUME, {})
+    return None if await printer.resume() else ERR_NOT_CONNECTED
 
 
 async def stop(printer) -> str | None:
-    err = await _send(printer, CMD_STOP, {})
-    if err is None:
-        printer.mark_spooler_command()
-    return err
+    ok = await printer.stop_print()
+    if not ok:
+        return ERR_NOT_CONNECTED
+    printer.mark_spooler_command()
+    return None
 
 
 async def request_status(printer) -> str | None:
-    return await _send(printer, CMD_STATUS, {})
+    return None if await printer.request_status() else ERR_NOT_CONNECTED
 
 
 async def camera_on(printer) -> str | None:
-    return await _send(printer, CMD_CAMERA, {"Enable": True})
+    return None if await printer.camera_on() else ERR_NOT_CONNECTED
 
 
 async def set_light(printer, on: bool) -> str | None:
-    err = await _send(printer, CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on), "RgbLight": [0, 0, 0]}})
-    if err is None:
-        _schedule_light_refresh(printer)
-    return err
+    ok = await printer.set_light(bool(on))
+    if not ok:
+        return ERR_NOT_CONNECTED
+    _schedule_light_refresh(printer)
+    return None
 
 
 async def set_speed(printer, speed) -> str | None:
     # Out-of-range or non-numeric values are ignored, as before.
     if not isinstance(speed, (int, float)) or not SPEED_MIN <= int(speed) <= SPEED_MAX:
         return None
-    if printer.printer_type == "cc2":
-        mode = CC2_SPEED_MODES.get(int(speed))
-        if mode is None:
-            return "Speed must be 50, 100, 130 or 160 % on this printer"
-        await printer.send_cmd(1031, {"mode": mode})
-    else:
-        await printer.send_cmd(CMD_LIGHT, {"PrintSpeedPct": int(speed)})
+    try:
+        await printer.set_speed(int(speed))
+    except DriverError as e:
+        return str(e)
     return None
 
 
@@ -172,10 +155,7 @@ async def delete_files(printer, files) -> str | None:
     if not (isinstance(files, list) and len(files) <= MAX_DELETE_FILES
             and all(isinstance(f, str) and f for f in files)):
         return None
-    if printer.printer_type == "cc2":
-        await printer.delete_files(files)
-    else:
-        await printer.send_cmd(CMD_DELETE_FILES, {"FileList": files})
+    await printer.delete_files(files)
     return None
 
 
@@ -183,14 +163,7 @@ async def delete_file(printer, filename) -> str | None:
     filename = (filename or "").strip()
     if not filename or bad_filename(filename):
         return ERR_BAD_FILENAME
-    if printer.printer_type == "cc2":
-        await printer.delete_files([filename])
-    elif printer.printer_type == "prusa":
-        await printer.delete_file_prusa(filename)
-    elif printer.printer_type == "moonraker":
-        await printer.delete_file_moonraker(filename)
-    else:
-        await printer.send_cmd(CMD_DELETE_FILES, {"FileList": [filename]})
+    await printer.delete_file(filename)
     return None
 
 

@@ -8,7 +8,7 @@ import pytest
 import printer_actions as pa
 import users
 import ws_handler
-from printers.protocol import CMD_DELETE_FILES, CMD_LIGHT, CMD_PAUSE, CMD_STOP
+from printers.protocol import CMD_LIGHT, CMD_PAUSE, CMD_RESUME, CMD_STOP
 
 PERMS = frozenset(users.PERMISSION_KEYS)
 
@@ -28,6 +28,36 @@ class FakePrinter:
         self.sent.append((cmd, data))
         return self.connected
 
+    async def pause(self):
+        return await self.send_cmd(CMD_PAUSE, {})
+
+    async def resume(self):
+        return await self.send_cmd(CMD_RESUME, {})
+
+    async def stop_print(self):
+        return await self.send_cmd(CMD_STOP, {})
+
+    async def request_status(self):
+        return await self.send_cmd(0, {})
+
+    async def camera_on(self):
+        return await self.send_cmd(386, {"Enable": True})
+
+    async def set_light(self, on):
+        return await self.send_cmd(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on), "RgbLight": [0, 0, 0]}})
+
+    async def set_speed(self, percent):
+        if self.printer_type == "cc2":
+            mode = {50: 0, 100: 1, 130: 2, 160: 3}.get(int(percent))
+            if mode is None:
+                from printers.contract import DriverError
+                raise DriverError("Speed must be 50, 100, 130 or 160 % on this printer")
+            return await self.send_cmd(1031, {"mode": mode})
+        return await self.send_cmd(CMD_LIGHT, {"PrintSpeedPct": int(percent)})
+
+    async def after_light_change(self):
+        return None
+
     def mark_spooler_command(self):
         self.marked += 1
 
@@ -46,6 +76,10 @@ class FakePrinter:
 
     async def delete_files(self, names):
         self.deleted.append(names)
+        return True
+
+    async def delete_file(self, filename):
+        self.deleted.append([filename])
         return True
 
 
@@ -118,7 +152,7 @@ async def test_delete_files_validates_the_list():
     await pa.delete_files(p, "a")
     assert p.sent == [] and p.deleted == []
     await pa.delete_files(p, ["a", "b"])
-    assert p.sent == [(CMD_DELETE_FILES, {"FileList": ["a", "b"]})]
+    assert p.deleted == [["a", "b"]]
     c = FakePrinter("cc2")
     await pa.delete_files(c, ["a"])
     assert c.deleted == [["a"]]
