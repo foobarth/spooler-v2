@@ -674,10 +674,13 @@ def test_bed_cooled_fires_once_when_the_bed_crosses_below_the_threshold():
     assert p.emitted.count("bed_cooled") == 1   # once
 
 
-def test_cooled_notifications_do_not_fire_after_the_printer_was_offline():
+def test_cooled_notifications_do_not_fire_after_the_printer_was_offline(monkeypatch):
     """A printer powered off hot and powered on cold hours later must not
     announce a cool-down: Spooler did not see the bed/nozzle cool, and the
     hot state from before the outage is stale."""
+    import printers.base as base_mod
+    t = [1000.0]
+    monkeypatch.setattr(base_mod.time, "time", lambda: t[0])
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
                               "bed_cooled": {"enabled": True, "threshold": 50}})
     p = PrinterConnection("pid1", "10.0.0.5", "Bench")
@@ -691,9 +694,53 @@ def test_cooled_notifications_do_not_fire_after_the_printer_was_offline():
 
     at(3, 210, 60)          # printing hot, armed
     p._mark_offline("silent")
-    at(0, 25, 25)           # powered back on hours later, already cold
+    t[0] += 11 * 60         # powered off for hours, then reconnected
+    p._mark_online()
+    at(0, 25, 25)           # already cold
     assert p.emitted.count("nozzle_cooled") == 0
     assert p.emitted.count("bed_cooled") == 0
+
+
+def test_cooled_notification_fires_after_a_short_connection_drop():
+    """A brief drop is not a power-off: the bed cooling across the threshold
+    while reconnected (or during the short gap) is still observed news."""
+    push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    def at(status, bed):
+        p.status = {"PrintInfo": {"Status": status}, "TempOfHotbed": bed}
+        p._check_notifications()
+
+    at(0, 51)               # armed hot just above the threshold
+    p._mark_offline("timeout")
+    p._mark_online()        # back within moments
+    at(0, 49.8)
+    assert p.emitted.count("bed_cooled") == 1
+
+
+def test_cooled_notification_does_not_repeat_after_a_short_drop_and_hover():
+    """A drop must not undo the hover latch: after the first cooled event, a
+    slight rise, a short drop and another dip must stay silent."""
+    push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
+    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p.emitted = []
+    _record_events(p)
+
+    def at(status, bed):
+        p.status = {"PrintInfo": {"Status": status}, "TempOfHotbed": bed}
+        p._check_notifications()
+
+    at(3, 60)               # printing, armed hot
+    at(0, 49.9)             # crosses below the threshold: fire once
+    assert p.emitted.count("bed_cooled") == 1
+    at(0, 50.3)             # hovers in the band, does not re-arm
+    p._mark_offline("timeout")
+    p._mark_online()        # short drop
+    at(0, 50.3)
+    at(0, 49.9)
+    assert p.emitted.count("bed_cooled") == 1
 
 
 def test_cooled_notifications_still_fire_if_the_printer_is_hot_after_reconnecting():
