@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { PASSWORD, signIn, watch } from './helpers';
 
 const PAGES = [
@@ -114,4 +114,64 @@ test("a request someone makes shows up in the Inbox count on the Printers page",
 	expect(r.ok()).toBeTruthy();
 	await page.reload();
 	await expect(inbox).toContainText('1 waiting');
+});
+
+// Everything a thumb needs must be inside its card, its dialog and the screen (docs/design.md: 360 px).
+const cutOff = (page: Page) =>
+	page.evaluate(() => {
+		const out: string[] = [];
+		for (const el of document.querySelectorAll('main :is(a, button, input, select), [role=dialog] :is(a, button, input, select)')) {
+			const box = el.getBoundingClientRect();
+			if (!box.width || !box.height) continue;
+			let edge = document.documentElement.clientWidth;
+			for (let p = el.parentElement; p; p = p.parentElement) {
+				if (getComputedStyle(p).overflowX !== 'visible') edge = Math.min(edge, p.getBoundingClientRect().right);
+			}
+			if (box.right > edge + 1) out.push(`${el.tagName} ${el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30)} (+${Math.round(box.right - edge)} px)`);
+		}
+		return out;
+	});
+
+test.describe('at 360 px no control is cut off', () => {
+	test.use({ viewport: { width: 360, height: 800 } });
+
+	test('on Users and roles', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/users');
+		await expect(page.getByLabel('Role of emma')).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
+	});
+
+	test('in the list of prints, so each result can be read', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/stats');
+		await page.getByRole('tab', { name: 'Prints', exact: true }).click();
+		await expect(page.locator('a[href^="/stats/print?id="]').first()).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
+	});
+
+	test('on any tab of Advanced control', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/');
+		// The CC2 has every tab; which ones a printer gets follows its capabilities.
+		await page.getByRole('button', { name: 'Advanced control' }).last().click();
+		await page.getByRole('button', { name: 'Continue' }).click();
+		const tabs = page.getByRole('dialog').getByRole('tab');
+		await expect(tabs.first()).toBeVisible();
+		for (const tab of await tabs.all()) {
+			await tab.click();
+			expect(await cutOff(page), (await tab.textContent()) ?? '').toEqual([]);
+		}
+	});
+});
+
+test('every switch in Settings has a name', async ({ page }) => {
+	await signIn(page, 'boss');
+	for (const path of ['/settings/integrations', '/settings/notifications']) {
+		await page.goto(path);
+		await page.waitForLoadState('networkidle');
+		for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
+		await expect(page.getByRole('switch').first()).toBeVisible();
+		await expect(page.getByRole('switch', { name: /^$/ }), path).toHaveCount(0);
+	}
 });

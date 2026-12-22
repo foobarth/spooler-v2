@@ -37,7 +37,7 @@ The interface colours are tokens in `layout.css`, written in OKLCH. Light values
 | `border` | Lines and outlines | white 10 % | ink 12 % |
 | `destructive` | Destructive buttons (Delete, Stop) | `#f14445` | `#df2225` |
 
-The orange is a step darker in light mode so it stays readable on white.
+The orange is a step darker in light mode so it stays readable on white. Text and icons on an orange fill (`primary-foreground`) are near-black in both modes: white on the orange is only about 3:1.
 
 ### State colours
 

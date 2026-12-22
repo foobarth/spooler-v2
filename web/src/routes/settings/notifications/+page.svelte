@@ -325,7 +325,7 @@
 										<p class="text-muted-foreground text-xs">{c.help}</p>
 										{#each fields.filter((x) => c.prefix && x.key.startsWith(c.prefix)) as fl (fl.key)}
 											{#if fl.type === 'bool'}
-												<div class="flex items-center justify-between gap-3"><Label class="font-normal">{fl.label}</Label><Switch checked={!!draft[fl.key]} disabled={fl.locked} onCheckedChange={(v) => (draft[fl.key] = v)} /></div>
+												<div class="flex items-center justify-between gap-3"><Label for="f-{fl.key}" class="font-normal">{fl.label}</Label><Switch id="f-{fl.key}" checked={!!draft[fl.key]} disabled={fl.locked} onCheckedChange={(v) => (draft[fl.key] = v)} /></div>
 											{:else}
 												<div class="space-y-1.5">
 													<Label for="f-{fl.key}" class="font-normal">{fl.label}</Label>

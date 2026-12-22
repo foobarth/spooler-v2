@@ -209,7 +209,7 @@
 </script>
 
 <Dialog.Root open={!!p} onOpenChange={(o) => !o && (live.controlFor = null)}>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+	<Dialog.Content class="max-h-[90vh] grid-cols-1 overflow-y-auto sm:max-w-xl">
 		{#if p && !warned}
 			<Dialog.Header>
 				<Dialog.Title class="flex items-center gap-2"><SlidersHorizontal class="size-5" />Advanced control</Dialog.Title>
@@ -266,8 +266,8 @@
 					{#each heaters as [h, label, , , tgt] (h)}
 						{@const max = p.limits?.[h]?.max ?? 300}
 						<div class="flex items-center gap-2">
-							<span class="w-20 text-sm">{label}</span>
-							<Input type="number" min="0" max={max} step="5" class="w-28" placeholder={tgt == null ? '—' : tgt === 0 ? 'off' : String(Math.round(tgt))} title="0–{max} °C"
+							<span class="w-16 shrink-0 text-sm sm:w-20">{label}</span>
+							<Input type="number" min="0" max={max} step="5" class="min-w-0 flex-1 sm:w-28 sm:flex-none" placeholder={tgt == null ? '—' : tgt === 0 ? 'off' : String(Math.round(tgt))} title="0–{max} °C"
 								aria-label="{label} target, 0–{max} °C" bind:value={inputs[h]} onkeydown={(e) => e.key === 'Enter' && setTemp(h)} />
 							<span class="text-muted-foreground text-sm">°C</span>
 							<Button size="sm" onclick={() => setTemp(h)}>Set</Button>
@@ -275,8 +275,8 @@
 						</div>
 					{/each}
 					<Button variant="destructive" class="w-full" onclick={() => send('heaters_off')}>Turn off all heating</Button>
-					<div class="flex items-center gap-3 rounded-lg border p-3">
-						<div class="flex-1 text-sm"><div class="font-medium">Idle guard</div><div class="text-muted-foreground text-xs">Turns heating off when the printer has been idle this long (0 = off).</div></div>
+					<div class="flex flex-wrap items-center gap-3 rounded-lg border p-3 sm:flex-nowrap">
+						<div class="flex-1 basis-full text-sm sm:basis-0"><div class="font-medium">Idle guard</div><div class="text-muted-foreground text-xs">Turns heating off when the printer has been idle this long (0 = off).</div></div>
 						{#if idle?.can_edit}
 							<Input type="number" min="0" max="1440" step="5" class="w-20" aria-label="Idle guard minutes" bind:value={idleMin} onkeydown={(e) => e.key === 'Enter' && saveIdle()} />
 							<span class="text-muted-foreground text-sm">min</span>

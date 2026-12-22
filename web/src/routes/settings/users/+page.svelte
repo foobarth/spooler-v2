@@ -144,11 +144,11 @@
 			<Card.Root>
 				<Card.Header><Card.Title class="text-base">Add user</Card.Title></Card.Header>
 				<Card.Content>
-					<form class="grid gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onsubmit={addUser}>
+					<form class="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto_auto] sm:items-end" onsubmit={addUser}>
 						<div class="space-y-1.5"><Label for="nu-name">Username</Label><Input id="nu-name" autocomplete="off" bind:value={newName} /></div>
 						<div class="space-y-1.5"><Label for="nu-pass">Password</Label><Input id="nu-pass" type="password" autocomplete="new-password" bind:value={newPass} /></div>
 						<div class="space-y-1.5"><Label for="nu-role">Role</Label>
-							<select id="nu-role" bind:value={newRole} class="border-input bg-background h-9 rounded-md border px-2 text-sm">{#each roles as r (r.name)}<option value={r.name}>{r.label || r.name}</option>{/each}</select></div>
+							<select id="nu-role" bind:value={newRole} class="border-input bg-background h-9 w-full rounded-md border px-2 text-sm">{#each roles as r (r.name)}<option value={r.name}>{r.label || r.name}</option>{/each}</select></div>
 						<Button type="submit"><UserPlus />Add</Button>
 					</form>
 				</Card.Content>
@@ -159,7 +159,7 @@
 					<Card.Content class="space-y-3">
 						<div class="flex flex-wrap items-center gap-2">
 							<span class="flex-1 font-medium">{u.username}{#if u.username === current}<span class="text-muted-foreground ml-1 font-normal">(you)</span>{/if}</span>
-							<select class="border-input bg-background h-8 rounded-md border px-2 text-sm" aria-label="Role of {u.username}" value={u.role}
+							<select class="border-input bg-background h-8 max-w-full rounded-md border px-2 text-sm" aria-label="Role of {u.username}" value={u.role}
 								onchange={(e) => updateUser(u.username, { role: e.currentTarget.value })}>{#each roles as r (r.name)}<option value={r.name}>{r.label || r.name}</option>{/each}</select>
 							<Button size="sm" variant="secondary" onclick={() => ((resetFor = u.username), (resetPw = ''))}>Reset password</Button>
 							<Button size="sm" variant="ghost" class="text-danger hover:text-danger/80" onclick={() => deleteUser(u.username)}>Delete</Button>

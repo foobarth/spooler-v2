@@ -221,7 +221,7 @@
 				<p class="text-muted-foreground mb-2 text-sm" role="status" aria-live="polite">
 					{rows.length ? printsSummary(rows) : history.list.length ? 'No prints match.' : 'No prints logged yet.'}
 				</p>
-				<div class="grid gap-2">
+				<div class="grid grid-cols-1 gap-2">
 					{#each rows as e (e.id)}<PrintRow {e} pictures={live.enabled('print_snapshot')} />{/each}
 				</div>
 			{/if}

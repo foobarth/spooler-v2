@@ -16,7 +16,9 @@
 		<circle cx="22" cy="22" r={r} fill="none" stroke-width="8" stroke-linecap="round" class="reel" style:--swatch={color}
 			stroke-dasharray={`${(c * pct) / 100} ${c}`} transform="rotate(-90 22 22)" />
 	{/if}
-	<circle cx="22" cy="22" r="9" class="fill-card" />
+	<!-- A thin edge on both sides, so a white or black spool shows on either background. -->
+	<circle cx="22" cy="22" r="21.5" fill="none" class="stroke-foreground/25" />
+	<circle cx="22" cy="22" r="12.5" class="fill-card stroke-foreground/25" />
 	<text x="22" y="26" text-anchor="middle" class="fill-foreground text-2xs font-semibold">{label}</text>
 </svg>
 

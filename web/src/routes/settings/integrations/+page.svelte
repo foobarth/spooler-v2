@@ -138,7 +138,7 @@
 							{#each gf as f (f.key)}
 								<div class="space-y-1.5">
 									{#if f.type === 'bool'}
-										<div class="flex items-center justify-between gap-3"><Label class="font-normal">{f.label}</Label><Switch checked={!!draft[f.key]} disabled={f.locked} onCheckedChange={(v) => (draft[f.key] = v)} /></div>
+										<div class="flex items-center justify-between gap-3"><Label for="i-{f.key}" class="font-normal">{f.label}</Label><Switch id="i-{f.key}" checked={!!draft[f.key]} disabled={f.locked} onCheckedChange={(v) => (draft[f.key] = v)} /></div>
 									{:else}
 										<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
 										<div class="flex gap-2">
