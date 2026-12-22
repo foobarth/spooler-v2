@@ -291,26 +291,25 @@ def test_driver_manifest_is_parsed_and_validated(tmp_path):
 # ── the registered type list API used by Settings → Printers ────────────────
 
 def _http_call(method, path, cookie=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = (
-        method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1")
-    raw = b""
-    hdrs = {"Content-Length": "0"}
+    import httpx
+    import transport
+    headers = {"Content-Length": "0"}
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("127.0.0.1", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    _, _, payload = out.partition(b"\r\n\r\n")
-    status = int(out.split(b" ")[1]) if out else 0
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers)
+
+    r = asyncio.run(go())
     try:
-        data = json.loads(payload)
+        data = r.json() if r.content else None
     except Exception:
         data = None
-    return status, data
+    return r.status_code, data
 
 
 def test_printer_types_api_lists_builtins_and_plugin_drivers(plugins_root, monkeypatch):

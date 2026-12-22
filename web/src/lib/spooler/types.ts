@@ -9,9 +9,21 @@ export interface paths {
     /** Auth Status */
     get: operations["_auth_status_api_auth_status_get"];
   };
+  "/api/camera/{printer_id}": {
+    /** MJPEG camera stream */
+    get: operations["camera_api_camera__printer_id__get"];
+  };
   "/api/change-password": {
     /** Change Password */
     post: operations["_change_password_api_change_password_post"];
+  };
+  "/api/control/idle-guard": {
+    /** Idle guard setting and seconds left per visible printer */
+    get: operations["control_idle_guard_api_control_idle_guard_get"];
+  };
+  "/api/control/log": {
+    /** Advanced-control command log */
+    get: operations["control_log_api_control_log_get"];
   };
   "/api/external/v1": {
     /** External API index */
@@ -63,6 +75,14 @@ export interface paths {
     /** Logout */
     post: operations["_logout_api_logout_post"];
   };
+  "/api/printer-types": {
+    /** List printer driver types */
+    get: operations["printer_types_api_printer_types_get"];
+  };
+  "/api/printers": {
+    /** List visible printers (versionless 2.5 payload) */
+    get: operations["printers_list_api_printers_get"];
+  };
   "/api/public/requests/{token}": {
     /** <Lambda> */
     get: operations["_lambda__api_public_requests__token__get"];
@@ -75,9 +95,51 @@ export interface paths {
     /** Setup */
     post: operations["_setup_api_setup_post"];
   };
+  "/api/snapshot/{entry_id}": {
+    /** The picture saved with a finished print */
+    get: operations["snapshot_api_snapshot__entry_id__get"];
+  };
   "/api/spaghetti-image/{token}": {
     /** <Lambda> */
     get: operations["_lambda__api_spaghetti_image__token__get"];
+  };
+  "/api/spoolman": {
+    /** Spoolman API through the proxy */
+    get: operations["spoolman_proxy_root_get_api_spoolman_get"];
+    /** Spoolman API through the proxy */
+    post: operations["spoolman_proxy_root_post_api_spoolman_post"];
+    /** Spoolman API through the proxy */
+    delete: operations["spoolman_proxy_root_delete_api_spoolman_delete"];
+    /** Spoolman API through the proxy */
+    patch: operations["spoolman_proxy_root_patch_api_spoolman_patch"];
+  };
+  "/api/spoolman/{rest}": {
+    /** Spoolman API through the proxy */
+    get: operations["spoolman_proxy_get_api_spoolman__rest__get"];
+    /** Spoolman API through the proxy */
+    post: operations["spoolman_proxy_post_api_spoolman__rest__post"];
+    /** Spoolman API through the proxy */
+    delete: operations["spoolman_proxy_delete_api_spoolman__rest__delete"];
+    /** Spoolman API through the proxy */
+    patch: operations["spoolman_proxy_patch_api_spoolman__rest__patch"];
+  };
+  "/api/thumbnail/{rest}": {
+    /** Thumbnail of a file on a printer */
+    get: operations["thumbnail_api_thumbnail__rest__get"];
+  };
+  "/api/upload/{printer_id}": {
+    /** Upload a G-code file to a printer */
+    post: operations["upload_api_upload__printer_id__post"];
+  };
+  "/api/v1/{rest}": {
+    /** Spoolman UI API through the proxy */
+    get: operations["api_v1_proxy_get_api_v1__rest__get"];
+    /** Spoolman UI API through the proxy */
+    post: operations["api_v1_proxy_post_api_v1__rest__post"];
+    /** Spoolman UI API through the proxy */
+    delete: operations["api_v1_proxy_delete_api_v1__rest__delete"];
+    /** Spoolman UI API through the proxy */
+    patch: operations["api_v1_proxy_patch_api_v1__rest__patch"];
   };
   "/ask": {
     /** <Lambda> */
@@ -127,12 +189,59 @@ export interface paths {
     /** Moonraker server info for OrcaSlicer */
     get: operations["moonraker_server_info_server_info_get"];
   };
+  "/spoolman": {
+    /** Open the Spoolman UI */
+    get: operations["spoolman_redirect_spoolman_get"];
+  };
+  "/spoolman/{rest}": {
+    /** Spoolman UI through the proxy */
+    get: operations["spoolman_ui_spoolman__rest__get"];
+  };
 }
 
 export type webhooks = Record<string, never>;
 
 export interface components {
   schemas: {
+    /** CanvasTray */
+    CanvasTray: {
+      /** Brand */
+      brand?: string | null;
+      /** Color */
+      color?: string | null;
+      /** Id */
+      id: number;
+      /** Material */
+      material?: string | null;
+      /** Name */
+      name?: string | null;
+      /** Status */
+      status?: number | null;
+    };
+    /** ControlLogEntry */
+    ControlLogEntry: {
+      /** Action */
+      action: string;
+      /** Params */
+      params?: {
+        [key: string]: unknown;
+      } | null;
+      /** Printer */
+      printer?: string | null;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Result */
+      result?: string | null;
+      /** Time */
+      time: number;
+      /** User */
+      user?: string | null;
+    };
+    /** DatasetStatus */
+    DatasetStatus: {
+      /** Pictures */
+      pictures: number;
+    };
     /** ErrorResponse */
     ErrorResponse: {
       /** Error */
@@ -141,6 +250,17 @@ export interface components {
       feature?: string | null;
       /** Need */
       need?: string | null;
+    };
+    /** EtaInfo */
+    EtaInfo: {
+      /** Pace */
+      pace: number;
+      /** Pause In S */
+      pause_in_s: {
+        [key: string]: number;
+      };
+      /** Remaining S */
+      remaining_s: number;
     };
     /** ExternalCause */
     ExternalCause: {
@@ -502,6 +622,46 @@ export interface components {
       /** Vendor */
       vendor?: string | null;
     };
+    /** GcodeEvent */
+    GcodeEvent: {
+      /** Color */
+      color?: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "pause" | "filament_change";
+      /** Layer */
+      layer: number;
+      /** Material */
+      material?: string | null;
+      /** Pct */
+      pct?: number | null;
+      /** Tool */
+      tool?: number | null;
+      /** Z */
+      z?: string | number | null;
+    };
+    /** GcodePause */
+    GcodePause: {
+      /** Layer */
+      layer: number;
+      /** Pct */
+      pct?: number | null;
+      /** Z */
+      z?: string | number | null;
+    };
+    /** IdleGuardStatus */
+    IdleGuardStatus: {
+      /** Can Edit */
+      can_edit: boolean;
+      /** Minutes */
+      minutes: number;
+      /** Printers */
+      printers: {
+        [key: string]: number | null;
+      };
+    };
     /** MoonrakerLane */
     MoonrakerLane: {
       /** Color */
@@ -599,12 +759,337 @@ export interface components {
       /** Text */
       text: string;
     };
+    /** PlannedPrint */
+    PlannedPrint: {
+      /** Filename */
+      filename: string;
+      /** Finish At */
+      finish_at?: number | null;
+      /** Start At */
+      start_at: number;
+    };
+    /**
+     * Printer
+     * @description Canonical printer state as the UI reads it (0/"" legacy defaults on
+     * the versionless /api/printers route).
+     */
+    Printer: {
+      attrs: components["schemas"]["PrinterAttrs"];
+      /** Auto Light */
+      auto_light?: boolean | null;
+      /** Bed Target */
+      bed_target: number | null;
+      /** Bed Temp */
+      bed_temp: number | null;
+      /** Camera Connected */
+      camera_connected: boolean | null;
+      /** Camera Url */
+      camera_url: string | null;
+      canvas: components["schemas"]["PrinterCanvas"] | null;
+      /** Capabilities */
+      capabilities?: string[] | null;
+      /** Chamber Target */
+      chamber_target: number | null;
+      /** Chamber Temp */
+      chamber_temp: number | null;
+      /** Connected */
+      connected: boolean;
+      /** Control Available */
+      control_available?: boolean | null;
+      /** Controls Verified */
+      controls_verified?: boolean | null;
+      dataset?: components["schemas"]["DatasetStatus"] | null;
+      eta?: components["schemas"]["EtaInfo"] | null;
+      /** Fan Aux */
+      fan_aux?: number | null;
+      /** Fan Chamber */
+      fan_chamber?: number | null;
+      /** Fan Part */
+      fan_part?: number | null;
+      /** Filament Estimated */
+      filament_estimated?: boolean | null;
+      /** Filament G */
+      filament_g: number | null;
+      /** Filament Mm */
+      filament_mm?: number | null;
+      /** Filament Notice */
+      filament_notice?: string | null;
+      /** Filament Planned G */
+      filament_planned_g: number | null;
+      /** Filename */
+      filename: string;
+      /** Firmware Note */
+      firmware_note?: string | null;
+      /** Firmware Tested */
+      firmware_tested?: boolean | null;
+      /** Firmware Version */
+      firmware_version: string | null;
+      /** Gcode Events */
+      gcode_events?: components["schemas"]["GcodeEvent"][] | null;
+      /** Gcode Layers */
+      gcode_layers?: number | null;
+      /** Gcode Pauses */
+      gcode_pauses: components["schemas"]["GcodePause"][] | null;
+      /** Has Access Code */
+      has_access_code?: boolean | null;
+      /** Id */
+      id: string;
+      /** Ip */
+      ip?: string | null;
+      /** Last Seen */
+      last_seen?: number | null;
+      /** Layer */
+      layer: number | null;
+      /** Levelling */
+      levelling?: boolean | null;
+      /** Limits */
+      limits?: {
+        [key: string]: components["schemas"]["PrinterLimit"];
+      } | null;
+      /** Mainboard Id */
+      mainboard_id?: string | null;
+      /** Name */
+      name: string;
+      /** Nozzle Target */
+      nozzle_target: number | null;
+      /** Nozzle Temp */
+      nozzle_temp: number | null;
+      /** Offline Reason */
+      offline_reason?: string | null;
+      /** Offline Since */
+      offline_since?: number | null;
+      /** Phase */
+      phase?: string | null;
+      planned?: components["schemas"]["PlannedPrint"] | null;
+      /** Planned Time S */
+      planned_time_s?: number | null;
+      /** Printer Type */
+      printer_type: string;
+      /** Progress */
+      progress: number | null;
+      /** Server Time */
+      server_time: number;
+      spaghetti?: components["schemas"]["SpaghettiStatus"] | null;
+      /** Speed Factor */
+      speed_factor?: number | null;
+      /** Spool Estimates */
+      spool_estimates?: {
+        [key: string]: number;
+      } | null;
+      standalone_fault?: components["schemas"]["Reason"] | null;
+      /** State */
+      state: string;
+      state_reason?: components["schemas"]["Reason"] | null;
+      status: components["schemas"]["PrinterStatus"];
+      /** Supports Light */
+      supports_light?: boolean | null;
+      /** Supports Upload */
+      supports_upload?: boolean | null;
+      /** Time Elapsed */
+      time_elapsed: number;
+      /** Time Remaining */
+      time_remaining: number | null;
+      /** Time Total */
+      time_total?: number | null;
+      /** Total Layer */
+      total_layer: number | null;
+      /** Tray Choices */
+      tray_choices?: {
+        [key: string]: number[];
+      } | null;
+      /** Tray Slots */
+      tray_slots: number;
+      /** Tray Spools */
+      tray_spools: components["schemas"]["TraySpool"][];
+      /** Upload Unsupported Reason */
+      upload_unsupported_reason?: string | null;
+      warmup?: components["schemas"]["WarmupInfo"] | null;
+    };
+    /** PrinterAttrs */
+    PrinterAttrs: {
+      /** Brandname */
+      BrandName?: string | null;
+      /** Machinename */
+      MachineName?: string | null;
+      /** Model */
+      Model?: string | null;
+      /** Name */
+      Name?: string | null;
+    };
+    /** PrinterCanvas */
+    PrinterCanvas: {
+      /** Active Tray */
+      active_tray: number;
+      /** Trays */
+      trays: components["schemas"]["CanvasTray"][];
+    };
+    /** PrinterCanvasInfo */
+    PrinterCanvasInfo: {
+      /** Canvas List */
+      canvas_list?: components["schemas"]["PrinterCanvasInfoList"][] | null;
+    };
+    /** PrinterCanvasInfoList */
+    PrinterCanvasInfoList: {
+      /** Canvas Id */
+      canvas_id?: number | null;
+      /** Connected */
+      connected?: number | null;
+      /** Tray List */
+      tray_list?: components["schemas"]["PrinterCanvasInfoTray"][] | null;
+    };
+    /** PrinterCanvasInfoTray */
+    PrinterCanvasInfoTray: {
+      /** Brand */
+      brand?: string | null;
+      /** Filament Color */
+      filament_color?: string | null;
+      /** Filament Name */
+      filament_name?: string | null;
+      /** Filament Type */
+      filament_type?: string | null;
+      /** Status */
+      status?: number | null;
+      /** Tray Id */
+      tray_id: number;
+    };
+    /** PrinterLightStatus */
+    PrinterLightStatus: {
+      /** Secondlight */
+      SecondLight?: boolean | number | null;
+    };
+    /** PrinterLimit */
+    PrinterLimit: {
+      /** Assumed */
+      assumed?: boolean | null;
+      /** Idle Only */
+      idle_only?: boolean | null;
+      /** Max */
+      max?: number | null;
+    };
+    /** PrinterPrintInfo */
+    PrinterPrintInfo: {
+      /** Printspeedpct */
+      PrintSpeedPct?: number | null;
+    };
+    /** PrinterStatus */
+    PrinterStatus: {
+      /** Fanspeed */
+      FanSpeed?: {
+        [key: string]: number;
+      } | null;
+      LightStatus?: components["schemas"]["PrinterLightStatus"] | null;
+      PrintInfo?: components["schemas"]["PrinterPrintInfo"] | null;
+      /** Printspeed */
+      PrintSpeed?: number | null;
+      /** Speedfactor */
+      SpeedFactor?: number | null;
+      canvas_info?: components["schemas"]["PrinterCanvasInfo"] | null;
+    };
+    /** PrinterTypeInfo */
+    PrinterTypeInfo: {
+      /** Access Code Hint */
+      access_code_hint?: string | null;
+      /** Access Code Label */
+      access_code_label?: string | null;
+      /** Access Code Required */
+      access_code_required: boolean;
+      /** Builtin */
+      builtin: boolean;
+      /** Capabilities */
+      capabilities: string[];
+      /** Name */
+      name: string;
+      /** Plugin */
+      plugin?: string | null;
+      /** Type */
+      type: string;
+    };
+    /** Reason */
+    Reason: {
+      /** Action */
+      action?: string | null;
+      /** Category */
+      category?: string | null;
+      /** Code */
+      code?: string | number | null;
+      /** Initiated By */
+      initiated_by?: string | null;
+      /** Kind */
+      kind?: string | null;
+      /** Message */
+      message?: string | null;
+    };
     /** ReferenceUpdateResponse */
     ReferenceUpdateResponse: {
       /** Ok */
       ok: boolean;
       /** Reference */
       reference: string;
+    };
+    /** SpaghettiStatus */
+    SpaghettiStatus: {
+      /** At */
+      at: number;
+      /** Bad */
+      bad?: number | null;
+      /** Frames */
+      frames?: number | null;
+      /** State */
+      state: string;
+    };
+    /** TraySpool */
+    TraySpool: {
+      /** Archived */
+      archived?: boolean | null;
+      /** Color Hex */
+      color_hex?: string | null;
+      /**
+       * Link Status
+       * @default unlinked
+       */
+      link_status?: string;
+      /** Material */
+      material?: string | null;
+      /** Name */
+      name?: string | null;
+      /** Remaining G */
+      remaining_g?: number | null;
+      /** Remaining Pct */
+      remaining_pct?: number | null;
+      /** Spool Id */
+      spool_id?: number | null;
+      /** Stale */
+      stale?: boolean | null;
+      /** Total G */
+      total_g?: number | null;
+      /** Tray Id */
+      tray_id: number;
+      /** Vendor */
+      vendor?: string | null;
+    };
+    /** UploadResponse */
+    UploadResponse: {
+      /** Filename */
+      filename: string;
+      /** Ok */
+      ok: boolean;
+      /** Started */
+      started: boolean;
+    };
+    /** WarmupInfo */
+    WarmupInfo: {
+      /** Any */
+      any: number | null;
+      /** Finish In S */
+      finish_in_s: number | null;
+      /** Left S */
+      left_s: number | null;
+      /** Levelled */
+      levelled: number | null;
+      /** Overrun Pct */
+      overrun_pct?: number | null;
+      /** Plain */
+      plain: number | null;
     };
   };
   responses: never;
@@ -631,6 +1116,80 @@ export interface operations {
       };
     };
   };
+  /** MJPEG camera stream */
+  camera_api_camera__printer_id__get: {
+    parameters: {
+      path: {
+        printer_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Change Password */
   _change_password_api_change_password_post: {
     responses: {
@@ -638,6 +1197,154 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Idle guard setting and seconds left per visible printer */
+  control_idle_guard_api_control_idle_guard_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["IdleGuardStatus"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Advanced-control command log */
+  control_log_api_control_log_get: {
+    parameters: {
+      query?: {
+        /** @description Only this printer id */
+        printer?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ControlLogEntry"][];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
     };
@@ -1038,7 +1745,6 @@ export interface operations {
           quantity?: number | string | null;
           /** Title */
           title: string;
-          [key: string]: unknown;
         };
       };
     };
@@ -1314,6 +2020,148 @@ export interface operations {
       };
     };
   };
+  /** List printer driver types */
+  printer_types_api_printer_types_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PrinterTypeInfo"][];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** List visible printers (versionless 2.5 payload) */
+  printers_list_api_printers_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["Printer"][];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** <Lambda> */
   _lambda__api_public_requests__token__get: {
     parameters: {
@@ -1358,6 +2206,80 @@ export interface operations {
       };
     };
   };
+  /** The picture saved with a finished print */
+  snapshot_api_snapshot__entry_id__get: {
+    parameters: {
+      path: {
+        entry_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** <Lambda> */
   _lambda__api_spaghetti_image__token__get: {
     parameters: {
@@ -1373,6 +2295,995 @@ export interface operations {
         };
       };
       /** @description Default Response */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_root_get_api_spoolman_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_root_post_api_spoolman_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_root_delete_api_spoolman_delete: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_root_patch_api_spoolman_patch: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_get_api_spoolman__rest__get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_post_api_spoolman__rest__post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_delete_api_spoolman__rest__delete: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman API through the proxy */
+  spoolman_proxy_patch_api_spoolman__rest__patch: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Thumbnail of a file on a printer */
+  thumbnail_api_thumbnail__rest__get: {
+    parameters: {
+      path: {
+        rest: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Upload a G-code file to a printer */
+  upload_api_upload__printer_id__post: {
+    parameters: {
+      query?: {
+        /** @description File name */
+        name?: string | null;
+        /** @description 1/true to start after upload */
+        start?: string | null;
+      };
+      path: {
+        printer_id: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/octet-stream": string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UploadResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman UI API through the proxy */
+  api_v1_proxy_get_api_v1__rest__get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman UI API through the proxy */
+  api_v1_proxy_post_api_v1__rest__post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman UI API through the proxy */
+  api_v1_proxy_delete_api_v1__rest__delete: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman UI API through the proxy */
+  api_v1_proxy_patch_api_v1__rest__patch: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
       default: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
@@ -1947,6 +3858,149 @@ export interface operations {
       };
       /** @description Printer timed out */
       504: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Open the Spoolman UI */
+  spoolman_redirect_spoolman_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Spoolman UI through the proxy */
+  spoolman_ui_spoolman__rest__get: {
+    parameters: {
+      path: {
+        rest: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: never;
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Too many failed attempts */
+      429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

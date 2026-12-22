@@ -40,10 +40,16 @@ def test_openapi_documents_the_ported_surfaces_with_tags():
         "/octoprint/api/version", "/octoprint/api/server", "/octoprint/api/files/local",
         "/server/info", "/server/database/item", "/server/files/upload",
         "/printer/print/start", "/printer/gcode/script",
+        "/api/printers", "/api/printer-types", "/api/control/log",
+        "/api/control/idle-guard", "/api/upload/{printer_id}",
+        "/api/camera/{printer_id}", "/api/snapshot/{entry_id}",
+        "/api/thumbnail/{rest}", "/spoolman", "/spoolman/{rest}",
+        "/api/v1/{rest}", "/api/spoolman", "/api/spoolman/{rest}",
     ):
         assert path in spec["paths"], path
     tags = {tag["name"] for tag in spec.get("tags", [])}
-    assert {"external", "octoprint", "moonraker"} <= tags
+    assert {"external", "octoprint", "moonraker",
+            "printers", "control", "camera", "proxy"} <= tags
     for path, methods in spec["paths"].items():
         for method, operation in methods.items():
             assert "422" not in operation.get("responses", {}), (method, path)
@@ -62,3 +68,34 @@ def test_openapi_schema_names_the_external_contract():
     # The generated frontend types are checked in and regenerated from this file.
     types = (ROOT / "web" / "src" / "lib" / "spooler" / "types.ts").read_text()
     assert "ExternalHistoryItem" in types and "openapi-typescript" in types
+
+
+def test_openapi_schema_names_the_ui_printer_contract():
+    spec = json.loads(COMMITTED.read_text())
+    schemas = spec["components"]["schemas"]
+    assert {"Printer", "PrinterTypeInfo", "ControlLogEntry", "IdleGuardStatus",
+            "UploadResponse", "Reason", "GcodeEvent", "TraySpool",
+            "CanvasTray"} <= set(schemas)
+    printer = schemas["Printer"]
+    assert {"id", "name", "printer_type", "connected", "state", "status",
+            "camera_url", "tray_spools"} <= set(printer["properties"])
+    assert {"id", "name", "state", "status"} <= set(printer["required"])
+    assert "WarmupInfo" in schemas
+    assert {"tray_id", "spool_id", "link_status"} <= set(
+        schemas["TraySpool"]["properties"])
+    # UI routes are tagged per surface and carry the Spooler error model.
+    for path, method, tag in (
+        ("/api/printers", "get", "printers"),
+        ("/api/printer-types", "get", "printers"),
+        ("/api/control/log", "get", "control"),
+        ("/api/control/idle-guard", "get", "control"),
+        ("/api/camera/{printer_id}", "get", "camera"),
+        ("/api/snapshot/{entry_id}", "get", "camera"),
+        ("/api/thumbnail/{rest}", "get", "camera"),
+        ("/api/spoolman/{rest}", "post", "proxy"),
+        ("/api/v1/{rest}", "delete", "proxy"),
+    ):
+        operation = spec["paths"][path][method]
+        assert operation["tags"] == [tag]
+        assert operation["responses"]["default"]["content"]["application/json"][
+            "schema"]["$ref"] == "#/components/schemas/ErrorResponse"

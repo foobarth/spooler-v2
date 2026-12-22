@@ -536,9 +536,10 @@ def test_an_upload_and_start_is_blocked_and_a_plain_upload_is_not(tmp_path, monk
 
 def test_the_card_upload_route_returns_the_reason_and_drops_the_temp_file(
         tmp_path, monkeypatch, running_loop):
-    import http_admin  # noqa: F401 — ensure the mixin module is loaded
+    import httpx
+    import auth
     import http_common
-    import http_handler
+    import transport
 
     root = plugin_root()
     write_plugin(root, """
@@ -550,23 +551,26 @@ def test_the_card_upload_route_returns_the_reason_and_drops_the_temp_file(
     h = make_host(root)
     asyncio.run(h.load_all())
     monkeypatch.setattr(host_mod, "host", h)
-    local = tmp_path / "a.gcode"
-    local.write_bytes(b"G28\n")
-    monkeypatch.setattr(uploads, "save_stream", lambda rfile, length, name: local)
-    monkeypatch.setattr(uploads, "on_file_uploaded", lambda *args, **kwargs: None)
     monkeypatch.setattr(http_common, "ws_loop", lambda: running_loop)
-    got = []
-    handler = http_handler.SPHandler.__new__(http_handler.SPHandler)
-    handler.headers = {"Content-Length": "4"}
-    handler.rfile = None
-    handler._json = lambda body, code=200: got.append((code, body))
-
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     printer = _UploadPrinter()
-    handler._upload_to_printer(printer, "p1", {"name": ["a.gcode"]}, True)
+    printer.supports_upload = True
+    printer.connected = True
+    monkeypatch.setattr(state, "printers", {"p1": printer})
+    monkeypatch.setattr(uploads, "refusal", lambda p, start: None)
 
-    assert got == [(409, {"error": "Plate blocked"})]
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.post("/api/upload/p1?name=a.gcode&start=1",
+                                content=b"G28\n")
+
+    r = asyncio.run(go())
+    assert r.status_code == 409 and r.json() == {"error": "Plate blocked"}
     assert printer.uploaded is None and printer.pending_owner is None
-    assert not local.exists()
+    assert not list(uploads.UPLOAD_DIR.iterdir())
 
 
 async def test_a_long_blocking_reason_still_blocks(tmp_path):

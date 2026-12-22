@@ -14,6 +14,7 @@
 	import { live } from './live.svelte';
 	import { ask } from './confirm.svelte';
 	import { stateOf } from './view';
+	import type { ControlLogEntry, IdleGuardStatus } from './api-types';
 
 	const UNLOCK_MS = 10 * 60 * 1000;
 	// One column per heater the printer has (one to three); whole class names, so Tailwind sees them.
@@ -140,7 +141,7 @@
 	}
 
 	// Idle guard: heating left on without a print turns off after N minutes.
-	type Idle = { minutes: number; can_edit: boolean; printers?: Record<string, number>; at: number };
+	type Idle = IdleGuardStatus & { at: number };
 	let idle = $state<Idle | null>(null);
 	let idleMin = $state('');
 	let now = $state(Date.now());
@@ -180,7 +181,7 @@
 	});
 
 	// Who did what from this panel, newest first.
-	type LogEntry = { time: number; user?: string; action: string; params?: Record<string, unknown>; result: string };
+	type LogEntry = ControlLogEntry;
 	const LABEL: Record<string, string> = {
 		set_temperature: 'Temperature', set_fan: 'Fan', move_axis: 'Move', home: 'Home', auto_level: 'Auto leveling',
 		heaters_off: 'All heating off', pid_calibrate: 'PID calibration', shaper_calibrate: 'Resonance test'

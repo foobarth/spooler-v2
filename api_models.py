@@ -33,6 +33,251 @@ class ErrorResponse(BaseModel):
     feature: str | None = None
 
 
+# ── UI REST: printers, control, camera and proxy (#184 slice 4 group 1) ─────
+
+
+class PrinterLightStatus(BaseModel):
+    SecondLight: bool | int | None = None
+
+
+class PrinterPrintInfo(BaseModel):
+    PrintSpeedPct: float | None = None
+
+
+class PrinterCanvasInfoTray(BaseModel):
+    tray_id: int
+    status: int | None = None
+    filament_type: str | None = None
+    filament_color: str | None = None
+    brand: str | None = None
+    filament_name: str | None = None
+
+
+class PrinterCanvasInfoList(BaseModel):
+    canvas_id: int | None = None
+    connected: int | None = None
+    tray_list: list[PrinterCanvasInfoTray] | None = None
+
+
+class PrinterCanvasInfo(BaseModel):
+    canvas_list: list[PrinterCanvasInfoList] | None = None
+
+
+class PrinterStatus(BaseModel):
+    LightStatus: PrinterLightStatus | None = None
+    SpeedFactor: float | None = None
+    PrintSpeed: float | None = None
+    PrintInfo: PrinterPrintInfo | None = None
+    FanSpeed: dict[str, float] | None = None
+    canvas_info: PrinterCanvasInfo | None = None
+
+
+class PrinterAttrs(BaseModel):
+    MachineName: str | None = None
+    Model: str | None = None
+    Name: str | None = None
+    BrandName: str | None = None
+
+
+class Reason(BaseModel):
+    kind: str | None = None
+    initiated_by: str | None = None
+    category: str | None = None
+    message: str | None = None
+    action: str | None = None
+    code: str | int | float | None = None
+
+
+class TraySpool(BaseModel):
+    tray_id: int
+    spool_id: int | None = None
+    name: str | None = None
+    vendor: str | None = None
+    material: str | None = None
+    color_hex: str | None = None
+    remaining_g: float | None = None
+    total_g: float | None = None
+    remaining_pct: float | None = None
+    archived: bool | None = None
+    link_status: str = "unlinked"
+    stale: bool | None = None
+
+
+class CanvasTray(BaseModel):
+    id: int
+    status: int | None = None
+    material: str | None = None
+    name: str | None = None
+    brand: str | None = None
+    color: str | None = None
+
+
+class PrinterCanvas(BaseModel):
+    active_tray: int
+    trays: list[CanvasTray]
+
+
+class GcodePause(BaseModel):
+    layer: int
+    z: str | int | float | None = None
+    pct: float | None = None
+
+
+class GcodeEvent(BaseModel):
+    kind: Literal["pause", "filament_change"]
+    layer: int
+    z: str | int | float | None = None
+    pct: float | None = None
+    tool: int | None = None
+    color: str | None = None
+    material: str | None = None
+
+
+class EtaInfo(BaseModel):
+    remaining_s: float
+    pace: float
+    pause_in_s: dict[str, float]
+
+
+class WarmupInfo(BaseModel):
+    levelled: float | None
+    plain: float | None
+    any: float | None
+    overrun_pct: float | None = None
+    left_s: float | None
+    finish_in_s: float | None
+
+
+class PlannedPrint(BaseModel):
+    start_at: float
+    finish_at: float | None = None
+    filename: str
+
+
+class SpaghettiStatus(BaseModel):
+    state: str
+    at: float
+    bad: int | None = None
+    frames: int | None = None
+
+
+class DatasetStatus(BaseModel):
+    pictures: int
+
+
+class PrinterLimit(BaseModel):
+    max: float | None = None
+    assumed: bool | None = None
+    idle_only: bool | None = None
+
+
+class Printer(BaseModel):
+    """Canonical printer state as the UI reads it (0/"" legacy defaults on
+    the versionless /api/printers route)."""
+
+    id: str
+    name: str
+    printer_type: str
+    connected: bool
+    state: str
+    firmware_version: str | None
+    attrs: PrinterAttrs
+    camera_url: str | None
+    camera_connected: bool | None
+    filename: str
+    progress: float | None
+    layer: int | None
+    total_layer: int | None
+    time_remaining: float | None
+    time_elapsed: float
+    server_time: float
+    filament_g: float | None
+    filament_planned_g: float | None
+    gcode_pauses: list[GcodePause] | None
+    nozzle_temp: float | None
+    nozzle_target: float | None
+    bed_temp: float | None
+    bed_target: float | None
+    chamber_temp: float | None
+    chamber_target: float | None
+    tray_slots: int
+    canvas: PrinterCanvas | None
+    tray_spools: list[TraySpool]
+    status: PrinterStatus
+
+    ip: str | None = None
+    offline_reason: str | None = None
+    offline_since: float | None = None
+    state_reason: Reason | None = None
+    standalone_fault: Reason | None = None
+    phase: str | None = None
+    last_seen: float | None = None
+    firmware_tested: bool | None = None
+    firmware_note: str | None = None
+    has_access_code: bool | None = None
+    mainboard_id: str | None = None
+    supports_upload: bool | None = None
+    supports_light: bool | None = None
+    auto_light: bool | None = None
+    capabilities: list[str] | None = None
+    control_available: bool | None = None
+    limits: dict[str, PrinterLimit] | None = None
+    controls_verified: bool | None = None
+    upload_unsupported_reason: str | None = None
+    spaghetti: SpaghettiStatus | None = None
+    dataset: DatasetStatus | None = None
+    filament_mm: float | None = None
+    filament_estimated: bool | None = None
+    filament_notice: str | None = None
+    spool_estimates: dict[str, float] | None = None
+    gcode_layers: int | None = None
+    gcode_events: list[GcodeEvent] | None = None
+    eta: EtaInfo | None = None
+    warmup: WarmupInfo | None = None
+    planned: PlannedPrint | None = None
+    fan_part: float | None = None
+    fan_aux: float | None = None
+    fan_chamber: float | None = None
+    time_total: float | None = None
+    planned_time_s: float | None = None
+    levelling: bool | None = None
+    speed_factor: float | None = None
+    tray_choices: dict[str, list[int]] | None = None
+
+
+class PrinterTypeInfo(BaseModel):
+    type: str
+    name: str
+    capabilities: list[str]
+    access_code_label: str | None = None
+    access_code_required: bool
+    access_code_hint: str | None = None
+    builtin: bool
+    plugin: str | None = None
+
+
+class ControlLogEntry(BaseModel):
+    time: float
+    user: str | None = None
+    printer: str | None = None
+    printer_id: str | None = None
+    action: str
+    params: dict[str, Any] | None = None
+    result: str | None = None
+
+
+class IdleGuardStatus(BaseModel):
+    minutes: int
+    can_edit: bool
+    printers: dict[str, int | None]
+
+
+class UploadResponse(BaseModel):
+    ok: bool
+    filename: str
+    started: bool
+
+
 # ── external API (/api/external/v1) ─────────────────────────────────────────
 
 ExternalResult = Literal["complete", "cancelled", "error"]
@@ -249,8 +494,6 @@ class ExternalRequestView(BaseModel):
 
 
 class ExternalRequestCreate(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
     title: str
     name: str
     email: str | None = None

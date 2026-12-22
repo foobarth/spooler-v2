@@ -23,7 +23,7 @@ import urllib.parse
 from auth import current_user, has_permission
 from features import is_enabled, requires_feature
 from persistence import (
-    get_history_entry, load_history, query_history, snapshot_path,
+    get_history_entry, load_history, query_history,
 )
 from spoolman import get_spool_index
 
@@ -244,26 +244,5 @@ class ExternalRoutesMixin(HandlerBase):
         self.send_header("Content-Disposition", 'attachment; filename="history.json"')
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
-
-    @requires_feature("print_snapshot")
-    def _handle_snapshot(self):
-        entry_id = urllib.parse.unquote(self.path[len("/api/snapshot/"):].split("?")[0])
-        entry = get_history_entry(entry_id)
-        visible = entry is not None and not (
-            entry.get("printer_id") and not self._can_see_printer(entry["printer_id"]))
-        path = snapshot_path(entry_id) if visible else None
-        try:
-            data = path.read_bytes() if path else None
-        except OSError:
-            data = None
-        if data is None:
-            self._json({"error": "No picture for that print"}, 404)
-            return
-        self.send_response(200)
-        self.send_header("Content-Type", "image/jpeg")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "private, max-age=86400")
         self.end_headers()
         self.wfile.write(data)

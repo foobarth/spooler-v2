@@ -21,3 +21,14 @@ export type MoonrakerServerInfoResponse = Schemas['MoonrakerServerInfoResponse']
 export type MoonrakerLaneDataResponse = Schemas['MoonrakerLaneDataResponse'];
 export type MoonrakerUploadResponse = Schemas['MoonrakerUploadResponse'];
 export type MoonrakerStartResponse = Schemas['MoonrakerStartResponse'];
+
+// UI REST: printers/control/camera (#184 slice 4 group 1).
+export type Printer = Schemas['Printer'];
+export type PrinterTypeInfo = Schemas['PrinterTypeInfo'];
+export type ControlLogEntry = Schemas['ControlLogEntry'];
+export type IdleGuardStatus = Schemas['IdleGuardStatus'];
+export type UploadResponse = Schemas['UploadResponse'];
+export type TraySpool = Schemas['TraySpool'];
+export type CanvasTray = Schemas['CanvasTray'];
+export type GcodeEvent = Schemas['GcodeEvent'];
+export type Reason = Schemas['Reason'];

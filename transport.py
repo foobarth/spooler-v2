@@ -37,6 +37,7 @@ import http_common
 import http_external_api
 import http_handler
 import http_moonraker
+import http_ui_printers
 import moonraker_host
 import persistence
 import spaghetti
@@ -468,7 +469,7 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     if path in ("/spoolman", "/spoolman/") or path.startswith("/spoolman/"):
         return None
 
-    if (http_handler.proxy_spoolman_enabled()
+    if (http_ui_printers.proxy_spoolman_enabled()
             and "text/html" in request.headers.get("Accept", "")
             and raw_path not in ("/", "")
             and not Path(bare).suffix):
@@ -484,7 +485,7 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     path_part = raw_path.lstrip("/").split("?")[0] or "index.html"
     if path_part == "changelog.json":
         return _file_response(persistence.CHANGELOG_FILE)
-    if http_handler.proxy_spoolman_enabled() and Path(path_part).suffix:
+    if http_ui_printers.proxy_spoolman_enabled() and Path(path_part).suffix:
         return None
     return Response(status_code=404, content=b"Not Found", media_type="text/plain")
 
@@ -718,6 +719,11 @@ class _FallbackApp:
                 else:
                     await response(scope, receive, send)
                 return
+            if method == "GET":
+                response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
+                if response is not None:
+                    await response(scope, receive, send)
+                    return
         await _delegate(scope, receive, send)
 
 
@@ -815,6 +821,10 @@ def create_app() -> FastAPI:
             {"name": "external", "description": "External API v1 (/api/external/v1)"},
             {"name": "octoprint", "description": "OctoPrint upload routes for slicers"},
             {"name": "moonraker", "description": "Moonraker host routes for OrcaSlicer"},
+            {"name": "printers", "description": "UI API: visible printers and driver types"},
+            {"name": "control", "description": "UI API: advanced-control log and idle guard"},
+            {"name": "camera", "description": "UI API: camera streams, snapshots and thumbnails"},
+            {"name": "proxy", "description": "UI proxy: Spoolman API and UI"},
         ],
     )
 
@@ -873,6 +883,7 @@ def create_app() -> FastAPI:
     app.include_router(http_external_api.router)
     app.include_router(http_external_api.octoprint_router)
     app.include_router(http_moonraker.router)
+    app.include_router(http_ui_printers.router)
 
     app.router.routes.append(Route(
         "/{full_path:path}", _FallbackApp(), include_in_schema=False,

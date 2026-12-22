@@ -2,16 +2,8 @@
 // GET /api/printer-types. Settings → Printers gets labels, access-code fields
 // and capabilities from here instead of hardcoding one entry per driver.
 
-export type PrinterTypeInfo = {
-	type: string;
-	name: string;
-	capabilities: string[];
-	access_code_label: string | null;
-	access_code_required: boolean;
-	access_code_hint: string | null;
-	builtin: boolean;
-	plugin: string | null;
-};
+import type { PrinterTypeInfo } from './api-types';
+export type { PrinterTypeInfo } from './api-types';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
