@@ -833,9 +833,10 @@ async def test_cooled_notifications_stay_quiet_after_a_long_cc2_outage_across_re
 
 
 async def test_cooled_notifications_stay_quiet_when_a_cc1_sends_attributes_before_status(monkeypatch):
-    """A contract driver keeps its own status. After a reconnect the CC1's
-    attributes come first and publish that copy, so it must forget the old
-    temperatures too."""
+    """A contract driver keeps its own status, and core keeps its last
+    snapshot. After a reconnect core broadcasts that snapshot, and then the
+    CC1's attributes publish the driver's copy: both must forget the old
+    temperatures."""
     import printers.base as base_mod
     from printers.cc1 import CC1Connection
     t = [1000.0]
@@ -853,8 +854,11 @@ async def test_cooled_notifications_stay_quiet_when_a_cc1_sends_attributes_befor
     await says(Status={"PrintInfo": {"Status": 0}, "TempOfNozzle": 210, "TempOfHotbed": 70})
     p.connected = False
     p._mark_offline("silent")
+    await p._broadcast_state()
     t[0] += 3 * 3600
     p.host.connected()
+    await p.host.broadcast()        # as the driver does, before any message
+    assert p.snapshot()["temps"]["nozzle"] is None and p.snapshot()["temps"]["bed"] is None
     await says(Attributes={"MainboardID": "MB1", "FirmwareVersion": "V1.4.49"})
     assert "TempOfNozzle" not in p.status and "TempOfHotbed" not in p.status
     await says(Status={"PrintInfo": {"Status": 0}, "TempOfNozzle": 24, "TempOfHotbed": 23})
