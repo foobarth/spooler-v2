@@ -183,6 +183,7 @@ class _FakeWs:
 
 
 def _fast_liveness(monkeypatch, printer):
+    import printers.base as base_mod
     import printers.cc1 as cc1_mod
     monkeypatch.setattr(cc1_mod, "POLL_INTERVAL_S", 0.01)
     monkeypatch.setattr(cc1_mod, "STATUS_EVERY_S", 0.03)
@@ -195,17 +196,25 @@ def _fast_liveness(monkeypatch, printer):
         broadcasts.append(printer.connected)
 
     monkeypatch.setattr(printer, "_broadcast_state", fake_broadcast)
-    return broadcasts
+    # Freeze wall-clock time so a slow CI runner cannot make a kept-alive
+    # watchdog look silent just because the test loop was preempted.
+    clock = [1000.0]
+    monkeypatch.setattr(base_mod.time, "time", lambda: clock[0])
+    return broadcasts, clock
 
 
-async def _run_watchdog(printer, seconds, keep_talking=False):
+async def _run_watchdog(printer, seconds, keep_talking=False, clock=None):
     import time
     session = asyncio.create_task(asyncio.sleep(3600))
     watchdog = asyncio.create_task(printer._silence_watchdog(session))
     end = time.monotonic() + seconds
     while time.monotonic() < end and not watchdog.done():
         if keep_talking:
-            printer.last_seen = time.time()
+            if clock is not None:
+                clock[0] += 0.01
+                printer.last_seen = clock[0]
+            else:
+                printer.last_seen = time.time()
         await asyncio.sleep(0.01)
     watchdog.cancel()
     if not session.done():
@@ -326,10 +335,9 @@ async def test_a_silent_cc1_keeps_its_reason_when_the_socket_finally_closes(prin
 
 
 async def test_a_silent_cc1_is_marked_disconnected_and_its_socket_closed(printer, monkeypatch):
-    import time
-    broadcasts = _fast_liveness(monkeypatch, printer)
+    broadcasts, clock = _fast_liveness(monkeypatch, printer)
     ws = printer.ws
-    printer.last_seen = time.time() - 1
+    printer.last_seen = clock[0] - 1
 
     await _run_watchdog(printer, 0.2)
 
@@ -340,12 +348,11 @@ async def test_a_silent_cc1_is_marked_disconnected_and_its_socket_closed(printer
 
 
 async def test_a_cc1_that_keeps_answering_stays_connected(printer, monkeypatch):
-    import time
-    broadcasts = _fast_liveness(monkeypatch, printer)
-    printer.last_seen = time.time()
+    broadcasts, clock = _fast_liveness(monkeypatch, printer)
+    printer.last_seen = clock[0]
     printer.connected = True
 
-    await _run_watchdog(printer, 0.2, keep_talking=True)
+    await _run_watchdog(printer, 0.2, keep_talking=True, clock=clock)
 
     assert printer.connected is True
     assert broadcasts == []

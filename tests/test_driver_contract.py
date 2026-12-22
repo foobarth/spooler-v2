@@ -284,13 +284,26 @@ async def test_a_new_driver_session_rechecks_the_active_tray(broadcasts):
 
 
 @pytest.mark.asyncio
-async def test_silence_watchdog_marks_silent_then_reconnects(broadcasts):
+async def test_silence_watchdog_marks_silent_then_reconnects(broadcasts, monkeypatch):
+    # Freeze wall-clock time: the first snapshot awaits a thread read that can
+    # outlast the 50 ms watchdog timeout on a loaded CI runner, and preempting
+    # the test for 50 ms must not look like printer silence. Only an explicitly
+    # stale last_seen should trip the watchdog.
+    now = [time.time()]
+    monkeypatch.setattr(base_mod.time, "time", lambda: now[0])
+    real_load_active = base_mod.load_active
+
+    def slow_load_active(printer_id):
+        time.sleep(0.1)  # longer than the watchdog timeout; not printer silence
+        return real_load_active(printer_id)
+
+    monkeypatch.setattr(base_mod, "load_active", slow_load_active)
     p = make_printer()
     p.driver.silence_timeout_s = 0.05
     task = asyncio.create_task(p.start())
     try:
         await until(lambda: p.connected and p.driver.ready.is_set() and p.driver.connect_calls == 1)
-        p.last_seen = time.time() - 10
+        p.last_seen = now[0] - 10
         await until(lambda: not p.connected and p.offline_reason == "silent")
         assert p.driver.close_calls >= 1
         await until(lambda: p.connected and p.driver.ready.is_set() and p.driver.connect_calls >= 2)
