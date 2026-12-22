@@ -236,6 +236,12 @@
 	</Card.Root>
 {/if}
 
+{#if live.quietHours?.enabled && live.quietHours?.queue}
+	<Card.Root size="sm" class="mb-3 gap-0.5 px-4 py-2.5 text-sm">
+		<p><span class="font-semibold">Quiet hours {live.quietHours.start}–{live.quietHours.end}{live.quietHours.timezone ? ` (${live.quietHours.timezone})` : ''}</span> <span class="text-muted-foreground">· {live.quietHours.open ? 'open now' : 'closed now'} · queued jobs start only inside the window and when they fit before it ends; running prints are never stopped.</span></p>
+	</Card.Root>
+{/if}
+
 <div class="my-3 flex flex-wrap items-center gap-2">
 	<Select.Root type="single" bind:value={ui.material}>
 		<Select.Trigger size="sm" aria-label="Filament">Filament: {ui.material || 'All'}</Select.Trigger>

@@ -34,6 +34,7 @@ from pathlib import Path
 
 import plugins.checks as plugin_checks
 import printaccount
+import quiet_hours
 import state
 import stats
 from features import is_enabled
@@ -193,16 +194,48 @@ def list_jobs() -> list:
 
 
 def _mark_ready_on(jobs: list) -> None:
-    """Give each waiting job "ready_on": a free printer it can start on now instead
-    of the job ready there (see _take_instead), with the same check as the start; None
-    when there is none. Only in the list, never saved."""
+    """Give each waiting job the computed fields list_jobs() shows: "ready_on"
+    (a free printer it can start on now instead of the job ready there, see
+    _take_instead), the quiet-hours wait reason and the printer a manual
+    override can start it on. Only in the list, never saved."""
     free = [state.printers[j["assigned_printer_id"]] for j in jobs
             if j["status"] == "assigned" and j["assigned_printer_id"] in state.printers]
+    idle_printers = [p for p in state.printers.values()
+                     if getattr(p, "connected", False)
+                     and p.to_dict().get("state") in ("idle", "complete", "cancelled")]
     now = time.time()
+    window = quiet_hours.load_queue_window()
     for j in jobs:
+        if j["status"] not in ("queued", "assigned"):
+            continue
+        j["quiet_hours_wait"] = None
+        j["quiet_hours_override_on"] = None
+        if j.get("inbox"):
+            if j["status"] == "queued":
+                j["ready_on"] = None
+            continue
+        if window is not None:
+            if j["status"] == "assigned":
+                printer = state.printers.get(j.get("assigned_printer_id"))
+                j["quiet_hours_wait"] = _quiet_block(j, printer, now, window)
+            else:
+                candidates = ([p for p in idle_printers if _matches(j, p)]
+                              or [p for p in free if _matches(j, p)])
+                if not candidates:
+                    # still report an outside-window or missing-estimate wait
+                    j["quiet_hours_wait"] = _quiet_block(j, None, now, window)
+                else:
+                    reasons = [_quiet_block(j, p, now, window) for p in candidates]
+                    j["quiet_hours_wait"] = (None if any(r is None for r in reasons)
+                                             else reasons[0])
         if j["status"] == "queued":
-            j["ready_on"] = None if j.get("inbox") else next(
-                (p.id for p in free if _matches(j, p) and _can_start_at(j, p, now)), None)
+            j["ready_on"] = next(
+                (p.id for p in free if _matches(j, p) and _can_start_at(j, p, now, window)), None)
+            if j["quiet_hours_wait"] is not None:
+                j["quiet_hours_override_on"] = next(
+                    (p.id for p in idle_printers
+                     if _matches(j, p) and _time_allows(j, p, now)
+                     and _quiet_block(j, p, now, window) is not None), None)
 
 
 _BUSY_STATES = ("preparing", "printing", "pausing", "paused", "stopping")
@@ -673,9 +706,34 @@ def start_after(job: dict, printer=None) -> float | None:
     return max(bounds) if bounds else None
 
 
-def _can_start_at(job: dict, printer, now: float) -> bool:
+def _time_allows(job: dict, printer, now: float) -> bool:
     when = start_after(job, printer)
     return when is None or now >= when
+
+
+_UNSET = object()
+
+
+def _job_duration(job: dict, printer) -> float | None:
+    """job_seconds, or None when the job has no print-time estimate."""
+    if _print_time_seconds(job) <= 0:
+        return None
+    return job_seconds(job, printer)
+
+
+def _quiet_block(job: dict, printer, now: float, window=_UNSET) -> str | None:
+    """Why quiet hours hold this job back now, or None."""
+    if window is _UNSET:
+        window = quiet_hours.load_queue_window()
+    if window is None:
+        return None
+    return quiet_hours.queue_block(window, now, _job_duration(job, printer))
+
+
+def _can_start_at(job: dict, printer, now: float, window=_UNSET) -> bool:
+    if not _time_allows(job, printer, now):
+        return False
+    return _quiet_block(job, printer, now, window) is None
 
 
 def due_priority(job: dict, now: float) -> int | None:
@@ -1189,9 +1247,10 @@ def _matches(job: dict, printer) -> bool:
     return _model_matches(job["gcode_printer_model"], printer.printer_type)
 
 
-def _best_printer_for(job: dict, available: list, now: float | None = None) -> "PrinterConnection | None":
+def _best_printer_for(job: dict, available: list, now: float | None = None,
+                      window=_UNSET) -> "PrinterConnection | None":
     now = time.time() if now is None else now
-    candidates = [p for p in available if _matches(job, p) and _can_start_at(job, p, now)]
+    candidates = [p for p in available if _matches(job, p) and _can_start_at(job, p, now, window)]
     if not candidates:
         return None
     material = (job["material"] or "").lower()
@@ -1210,26 +1269,40 @@ def assign_ready_jobs() -> None:
         return
     with _lock:
         jobs = _load()
+        now = time.time()
+        window = quiet_hours.load_queue_window()
+        changed = False
+        # A ready job that quiet hours now blocks (window closed, or not enough
+        # room left for its estimate) goes back to the queue, so a shorter job
+        # that still fits can take the printer.
+        if window is not None:
+            for job in jobs:
+                if job["status"] != "assigned":
+                    continue
+                printer = state.printers.get(job.get("assigned_printer_id"))
+                reason = _quiet_block(job, printer, now, window)
+                if reason is not None:
+                    job["status"] = "queued"
+                    job["assigned_printer_id"] = None
+                    changed = True
+                    log.info("[Queue] %s waits for quiet hours (%s)", job.get("filename"), reason)
         # a printer that was just sent a job may not report printing yet
         assigned_printers = {j["assigned_printer_id"] for j in jobs
                              if j["status"] == "assigned" or (j["status"] == "printing" and not j.get("print_seen"))}
         available = [p for p in state.printers.values()
                      if p.id not in assigned_printers and p.connected
                      and p.to_dict().get("state") in ("idle", "complete", "cancelled")]
-        if not available:
-            return
-        changed = False
-        now = time.time()
-        for job in _queue_order(jobs):
-            printer = _best_printer_for(job, available, now)
-            if printer is not None:
-                job["status"] = "assigned"
-                job["assigned_printer_id"] = printer.id
-                available.remove(printer)
-                changed = True
-                log.debug("[Queue] %s assigned to %s", job.get("filename"), printer.name)
-                if not available:
-                    break
+        if available:
+            for job in _queue_order(jobs):
+                printer = _best_printer_for(job, available, now, window)
+                if printer is not None:
+                    job["status"] = "assigned"
+                    job["assigned_printer_id"] = printer.id
+                    available.remove(printer)
+                    changed = True
+                    log.debug("[Queue] %s assigned to %s", job.get("filename"), printer.name)
+                    if not available:
+                        break
         if changed:
             _save(jobs)
 
@@ -1258,26 +1331,66 @@ def clean_print_opts(raw) -> dict | None:
 async def confirm_plate_cleared(printer_id: str, print_opts: dict | None = None,
                                 job_id: str | None = None, started_by: str | None = None, *,
                                 permissions: set[str] | frozenset[str],
-                                source: str = "queue") -> dict:
+                                source: str = "queue",
+                                override_quiet_hours: bool = False) -> dict:
     """The user has cleared the plate and pressed the button on the card:
     actually upload this printer's assigned job and start it (or job_id, a waiting job
-    picked further down, see _take_instead), with the options picked in
-    the start dialog (filament slots, leveling, ...; None: the printer's defaults). On success,
+    picked further down, see _take_instead, or on a free printer when overriding
+    quiet hours), with the options picked in the start dialog (filament slots, leveling,
+    ...; None: the printer's defaults). On success,
     the job is "printing" until the printer says the print is over (print_ended).
     If more copies are left, the one started gets its own "printing" entry and the
     job goes back to "queued" for the next time this or another matching printer is free. On failure the job stays "assigned" so the button can be
     pressed again. `source` is what the plugins' print-start check is told:
-    "queue" for the card's button, "scheduled" for a planned start (#313)."""
+    "queue" for the card's button, "scheduled" for a planned start (#313).
+    A manual queue start blocked by quiet hours is refused unless
+    override_quiet_hours is true; a scheduled plan keeps its explicit time."""
     printer = state.printers.get(printer_id)
     if printer is None:
         raise QueueError("Printer not found.")
     with _lock:
         jobs = _load()
-        job = next((j for j in jobs if j["status"] == "assigned" and j["assigned_printer_id"] == printer_id), None)
-        if job is None:
+        assigned = next((j for j in jobs if j["status"] == "assigned"
+                         and j["assigned_printer_id"] == printer_id), None)
+        target = assigned
+        free_printer_override = False
+        if assigned is None:
+            if not job_id:
+                raise QueueError("No job is assigned to this printer.")
+            if not getattr(printer, "connected", False):
+                raise QueueError("The printer is not connected.")
+            printer_state = printer.to_dict().get("state")
+            if printer_state not in ("idle", "complete", "cancelled"):
+                raise QueueError(f"The printer is busy ({printer_state}).")
+            chosen = next((j for j in jobs if j["id"] == job_id), None)
+            if chosen is None or chosen["status"] != "queued" or chosen.get("inbox"):
+                raise QueueError("That job is not waiting in the queue any more.")
+            if not _matches(chosen, printer):
+                raise QueueError("That job can't print on this printer.")
+            target = chosen
+            free_printer_override = True
+        elif job_id and assigned["id"] != job_id:
+            chosen = next((j for j in jobs if j["id"] == job_id), None)
+            if (chosen is not None and chosen["status"] == "queued"
+                    and not chosen.get("inbox") and _matches(chosen, printer)):
+                target = chosen
+            else:
+                target = None       # _take_instead below raises the specific error
+        if target is not None and source != "scheduled" and not override_quiet_hours:
+            reason = _quiet_block(target, printer, time.time())
+            if reason is not None:
+                raise QueueError(f"{reason} Use Start now anyway to start it outside quiet hours.")
+        if free_printer_override and not (override_quiet_hours or source == "scheduled"):
             raise QueueError("No job is assigned to this printer.")
-        if job_id and job["id"] != job_id:
-            job = _take_instead(jobs, job, job_id, printer)
+        if assigned is None:
+            assert target is not None
+            target.update(status="assigned", assigned_printer_id=printer_id)
+            _save(jobs)
+            job = target
+        elif job_id and assigned["id"] != job_id:
+            job = _take_instead(jobs, assigned, job_id, printer)
+        else:
+            job = assigned
         # The copy that will print gets its own id when more are queued; the
         # printer must carry that id (not the parent's), so the record and its
         # later label edits point at the job that actually printed.

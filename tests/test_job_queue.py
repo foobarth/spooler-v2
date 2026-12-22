@@ -4,9 +4,12 @@ idle printer, and confirm_plate_cleared's upload+start."""
 import asyncio
 import threading
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
+import config
 import features
 import job_queue
 import state
@@ -97,7 +100,8 @@ def test_add_job_stores_file_and_requirements(tmp_path):
     assert job["status"] == "queued" and job["quantity"] == 2 and job["priority"] == 2    # held to Urgent
     assert job["material"] == "PLA"
     assert (job_queue.QUEUE_DIR / f"{job['id']}.gcode").exists()
-    assert job_queue.list_jobs() == [dict(job, ready_on=None)]    # ready_on: only in the list
+    assert job_queue.list_jobs() == [dict(job, ready_on=None, quiet_hours_wait=None,
+                                               quiet_hours_override_on=None)]    # list-only fields
 
 
 def test_add_job_rejects_unknown_specific_printer(tmp_path):
@@ -1467,3 +1471,232 @@ def test_the_queue_schedule_treats_unknown_remaining_on_a_busy_printer_as_unsure
     out = job_queue.schedule([job, waiting], printers, now=100.0)
     assert out["a"]["end"] is None
     assert out["b"]["start"] is None and out["b"]["end"] is None
+
+
+# ── quiet hours (#400) ───────────────────────────────────────────────────────
+
+def _epoch(y, m, d, h, minute=0, tz="UTC"):
+    return datetime(y, m, d, h, minute, tzinfo=ZoneInfo(tz)).timestamp()
+
+
+def _set_quiet_hours(enabled=True, start="22:00", end="07:00", timezone="UTC", queue=True):
+    config.set("quiet_hours.enabled", enabled)
+    config.set("quiet_hours.queue", queue)
+    config.set("quiet_hours.start", start)
+    config.set("quiet_hours.end", end)
+    config.set("quiet_hours.timezone", timezone)
+
+
+def test_quiet_hours_holds_jobs_outside_the_window_and_allows_inside(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 12, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    state.printers["p1"] = FakePrinter("p1")
+    job = job_queue.add_job(_gcode(tmp_path, estimate="0h 30m 0s"), "a.gcode", {})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(job["id"])["status"] == "queued"
+    listed = next(j for j in job_queue.list_jobs() if j["id"] == job["id"])
+    assert "Outside quiet hours" in listed["quiet_hours_wait"]
+    assert listed["quiet_hours_override_on"] == "p1"
+    assert listed["ready_on"] is None
+    # the dynamic fields are never stored
+    stored = job_queue.get_job(job["id"])
+    assert "quiet_hours_wait" not in stored and "quiet_hours_override_on" not in stored
+    now[0] = _epoch(2026, 1, 15, 23, 0)
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(job["id"])["status"] == "assigned"
+    listed = next(j for j in job_queue.list_jobs() if j["id"] == job["id"])
+    assert listed["quiet_hours_wait"] is None
+    assert listed["quiet_hours_override_on"] is None
+
+
+def test_quiet_hours_requires_the_estimate_to_fit_before_the_window_ends(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 23, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    state.printers["p1"] = FakePrinter("p1")
+    long_job = job_queue.add_job(_gcode(tmp_path, "long.gcode", estimate="9h 0m 0s"), "long.gcode", {})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(long_job["id"])["status"] == "queued"
+    listed = next(j for j in job_queue.list_jobs() if j["id"] == long_job["id"])
+    assert "run past" in listed["quiet_hours_wait"]
+    assert listed["quiet_hours_override_on"] == "p1"
+    # exactly remaining time (8 h to 07:00) fits; one second more does not
+    fits_job = job_queue.add_job(_gcode(tmp_path, "fits.gcode", estimate="8h 0m 0s"), "fits.gcode", {})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(fits_job["id"])["status"] == "assigned"
+
+
+def test_quiet_hours_releases_a_ready_job_that_no_longer_fits_for_a_shorter_one(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 22, 30)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    state.printers["p1"] = FakePrinter("p1")
+    long_job = job_queue.add_job(_gcode(tmp_path, "long.gcode", estimate="8h 0m 0s"), "long.gcode", {})
+    short_job = job_queue.add_job(_gcode(tmp_path, "short.gcode", estimate="1h 0m 0s"), "short.gcode", {})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(long_job["id"])["status"] == "assigned"
+    assert job_queue.get_job(short_job["id"])["status"] == "queued"
+    now[0] = _epoch(2026, 1, 15, 23, 30)       # only 7.5 h left: long no longer fits
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(long_job["id"])["status"] == "queued"
+    assert job_queue.get_job(short_job["id"])["status"] == "assigned"
+    listed = next(j for j in job_queue.list_jobs() if j["id"] == long_job["id"])
+    assert "run past" in listed["quiet_hours_wait"]
+    # when the window closes, the ready job goes back to the queue too
+    now[0] = _epoch(2026, 1, 16, 7, 30)
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(short_job["id"])["status"] == "queued"
+    assert "Outside quiet hours" in next(
+        j for j in job_queue.list_jobs() if j["id"] == short_job["id"])["quiet_hours_wait"]
+
+
+def test_quiet_hours_holds_a_job_without_an_estimate_and_allows_manual_override(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 23, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    printer = FakePrinter("p1")
+    state.printers["p1"] = printer
+    job = job_queue.add_job(_gcode(tmp_path, "a.gcode"), "a.gcode", {})     # no estimate
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(job["id"])["status"] == "queued"
+    listed = next(j for j in job_queue.list_jobs() if j["id"] == job["id"])
+    assert "No print-time estimate" in listed["quiet_hours_wait"]
+    assert listed["quiet_hours_override_on"] == "p1"
+    run(job_queue.confirm_plate_cleared("p1", None, job["id"], permissions=PERMS,
+                                        override_quiet_hours=True))
+    assert printer.uploaded[1] == "a.gcode"
+    assert job_queue.get_job(job["id"])["status"] == "printing"
+
+
+def test_confirm_refuses_manual_start_in_quiet_hours_unless_overridden(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 12, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    printer = FakePrinter("p1")
+    state.printers["p1"] = printer
+    job = job_queue.add_job(_gcode(tmp_path, estimate="0h 30m 0s"), "a.gcode", {})
+    job_queue.assign_ready_jobs()
+    with pytest.raises(job_queue.QueueError, match="quiet hours"):
+        run(job_queue.confirm_plate_cleared("p1", None, job["id"], permissions=PERMS))
+    assert printer.uploaded is None
+    stored = job_queue.get_job(job["id"])
+    assert stored["status"] == "queued" and stored["assigned_printer_id"] is None
+    run(job_queue.confirm_plate_cleared("p1", None, job["id"], permissions=PERMS,
+                                        override_quiet_hours=True))
+    assert printer.uploaded[1] == "a.gcode"
+    assert job_queue.get_job(job["id"])["status"] == "printing"
+
+
+def test_confirm_refuses_an_assigned_job_blocked_by_quiet_hours_before_overriding(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 23, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    printer = FakePrinter("p1")
+    state.printers["p1"] = printer
+    job = job_queue.add_job(_gcode(tmp_path, estimate="0h 30m 0s"), "a.gcode", {})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(job["id"])["status"] == "assigned"
+    now[0] = _epoch(2026, 1, 16, 12, 0)       # window has closed, release loop hasn't run yet
+    with pytest.raises(job_queue.QueueError, match="quiet hours"):
+        run(job_queue.confirm_plate_cleared("p1", permissions=PERMS))
+    assert printer.uploaded is None
+    assert job_queue.get_job(job["id"])["status"] == "assigned"
+    run(job_queue.confirm_plate_cleared("p1", permissions=PERMS, override_quiet_hours=True))
+    assert printer.uploaded[1] == "a.gcode"
+    assert job_queue.get_job(job["id"])["status"] == "printing"
+
+
+def test_scheduled_plan_ignores_quiet_hours(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 12, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    printer = FakePrinter("p1")
+    state.printers["p1"] = printer
+    job = job_queue.add_job(_gcode(tmp_path, estimate="0h 30m 0s"), "a.gcode", {})
+    job_queue.assign_ready_jobs()
+    run(job_queue.confirm_plate_cleared("p1", None, job["id"], permissions=PERMS,
+                                        source="scheduled"))
+    assert printer.uploaded[1] == "a.gcode"
+    assert job_queue.get_job(job["id"])["status"] == "printing"
+
+
+def test_confirm_route_passes_and_validates_override_quiet_hours(monkeypatch):
+    import http_admin
+    import http_handler
+
+    def _handler(body):
+        h = http_handler.SPHandler.__new__(http_handler.SPHandler)
+        h.path = "/api/queue/p1/confirm"
+        h._can_see_printer = lambda pid: True
+        h._read_body = lambda: body
+        h.headers = {}
+        got = []
+        h._json = lambda b, code=200: got.append((code, b))
+        return h, got
+
+    kwargs_seen = {}
+
+    async def confirm(printer_id, print_opts=None, job_id=None, **kwargs):
+        kwargs_seen.update(kwargs)
+        return {"printer": printer_id}
+
+    monkeypatch.setattr(job_queue, "confirm_plate_cleared", confirm)
+    monkeypatch.setattr(http_admin, "current_user", lambda handler: "polly")
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(http_admin.http_common, "ws_loop", lambda: loop)
+        h, got = _handler(b'{"override_quiet_hours": true}')
+        h._handle_queue_confirm()
+        assert got[0][0] == 200 and kwargs_seen["override_quiet_hours"] is True
+        h, got = _handler(b'{"override_quiet_hours": "yes"}')
+        h._handle_queue_confirm()
+        assert got == [(400, {"error": "override_quiet_hours must be true or false"})]
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+
+
+def test_queue_list_route_includes_the_quiet_hours_summary(monkeypatch):
+    import http_handler
+    config.set("quiet_hours.enabled", True)
+    config.set("quiet_hours.queue", True)
+    config.set("quiet_hours.timezone", "UTC")
+    h = http_handler.SPHandler.__new__(http_handler.SPHandler)
+    got = []
+    h._json = lambda b, code=200: got.append((code, b))
+    h._handle_queue_list()
+    body = got[0][1]
+    assert body["jobs"] == []
+    assert set(body["quiet_hours"]) == {"enabled", "queue", "start", "end", "timezone", "open"}
+    assert body["quiet_hours"]["enabled"] is True and body["quiet_hours"]["queue"] is True
+    assert body["quiet_hours"]["start"] == "22:00"
+
+
+def test_quiet_hours_window_does_not_gate_the_queue_until_its_opt_in_is_on(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 12, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours(queue=False)
+    state.printers["p1"] = FakePrinter("p1")
+    job = job_queue.add_job(_gcode(tmp_path, estimate="0h 30m 0s"), "a.gcode", {})
+    job_queue.assign_ready_jobs()
+    assert job_queue.get_job(job["id"])["status"] == "assigned"
+
+
+def test_free_printer_override_refuses_a_busy_or_disconnected_printer(tmp_path, monkeypatch):
+    now = [_epoch(2026, 1, 15, 12, 0)]
+    monkeypatch.setattr(job_queue.time, "time", lambda: now[0])
+    _set_quiet_hours()
+    busy = FakePrinter("p1", state_="printing")
+    state.printers["p1"] = busy
+    job = job_queue.add_job(_gcode(tmp_path, estimate="0h 30m 0s"), "a.gcode", {})
+    with pytest.raises(job_queue.QueueError, match="busy"):
+        run(job_queue.confirm_plate_cleared("p1", None, job["id"], permissions=PERMS,
+                                            override_quiet_hours=True))
+    assert busy.uploaded is None and job_queue.get_job(job["id"])["status"] == "queued"
+    busy._state = "idle"
+    busy.connected = False
+    with pytest.raises(job_queue.QueueError, match="not connected"):
+        run(job_queue.confirm_plate_cleared("p1", None, job["id"], permissions=PERMS,
+                                            override_quiet_hours=True))
+    assert busy.uploaded is None

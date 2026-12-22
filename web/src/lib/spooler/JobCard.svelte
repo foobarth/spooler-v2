@@ -43,6 +43,8 @@
 
 	const perms = $derived(live.perms);
 	const manage = $derived(perms.includes('queue.manage'));
+	// Nobody signed in (login off) or a user allowed to start prints.
+	const canStart = $derived(!live.user || perms.includes('print.start'));
 	const onPrint = $derived(labelsFollowPrint(j));
 	// Once the print owns the labels, its side decides (`history.edit` and a
 	// visible printer — a linked job with no printer counts as unknown, #295),
@@ -187,6 +189,7 @@
 			{/if}
 			<div class="text-xs">{j.status === 'printing' ? `On ${printerName(j.assigned_printer_id, live.printers)}` : requirementsText(j, live.printers)}</div>
 			{#if j.status === 'assigned'}<div class="text-success text-xs">Ready on {printerName(j.assigned_printer_id, live.printers)}</div>{/if}
+			{#if j.quiet_hours_wait && (j.status === 'assigned' || j.status === 'queued')}<div class="text-warning text-xs">{j.quiet_hours_wait}</div>{/if}
 			{#if j.status === 'printing'}
 				<div class="flex items-center gap-2 text-xs">
 					<Progress value={pct ?? 0} max={100} class="h-1.5 flex-1" aria-label="Progress" />
@@ -251,8 +254,17 @@
 					<Button size="icon-sm" variant="secondary" title="Move up" aria-label="Move up" disabled={place === 0} onclick={() => patchJob(j.id, { move: 'up' })}><ChevronUp /></Button>
 					<Button size="icon-sm" variant="secondary" title="Move down" aria-label="Move down" disabled={place === count - 1} onclick={() => patchJob(j.id, { move: 'down' })}><ChevronDown /></Button>
 				{/if}
-				{#if j.status === 'assigned'}<Button size="sm" onclick={() => onstart?.(j)}>Plate clear – start</Button>{/if}
+				{#if j.status === 'assigned'}
+					{#if j.quiet_hours_wait}
+						{#if canStart}<Button size="sm" onclick={() => onstart?.({ ...j, quiet_hours_override: true })}>Start now anyway</Button>{/if}
+					{:else}
+						<Button size="sm" onclick={() => onstart?.(j)}>Plate clear – start</Button>
+					{/if}
+				{/if}
 				{#if readyOn}<Button size="sm" variant="secondary" title="Start this one instead; the job ready on {printerName(readyOn, live.printers)} waits again" onclick={() => onstart?.({ ...j, assigned_printer_id: readyOn })}>Plate clear – start on {printerName(readyOn, live.printers)}</Button>{/if}
+				{#if j.status === 'queued' && j.quiet_hours_override_on && canStart}
+					<Button size="sm" variant="secondary" title="Start this job now on {printerName(j.quiet_hours_override_on, live.printers)}, outside quiet hours" onclick={() => onstart?.({ ...j, assigned_printer_id: j.quiet_hours_override_on, quiet_hours_override: true })}>Start now anyway on {printerName(j.quiet_hours_override_on, live.printers)}</Button>
+				{/if}
 				{#if writable}<Button size="sm" variant="secondary" onclick={openEdit}>Details</Button>{/if}
 				{#if j.inbox && writable}<Button size="sm" onclick={() => patchJob(j.id, { inbox: false })}>To queue</Button>{/if}
 				{#if waiting}<Button size="sm" variant="outline" title="Take this job out of the queue" onclick={cancel}>Cancel job</Button>{/if}

@@ -156,6 +156,22 @@ FIELDS: dict = {
         key="backup.interval_days", label="Automatic backup interval (days)", type="int",
         env="SPOOLER_BACKUP_INTERVAL_DAYS", default=1,
     ),
+    "quiet_hours.enabled": Field(
+        key="quiet_hours.enabled", label="Quiet hours window enabled", type="bool", default=False,
+    ),
+    "quiet_hours.queue": Field(
+        key="quiet_hours.queue", label="Queue starts only inside quiet hours", type="bool", default=False,
+    ),
+    "quiet_hours.start": Field(
+        key="quiet_hours.start", label="Start (HH:MM)", type="text", default="22:00",
+    ),
+    "quiet_hours.end": Field(
+        key="quiet_hours.end", label="End (HH:MM)", type="text", default="07:00",
+    ),
+    "quiet_hours.timezone": Field(
+        key="quiet_hours.timezone",
+        label="Time zone (IANA name, empty = server local time)", type="text", default="",
+    ),
 }
 
 _on_change: list = []  # list of (prefix, callback(key, value))
@@ -232,7 +248,29 @@ def get(key: str):
     return field.default
 
 
-def _validate(field: Field, value):
+def _validate(field: Field, value, check_pair: bool = True):
+    if field.key in ("quiet_hours.start", "quiet_hours.end"):
+        import quiet_hours
+        text = str(value).strip()
+        try:
+            quiet_hours.parse_time(text)
+        except ValueError as e:
+            raise ConfigError(f"{field.label}: {e}") from None
+        if check_pair:
+            other_key = "quiet_hours.end" if field.key.endswith(".start") else "quiet_hours.start"
+            other = str(get(other_key)).strip()
+            try:
+                if quiet_hours.parse_time(other) == quiet_hours.parse_time(text):
+                    raise ConfigError(f"{field.label}: quiet hours start and end must be different.")
+            except ValueError:
+                pass    # the other stored value is malformed; this one is still valid alone
+        return text
+    if field.key == "quiet_hours.timezone":
+        import quiet_hours
+        try:
+            return quiet_hours.validate_timezone(value)
+        except ValueError as e:
+            raise ConfigError(f"{field.label}: {e}") from None
     if field.type == "url":
         if value == "":
             return value  # clearing an optional URL field is fine
@@ -264,13 +302,13 @@ def _validate(field: Field, value):
     return str(value)
 
 
-def set(key: str, value) -> None:
+def set(key: str, value, *, check_pair: bool = True) -> None:
     if key not in FIELDS:
         raise ConfigError(f"Unknown config key: {key!r}")
     if LOCK_CONFIG:
         raise ConfigError(f"{FIELDS[key].label} is locked by SPOOLER_LOCK_CONFIG.")
     field = FIELDS[key]
-    validated = _validate(field, value)
+    validated = _validate(field, value, check_pair=check_pair)
     with _lock:
         overrides = _load_overrides()
         overrides[key] = validated

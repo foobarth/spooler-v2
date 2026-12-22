@@ -19,6 +19,7 @@ import re
 from notify import notifiers
 import notify
 import prints
+import quiet_hours
 import service
 import dataset
 import spaghetti
@@ -421,7 +422,7 @@ class AdminMixin(HandlerBase):
         for job in jobs:
             if job["id"] in warnings:
                 job["filament_warning"] = warnings[job["id"]]
-        self._json({"jobs": jobs})
+        self._json({"jobs": jobs, "quiet_hours": quiet_hours.summary()})
 
     @requires_feature("job_queue")
     def _handle_queue_thumbnail(self):
@@ -662,6 +663,10 @@ class AdminMixin(HandlerBase):
             return
         print_opts = job_queue.clean_print_opts(body.get("print_opts") if isinstance(body, dict) else None)
         job_id = body.get("job_id") if isinstance(body, dict) and isinstance(body.get("job_id"), str) else None
+        override_quiet_hours = body.get("override_quiet_hours", False) if isinstance(body, dict) else False
+        if not isinstance(override_quiet_hours, bool):
+            self._json({"error": "override_quiet_hours must be true or false"}, 400)
+            return
         loop = http_common.ws_loop()
         if loop is None:
             self._json({"error": "Server not ready"}, 503)
@@ -670,7 +675,8 @@ class AdminMixin(HandlerBase):
             fut = asyncio.run_coroutine_threadsafe(
                 job_queue.confirm_plate_cleared(
                     printer_id, print_opts, job_id, started_by=current_user(self),
-                    permissions=auth.caller_permissions(self)), loop)
+                    permissions=auth.caller_permissions(self),
+                    override_quiet_hours=override_quiet_hours), loop)
             job = fut.result(timeout=120)
             self._json({"ok": True, "job": job})
         except job_queue.QueueError as e:
@@ -1172,6 +1178,19 @@ class AdminMixin(HandlerBase):
             return
 
         errors = {}
+        # Quiet-hours start and end must differ, but swapping them in one save
+        # must work, so check the final pair together and skip the per-key check.
+        batch_pair = "quiet_hours.start" in values and "quiet_hours.end" in values
+        if batch_pair:
+            final_tz = values.get("quiet_hours.timezone", config.get("quiet_hours.timezone"))
+            try:
+                quiet_hours.parse_window(
+                    str(values["quiet_hours.start"]).strip(),
+                    str(values["quiet_hours.end"]).strip(),
+                    str(final_tz or ""))
+            except ValueError as e:
+                self._json({"error": str(e)}, 400)
+                return
         for key, value in values.items():
             field = config.FIELDS.get(key)
             if field is None:
@@ -1180,7 +1199,8 @@ class AdminMixin(HandlerBase):
             if field.type == "secret" and value == "":
                 continue  # blank secret field on save means "leave unchanged"
             try:
-                config.set(key, value)
+                config.set(key, value,
+                           check_pair=not (batch_pair and key in ("quiet_hours.start", "quiet_hours.end")))
             except config.ConfigError as e:
                 errors[key] = str(e)
         for key in clear_keys:

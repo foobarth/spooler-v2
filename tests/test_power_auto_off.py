@@ -4,9 +4,13 @@ The clock is a plain counter: every wait in the channel reads power._now(),
 so these tests move time instead of sleeping.
 """
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
 import buttons
+import config
 import features
 import power
 import state
@@ -20,7 +24,9 @@ def _clean(monkeypatch):
     power.reset()
     monkeypatch.setattr(features, "is_enabled", lambda key: True)
     monkeypatch.setattr(power, "_now", lambda: _clock[0])
+    monkeypatch.setattr(power, "_wall_now", lambda: _wall[0])
     _clock[0] = 1000.0
+    _wall[0] = _utc(2026, 1, 15, 12, 0)
     _broadcasts.clear()
     _events.clear()
 
@@ -36,6 +42,7 @@ def _clean(monkeypatch):
 
 
 _clock = [1000.0]
+_wall = [0.0]
 _broadcasts: list = []
 _events: list = []
 
@@ -459,3 +466,140 @@ async def test_cancelling_does_not_touch_another_buttons_pending_state():
     assert await power.cancel(first["id"]) is True
     assert (PID, first["id"]) not in power.pending()
     assert ("p2", second["id"]) in power.pending()
+
+
+# ── quiet-hours mode (#400) ──────────────────────────────────────────────────
+
+def _utc(y, m, d, h, minute=0, second=0, tz="UTC"):
+    return datetime(y, m, d, h, minute, second, tzinfo=ZoneInfo(tz)).timestamp()
+
+
+def _quiet(enabled=True, start="22:00", end="07:00", timezone="UTC"):
+    config.set("quiet_hours.enabled", enabled)
+    config.set("quiet_hours.start", start)
+    config.set("quiet_hours.end", end)
+    config.set("quiet_hours.timezone", timezone)
+
+
+async def test_quiet_mode_does_not_arm_when_quiet_hours_are_disabled():
+    _quiet(enabled=False)
+    b = _button(auto_off_mode="quiet_hours")
+    _wall[0] = _utc(2026, 1, 15, 23, 0)
+    await _end()
+    assert power.pending() == {}
+    assert b["auto_off_mode"] == "quiet_hours"
+
+
+async def test_quiet_mode_does_not_arm_outside_the_window():
+    _quiet()
+    _button(auto_off_mode="quiet_hours")
+    _wall[0] = _utc(2026, 1, 15, 12, 0)
+    await _end()
+    assert power.pending() == {}
+    assert _broadcasts == []
+
+
+async def test_quiet_mode_arms_inside_the_window_and_switches_off_inside_it(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    _quiet()
+    _wall[0] = _utc(2026, 1, 15, 23, 0)
+    b = _button(auto_off_mode="quiet_hours", auto_off_delay_min=5)
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    _wall[0] += power.SETTLE_S
+    await _status(nozzle_temp=40)
+    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
+    _advance(5 * 60)
+    _wall[0] += 5 * 60
+    await _status(nozzle_temp=40)
+    assert calls == [1]
+    assert power.pending() == {}
+    assert buttons.get_state(b["id"]) == "off"
+
+
+async def test_quiet_mode_cancels_when_the_window_ends_before_switch_off_is_due(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    _quiet()
+    _wall[0] = _utc(2026, 1, 15, 6, 55)       # five minutes before 07:00
+    b = _button(auto_off_mode="quiet_hours", auto_off_delay_min=5)
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    _wall[0] += power.SETTLE_S
+    await _status(nozzle_temp=40)
+    # The 5 min wait would run past 07:00, so it is cancelled at once and the
+    # printer stays on rather than deferring to the next night.
+    assert power.pending() == {}
+    assert calls == []
+    assert buttons.get_state(b["id"]) is None      # never claimed it switched off
+    assert _broadcasts[-1] == {"type": "button_state", "button_id": b["id"],
+                               "auto_off_state": None}
+
+
+async def test_quiet_mode_cancels_when_quiet_hours_are_switched_off_while_cooling():
+    _quiet()
+    _wall[0] = _utc(2026, 1, 15, 23, 0)
+    b = _button(auto_off_mode="quiet_hours")
+    await _end()
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    await _status(nozzle_temp=40)
+    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
+    config.set("quiet_hours.enabled", False)
+    await _status(nozzle_temp=40)
+    assert power.pending() == {}
+
+
+async def test_quiet_mode_cancels_a_retry_that_would_cross_the_window_end(monkeypatch):
+    calls = []
+
+    def flaky(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise power.vendors.VendorError("nope")
+        return {"state": "off", "status": 200}
+
+    monkeypatch.setattr(power.vendors, "turn_off", flaky)
+    _quiet()
+    _wall[0] = _utc(2026, 1, 15, 6, 58)
+    b = _button(auto_off_mode="quiet_hours", auto_off_delay_min=1)
+    await _end()
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    _wall[0] += power.SETTLE_S          # 06:58:30, cooling until 06:59:30
+    await _status(nozzle_temp=40)
+    assert power.pending()[(PID, b["id"])]["state"] == power.COOLING
+    _advance(60)
+    _wall[0] += 60                      # 06:59:30, first attempt due and fails
+    await _status(nozzle_temp=40)
+    assert calls == [1]
+    # Retry is one minute away, due at 07:00:30, after the window ends. Even
+    # while still inside the window now, it must cancel rather than retry.
+    assert power.pending() == {}
+    assert _broadcasts[-1] == {"type": "button_state", "button_id": b["id"],
+                               "auto_off_state": None}
+
+
+async def test_always_mode_ignores_quiet_hours(monkeypatch):
+    calls = []
+    monkeypatch.setattr(power.vendors, "turn_off",
+                        lambda *a: calls.append(1) or {"state": "off", "status": 200})
+    _quiet(enabled=True)
+    _wall[0] = _utc(2026, 1, 15, 12, 0)    # closed now; always mode does not care
+    b = _button(auto_off_mode="always")
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+    await _status(nozzle_temp=40)
+    _advance(power.SETTLE_S)
+    await _status(nozzle_temp=40)
+    _advance(5 * 60)
+    await _status(nozzle_temp=40)
+    assert calls == [1]
+    assert power.pending() == {}

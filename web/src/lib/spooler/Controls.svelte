@@ -78,7 +78,7 @@
 	const autoOffEnabled = $derived(!!power?.auto_off);
 	const powerLocked = $derived(isActive(p));
 	const powerHint = $derived(
-		powerButtonHint(powerState, autoOff, autoOffEnabled, power?.auto_off_delay_min, powerLocked)
+		powerButtonHint(powerState, autoOff, autoOffEnabled, power?.auto_off_delay_min, powerLocked, power?.auto_off_mode === 'quiet_hours')
 	);
 	// bits-ui's Action button doesn't close the dialog by itself.
 	let confirmStop = $state(false);

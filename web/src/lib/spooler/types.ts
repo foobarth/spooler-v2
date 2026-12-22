@@ -153,6 +153,12 @@ export type QueueJob = {
 	inbox?: boolean;
 	// A waiting job: a free printer it can start on now instead of the job ready there.
 	ready_on?: string | null;
+	/** Why quiet hours hold this waiting job back, or null when they don't. */
+	quiet_hours_wait?: string | null;
+	/** A free matching printer a manual override can start this queued job on. */
+	quiet_hours_override_on?: string | null;
+	/** Set on the copy passed to the start dialog when starting outside quiet hours. */
+	quiet_hours_override?: boolean;
 	source?: 'upload' | 'printer_file' | string;
 	filename?: string;
 	added_at?: string;
@@ -237,6 +243,19 @@ export type SpoolerButton = {
 	password?: string | null;
 	auto_off?: boolean;
 	auto_off_delay_min?: number | null;
+	auto_off_mode?: 'always' | 'quiet_hours';
+};
+
+// Summary of the global quiet-hours window sent with /api/queue.
+export type QuietHoursSummary = {
+	enabled: boolean;
+	/** Whether the queue is limited to the window (quiet_hours.queue). */
+	queue: boolean;
+	start: string;
+	end: string;
+	timezone: string;
+	/** Whether the window is open right now (start inclusive, end exclusive). */
+	open: boolean;
 };
 
 // Answers to Detect, Load switches and Test on the button settings page.

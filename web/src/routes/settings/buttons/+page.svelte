@@ -53,7 +53,7 @@
 				<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
 					<div class="min-w-0 flex-1">
 						<div class="font-medium">{b.label || 'New button'}</div>
-						<div class="text-muted-foreground text-xs">{b.kind === 'power' ? 'Power · ' : ''}{b.method || 'POST'} · {b.when === 'idle' ? 'idle only' : 'any time'} · {name(b.placement)}</div>
+						<div class="text-muted-foreground text-xs">{b.kind === 'power' ? 'Power · ' : ''}{b.method || 'POST'} · {b.when === 'idle' ? 'idle only' : 'any time'} · {name(b.placement)}{b.kind === 'power' && b.auto_off && b.auto_off_mode === 'quiet_hours' ? ' · auto-off in quiet hours' : ''}</div>
 					</div>
 					<Badge variant="secondary">{b.kind === 'power' ? 'Power' : name(b.placement)}</Badge>
 					<ChevronRight class="text-muted-foreground size-4 transition-transform group-open:rotate-90" />

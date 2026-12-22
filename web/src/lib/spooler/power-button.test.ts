@@ -46,4 +46,11 @@ describe('the printer card power button', () => {
 		expect(pending).toContain('Power: on · will switch off once the nozzle has cooled');
 		expect(pending).toContain('bg-warning text-background');
 	});
+
+	it('says when auto-off only runs during quiet hours', () => {
+		live.buttons = [{ ...button, auto_off_mode: 'quiet_hours' as const }];
+		live.buttonStates = { b1: 'on' };
+		const idle = render(Controls, { props: { p: printer() } }).body;
+		expect(idle).toContain('Power: on · switches off 5 min after the nozzle cools (quiet hours only)');
+	});
 });

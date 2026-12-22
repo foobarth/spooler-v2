@@ -259,7 +259,8 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 # The switch state is not sensitive; every client that may
                 # see the button gets it, so all browsers show the same state.
                 entry = {**entry, "state": buttons.get_state(b["id"]),
-                         "auto_off_state": power.state_for(b["id"])}
+                         "auto_off_state": power.state_for(b["id"]),
+                         "auto_off_mode": b.get("auto_off_mode") or "always"}
             listing.append(entry)
         await ws.send(json.dumps({"type": "buttons", "buttons": listing}))
         return
@@ -282,6 +283,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 "password": msg.get("password") or None,
                 "auto_off": bool(msg.get("auto_off")),
                 "auto_off_delay_min": msg.get("auto_off_delay_min"),
+                "auto_off_mode": msg.get("auto_off_mode") or "always",
             }
             placement = fields["placement"]
             if placement is not None and placement not in state.printers:

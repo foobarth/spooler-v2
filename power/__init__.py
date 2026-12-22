@@ -17,6 +17,7 @@ import time
 
 import buttons
 import features
+import quiet_hours
 import state
 from notify.push import load_notif_settings
 
@@ -42,6 +43,11 @@ SWITCHING = "switching_off"      # the turn_off request is in flight
 def _now() -> float:
     """Monotonic clock, replaceable in tests."""
     return time.monotonic()
+
+
+def _wall_now() -> float:
+    """Wall-clock epoch seconds, replaceable in tests (quiet hours)."""
+    return time.time()
 
 
 def _threshold() -> float:
@@ -145,6 +151,12 @@ async def _on_print_end(payload: dict) -> None:
         machine = _machines.get(key)
         if machine is not None and machine["state"] is not None:
             continue                      # already waiting; a second event changes nothing
+        if (button.get("auto_off_mode") or "always") == "quiet_hours":
+            window = quiet_hours.load_window()
+            if not quiet_hours.auto_off_arm_allowed(window, _wall_now()):
+                log.info("[Power] %s: quiet-hours mode, not arming (quiet hours disabled or closed)",
+                         button.get("label"))
+                continue
         _machines[key] = {
             "state": ARMED,
             "cool_since": None,
@@ -183,6 +195,17 @@ async def _on_status(payload: dict) -> None:
             # disarming on a transient — the safety is that nothing fires
             # until the printer is genuinely idle.
             continue
+        if (machine["state"] in (ARMED, COOLING)
+                and (button.get("auto_off_mode") or "always") == "quiet_hours"):
+            window = quiet_hours.load_window()
+            wall = _wall_now()
+            remaining = 0.0
+            if machine.get("fire_at") is not None:
+                remaining = max(0.0, machine["fire_at"] - _now())
+            problem = quiet_hours.auto_off_problem(window, wall, wall + remaining)
+            if problem:
+                await _disarm(key, problem)
+                continue
         raw_nozzle = facts.get("nozzle_temp")
         if isinstance(raw_nozzle, bool) or not isinstance(raw_nozzle, (int, float)):
             # No reading yet: it is not a cool nozzle. Stay armed, do not
@@ -205,8 +228,15 @@ async def _on_status(payload: dict) -> None:
                 continue
             if _now() - machine["cool_since"] < SETTLE_S:
                 continue
+            delay_s = machine["delay_min"] * 60
+            if (button.get("auto_off_mode") or "always") == "quiet_hours":
+                problem = quiet_hours.auto_off_problem(
+                    quiet_hours.load_window(), _wall_now(), _wall_now() + delay_s)
+                if problem:
+                    await _disarm(key, problem)
+                    continue
             machine["state"] = COOLING
-            machine["fire_at"] = _now() + machine["delay_min"] * 60
+            machine["fire_at"] = _now() + delay_s
             log.info("[Power] %s: nozzle at %.0f °C, switching off in %d min",
                      button.get("label"), nozzle, machine["delay_min"])
             await _broadcast(button["id"], COOLING)
@@ -260,6 +290,12 @@ async def _fire(key: tuple[str, str], button: dict, nozzle: float) -> None:
             "type": "button_state", "button_id": button["id"], "auto_off_state": None,
         })
         return
+    if (button.get("auto_off_mode") or "always") == "quiet_hours":
+        problem = quiet_hours.auto_off_problem(
+            quiet_hours.load_window(), _wall_now(), _wall_now() + RETRY_S)
+        if problem:
+            await _disarm(key, problem)
+            return
     machine["state"] = COOLING
     machine["fire_at"] = _now() + RETRY_S
     log.warning("[Power] %s: switch-off failed (%s), retrying in %d s",

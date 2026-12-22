@@ -26,6 +26,7 @@
 	let target = $state(start?.target ?? '');
 	let filter = $state('');
 	let autoOff = $state(!!start?.auto_off);
+	let autoOffMode = $state<'always' | 'quiet_hours'>(start?.auto_off_mode === 'quiet_hours' ? 'quiet_hours' : 'always');
 	let delay = $state(String(start?.auto_off_delay_min ?? 5));
 	let url = $state(start?.url ?? '');
 	let method = $state<'GET' | 'POST'>(start?.method === 'GET' ? 'GET' : 'POST');
@@ -136,7 +137,8 @@
 			base_url: isVendor ? baseUrl.trim() : null, target: isVendor ? target : null,
 			username: isVendor && isShelly ? username.trim() || null : null, password: isVendor && isShelly ? password || null : null,
 			token: isShelly ? null : token.trim() || null,
-			auto_off: isVendor ? autoOff : false, auto_off_delay_min: isVendor ? delay : null
+			auto_off: isVendor ? autoOff : false, auto_off_delay_min: isVendor ? delay : null,
+			auto_off_mode: isVendor && autoOff ? autoOffMode : 'always'
 		});
 	}
 	async function remove() {
@@ -187,6 +189,16 @@
 				<div><div class="text-sm font-medium">Switch off after the print</div><div class="text-muted-foreground text-xs">Once the nozzle has cooled below the notification threshold, switch the plug off</div></div>
 				<Switch bind:checked={autoOff} aria-label="Switch off after the print" />
 			</div>
+			{#if autoOff}
+				<div class="space-y-1.5">
+					<Label>Switch off</Label>
+					<select class={sel} bind:value={autoOffMode} aria-label="Switch off">
+						<option value="always">Always</option>
+						<option value="quiet_hours">Only during quiet hours</option>
+					</select>
+					<p class="text-muted-foreground text-xs">Only during quiet hours arms after a print that ends inside the window (set it under Settings → Services and data → Quiet hours) and cancels if the switch-off would fall after the window ends.</p>
+				</div>
+			{/if}
 			<div class="space-y-1.5"><Label>Wait after cooling (minutes)</Label><Input type="number" min="1" max="240" class="w-28" bind:value={delay} /></div>
 		</div>
 	{:else}
