@@ -775,7 +775,10 @@ def add_job(local_path: Path, filename: str, requirements: dict) -> dict:
         jobs = _load()
         _insert(jobs, job)
         _save(jobs)
-    return job
+    changed = assign_ready_jobs()
+    if not changed:
+        state.publish("queue_changed")
+    return get_job(job_id) or job
 
 
 def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict:
@@ -789,8 +792,9 @@ def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict
         raise QueueError("No such printer.")
     quantity = max(1, int(requirements.get("quantity") or 1))
     priority = clean_priority(requirements.get("priority"))
+    job_id = uuid.uuid4().hex
     job = {
-        "id": uuid.uuid4().hex,
+        "id": job_id,
         "source": "printer_file",
         "filename": filename,
         "added_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -821,7 +825,10 @@ def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict
         jobs = _load()
         _insert(jobs, job)
         _save(jobs)
-    return job
+    changed = assign_ready_jobs()
+    if not changed:
+        state.publish("queue_changed")
+    return get_job(job_id) or job
 
 
 def update_job(job_id: str, changes: dict) -> dict:
@@ -1088,15 +1095,16 @@ def _best_printer_for(job: dict, available: list, now: float | None = None) -> "
     return (exact or candidates)[0]
 
 
-def assign_ready_jobs() -> None:
-    """Called periodically: give each queued job, in queue order, the
-    best idle printer that's not already holding a different job -- a
-    printer whose linked spool matches the job's material is preferred over
-    one that doesn't (or can't be checked). Never uploads or starts
+def assign_ready_jobs() -> bool:
+    """Called periodically and after a job is added: give each queued job, in
+    queue order, the best idle printer that's not already holding a different
+    job -- a printer whose linked spool matches the job's material is preferred
+    over one that doesn't (or can't be checked). Never uploads or starts
     anything -- the job just becomes visible on the printer's card as ready,
-    waiting for confirm_plate_cleared()."""
+    waiting for confirm_plate_cleared(). Returns whether anything changed."""
     if not is_enabled("job_queue"):
-        return
+        return False
+    changed = False
     with _lock:
         jobs = _load()
         # a printer that was just sent a job may not report printing yet
@@ -1105,22 +1113,23 @@ def assign_ready_jobs() -> None:
         available = [p for p in state.printers.values()
                      if p.id not in assigned_printers and p.connected
                      and p.to_dict().get("state") in ("idle", "complete", "cancelled")]
-        if not available:
-            return
-        changed = False
-        now = time.time()
-        for job in _queue_order(jobs):
-            printer = _best_printer_for(job, available, now)
-            if printer is not None:
-                job["status"] = "assigned"
-                job["assigned_printer_id"] = printer.id
-                available.remove(printer)
-                changed = True
-                log.debug("[Queue] %s assigned to %s", job.get("filename"), printer.name)
-                if not available:
-                    break
-        if changed:
-            _save(jobs)
+        if available:
+            now = time.time()
+            for job in _queue_order(jobs):
+                printer = _best_printer_for(job, available, now)
+                if printer is not None:
+                    job["status"] = "assigned"
+                    job["assigned_printer_id"] = printer.id
+                    available.remove(printer)
+                    changed = True
+                    log.debug("[Queue] %s assigned to %s", job.get("filename"), printer.name)
+                    if not available:
+                        break
+            if changed:
+                _save(jobs)
+    if changed:
+        state.publish("queue_changed")
+    return changed
 
 
 def assigned_job_for(printer_id: str) -> dict | None:

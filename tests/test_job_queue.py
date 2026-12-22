@@ -2,6 +2,7 @@
 idle printer, and confirm_plate_cleared's upload+start."""
 
 import asyncio
+import json
 import threading
 import time
 
@@ -1037,11 +1038,13 @@ def test_filament_problem_checks_each_material_of_a_multicolour_print():
 
 
 def test_filament_warnings_warn_only_when_no_possible_printer_has_it(tmp_path, monkeypatch):
+    # Add the job before the printers so it stays waiting (not assigned to one)
+    # and the warning has to consider every matching printer.
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"printer_type": "cc1", "material": "PETG"})
     state.printers["a"] = FakePrinter("a", "cc1")
     state.printers["b"] = FakePrinter("b", "cc1")
     loaded = {"a": [{"material": "PLA", "remaining_g": 900}], "b": [{"material": "PETG", "remaining_g": 900}]}
     monkeypatch.setattr(job_queue, "loaded_spools", lambda p: loaded[p.id])
-    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {"printer_type": "cc1", "material": "PETG"})
     assert job_queue.filament_warnings(job_queue.list_jobs()) == {}
     loaded["b"] = [{"material": "PLA", "remaining_g": 900}]
     assert job_queue.filament_warnings(job_queue.list_jobs()) == {job["id"]: "Printer a has PLA loaded, the job needs PETG."}
@@ -1277,3 +1280,27 @@ def test_the_queue_schedule_counts_overrun_too():
     out = job_queue.schedule([by], printers, now=100.0)
     # 100 s + 10 % = 110 s printing, plus 100 s warm-up = 210 s.
     assert out["a"]["start"] == 790.0 and out["a"]["end"] == 1000.0
+
+
+async def test_a_new_upload_is_assigned_and_announces_immediately(tmp_path):
+    class WS:
+        _spooler_user = ""
+        def __init__(self):
+            self.sent = []
+        async def send(self, data):
+            self.sent.append(json.loads(data))
+
+    ws = WS()
+    state.browser_clients.add(ws)
+    state.printers["p1"] = FakePrinter("p1")
+    try:
+        job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+        assert job["status"] == "assigned" and job["assigned_printer_id"] == "p1"
+        assert job_queue.get_job(job["id"])["status"] == "assigned"
+        for _ in range(50):
+            if any(m.get("type") == "queue_changed" for m in ws.sent):
+                break
+            await asyncio.sleep(0.01)
+        assert any(m.get("type") == "queue_changed" for m in ws.sent)
+    finally:
+        state.browser_clients.discard(ws)
