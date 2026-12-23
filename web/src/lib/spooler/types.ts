@@ -63,9 +63,33 @@ export interface paths {
     /** Print statistics */
     get: operations["external_stats_api_external_v1_stats_get"];
   };
+  "/api/filament-meta": {
+    /** Brands and materials from SpoolmanDB */
+    get: operations["filament_meta_api_filament_meta_get"];
+  };
   "/api/health": {
     /** <Lambda> */
     get: operations["_lambda__api_health_get"];
+  };
+  "/api/history": {
+    /** List finished prints */
+    get: operations["history_list_api_history_get"];
+  };
+  "/api/history.csv": {
+    /** Download the print history as CSV */
+    get: operations["history_csv_api_history_csv_get"];
+  };
+  "/api/history/export": {
+    /** Download the print history as history.json */
+    get: operations["history_export_api_history_export_get"];
+  };
+  "/api/history/{entry_id}": {
+    /** Set a print's reference number */
+    patch: operations["history_update_api_history__entry_id__patch"];
+  };
+  "/api/import-filaments": {
+    /** Import a brand's filaments into Spoolman */
+    post: operations["import_filaments_api_import_filaments_post"];
   };
   "/api/login": {
     /** Login */
@@ -74,6 +98,10 @@ export interface paths {
   "/api/logout": {
     /** Logout */
     post: operations["_logout_api_logout_post"];
+  };
+  "/api/lookup-ean": {
+    /** Look up a filament in SpoolmanDB by barcode */
+    get: operations["lookup_ean_api_lookup_ean_get"];
   };
   "/api/planned/{printer_id}": {
     /** Plan a print start */
@@ -169,6 +197,18 @@ export interface paths {
     /** Spoolman API through the proxy */
     patch: operations["spoolman_proxy_root_patch_api_spoolman_patch"];
   };
+  "/api/spoolman-ledger": {
+    /** List filament deductions not yet in Spoolman */
+    get: operations["ledger_list_api_spoolman_ledger_get"];
+  };
+  "/api/spoolman-ledger/{entry_id}": {
+    /** Discard a deduction or clear a check */
+    delete: operations["ledger_discard_api_spoolman_ledger__entry_id__delete"];
+  };
+  "/api/spoolman-ledger/{entry_id}/retry": {
+    /** Retry a filament deduction now */
+    post: operations["ledger_retry_api_spoolman_ledger__entry_id__retry_post"];
+  };
   "/api/spoolman/{rest}": {
     /** Spoolman API through the proxy */
     get: operations["spoolman_proxy_get_api_spoolman__rest__get"];
@@ -178,6 +218,10 @@ export interface paths {
     delete: operations["spoolman_proxy_delete_api_spoolman__rest__delete"];
     /** Spoolman API through the proxy */
     patch: operations["spoolman_proxy_patch_api_spoolman__rest__patch"];
+  };
+  "/api/stats": {
+    /** Print statistics */
+    get: operations["stats_get_api_stats_get"];
   };
   "/api/thumbnail/{rest}": {
     /** Thumbnail of a file on a printer */
@@ -678,6 +722,20 @@ export interface components {
       /** Vendor */
       vendor?: string | null;
     };
+    /** FilamentMaterial */
+    FilamentMaterial: {
+      /** Density */
+      density: number;
+      /** Name */
+      name: string;
+    };
+    /** FilamentMeta */
+    FilamentMeta: {
+      /** Brands */
+      brands: string[];
+      /** Materials */
+      materials: components["schemas"]["FilamentMaterial"][];
+    };
     /** GcodeEvent */
     GcodeEvent: {
       /** Color */
@@ -707,6 +765,188 @@ export interface components {
       /** Z */
       z?: string | number | null;
     };
+    /** HistoryEntry */
+    HistoryEntry: {
+      /** Completed */
+      completed?: boolean | null;
+      /** Current Layer */
+      current_layer?: number | null;
+      /** End State */
+      end_state?: string | null;
+      /** Error Code */
+      error_code?: string | null;
+      /** Error Message */
+      error_message?: string | null;
+      /** Estimated Time S */
+      estimated_time_s?: number | null;
+      /** Filament Estimated */
+      filament_estimated?: boolean | null;
+      /** Filament G */
+      filament_g?: number | null;
+      /** Filament Mm */
+      filament_mm?: number | null;
+      /** Filename */
+      filename?: string | null;
+      /** Id */
+      id: string;
+      /** Initiated By */
+      initiated_by?: string | null;
+      /** Material */
+      material?: string | null;
+      /** Note */
+      note?: string | null;
+      /** Owner */
+      owner?: string | null;
+      /** Pauses */
+      pauses?: components["schemas"]["HistoryPause"][] | null;
+      /** Print Time S */
+      print_time_s?: number | null;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Printer Name */
+      printer_name?: string | null;
+      /** Project */
+      project?: string | null;
+      /** Queue Job Id */
+      queue_job_id?: string | null;
+      /** Recovered */
+      recovered?: boolean | null;
+      /** Reference */
+      reference?: string | null;
+      /** Revision */
+      revision?: number | null;
+      /** Snapshot */
+      snapshot?: boolean | null;
+      /** Spools */
+      spools?: components["schemas"]["HistorySpool"][] | null;
+      /** Started At */
+      started_at?: string | null;
+      /** Started By */
+      started_by?: string | null;
+      /** Stop Reason */
+      stop_reason?: string | null;
+      /** Timestamp */
+      timestamp: string;
+      /** Total Layers */
+      total_layers?: number | null;
+      /** Vendor */
+      vendor?: string | null;
+      /** Verdict */
+      verdict?: string | null;
+      /** Via */
+      via?: string | null;
+    };
+    /** HistoryEstimateFile */
+    HistoryEstimateFile: {
+      /** Actual S */
+      actual_s: number;
+      /** Estimated S */
+      estimated_s: number;
+      /** Filename */
+      filename: string;
+      /** Pct */
+      pct: number;
+      /** Prints */
+      prints: number;
+    };
+    /** HistoryEstimates */
+    HistoryEstimates: {
+      /** Files */
+      files: components["schemas"]["HistoryEstimateFile"][];
+      /** Median Pct */
+      median_pct?: number | null;
+      /** Prints */
+      prints: number;
+    };
+    /** HistoryPause */
+    HistoryPause: {
+      /** Category */
+      category?: string | null;
+      /** Duration S */
+      duration_s?: number | null;
+      /** Initiated By */
+      initiated_by?: string | null;
+      /** Since */
+      since?: string | null;
+    };
+    /** HistorySpool */
+    HistorySpool: {
+      /** G */
+      g?: number | null;
+      /** Id */
+      id: number;
+    };
+    /** HistoryStats */
+    HistoryStats: {
+      /** Avg Print S */
+      avg_print_s?: number | null;
+      /**
+       * Bucket
+       * @enum {string}
+       */
+      bucket: "day" | "week" | "month";
+      /** By Material */
+      by_material: {
+        [key: string]: number;
+      };
+      /** By Printer */
+      by_printer: {
+        [key: string]: components["schemas"]["HistoryStatsPrinter"];
+      };
+      estimates: components["schemas"]["HistoryEstimates"];
+      /** Failure Reasons */
+      failure_reasons: {
+        [key: string]: number;
+      };
+      /** From */
+      from?: string | null;
+      /** Grams */
+      grams: number;
+      /** Hours */
+      hours: number;
+      /** Layers */
+      layers: number;
+      /** Prints */
+      prints: number;
+      results: components["schemas"]["HistoryStatsResults"];
+      /** Series */
+      series: components["schemas"]["HistoryStatsSeriesPoint"][];
+      /** Success Rate */
+      success_rate?: number | null;
+      /** To */
+      to?: string | null;
+    };
+    /** HistoryStatsPrinter */
+    HistoryStatsPrinter: {
+      /** Grams */
+      grams: number;
+      /** Hours */
+      hours: number;
+      /** Layers */
+      layers: number;
+      /** Prints */
+      prints: number;
+    };
+    /** HistoryStatsResults */
+    HistoryStatsResults: {
+      /** Cancelled */
+      cancelled: number;
+      /** Complete */
+      complete: number;
+      /** Error */
+      error: number;
+    };
+    /** HistoryStatsSeriesPoint */
+    HistoryStatsSeriesPoint: {
+      /** Grams */
+      grams: number;
+      /** Hours */
+      hours: number;
+      /** Key */
+      key: string;
+      /** Prints */
+      prints: number;
+    };
     /** IdleGuardStatus */
     IdleGuardStatus: {
       /** Can Edit */
@@ -717,6 +957,73 @@ export interface components {
       printers: {
         [key: string]: number | null;
       };
+    };
+    /** ImportFilamentsResponse */
+    ImportFilamentsResponse: {
+      /** Brand */
+      brand: string;
+      /** Created */
+      created: number;
+      /** Skipped */
+      skipped: number;
+      /** Total */
+      total: number;
+    };
+    /** LedgerItem */
+    LedgerItem: {
+      /** Attempts */
+      attempts?: number | null;
+      /** Check */
+      check?: string | null;
+      /** Created At */
+      created_at?: number | null;
+      /** Filename */
+      filename?: string | null;
+      /** Grams */
+      grams?: number | null;
+      /** History Id */
+      history_id?: string | null;
+      /** Id */
+      id: string;
+      /** Job Id */
+      job_id?: string | null;
+      /** Last Error */
+      last_error?: string | null;
+      /** Location */
+      location?: string | null;
+      /** Mm */
+      mm?: number | null;
+      /** Moved To */
+      moved_to?: number | null;
+      /** Next Try At */
+      next_try_at?: number | null;
+      /** Note */
+      note?: string | null;
+      /** Part */
+      part?: number | null;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Printer Name */
+      printer_name?: string | null;
+      /** Sent At */
+      sent_at?: number | null;
+      /** Spool Id */
+      spool_id?: number | null;
+      /** Status */
+      status: string;
+    };
+    /** LedgerList */
+    LedgerList: {
+      /** Items */
+      items: components["schemas"]["LedgerItem"][];
+      summary: components["schemas"]["LedgerSummary"];
+    };
+    /** LedgerSummary */
+    LedgerSummary: {
+      /** Attention */
+      attention: number;
+      /** Unsent */
+      unsent: number;
     };
     /** MoonrakerLane */
     MoonrakerLane: {
@@ -1332,6 +1639,36 @@ export interface components {
       frames?: number | null;
       /** State */
       state: string;
+    };
+    /** SpoolmanDbFilament */
+    SpoolmanDbFilament: {
+      /** Bed Temp */
+      bed_temp?: number | null;
+      /** Color Hex */
+      color_hex?: string | null;
+      /** Color Name */
+      color_name?: string | null;
+      /** Density */
+      density?: number | null;
+      /** Diameter */
+      diameter?: number | null;
+      /** Ean */
+      ean?: string[] | null;
+      /** Extruder Temp */
+      extruder_temp?: number | null;
+      /** Id */
+      id?: string | number | null;
+      /** Manufacturer */
+      manufacturer?: string | null;
+      /** Material */
+      material?: string | null;
+      /** Name */
+      name?: string | null;
+      /** Spool Weight */
+      spool_weight?: number | null;
+      /** Weight */
+      weight?: number | null;
+      [key: string]: unknown;
     };
     /** TraySpool */
     TraySpool: {
@@ -2283,6 +2620,59 @@ export interface operations {
       };
     };
   };
+  /** Brands and materials from SpoolmanDB */
+  filament_meta_api_filament_meta_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["FilamentMeta"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** <Lambda> */
   _lambda__api_health_get: {
     responses: {
@@ -2290,6 +2680,292 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** List finished prints */
+  history_list_api_history_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HistoryEntry"][];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download the print history as CSV */
+  history_csv_api_history_csv_get: {
+    responses: {
+      /** @description CSV export */
+      200: {
+        content: {
+          "text/csv": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download the print history as history.json */
+  history_export_api_history_export_get: {
+    responses: {
+      /** @description 2.x history.json export */
+      200: {
+        content: {
+          "application/json": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Set a print's reference number */
+  history_update_api_history__entry_id__patch: {
+    parameters: {
+      path: {
+        entry_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Reference */
+          reference?: string | number | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ReferenceUpdateResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Import a brand's filaments into Spoolman */
+  import_filaments_api_import_filaments_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Brand */
+          brand: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ImportFilamentsResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
     };
@@ -2312,6 +2988,59 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Look up a filament in SpoolmanDB by barcode */
+  lookup_ean_api_lookup_ean_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["SpoolmanDbFilament"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
     };
@@ -3998,6 +4727,175 @@ export interface operations {
       };
     };
   };
+  /** List filament deductions not yet in Spoolman */
+  ledger_list_api_spoolman_ledger_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["LedgerList"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Discard a deduction or clear a check */
+  ledger_discard_api_spoolman_ledger__entry_id__delete: {
+    parameters: {
+      path: {
+        entry_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Retry a filament deduction now */
+  ledger_retry_api_spoolman_ledger__entry_id__retry_post: {
+    parameters: {
+      path: {
+        entry_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Spoolman API through the proxy */
   spoolman_proxy_get_api_spoolman__rest__get: {
     responses: {
@@ -4262,6 +5160,59 @@ export interface operations {
       };
       /** @description Unavailable */
       503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Print statistics */
+  stats_get_api_stats_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HistoryStats"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream or server failed */
+      500: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

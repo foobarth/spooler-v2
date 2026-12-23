@@ -51,11 +51,16 @@ def test_openapi_documents_the_ported_surfaces_with_tags():
         "/api/planned/{printer_id}", "/api/requests",
         "/api/requests/{req_id}", "/api/requests/{req_id}/files",
         "/api/requests/{req_id}/files/{name}",
+        "/api/history", "/api/history.csv", "/api/history/export",
+        "/api/history/{entry_id}", "/api/stats", "/api/spoolman-ledger",
+        "/api/spoolman-ledger/{entry_id}", "/api/spoolman-ledger/{entry_id}/retry",
+        "/api/lookup-ean", "/api/filament-meta", "/api/import-filaments",
     ):
         assert path in spec["paths"], path
     tags = {tag["name"] for tag in spec.get("tags", [])}
     assert {"external", "octoprint", "moonraker",
-            "printers", "control", "camera", "proxy", "queue", "requests"} <= tags
+            "printers", "control", "camera", "proxy", "queue", "requests",
+            "history", "stats", "ledger", "spoolman"} <= tags
     for path, methods in spec["paths"].items():
         for method, operation in methods.items():
             assert "422" not in operation.get("responses", {}), (method, path)
@@ -138,6 +143,42 @@ def test_openapi_schema_names_the_ui_queue_and_requests_contract():
         ("/api/requests/{req_id}", "delete", "requests"),
         ("/api/requests/{req_id}/files", "post", "requests"),
         ("/api/requests/{req_id}/files/{name}", "get", "requests"),
+    ):
+        operation = spec["paths"][path][method]
+        assert operation["tags"] == [tag]
+        assert "422" not in operation["responses"]
+        assert operation["responses"]["default"]["content"]["application/json"][
+            "schema"]["$ref"] == "#/components/schemas/ErrorResponse"
+
+
+def test_openapi_schema_names_the_ui_history_stats_ledger_and_spoolman_contract():
+    spec = json.loads(COMMITTED.read_text())
+    schemas = spec["components"]["schemas"]
+    assert {"HistoryEntry", "HistoryPause", "HistorySpool", "HistoryStats",
+            "HistoryStatsResults", "HistoryStatsPrinter", "HistoryStatsSeriesPoint",
+            "HistoryEstimates", "HistoryEstimateFile", "LedgerItem", "LedgerSummary",
+            "LedgerList", "FilamentMeta", "FilamentMaterial", "SpoolmanDbFilament",
+            "ImportFilamentsResponse", "ReferenceUpdateResponse"} <= set(schemas)
+    assert {"id", "timestamp", "filename", "printer_id", "reference"} <= set(
+        schemas["HistoryEntry"]["properties"])
+    assert {"id", "timestamp"} <= set(schemas["HistoryEntry"]["required"])
+    assert {"prints", "results", "series", "estimates", "bucket"} <= set(
+        schemas["HistoryStats"]["required"])
+    assert {"id", "status"} <= set(schemas["LedgerItem"]["required"])
+    assert {"summary", "items"} <= set(schemas["LedgerList"]["required"])
+    assert {"brands", "materials"} <= set(schemas["FilamentMeta"]["required"])
+    for path, method, tag in (
+        ("/api/history", "get", "history"),
+        ("/api/history.csv", "get", "history"),
+        ("/api/history/export", "get", "history"),
+        ("/api/history/{entry_id}", "patch", "history"),
+        ("/api/stats", "get", "stats"),
+        ("/api/spoolman-ledger", "get", "ledger"),
+        ("/api/spoolman-ledger/{entry_id}/retry", "post", "ledger"),
+        ("/api/spoolman-ledger/{entry_id}", "delete", "ledger"),
+        ("/api/lookup-ean", "get", "spoolman"),
+        ("/api/filament-meta", "get", "spoolman"),
+        ("/api/import-filaments", "post", "spoolman"),
     ):
         operation = spec["paths"][path][method]
         assert operation["tags"] == [tag]

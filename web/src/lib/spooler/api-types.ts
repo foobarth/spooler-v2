@@ -49,3 +49,21 @@ export type PrintRequestEstimate = Schemas['PrintRequestEstimate'];
 export type PrintRequestHistoryEntry = Schemas['PrintRequestHistoryEntry'];
 export type PrintRequestList = Schemas['PrintRequestList'];
 export type PrintRequestResponse = Schemas['PrintRequestResponse'];
+
+// UI REST: history, stats, ledger and Spoolman (#184 slice 4 group 3).
+export type HistoryEntry = Schemas['HistoryEntry'];
+export type HistoryPause = Schemas['HistoryPause'];
+export type HistorySpool = Schemas['HistorySpool'];
+export type HistoryStats = Schemas['HistoryStats'];
+export type HistoryStatsResults = Schemas['HistoryStatsResults'];
+export type HistoryStatsPrinter = Schemas['HistoryStatsPrinter'];
+export type HistoryStatsSeriesPoint = Schemas['HistoryStatsSeriesPoint'];
+export type HistoryEstimates = Schemas['HistoryEstimates'];
+export type HistoryEstimateFile = Schemas['HistoryEstimateFile'];
+export type LedgerItem = Schemas['LedgerItem'];
+export type LedgerSummary = Schemas['LedgerSummary'];
+export type LedgerList = Schemas['LedgerList'];
+export type FilamentMeta = Schemas['FilamentMeta'];
+export type FilamentMaterial = Schemas['FilamentMaterial'];
+export type SpoolmanDbFilament = Schemas['SpoolmanDbFilament'];
+export type ImportFilamentsResponse = Schemas['ImportFilamentsResponse'];

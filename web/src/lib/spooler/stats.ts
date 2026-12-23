@@ -2,73 +2,18 @@
 // print list, and the words and numbers it shows. The totals and the chart's
 // series come from /api/stats (stats.py); this only draws them.
 import { categoryLabel, duration, initiatorLabel } from './view';
+import type { HistoryEntry, HistoryPause, HistoryStats, HistoryStatsSeriesPoint } from './api-types';
+export type { HistoryEntry } from './api-types';
 
-export type EndState = 'complete' | 'cancelled' | 'error';
+export type EndState = keyof HistoryStats['results'];
 
-export type Pause = { since?: string; duration_s?: number | null; category?: string | null; initiated_by?: string | null };
+export type Pause = HistoryPause;
 
-/** One print in /api/history (printers/base.py writes it when a print ends). */
-export type HistoryEntry = {
-	id: string;
-	timestamp: string; // when it ended, local time, "2026-12-09T08:14:00"
-	started_at?: string | null;
-	printer_id?: string;
-	printer_name?: string;
-	filename?: string;
-	reference?: string;
-	project?: string;
-	note?: string;
-	owner?: string;
-	/** The API key's name a print came through, when one sent it (#185). */
-	via?: string | null;
-	/** Who pressed start on a queued job, when that was kept (owner is who queued it). */
-	started_by?: string | null;
-	queue_job_id?: string | null;
-	verdict?: 'ok' | 'failed' | string | null;
-	end_state?: EndState | string | null;
-	completed?: boolean;
-	print_time_s?: number;
-	/** The slicer's estimate of the whole print, kept when it ended (#157). */
-	estimated_time_s?: number | null;
-	filament_mm?: number;
-	filament_g?: number;
-	current_layer?: number | null;
-	total_layers?: number | null;
-	material?: string;
-	vendor?: string;
-	spools?: { id: number; g: number }[];
-	snapshot?: boolean;
-	error_message?: string | null;
-	error_code?: string | null;
-	stop_reason?: string | null;
-	initiated_by?: string | null;
-	pauses?: Pause[];
-};
-
-export type Bucket = 'day' | 'week' | 'month';
-export type SeriesPoint = { key: string; prints: number; grams: number; hours: number };
+export type Bucket = HistoryStats['bucket'];
+export type SeriesPoint = HistoryStatsSeriesPoint;
 
 /** /api/stats (stats.compute_stats). */
-export type Stats = {
-	prints: number;
-	results: Record<EndState, number>;
-	success_rate: number | null;
-	hours: number;
-	grams: number;
-	layers: number;
-	avg_print_s: number | null;
-	by_material: Record<string, number>;
-	by_printer: Record<string, { prints: number; hours: number; grams: number; layers: number }>;
-	failure_reasons: Record<string, number>;
-	/** The slicer's estimate against completed prints without a pause (#157). */
-	estimates?: {
-		prints: number;
-		median_pct: number | null;
-		files: { filename: string; prints: number; estimated_s: number; actual_s: number; pct: number }[];
-	};
-	bucket: Bucket;
-	series: SeriesPoint[];
-};
+export type Stats = HistoryStats;
 
 /** Which number the chart shows per bar. */
 export type Metric = 'grams' | 'prints' | 'hours';

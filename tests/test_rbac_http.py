@@ -33,11 +33,15 @@ def _is_ported(path: str) -> bool:
     p = path.split("?", 1)[0]
     if p in ("/api/printers", "/api/printer-types", "/api/control/log",
              "/api/control/idle-guard", "/api/queue", "/api/requests",
-             "/api/planned", "/spoolman", "/api/spoolman"):
+             "/api/planned", "/api/history", "/api/history.csv", "/api/history/export",
+             "/api/stats", "/api/spoolman-ledger", "/api/lookup-ean",
+             "/api/filament-meta", "/api/import-filaments",
+             "/spoolman", "/api/spoolman"):
         return True
     return p.startswith(("/api/camera/", "/api/snapshot/", "/api/thumbnail/",
                          "/api/upload/", "/api/spoolman/", "/api/v1/", "/spoolman/",
-                         "/api/queue/", "/api/requests/", "/api/planned/"))
+                         "/api/queue/", "/api/requests/", "/api/planned/",
+                         "/api/history/", "/api/spoolman-ledger/"))
 
 
 def _asgi(method, path, cookie=None, raw=b""):
