@@ -21,8 +21,7 @@ from auth import (
 import users
 from backup import list_auto_backups
 from features import describe_all as describe_all_features, is_enabled
-from persistence import DATA_DIR, load_history
-from spoolman import get_spoolman_db
+from persistence import DATA_DIR
 import http_common
 from http_external import ExternalRoutesMixin
 from http_forensics import ForensicsMixin
@@ -308,48 +307,8 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
         elif self.path == "/api/security-status":
             import auth
             self._json({"auth_enabled": bool(auth.AUTH_ENABLED)})
-        elif self.path == "/api/spoolman-ledger":
-            self._handle_ledger_list()
         elif self.path == "/api/service":
             self._handle_service_get()
-        elif self.path.split("?")[0] == "/api/stats":
-            self._handle_stats()
-        elif self.path.split("?")[0] == "/api/history.csv":
-            self._handle_history_csv()
-        elif self.path.split("?")[0] == "/api/history/export":
-            self._handle_history_export()
-        elif self.path == "/api/history":
-            self._json(load_history(printer_ids=self._visible_history_printer_ids()))
-        elif self.path.startswith("/api/lookup-ean"):
-            if not is_enabled("spoolman"):
-                self._json({"error": "feature_disabled", "feature": "spoolman"}, 403)
-                return
-            qs     = urllib.parse.urlparse(self.path).query
-            params = urllib.parse.parse_qs(qs)
-            ean    = params.get("ean", [""])[0].strip()
-            if not ean:
-                self._json({"error": "ean required"}, 400)
-                return
-            db = get_spoolman_db()
-            for item in db:
-                if ean in (item.get("ean") or []):
-                    self._json(item)
-                    return
-            self._json({"error": "Not found"}, 404)
-        elif self.path == "/api/filament-meta":
-            if not is_enabled("spoolman"):
-                self._json({"error": "feature_disabled", "feature": "spoolman"}, 403)
-                return
-            db     = get_spoolman_db()
-            brands = sorted({item.get("manufacturer", "") for item in db if item.get("manufacturer")})
-            mat_map: dict = {}
-            for item in db:
-                mat = item.get("material") or ""
-                den = item.get("density")
-                if mat and mat not in mat_map and den:
-                    mat_map[mat] = den
-            materials = [{"name": m, "density": mat_map[m]} for m in sorted(mat_map)]
-            self._json({"brands": brands, "materials": materials})
         elif self.path == "/api/backup" or self.path.startswith("/api/backup?"):
             # A backup holds printer access codes, password hashes and the push key.
             if self._require("backup.manage"):
@@ -408,10 +367,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
             if self._require("users.manage"):
                 self._handle_roles_update(urllib.parse.unquote(self.path[len("/api/roles/"):]))
             return
-        if self.path.startswith("/api/history/"):
-            if self._require("history.edit"):
-                self._handle_history_update()
-            return
         self._json({"error": "Not found"}, 404)
 
     def do_DELETE(self):
@@ -435,10 +390,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
             return
         if self.path.startswith("/api/forensics/sessions/"):
             self._handle_forensics_delete()
-            return
-        if self.path.startswith("/api/spoolman-ledger/"):
-            if self._require("filament.manage"):
-                self._handle_ledger_action("discard")
             return
         if self.path.startswith("/api/plugins/install/"):
             token = urllib.parse.unquote(self.path.split("?")[0][len("/api/plugins/install/"):])
@@ -529,12 +480,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
                 and self.path.split("?")[0].endswith("/rotate"):
             if self._require("apitokens.manage"):
                 self._handle_rotate_api_token()
-        elif self.path.startswith("/api/spoolman-ledger/") and self.path.endswith("/retry"):
-            if self._require("filament.manage"):
-                self._handle_ledger_action("retry")
-        elif self.path == "/api/import-filaments":
-            if self._require("filament.manage"):
-                self._handle_import_filaments()
         elif self.path == "/api/integrations/spoolman/test":
             if self._require("settings.manage"):
                 self._handle_test_spoolman()

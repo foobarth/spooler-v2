@@ -1,5 +1,6 @@
 """stats.py: every number is checked against a hand count of a tiny history."""
 
+import json
 
 import pytest
 
@@ -144,11 +145,22 @@ def test_csv_quotes_semicolons_in_names():
 
 # ── wiring ───────────────────────────────────────────────────────────────────
 
-def test_endpoints_are_feature_gated():
-    import http_handler
+async def test_endpoints_are_feature_gated(monkeypatch):
+    import httpx
+
+    import auth
+    import transport
+
     assert features.FEATURES["statistics"].default is True
-    assert http_handler.SPHandler._handle_stats._feature_gate == "statistics"
-    assert http_handler.SPHandler._handle_history_csv._feature_gate == "statistics"
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    features.set_enabled("statistics", False)
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=transport.create_app()),
+            base_url="http://test") as client:
+        for path in ("/api/stats", "/api/history.csv"):
+            r = await client.get(path)
+            assert r.status_code == 403
+            assert r.json() == {"error": "feature_disabled", "feature": "statistics"}
 
 
 # ── reference numbers ────────────────────────────────────────────────────────
@@ -181,45 +193,37 @@ def test_reference_update_persists():
     assert persistence.load_history()[0]["reference"] == "7"
 
 
-class _Req:
-    """Just enough of SPHandler for the PATCH handler: path, body, _json."""
-    def __init__(self, path, body):
-        self.path, self._body, self.out = path, body, None
+async def _patch(monkeypatch, entry_id, body):
+    import httpx
 
-    def _read_body(self):
-        import json
-        return json.dumps(self._body).encode() if not isinstance(self._body, bytes) else self._body
+    import auth
+    import transport
 
-    def _can_see_printer(self, printer_id):
-        return True
-
-    def _json(self, data, code=200):
-        self.out = (code, data)
-
-
-def _patch(entry_id, body):
-    import http_handler
-    r = _Req(f"/api/history/{entry_id}", body)
-    r._apply_reference = lambda *a: http_handler.SPHandler._apply_reference(r, *a)
-    http_handler.SPHandler._handle_history_update(r)
-    return r.out
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=transport.create_app()),
+            base_url="http://test") as client:
+        r = await client.patch(f"/api/history/{entry_id}", content=raw)
+    return r.status_code, (r.json() if r.content else None)
 
 
-def test_patch_sets_clears_and_validates_reference():
+async def test_patch_sets_clears_and_validates_reference(monkeypatch):
     import persistence
     i = "b" * 32
     persistence.append_history({"id": i, "filename": "x"})
-    assert _patch(i, {"reference": " 042 "}) == (200, {"ok": True, "reference": "042"})
+    assert await _patch(monkeypatch, i, {"reference": " 042 "}) == (
+        200, {"ok": True, "reference": "042"})
     assert persistence.load_history()[0]["reference"] == "042"
-    assert _patch(i, {"reference": ""})[1]["reference"] == ""
-    assert _patch(i, {"reference": "x" * 41})[0] == 400
-    assert _patch(i, {"filename": "hacked"})[0] == 400            # only the reference may be edited
-    assert _patch(i, b"not json")[0] == 400
-    assert _patch("c" * 32, {"reference": "1"})[0] == 404
+    assert (await _patch(monkeypatch, i, {"reference": ""}))[1]["reference"] == ""
+    assert (await _patch(monkeypatch, i, {"reference": "x" * 41}))[0] == 400
+    assert (await _patch(monkeypatch, i, {"filename": "hacked"}))[0] == 400  # only reference
+    assert (await _patch(monkeypatch, i, b"not json"))[0] == 400
+    assert (await _patch(monkeypatch, "c" * 32, {"reference": "1"}))[0] == 404
     assert "hacked" not in str(persistence.load_history())
 
 
-def test_patch_reference_edits_the_job_that_started_the_print(tmp_path):
+async def test_patch_reference_edits_the_job_that_started_the_print(tmp_path, monkeypatch):
     import job_queue
     import persistence
 
@@ -231,7 +235,7 @@ def test_patch_reference_edits_the_job_that_started_the_print(tmp_path):
                                 "queue_job_id": job["id"]})
     job_queue.link_print(i, job["id"])
 
-    assert _patch(i, {"reference": "42"})[0] == 200
+    assert (await _patch(monkeypatch, i, {"reference": "42"}))[0] == 200
     assert job_queue.get_job(job["id"])["reference"] == "42"      # the card's mirror
 
 
@@ -239,7 +243,7 @@ async def test_reference_update_broadcasts_the_printer_id(monkeypatch):
     import asyncio
 
     import http_common
-    import http_handler
+    import http_external
     import persistence
     import state
 
@@ -253,8 +257,7 @@ async def test_reference_update_broadcasts_the_printer_id(monkeypatch):
     monkeypatch.setattr(state, "broadcast_to_browsers", fake_broadcast)
     http_common.set_ws_loop(asyncio.get_running_loop())
     try:
-        status, _ = http_handler.SPHandler._apply_reference(
-            _Req(f"/api/history/{entry_id}", {"reference": "7"}), entry_id, {"reference": "7"})
+        status, _ = http_external.apply_reference(entry_id, {"reference": "7"})
         await asyncio.sleep(0.02)
     finally:
         http_common.set_ws_loop(None)

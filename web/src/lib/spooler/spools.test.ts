@@ -64,11 +64,11 @@ describe('where a spool is', () => {
 describe('deductions waiting for Spoolman', () => {
 	const now = 1_000_000;
 	it('says what happens next, like _ledgerStatusText()', () => {
-		expect(ledgerStatusText({ status: 'pending' }, now)).toBe('Waiting to be sent');
-		expect(ledgerStatusText({ status: 'sending' }, now)).toBe('Sending…');
-		expect(ledgerStatusText({ status: 'failed', next_try_at: null }, now)).toBe('Waiting for your decision');
-		expect(ledgerStatusText({ status: 'failed', attempts: 3, next_try_at: now + 240 }, now)).toBe('Failed 3× — will try again in 4 min');
-		expect(ledgerStatusText({ status: 'discarded', last_error: 'spool gone' }, now)).toBe('Not deducted — spool gone');
+		expect(ledgerStatusText({ id: 'e', status: 'pending' }, now)).toBe('Waiting to be sent');
+		expect(ledgerStatusText({ id: 'e', status: 'sending' }, now)).toBe('Sending…');
+		expect(ledgerStatusText({ id: 'e', status: 'failed', next_try_at: null }, now)).toBe('Waiting for your decision');
+		expect(ledgerStatusText({ id: 'e', status: 'failed', attempts: 3, next_try_at: now + 240 }, now)).toBe('Failed 3× — will try again in 4 min');
+		expect(ledgerStatusText({ id: 'e', status: 'discarded', last_error: 'spool gone' }, now)).toBe('Not deducted — spool gone');
 	});
 });
 
@@ -106,7 +106,7 @@ describe('deductions made while a print ran (#142)', () => {
 		];
 		const groups = ledgerShown(items);
 		expect(groups.map((g) => [g.key, g.grams])).toEqual([['h1:1', 59.7]]);
-		expect(ledgerStatusText({ status: 'sent' }, 0)).toBe('In Spoolman');
+		expect(ledgerStatusText({ id: 'e', status: 'sent' }, 0)).toBe('In Spoolman');
 	});
 });
 

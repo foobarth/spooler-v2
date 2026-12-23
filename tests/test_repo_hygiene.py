@@ -39,6 +39,7 @@ ROOT_MODULES = {
     "http_moonraker.py",
     "http_ui_printers.py",
     "http_ui_queue.py",
+    "http_ui_reports.py",
     "idle_guard.py",
     "job_queue.py",
     "ledger.py",

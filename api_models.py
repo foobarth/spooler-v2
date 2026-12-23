@@ -427,6 +427,184 @@ class PrintRequestResponse(BaseModel):
     request: PrintRequest
 
 
+# ── UI REST: history, stats, ledger and Spoolman (#184 slice 4 group 3) ─────
+
+
+class HistoryPause(BaseModel):
+    since: str | None = None
+    duration_s: float | None = None
+    category: str | None = None
+    initiated_by: str | None = None
+
+
+class HistorySpool(BaseModel):
+    id: int
+    g: float | None = None
+
+
+class HistoryEntry(BaseModel):
+    id: str
+    timestamp: str
+    started_at: str | None = None
+    printer_id: str | None = None
+    printer_name: str | None = None
+    filename: str | None = None
+    reference: str | None = None
+    project: str | None = None
+    note: str | None = None
+    owner: str | None = None
+    via: str | None = None
+    started_by: str | None = None
+    queue_job_id: str | None = None
+    verdict: str | None = None
+    end_state: str | None = None
+    completed: bool | None = None
+    print_time_s: float | None = None
+    estimated_time_s: float | None = None
+    filament_mm: float | None = None
+    filament_g: float | None = None
+    filament_estimated: bool | None = None
+    current_layer: int | None = None
+    total_layers: int | None = None
+    material: str | None = None
+    vendor: str | None = None
+    spools: list[HistorySpool] | None = None
+    snapshot: bool | None = None
+    recovered: bool | None = None
+    error_message: str | None = None
+    error_code: str | None = None
+    stop_reason: str | None = None
+    initiated_by: str | None = None
+    pauses: list[HistoryPause] | None = None
+    revision: int | None = None
+
+
+class HistoryStatsResults(BaseModel):
+    complete: int
+    cancelled: int
+    error: int
+
+
+class HistoryStatsPrinter(BaseModel):
+    prints: int
+    hours: float
+    grams: float
+    layers: int
+
+
+class HistoryStatsSeriesPoint(BaseModel):
+    key: str
+    prints: int
+    grams: float
+    hours: float
+
+
+class HistoryEstimateFile(BaseModel):
+    filename: str
+    prints: int
+    estimated_s: int
+    actual_s: int
+    pct: float
+
+
+class HistoryEstimates(BaseModel):
+    prints: int
+    median_pct: float | None = None
+    files: list[HistoryEstimateFile]
+
+
+class HistoryStats(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    estimates: HistoryEstimates
+    prints: int
+    results: HistoryStatsResults
+    success_rate: float | None = None
+    hours: float
+    grams: float
+    layers: int
+    avg_print_s: int | None = None
+    by_material: dict[str, float]
+    by_printer: dict[str, HistoryStatsPrinter]
+    failure_reasons: dict[str, int]
+    bucket: Literal["day", "week", "month"]
+    series: list[HistoryStatsSeriesPoint]
+    from_: str | None = Field(default=None, alias="from")
+    to: str | None = None
+
+
+class LedgerSummary(BaseModel):
+    unsent: int
+    attention: int
+
+
+class LedgerItem(BaseModel):
+    id: str
+    status: str
+    history_id: str | None = None
+    job_id: str | None = None
+    printer_id: str | None = None
+    spool_id: int | None = None
+    grams: float | None = None
+    mm: float | None = None
+    created_at: int | None = None
+    attempts: int | None = None
+    last_error: str | None = None
+    sent_at: int | None = None
+    next_try_at: int | None = None
+    location: str | None = None
+    note: str | None = None
+    part: int | None = None
+    check: str | None = None
+    moved_to: int | None = None
+    printer_name: str | None = None
+    filename: str | None = None
+
+
+class LedgerList(BaseModel):
+    summary: LedgerSummary
+    items: list[LedgerItem]
+
+
+class SpoolmanDbFilament(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str | int | None = None
+    manufacturer: str | None = None
+    name: str | None = None
+    material: str | None = None
+    density: float | None = None
+    diameter: float | None = None
+    weight: float | None = None
+    spool_weight: float | None = None
+    color_hex: str | None = None
+    color_name: str | None = None
+    extruder_temp: int | None = None
+    bed_temp: int | None = None
+    ean: list[str] | None = None
+
+
+class FilamentMaterial(BaseModel):
+    name: str
+    density: float
+
+
+class FilamentMeta(BaseModel):
+    brands: list[str]
+    materials: list[FilamentMaterial]
+
+
+class ImportFilamentsRequest(BaseModel):
+    brand: str
+
+
+class ImportFilamentsResponse(BaseModel):
+    brand: str
+    created: int
+    skipped: int
+    total: int
+
+
 # ── external API (/api/external/v1) ─────────────────────────────────────────
 
 ExternalResult = Literal["complete", "cancelled", "error"]

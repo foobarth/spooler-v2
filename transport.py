@@ -39,6 +39,7 @@ import http_handler
 import http_moonraker
 import http_ui_printers
 import http_ui_queue
+import http_ui_reports
 import moonraker_host
 import persistence
 import spaghetti
@@ -827,6 +828,10 @@ def create_app() -> FastAPI:
             {"name": "proxy", "description": "UI proxy: Spoolman API and UI"},
             {"name": "queue", "description": "UI API: print queue, planned starts and uploads"},
             {"name": "requests", "description": "UI API: print requests, board and files"},
+            {"name": "history", "description": "UI API: print history, CSV and export"},
+            {"name": "stats", "description": "UI API: print statistics"},
+            {"name": "ledger", "description": "UI API: Spoolman filament ledger"},
+            {"name": "spoolman", "description": "UI API: Spoolman catalogue lookup and import"},
         ],
     )
 
@@ -887,6 +892,7 @@ def create_app() -> FastAPI:
     app.include_router(http_moonraker.router)
     app.include_router(http_ui_printers.router)
     app.include_router(http_ui_queue.router)
+    app.include_router(http_ui_reports.router)
 
     app.router.routes.append(Route(
         "/{full_path:path}", _FallbackApp(), include_in_schema=False,

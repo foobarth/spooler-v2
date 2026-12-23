@@ -69,26 +69,28 @@ def test_a_literal_2x_history_file_exports_unchanged():
     assert json.loads(export.history_json()) == LEGACY_2X
 
 
-def test_the_http_export_only_contains_visible_printers(monkeypatch):
-    import io
+async def test_the_http_export_only_contains_visible_printers(monkeypatch):
+    import httpx
 
-    import http_handler
+    import auth
+    import transport
     import users
 
     persistence.append_history({"id": "a" * 32, "filename": "mine.gcode", "printer_id": "p1"})
     persistence.append_history({"id": "b" * 32, "filename": "theirs.gcode", "printer_id": "p2"})
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "current_user", lambda request: "worker")
-    monkeypatch.setattr(users, "visible_printer_ids", lambda user, ids: {"p1"})
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_role("restricted", ["view"], printers=["p1"])
+    users.create_user("worker", "secret1", "restricted")
+    cookie = f"{auth.SESSION_COOKIE}={auth._create_session('worker')}"
 
-    h = object.__new__(http_handler.SPHandler)
-    h.wfile = io.BytesIO()
-    h.send_response = lambda code: None
-    h.send_header = lambda *args: None
-    h.end_headers = lambda: None
-    http_handler.SPHandler._handle_history_export(h)
-
-    exported = json.loads(h.wfile.getvalue())
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=transport.create_app()),
+            base_url="http://test") as client:
+        r = await client.get("/api/history/export", headers={"Cookie": cookie})
+    assert r.status_code == 200
+    exported = r.json()
     assert [e["filename"] for e in exported] == ["mine.gcode"]
 
 

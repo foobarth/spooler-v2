@@ -29,9 +29,7 @@ import uploads
 import slicer_upload
 from notify import user_channels
 import users
-import urllib.error
 import urllib.parse
-import urllib.request
 import auth
 from auth import current_user, has_permission
 from backup import (
@@ -47,7 +45,7 @@ import onboarding
 from notify import push
 from notify.push import WEBPUSH_AVAILABLE, add_subscription, has_subscriptions, remove_subscription, save_notif_settings, send_push_all
 from snapshot import grab_jpeg
-from spoolman import get_spoolman_db, get_spoolman_url, test_spoolman_connection
+from spoolman import test_spoolman_connection
 
 log = logging.getLogger(__name__)
 
@@ -221,81 +219,6 @@ class AdminMixin(HandlerBase):
             return
         send_push_all("Spooler — Test notification", "Push notifications are working!", owner=owner)
         self._json({"ok": True})
-
-    @requires_feature("spoolman")
-    def _handle_import_filaments(self):
-        try:
-            req_body = json.loads(self._read_body() or b"{}")
-        except Exception:
-            self._json({"error": "Bad request"}, 400)
-            return
-        brand = req_body.get("brand", "").strip()
-        if not brand:
-            self._json({"error": "brand required"}, 400)
-            return
-        db      = get_spoolman_db()
-        entries = [f for f in db if f.get("manufacturer", "").lower() == brand.lower()]
-        if not entries:
-            self._json({"error": f"No filaments found for '{brand}'"}, 404)
-            return
-        try:
-            vurl = f"{get_spoolman_url()}/api/v1/vendor?name={urllib.parse.quote(brand)}"
-            with urllib.request.urlopen(vurl, timeout=5) as r:
-                vendors = json.loads(r.read())
-            if vendors:
-                vendor_id = vendors[0]["id"]
-            else:
-                vreq = urllib.request.Request(
-                    f"{get_spoolman_url()}/api/v1/vendor",
-                    data=json.dumps({"name": brand}).encode(),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(vreq, timeout=5) as r:
-                    vendor_id = json.loads(r.read())["id"]
-        except Exception as e:
-            self._json({"error": f"Vendor error: {e}"}, 500)
-            return
-        try:
-            with urllib.request.urlopen(
-                f"{get_spoolman_url()}/api/v1/filament?limit=10000", timeout=5
-            ) as r:
-                existing = {f["article_number"] for f in json.loads(r.read()) if f.get("article_number")}
-        except Exception:
-            existing = set()
-        created = skipped = 0
-        for f in entries:
-            article = f.get("id", "")
-            if article and article in existing:
-                skipped += 1
-                continue
-            body: dict = {
-                "vendor_id": vendor_id,
-                "material":  f.get("material", ""),
-                "density":   f.get("density")  or 1.24,
-                "diameter":  f.get("diameter") or 1.75,
-                "weight":    f.get("weight")   or 1000,
-            }
-            if f.get("name"):          body["name"]                  = f["name"]
-            if f.get("spool_weight"):  body["spool_weight"]           = f["spool_weight"]
-            if f.get("color_hex"):     body["color_hex"]              = f["color_hex"].lstrip("#")
-            if f.get("extruder_temp"): body["settings_extruder_temp"] = f["extruder_temp"]
-            if f.get("bed_temp"):      body["settings_bed_temp"]      = f["bed_temp"]
-            if article:                body["article_number"]         = article
-            try:
-                freq = urllib.request.Request(
-                    f"{get_spoolman_url()}/api/v1/filament",
-                    data=json.dumps(body).encode(),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(freq, timeout=5) as r:
-                    r.read()
-                created += 1
-            except Exception:
-                skipped += 1
-        log.info(f"[Import] {brand}: {created} created, {skipped} skipped")
-        self._json({"brand": brand, "created": created, "skipped": skipped, "total": len(entries)})
 
     @requires_feature("report_problem")
     def _handle_diagnostics(self):
