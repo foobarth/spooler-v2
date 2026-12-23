@@ -1752,3 +1752,56 @@ def test_sending_a_ready_job_back_for_quiet_hours_is_announced(tmp_path, monkeyp
     assert job_queue.assign_ready_jobs() is True
     assert job_queue.get_job(job["id"])["status"] == "queued"
     assert published == ["queue_changed"]
+
+
+# ── delete, move and edit are announced live too (#424, follow-up to #423) ────
+
+def _capture_publishes(monkeypatch):
+    published = []
+    monkeypatch.setattr(state, "publish", lambda event, **_: published.append(event))
+    return published
+
+
+def test_deleting_a_job_is_announced(tmp_path, monkeypatch):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    published = _capture_publishes(monkeypatch)
+    job_queue.delete_job(job["id"])
+    assert published == ["queue_changed"]
+
+
+def test_editing_a_jobs_note_is_announced(tmp_path, monkeypatch):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    published = _capture_publishes(monkeypatch)
+    job_queue.update_job(job["id"], {"note": "needs PETG"})
+    assert published == ["queue_changed"]
+
+
+def test_cancelling_a_job_is_announced(tmp_path, monkeypatch):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    published = _capture_publishes(monkeypatch)
+    job_queue.update_job(job["id"], {"status": "cancelled"})
+    assert published == ["queue_changed"]
+
+
+def test_changing_priority_and_quantity_is_announced(tmp_path, monkeypatch):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})
+    published = _capture_publishes(monkeypatch)
+    job_queue.update_job(job["id"], {"priority": 1, "quantity": 3})
+    assert published == ["queue_changed"]
+
+
+def test_moving_a_job_is_announced(tmp_path, monkeypatch):
+    a = job_queue.add_job(_gcode(tmp_path, "a.gcode"), "a.gcode", {})
+    b = job_queue.add_job(_gcode(tmp_path, "b.gcode"), "b.gcode", {})
+    published = _capture_publishes(monkeypatch)
+    job_queue.update_job(b["id"], {"move": "up"})
+    assert published == ["queue_changed"]
+
+
+def test_an_update_that_assigns_a_printer_announces_once(tmp_path, monkeypatch):
+    job = job_queue.add_job(_gcode(tmp_path), "a.gcode", {})   # queued: no printers yet
+    state.printers["p1"] = FakePrinter("p1")
+    published = _capture_publishes(monkeypatch)
+    updated = job_queue.update_job(job["id"], {"printer_id": "p1"})
+    assert updated["status"] == "assigned"
+    assert published == ["queue_changed"]           # assign_ready_jobs, not a second event
