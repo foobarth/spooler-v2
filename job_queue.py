@@ -1037,6 +1037,13 @@ def update_job(job_id: str, changes: dict) -> dict:
     finish_by bounds can be changed or cleared; a finish_by needs a print-time
     estimate and must still be reachable. Nothing else is editable once a job
     exists (re-add instead)."""
+    def done(result: dict, announced: bool = False) -> dict:
+        # Every successful edit is announced live (#424); when assign_ready_jobs
+        # already published for a handoff, don't send a second event.
+        if not announced:
+            state.publish("queue_changed")
+        return result
+
     if "move" in changes or "move_to" in changes:
         with _lock:
             jobs = _load()
@@ -1045,15 +1052,15 @@ def update_job(job_id: str, changes: dict) -> dict:
             else:
                 job = _move(jobs, job_id, changes["move"])
             _save(jobs)
-        assign_ready_jobs()     # a printer whose job was moved away gets the new first one
-        return get_job(job["id"]) or job
+        announced = assign_ready_jobs()     # a printer whose job was moved away gets the new first one
+        return done(get_job(job["id"]) or job, announced)
     label_change = bool(set(changes) & PRINT_LABEL_FIELDS)
     if changes and set(changes) <= set(LABEL_FIELDS):
         job = _update_job_fields(job_id, changes)
         if {"not_before", "finish_by"} & set(changes):
-            assign_ready_jobs()     # clearing a bound or waiting out the pause can make it ready now
-            return get_job(job_id) or job
-        return job
+            announced = assign_ready_jobs()     # clearing a bound or waiting out the pause can make it ready now
+            return done(get_job(job_id) or job, announced)
+        return done(job)
     fields = state.print_fields_lock if label_change else contextlib.nullcontext()
     with fields, _lock:
         jobs = _load()
@@ -1083,12 +1090,12 @@ def update_job(job_id: str, changes: dict) -> dict:
         else:
             raise QueueError("Job not found.")
     if "printer_id" in changes:
-        assign_ready_jobs()     # its new printer may be free for it, its old one gets the next job
-        return get_job(job_id) or job
+        announced = assign_ready_jobs()     # its new printer may be free for it, its old one gets the next job
+        return done(get_job(job_id) or job, announced)
     if {"not_before", "finish_by"} & set(changes):
-        assign_ready_jobs()     # clearing a bound or waiting out the pause can make it ready now
-        return get_job(job_id) or job
-    return job
+        announced = assign_ready_jobs()     # clearing a bound or waiting out the pause can make it ready now
+        return done(get_job(job_id) or job, announced)
+    return done(job)
 
 
 def _active_order(jobs: list) -> list:
@@ -1208,6 +1215,7 @@ def delete_job(job_id: str) -> None:
     (QUEUE_DIR / f"{job_id}.gcode").unlink(missing_ok=True)
     for ext in _THUMB_EXT.values():
         (QUEUE_DIR / f"{job_id}.thumb.{ext}").unlink(missing_ok=True)
+    state.publish("queue_changed")
 
 
 # What the slicer is believed to write into printer_model, per printer_type.
