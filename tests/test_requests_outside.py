@@ -11,7 +11,6 @@ import api_tokens
 import auth
 import features
 import http_common
-import http_handler
 import httpx
 import job_queue
 import notify
@@ -24,7 +23,6 @@ import users
 @pytest.fixture(autouse=True)
 def setup(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     monkeypatch.setattr(state, "printers", {})
     monkeypatch.setattr(notify, "notify", lambda n: True)
     monkeypatch.setattr(notify, "notify_user", lambda u, n: True)

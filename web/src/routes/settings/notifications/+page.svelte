@@ -19,6 +19,7 @@
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { subscribePush, unsubscribePush } from '#lib/spooler/push.js';
 	import { consentedPluginCount, normalizePluginNotifications, notificationSettingsBody, userNotificationEvents, type PluginNotify } from '#lib/spooler/plugin-notify.js';
+	import type { FeatureInfo as Feat, IntegrationField as Field, UserChannelView as MyChan } from '#lib/spooler/api-types.js';
 
 	type Param = { name: string; label: string; def: number; min: number; max: number };
 	type Ev = { key: string; label: string; desc: string; image?: boolean; param?: Param; perm?: string };
@@ -71,9 +72,6 @@
 		'telegram.token': 'Own bot token (optional)', 'discord.webhook': 'Discord webhook address', 'webhook.url': 'Webhook address'
 	};
 
-	type Field = { key: string; label: string; type: string; value?: string | number | boolean; set?: boolean; locked?: boolean };
-	type Feat = { key: string; enabled: boolean; missing?: boolean; locked?: boolean };
-	type MyChan = { enabled: boolean; configured: boolean; fields: { key: string; secret: boolean; set: boolean; value: string }[] };
 
 	const admin = $derived(live.perms.includes('settings.manage'));
 	const ownChannels = $derived(live.perms.includes('notify.channels'));

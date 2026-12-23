@@ -9,7 +9,6 @@ import pytest
 
 import auth
 import features
-import http_handler
 import job_queue
 import notify
 import print_requests
@@ -20,7 +19,6 @@ import users
 @pytest.fixture(autouse=True)
 def login_on(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     features.set_enabled("print_requests", True)

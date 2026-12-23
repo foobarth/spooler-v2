@@ -4,18 +4,17 @@ admission, rendering, rate/dedup and channel delivery."""
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import textwrap
 import threading
 
+import httpx
 import pytest
 
 import auth
 import config
 import diagnostics
 import features
-import http_handler
 import notify
 import persistence
 import state
@@ -374,7 +373,6 @@ def test_hidden_printer_is_not_a_recipient(plugins_root, sent, monkeypatch):
     shared["plugin.example.notice"] = {"enabled": False}
     push.save_notif_settings(shared)
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_user("kid", "secret1", "operator", printers=["p2"])
@@ -626,32 +624,30 @@ async def test_fake_host_notify_records_intents_and_returns_configured_results(t
 # ── HTTP routes: consent, metadata and per-user choices ─────────────────────
 
 def _call(method, path, cookie=None, body=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = (
-        method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1")
     raw = json.dumps(body).encode() if body is not None else b""
-    hdrs = {"Content-Length": str(len(raw))}
+    headers = {"Content-Length": str(len(raw))}
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("127.0.0.1", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    _, _, payload = out.partition(b"\r\n\r\n")
-    status = int(out.split(b" ")[1]) if out else 0
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        import transport
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    r = asyncio.run(go())
     try:
-        data = json.loads(payload)
+        data = r.json() if r.content else None
     except Exception:
         data = None
-    return status, data
+    return r.status_code, data
 
 
 @pytest.fixture
 def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_user("boss", "secret1", "admin")

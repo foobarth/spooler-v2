@@ -187,23 +187,37 @@ def test_unknown_session_raises_forensics_error():
         forensics.export_bundle("nope")
 
 
-def _call(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
-    import http_handler
-    import http_forensics
+def _asgi(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
+    import asyncio
 
-    monkeypatch.setattr(http_handler.SPHandler, "_check_auth", lambda self: True)
-    monkeypatch.setattr(http_handler.SPHandler, "_visible_printer_ids", lambda self: set(visible or set()))
-    monkeypatch.setattr(http_forensics, "has_permission", lambda self, perm: allowed and perm == "maintenance")
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path = method, path
+    import httpx
+    import http_ui_forensics
+    import transport
+
+    async def fake_require(request, perm):
+        if allowed and perm == "maintenance":
+            return None
+        return http_ui_forensics._json({"error": "forbidden", "need": perm}, 403)
+
+    monkeypatch.setattr(http_ui_forensics, "_require", fake_require)
+    monkeypatch.setattr(http_ui_forensics, "_visible_printer_ids_sync",
+                        lambda view: set(visible or set()))
     raw = json.dumps(body).encode() if body is not None else b""
-    h.headers = {"Content-Length": str(len(raw))}
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.send_response = lambda code: setattr(h, "status", code)
-    h.send_header = lambda *args: None
-    h.end_headers = lambda: None
-    getattr(h, f"do_{method}")()
-    return getattr(h, "status", 200), h.wfile.getvalue()
+    headers = {"Content-Length": str(len(raw))}
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    return asyncio.run(go())
+
+
+def _call(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
+    r = _asgi(monkeypatch, method, path, body, allowed=allowed, visible=visible)
+    return r.status_code, r.content
 
 
 def test_forensics_http_requires_maintenance_and_a_visible_printer(monkeypatch):
@@ -437,23 +451,8 @@ def test_share_bundle_redacts_printer_names_in_manifest_session_note(monkeypatch
 
 
 def _call_headers(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
-    import http_handler
-    import http_forensics
-
-    monkeypatch.setattr(http_handler.SPHandler, "_check_auth", lambda self: True)
-    monkeypatch.setattr(http_handler.SPHandler, "_visible_printer_ids", lambda self: set(visible or set()))
-    monkeypatch.setattr(http_forensics, "has_permission", lambda self, perm: allowed and perm == "maintenance")
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path = method, path
-    raw = json.dumps(body).encode() if body is not None else b""
-    h.headers = {"Content-Length": str(len(raw))}
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    headers = {}
-    h.send_response = lambda code: setattr(h, "status", code)
-    h.send_header = lambda name, value: headers.__setitem__(name.lower(), value)
-    h.end_headers = lambda: None
-    getattr(h, f"do_{method}")()
-    return getattr(h, "status", 200), headers, h.wfile.getvalue()
+    r = _asgi(monkeypatch, method, path, body, allowed=allowed, visible=visible)
+    return r.status_code, {k.lower(): v for k, v in r.headers.items()}, r.content
 
 
 def test_http_forensics_download_names_carry_the_label(monkeypatch):
@@ -492,11 +491,12 @@ def test_http_start_defaults_to_no_raw_frames(monkeypatch):
 
 
 def test_forensics_http_mutations_announce_the_capture_state(monkeypatch):
-    import http_forensics
+    import http_ui_forensics
 
     forensics.reset()
     calls = []
-    monkeypatch.setattr(http_forensics, "_broadcast_forensics_changed", lambda: calls.append("changed"))
+    monkeypatch.setattr(http_ui_forensics, "_broadcast_forensics_changed",
+                        lambda: calls.append("changed"))
     status, body = _call(monkeypatch, "POST", "/api/forensics/start",
                          {"printer_id": "p1", "note": "pill"}, visible={"p1"})
     sid = json.loads(body)["session"]["id"]

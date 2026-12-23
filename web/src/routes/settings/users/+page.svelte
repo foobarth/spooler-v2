@@ -15,10 +15,7 @@
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import PrinterPicker from '#lib/spooler/PrinterPicker.svelte';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
-
-	type User = { username: string; role: string; printers: string[] | '*' | null };
-	type Role = { name: string; label?: string; permissions: string[]; all?: boolean; printers: string[] | '*'; all_printers?: boolean; builtin?: boolean; protected?: boolean; in_use?: number };
-	type Perm = { key: string; label: string };
+	import type { RoleInfo as Role, RolePermission as Perm, UserInfo as User } from '#lib/spooler/api-types.js';
 
 	let users = $state<User[]>([]);
 	let current = $state('');

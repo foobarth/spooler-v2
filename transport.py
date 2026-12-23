@@ -37,6 +37,8 @@ import http_common
 import http_external_api
 import http_handler
 import http_moonraker
+import http_ui_admin
+import http_ui_forensics
 import http_ui_printers
 import http_ui_queue
 import http_ui_reports
@@ -832,6 +834,16 @@ def create_app() -> FastAPI:
             {"name": "stats", "description": "UI API: print statistics"},
             {"name": "ledger", "description": "UI API: Spoolman filament ledger"},
             {"name": "spoolman", "description": "UI API: Spoolman catalogue lookup and import"},
+            {"name": "account", "description": "UI API: Me, onboarding, features and login status"},
+            {"name": "notifications", "description": "UI API: notifications, push and own channels"},
+            {"name": "users", "description": "UI API: users and roles"},
+            {"name": "tokens", "description": "UI API: external API keys"},
+            {"name": "plugins", "description": "UI API: plugins, settings and plugin UI"},
+            {"name": "settings", "description": "UI API: integrations, update notice and dataset labels"},
+            {"name": "service", "description": "UI API: service logbook and reminders"},
+            {"name": "backup", "description": "UI API: backups and restore"},
+            {"name": "diagnostics", "description": "UI API: diagnostics and storage inventory"},
+            {"name": "forensics", "description": "UI API: forensics sessions and diagnostic captures"},
         ],
     )
 
@@ -893,6 +905,8 @@ def create_app() -> FastAPI:
     app.include_router(http_ui_printers.router)
     app.include_router(http_ui_queue.router)
     app.include_router(http_ui_reports.router)
+    app.include_router(http_ui_admin.router)
+    app.include_router(http_ui_forensics.router)
 
     app.router.routes.append(Route(
         "/{full_path:path}", _FallbackApp(), include_in_schema=False,

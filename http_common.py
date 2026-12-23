@@ -1,8 +1,7 @@
-"""State shared between http_handler.py and its route mixins (http_*.py)."""
+"""State shared by the HTTP and transport modules."""
 
 import asyncio
 import os
-from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 
 import state
@@ -94,43 +93,3 @@ def broadcast_history_update(entry_id: str, printer_id: str | None, fields: dict
             "type": "history_update", "id": entry_id,
             "printer_id": printer_id, "fields": fields,
         }), loop)
-
-
-class HandlerBase(SimpleHTTPRequestHandler):
-    """The handler surface the route mixins may rely on.
-
-    The route modules are plain classes (`AdminMixin`, `ExternalRoutesMixin`,
-    …) that `SPHandler` composes in http_handler.py. Without a common base,
-    mypy cannot see `self._json` or the request attributes (`path`, `headers`,
-    `wfile`) inside them. Everything declared here is implemented by
-    `SPHandler`; these bodies are never called, because the composed class's
-    own methods come first in the MRO. Inheriting at runtime (rather than
-    behind TYPE_CHECKING) keeps the mixins importable on their own.
-    """
-
-    # Set by route handlers that answer with CORS; read by SPHandler._json.
-    _cors: bool = False
-
-    def _json(self, data, code: int = 200) -> None:
-        raise NotImplementedError
-
-    def _read_body(self) -> bytes | None:
-        raise NotImplementedError
-
-    def _require(self, perm: str) -> bool:
-        raise NotImplementedError
-
-    def _can_see_printer(self, printer_id: str) -> bool:
-        raise NotImplementedError
-
-    def _visible_printer_ids(self) -> set:
-        raise NotImplementedError
-
-    def _visible_history(self, history: list) -> list:
-        raise NotImplementedError
-
-    def _visible_history_printer_ids(self) -> set[str] | None:
-        raise NotImplementedError
-
-    def _token_printer_scope(self):
-        raise NotImplementedError

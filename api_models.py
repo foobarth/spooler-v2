@@ -31,6 +31,7 @@ class ErrorResponse(BaseModel):
     error: str
     need: str | None = None
     feature: str | None = None
+    fields: dict[str, str] | None = None
 
 
 # ── UI REST: printers, control, camera and proxy (#184 slice 4 group 1) ─────
@@ -603,6 +604,878 @@ class ImportFilamentsResponse(BaseModel):
     created: int
     skipped: int
     total: int
+
+
+# ── UI REST: account, settings, plugins, diagnostics, forensics and admin ────
+# (#184 slice 4 group 4)
+
+
+class FeatureInfo(BaseModel):
+    key: str
+    name: str
+    description: str
+    enabled: bool
+    locked: bool
+    lock_reason: str | None = None
+    missing: bool
+    risky: bool
+    requires: list[str]
+
+
+class FeatureUpdateRequest(BaseModel):
+    key: str
+    enabled: bool
+
+
+class FeatureUpdateResponse(BaseModel):
+    ok: bool
+    features: list[FeatureInfo]
+    cascaded: list[str]
+
+
+class OnboardingSteps(BaseModel):
+    printer: bool
+    spoolman: bool
+    notifications: bool
+    users: bool
+
+
+class OnboardingStatus(BaseModel):
+    show: bool
+    steps: OnboardingSteps
+
+
+class OnboardingUpdateRequest(BaseModel):
+    done: bool
+
+
+class MeRole(BaseModel):
+    name: str
+    label: str
+
+
+class MePermission(BaseModel):
+    key: str
+    label: str
+
+
+class MePrinter(BaseModel):
+    id: str
+    name: str
+
+
+class MeMilestone(BaseModel):
+    key: str
+    title: str
+    reached: bool
+    progress: float
+
+
+class MeStats(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    prints: int
+    complete: int
+    success_rate: int | None = None
+    grams: float
+    hours: float
+    favourite_material: str | None = None
+    favourite_printer: str | None = None
+    favourite_printer_prints: int = 0
+    longest_s: int = 0
+    longest_file: str = ""
+    biggest_g: float = 0
+    biggest_file: str = ""
+    first_at: str | int | float | None = None
+    milestones: list[MeMilestone]
+
+
+class MeJob(BaseModel):
+    id: str | None = None
+    filename: str | None = None
+    status: str | None = None
+    via: str | None = None
+    printer: str | None = None
+    added_at: str | None = None
+
+
+class MeDevice(BaseModel):
+    id: str
+    name: str
+    added: int | float | str | None = None
+
+
+class MeNotificationSummary(BaseModel):
+    own_events: bool
+    events_on: int
+    channels_on: int
+
+
+class MeProfile(BaseModel):
+    user: str
+    role: MeRole
+    permissions: list[MePermission]
+    printers: list[MePrinter]
+    all_printers: bool
+    jobs: list[MeJob]
+    commands: list[ControlLogEntry]
+    devices: list[MeDevice]
+    notifications: MeNotificationSummary
+    sessions: int
+    stats: MeStats
+    generated: int
+
+
+class SignedOutOthersResponse(BaseModel):
+    ok: bool
+    signed_out: int
+
+
+class PluginNotifyTemplate(BaseModel):
+    id: str
+    event: str
+    label: str
+    description: str
+    priority: str
+    enabled: bool
+
+
+class PluginNotifyTemplateInfo(BaseModel):
+    id: str
+    label: str
+    description: str
+    priority: str
+
+
+class PluginNotify(BaseModel):
+    id: str
+    name: str
+    version: str
+    state: str
+    consent: bool
+    burst: int
+    per_hour: int
+    ceiling: int
+    over_ceiling: bool
+    images: bool = True
+    templates: list[PluginNotifyTemplate]
+
+
+class PluginNotifyView(BaseModel):
+    enabled: bool
+    burst: int
+    per_hour: int
+    templates: list[PluginNotifyTemplateInfo]
+
+
+class NotificationSettings(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    plugin_notifications: list[PluginNotify]
+
+
+class MyNotifications(BaseModel):
+    user: str
+    custom: bool
+    events: dict[str, bool]
+    plugin_notifications: list[PluginNotify]
+
+
+class MyNotificationsUpdate(BaseModel):
+    events: dict[str, bool] | None = None
+
+
+class UserChannelField(BaseModel):
+    key: str
+    secret: bool
+    set: bool
+    value: str = ""
+
+
+class UserChannelView(BaseModel):
+    enabled: bool
+    configured: bool
+    fields: list[UserChannelField]
+
+
+class MyChannelsResponse(BaseModel):
+    channels: dict[str, UserChannelView]
+
+
+class MyChannelUpdateRequest(BaseModel):
+    channel: str
+    enabled: bool | None = None
+    values: dict[str, str] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class MyChannelUpdateResponse(BaseModel):
+    ok: bool
+    channels: dict[str, UserChannelView]
+
+
+class MyChannelTestResponse(BaseModel):
+    ok: bool
+    message: str
+
+
+class PushSubscribeRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    endpoint: str = ""
+    keys: dict[str, str] | None = None
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str = ""
+
+
+class PushResponse(BaseModel):
+    ok: bool
+
+
+class UserInfo(BaseModel):
+    username: str
+    role: str
+    printers: list[str] | Literal["*"] | None = None
+    created: str | None = None
+
+
+class UsersListResponse(BaseModel):
+    users: list[UserInfo]
+    current: str
+
+
+class UserCreateRequest(BaseModel):
+    username: str
+    password: str
+    role: str
+    printers: list[str] | Literal["*"] | None = None
+
+
+class UserUpdateRequest(BaseModel):
+    password: str | None = None
+    role: str | None = None
+    printers: list[str] | Literal["*"] | None = None
+
+
+class UserResponse(BaseModel):
+    ok: bool
+    user: UserInfo | None = None
+
+
+class RolePermission(BaseModel):
+    key: str
+    label: str
+
+
+class RoleInfo(BaseModel):
+    name: str
+    label: str
+    permissions: list[str]
+    all: bool
+    printers: list[str] | Literal["*"]
+    all_printers: bool
+    builtin: bool
+    protected: bool
+    in_use: int
+
+
+class RolesListResponse(BaseModel):
+    roles: list[RoleInfo]
+    permissions: list[RolePermission]
+
+
+class RoleCreateRequest(BaseModel):
+    name: str
+    permissions: list[str] = Field(default_factory=list)
+    label: str = ""
+    printers: list[str] | Literal["*"] | None = None
+
+
+class RoleUpdateRequest(BaseModel):
+    permissions: list[str] | None = None
+    label: str | None = None
+    printers: list[str] | Literal["*"] | None = None
+
+
+class RoleRef(BaseModel):
+    name: str
+
+
+class RoleCreateResponse(BaseModel):
+    ok: bool
+    role: RoleRef
+
+
+class SecurityStatusResponse(BaseModel):
+    auth_enabled: bool
+
+
+class ApiKeyInfo(BaseModel):
+    id: str
+    name: str
+    owner: str | None = None
+    printers: list[str] | Literal["*"] | None = None
+    scope: str
+    scopes: list[str] | None = None
+    hint: str
+    created: str
+    last_used: str | None = None
+    expires_at: str | None = None
+
+
+class ApiTokensListResponse(BaseModel):
+    tokens: list[ApiKeyInfo]
+    max: int
+
+
+class ApiTokenCreateRequest(BaseModel):
+    name: str
+    scope: str = "read"
+    printer: str | None = None
+
+
+class ApiTokenCreateResponse(BaseModel):
+    key: str
+    token: ApiKeyInfo
+
+
+class ApiTokenRotateResponse(BaseModel):
+    key: str
+    token: ApiKeyInfo
+    previous: ApiKeyInfo
+
+
+class PluginVisibilityCondition(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    field: str
+    equals: Any = None
+    in_: list[Any] | None = Field(default=None, alias="in")
+
+
+PluginSettingValue = str | int | float | bool | None
+
+
+class PluginSettingsField(BaseModel):
+    key: str
+    label: str
+    type: str
+    help: str
+    placeholder: str
+    required: bool
+    group: str | None
+    visible_if: list[PluginVisibilityCondition]
+    choices: list[str] | None = None
+    min: int | float | None = None
+    max: int | float | None = None
+    default: PluginSettingValue = None
+    value: PluginSettingValue = None
+    set: bool | None = None
+    error: str | None = None
+    min_length: int | None = None
+    max_length: int | None = None
+
+
+class PluginSettingsGroup(BaseModel):
+    key: str
+    label: str
+    description: str
+
+
+class PluginSettingsAction(BaseModel):
+    key: str
+    label: str
+    fields: list[str]
+
+
+class PluginView(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    plugin_id: str | None = None
+    name: str
+    version: str
+    state: str
+    error: str | None = None
+    schema_: int | None = Field(default=None, alias="schema")
+    groups: list[PluginSettingsGroup]
+    fields: list[PluginSettingsField]
+    actions: list[PluginSettingsAction]
+    notify: PluginNotifyView | None = None
+
+
+class RefusedPlugin(BaseModel):
+    directory: str
+    state: str
+    error: str
+
+
+class PluginListResponse(BaseModel):
+    plugins: list[PluginView]
+    refused: list[RefusedPlugin]
+    upload_enabled: bool
+
+
+class PluginSettingsPatchRequest(BaseModel):
+    values: dict[str, PluginSettingValue] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class PluginSettingsPatchResponse(BaseModel):
+    ok: bool
+    changed: list[str]
+    settings: PluginView
+
+
+class PluginNotifyPatchRequest(BaseModel):
+    enabled: bool
+
+
+class PluginNotifyPatchResponse(BaseModel):
+    ok: bool
+    plugin_id: str
+    enabled: bool
+
+
+class PluginActionRequest(BaseModel):
+    values: dict[str, PluginSettingValue] = Field(default_factory=dict)
+    printer_id: str | None = None
+    print_id: str | None = None
+
+
+class PluginActionResult(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    ok: bool
+    message: str = ""
+
+
+class PluginUIComponent(BaseModel):
+    component: str
+    data: dict[str, Any]
+
+
+class PluginUIItem(BaseModel):
+    slot: str
+    plugin_id: str
+    key: str
+    permission: str
+    label: str | None = None
+    icon: str | None = None
+    components: list[PluginUIComponent]
+
+
+class PluginUISnapshot(BaseModel):
+    contract: int
+    slots: list[PluginUIItem]
+
+
+class PluginInstallManifest(BaseModel):
+    id: str
+    name: str
+    version: str
+    api_version: int
+    requires: list[str]
+    entry: str
+    has_settings: bool
+    checks: list[str]
+
+
+class PluginInstallUIEntry(BaseModel):
+    slot: str
+    label: str
+    permission: str
+    action: str | None = None
+    when: str | None = None
+    icon: str | None = None
+    confirm: str | None = None
+
+
+class PluginInstallUnsupported(BaseModel):
+    printer_id: str
+    missing: list[str]
+
+
+class PluginInstallActivation(BaseModel):
+    supported: list[str]
+    unsupported: list[PluginInstallUnsupported]
+    none: bool
+
+
+class PluginInstallAsks(BaseModel):
+    capabilities: list[str]
+    plugin_requires: list[str]
+    activation: PluginInstallActivation
+    ui: list[PluginInstallUIEntry]
+    permissions: list[str]
+
+
+class PluginInstallPreview(BaseModel):
+    token: str
+    manifest: PluginInstallManifest
+    asks: PluginInstallAsks
+    upgrade_from: str | None = None
+    downgrade: bool
+    reinstall: bool
+    expires_in_s: int
+
+
+class PluginInstallResult(BaseModel):
+    ok: bool
+    state: str
+    id: str
+    version: str
+
+
+class IntegrationField(BaseModel):
+    key: str
+    label: str
+    type: str
+    source: str
+    locked: bool
+    value: PluginSettingValue = None
+    set: bool | None = None
+
+
+class IntegrationTestResult(BaseModel):
+    ok: bool
+    message: str
+    at: str | None = None
+
+
+class IntegrationsResponse(BaseModel):
+    fields: list[IntegrationField]
+    tests: dict[str, IntegrationTestResult | None]
+    server_settings: dict[str, str]
+
+
+class IntegrationsPatchRequest(BaseModel):
+    values: dict[str, PluginSettingValue] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class IntegrationsPatchResponse(BaseModel):
+    ok: bool
+    fields: list[IntegrationField]
+
+
+class IntegrationTestResponse(BaseModel):
+    ok: bool
+    message: str
+
+
+class UpdateNotice(BaseModel):
+    version: str
+    url: str
+    notes: str
+
+
+class MovedNotice(BaseModel):
+    image: str
+
+
+class UpdateStatusResponse(BaseModel):
+    version: str
+    channel: str | None = None
+    update: UpdateNotice | None = None
+    moved: MovedNotice | None = None
+
+
+class UpdateSkipRequest(BaseModel):
+    version: str = ""
+
+
+class DatasetLabelRequest(BaseModel):
+    printer_id: str
+    label: str | None = None
+
+
+class ServicePrinter(BaseModel):
+    id: str
+    name: str
+    type: str | None = None
+    hours: float
+
+
+class ServiceTask(BaseModel):
+    id: str
+    printer_id: str
+    name: str
+    kind: str | None = None
+    interval_hours: float | None = None
+    interval_days: float | None = None
+    last_done: str | None = None
+    unit: str
+    interval: float
+    since: float
+    hours_since: float
+    remaining: float
+    due: bool
+
+
+class ServiceLogEntry(BaseModel):
+    id: str
+    printer_id: str
+    kind: str
+    note: str = ""
+    date: str
+    hours: float
+    task_id: str | None = None
+    created_at: float | None = None
+
+
+class ServiceErrorEntry(BaseModel):
+    timestamp: str | None = None
+    printer_id: str
+    printer_name: str | None = None
+    filename: str | None = None
+    error_code: str | int | None = None
+    error_message: str | None = None
+
+
+class ServiceErrorCode(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    code: str | int
+    category: str | None = None
+    message: str | None = None
+    action: str | None = None
+
+
+class ServiceBook(BaseModel):
+    kinds: list[str]
+    printers: list[ServicePrinter]
+    tasks: list[ServiceTask]
+    log: list[ServiceLogEntry]
+    errors: list[ServiceErrorEntry]
+    error_code_reference: dict[str, list[ServiceErrorCode]]
+
+
+class ServiceHoursItem(BaseModel):
+    hours: float
+
+
+class ServiceHoursResponse(BaseModel):
+    ok: bool
+    item: ServiceHoursItem
+
+
+class ServiceTaskCreated(BaseModel):
+    id: str
+    printer_id: str
+    name: str
+    kind: str | None = None
+    interval_hours: float | None = None
+    interval_days: float | None = None
+    done_at_hours: float | None = None
+    since_ts: float | None = None
+    created_at: float | None = None
+    last_done: str | None = None
+    notified: bool | None = None
+
+
+class ServiceTaskResponse(BaseModel):
+    ok: bool
+    item: ServiceTaskCreated
+
+
+class ServiceLogResponse(BaseModel):
+    ok: bool
+    item: ServiceLogEntry
+
+
+class BackupFile(BaseModel):
+    name: str
+    size: int
+    modified: float
+
+
+class BackupManifestEntry(BaseModel):
+    name: str
+    sha256: str
+
+
+class BackupSkippedEntry(BaseModel):
+    name: str
+    reason: str
+
+
+class BackupManifest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    spooler_version: str
+    created_at: str | None = None
+    includes_secrets: bool = False
+    includes_plugin_secrets: bool = True
+    includes_files: bool = False
+    files: list[BackupManifestEntry] = Field(default_factory=list)
+    skipped: list[BackupSkippedEntry] = Field(default_factory=list)
+
+
+class RestoreResponse(BaseModel):
+    ok: bool
+    manifest: BackupManifest
+    message: str
+
+
+class StorageClass(BaseModel):
+    id: str
+    label: str
+    count: int
+    bytes: int
+    oldest_mtime: float | None = None
+    newest_mtime: float | None = None
+    unreadable: int = 0
+
+
+class PrinterStorage(BaseModel):
+    supported: bool
+    total_bytes: int | None = None
+    used_bytes: int | None = None
+    free_bytes: int | None = None
+    file_count: int | None = None
+
+
+class StoragePrinter(BaseModel):
+    id: str
+    name: str
+    type: str
+    storage: PrinterStorage
+
+
+class StorageDisk(BaseModel):
+    total_bytes: int | None = None
+    used_bytes: int | None = None
+    free_bytes: int | None = None
+
+
+class StorageReport(BaseModel):
+    generated_at: float
+    disk: StorageDisk
+    classes: list[StorageClass]
+    printers: list[StoragePrinter]
+    low_free: bool
+
+
+class ForensicsSession(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    status: str
+    started_at: str
+    started_at_ts: float | None = None
+    ended_at: str | None = None
+    ended_at_ts: float | None = None
+    note: str | None = None
+    printer_id: str | None = None
+    raw: bool | None = None
+    pre_roll: bool | None = None
+    record_count: int | None = None
+    dropped: int | None = None
+
+
+class ForensicsProbe(BaseModel):
+    id: str
+    issue: int
+    issue_url: str
+    description: str
+    trigger: str
+    fields: list[str]
+    max_bytes: int
+
+
+class ForensicsCapture(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    probe: str
+    issue: int
+    issue_url: str
+    captured_at: str
+    captured_at_ts: float | None = None
+    printer_id: str | None = None
+    printer_type: str | None = None
+    firmware_version: str | None = None
+    spooler_version: str | None = None
+    size: int | None = None
+    fields: dict[str, Any] | None = None
+
+
+class ForensicsTimelineRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    v: int | None = None
+    seq: int
+    ts: float | None = None
+    time: str
+    subsystem: str
+    kind: str
+    name: str
+    printer_id: str | None = None
+    print_id: str | None = None
+    correlation_id: str | None = None
+    payload: Any = None
+    raw: str | None = None
+
+
+class ForensicsCaptureLimits(BaseModel):
+    per_capture_bytes: int
+    total_bytes: int
+    keep_days: int
+    max_probes: int
+
+
+class ForensicsStatus(BaseModel):
+    recent_count: int
+    recent_limit: int
+    session_limit: int
+    sessions: list[ForensicsSession]
+    active: list[ForensicsSession]
+    captures_enabled: bool
+    probes: list[ForensicsProbe]
+    captures: list[ForensicsCapture]
+    capture_limits: ForensicsCaptureLimits
+
+
+class ForensicsRecent(BaseModel):
+    records: list[ForensicsTimelineRecord]
+    limit: int
+
+
+class ForensicsStartRequest(BaseModel):
+    note: str = ""
+    printer_id: str | None = None
+    raw: bool = False
+    pre_roll: bool = True
+
+
+class ForensicsStartResponse(BaseModel):
+    ok: bool
+    session: ForensicsSession
+
+
+class ForensicsStopRequest(BaseModel):
+    id: str
+
+
+class ForensicsStopResponse(BaseModel):
+    ok: bool
+    session: ForensicsSession
+
+
+class ForensicsCapturesEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class ForensicsCapturesEnabledResponse(BaseModel):
+    ok: bool
+    enabled: bool
+
+
+class ForensicsCaptureResponse(BaseModel):
+    capture: ForensicsCapture
 
 
 # ── external API (/api/external/v1) ─────────────────────────────────────────

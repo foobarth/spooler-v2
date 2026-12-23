@@ -5,9 +5,35 @@
 
 
 export interface paths {
+  "/api/api-tokens": {
+    /** List API keys */
+    get: operations["api_tokens_list_api_api_tokens_get"];
+    /** Create an API key (shown once) */
+    post: operations["api_tokens_create_api_api_tokens_post"];
+  };
+  "/api/api-tokens/{token_id}": {
+    /** Revoke an API key */
+    delete: operations["api_tokens_revoke_api_api_tokens__token_id__delete"];
+  };
+  "/api/api-tokens/{token_id}/rotate": {
+    /** Rotate an API key with a 24-hour overlap */
+    post: operations["api_tokens_rotate_api_api_tokens__token_id__rotate_post"];
+  };
   "/api/auth-status": {
     /** Auth Status */
     get: operations["_auth_status_api_auth_status_get"];
+  };
+  "/api/backup": {
+    /** Download a backup zip */
+    get: operations["backup_download_api_backup_get"];
+  };
+  "/api/backups": {
+    /** List automatic backups */
+    get: operations["backups_list_api_backups_get"];
+  };
+  "/api/backups/{name}": {
+    /** Download one automatic backup */
+    get: operations["backup_file_download_api_backups__name__get"];
   };
   "/api/camera/{printer_id}": {
     /** MJPEG camera stream */
@@ -24,6 +50,14 @@ export interface paths {
   "/api/control/log": {
     /** Advanced-control command log */
     get: operations["control_log_api_control_log_get"];
+  };
+  "/api/dataset/label": {
+    /** Label a picture in the picture collection */
+    post: operations["dataset_label_api_dataset_label_post"];
+  };
+  "/api/diagnostics": {
+    /** Download a redacted diagnostics report */
+    get: operations["diagnostics_get_api_diagnostics_get"];
   };
   "/api/external/v1": {
     /** External API index */
@@ -63,9 +97,53 @@ export interface paths {
     /** Print statistics */
     get: operations["external_stats_api_external_v1_stats_get"];
   };
+  "/api/features": {
+    /** List Spooler's feature flags */
+    get: operations["features_get_api_features_get"];
+    /** Turn a feature flag on or off */
+    patch: operations["features_patch_api_features_patch"];
+  };
   "/api/filament-meta": {
     /** Brands and materials from SpoolmanDB */
     get: operations["filament_meta_api_filament_meta_get"];
+  };
+  "/api/forensics": {
+    /** Forensics status, sessions and diagnostic captures */
+    get: operations["forensics_status_api_forensics_get"];
+  };
+  "/api/forensics/captures/enabled": {
+    /** Turn opt-in diagnostic captures on or off */
+    post: operations["forensics_captures_enabled_api_forensics_captures_enabled_post"];
+  };
+  "/api/forensics/captures/{capture_id}": {
+    /** Read one diagnostic capture */
+    get: operations["forensics_capture_get_api_forensics_captures__capture_id__get"];
+    /** Delete a diagnostic capture */
+    delete: operations["forensics_capture_delete_api_forensics_captures__capture_id__delete"];
+  };
+  "/api/forensics/captures/{capture_id}/download": {
+    /** Download a diagnostic capture's evidence zip */
+    get: operations["forensics_capture_download_api_forensics_captures__capture_id__download_get"];
+  };
+  "/api/forensics/export": {
+    /** Download a forensics evidence zip */
+    get: operations["forensics_export_api_forensics_export_get"];
+  };
+  "/api/forensics/recent": {
+    /** The recent redacted timeline */
+    get: operations["forensics_recent_api_forensics_recent_get"];
+  };
+  "/api/forensics/sessions/{session_id}": {
+    /** Delete a saved or active session */
+    delete: operations["forensics_session_delete_api_forensics_sessions__session_id__delete"];
+  };
+  "/api/forensics/start": {
+    /** Start an evidence capture session */
+    post: operations["forensics_start_api_forensics_start_post"];
+  };
+  "/api/forensics/stop": {
+    /** Stop and save an active capture session */
+    post: operations["forensics_stop_api_forensics_stop_post"];
   };
   "/api/health": {
     /** <Lambda> */
@@ -91,6 +169,24 @@ export interface paths {
     /** Import a brand's filaments into Spoolman */
     post: operations["import_filaments_api_import_filaments_post"];
   };
+  "/api/integrations": {
+    /** Integration settings and last test results */
+    get: operations["integrations_get_api_integrations_get"];
+    /** Change integration settings */
+    patch: operations["integrations_patch_api_integrations_patch"];
+  };
+  "/api/integrations/spaghetti/test": {
+    /** Test the spaghetti detector connection */
+    post: operations["integration_spaghetti_test_api_integrations_spaghetti_test_post"];
+  };
+  "/api/integrations/spoolman/test": {
+    /** Test the Spoolman connection */
+    post: operations["integration_spoolman_test_api_integrations_spoolman_test_post"];
+  };
+  "/api/integrations/{channel}/test": {
+    /** Send a test through a notification channel */
+    post: operations["integration_channel_test_api_integrations__channel__test_post"];
+  };
   "/api/login": {
     /** Login */
     post: operations["_login_api_login_post"];
@@ -103,11 +199,83 @@ export interface paths {
     /** Look up a filament in SpoolmanDB by barcode */
     get: operations["lookup_ean_api_lookup_ean_get"];
   };
+  "/api/me": {
+    /** The signed-in user's own profile and print statistics */
+    get: operations["me_get_api_me_get"];
+  };
+  "/api/me/devices/{device_id}": {
+    /** Remove one of the signed-in user's own push devices */
+    delete: operations["me_device_delete_api_me_devices__device_id__delete"];
+  };
+  "/api/me/sign-out-others": {
+    /** Sign out the user's other sessions */
+    post: operations["me_sign_out_others_api_me_sign_out_others_post"];
+  };
+  "/api/my-channels": {
+    /** The signed-in user's own channels */
+    get: operations["my_channels_get_api_my_channels_get"];
+    /** Change the signed-in user's own channels */
+    patch: operations["my_channels_patch_api_my_channels_patch"];
+  };
+  "/api/my-channels/{channel}/test": {
+    /** Send a test through a user's own channel */
+    post: operations["my_channel_test_api_my_channels__channel__test_post"];
+  };
+  "/api/my-notifications": {
+    /** The signed-in user's notification choices */
+    get: operations["my_notifications_get_api_my_notifications_get"];
+    /** Save the signed-in user's own notification choices */
+    post: operations["my_notifications_post_api_my_notifications_post"];
+  };
+  "/api/notification-settings": {
+    /** Shared notification settings */
+    get: operations["notification_settings_get_api_notification_settings_get"];
+    /** Save shared notification settings */
+    post: operations["notification_settings_post_api_notification_settings_post"];
+  };
+  "/api/onboarding": {
+    /** First-run setup checklist */
+    get: operations["onboarding_get_api_onboarding_get"];
+    /** Finish, dismiss or reopen the setup checklist */
+    post: operations["onboarding_post_api_onboarding_post"];
+  };
   "/api/planned/{printer_id}": {
     /** Plan a print start */
     post: operations["planned_add_api_planned__printer_id__post"];
     /** Cancel a planned print start */
     delete: operations["planned_delete_api_planned__printer_id__delete"];
+  };
+  "/api/plugins": {
+    /** List installed plugins and refused folders */
+    get: operations["plugins_list_api_plugins_get"];
+  };
+  "/api/plugins/install": {
+    /** Stage a plugin zip and return its preview */
+    post: operations["plugin_install_upload_api_plugins_install_post"];
+  };
+  "/api/plugins/install/{token}": {
+    /** Confirm a staged plugin install */
+    post: operations["plugin_install_confirm_api_plugins_install__token__post"];
+    /** Discard a staged plugin upload */
+    delete: operations["plugin_install_discard_api_plugins_install__token__delete"];
+  };
+  "/api/plugins/{plugin_id}": {
+    /** Remove a plugin */
+    delete: operations["plugin_uninstall_api_plugins__plugin_id__delete"];
+  };
+  "/api/plugins/{plugin_id}/actions/{action_key}": {
+    /** Run a plugin settings or UI action */
+    post: operations["plugin_action_api_plugins__plugin_id__actions__action_key__post"];
+  };
+  "/api/plugins/{plugin_id}/notify": {
+    /** Give or withdraw consent for a plugin's notifications */
+    patch: operations["plugin_notify_patch_api_plugins__plugin_id__notify_patch"];
+  };
+  "/api/plugins/{plugin_id}/settings": {
+    /** One plugin's settings view */
+    get: operations["plugin_settings_get_api_plugins__plugin_id__settings_get"];
+    /** Change a plugin's settings */
+    patch: operations["plugin_settings_patch_api_plugins__plugin_id__settings_patch"];
   };
   "/api/printer-types": {
     /** List printer driver types */
@@ -124,6 +292,18 @@ export interface paths {
   "/api/push-public-key": {
     /** <Lambda> */
     get: operations["_lambda__api_push_public_key_get"];
+  };
+  "/api/push-subscribe": {
+    /** Register a browser push subscription */
+    post: operations["push_subscribe_api_push_subscribe_post"];
+  };
+  "/api/push-test": {
+    /** Send a test push notification to the caller's devices */
+    post: operations["push_test_api_push_test_post"];
+  };
+  "/api/push-unsubscribe": {
+    /** Unregister a browser push subscription */
+    post: operations["push_unsubscribe_api_push_unsubscribe_post"];
   };
   "/api/queue": {
     /** List queued jobs and the quiet-hours summary */
@@ -175,6 +355,46 @@ export interface paths {
     /** Download a file sent with a request */
     get: operations["requests_file_get_api_requests__req_id__files__name__get"];
   };
+  "/api/restore": {
+    /** Restore Spooler from a backup zip */
+    post: operations["restore_upload_api_restore_post"];
+  };
+  "/api/roles": {
+    /** List roles and permissions */
+    get: operations["roles_list_api_roles_get"];
+    /** Create a role */
+    post: operations["roles_create_api_roles_post"];
+  };
+  "/api/roles/{name}": {
+    /** Delete a role */
+    delete: operations["roles_delete_api_roles__name__delete"];
+    /** Update a role's permissions and printers */
+    patch: operations["roles_update_api_roles__name__patch"];
+  };
+  "/api/security-status": {
+    /** Whether login is switched on */
+    get: operations["security_status_api_security_status_get"];
+  };
+  "/api/service": {
+    /** Service logbook, reminders and error history */
+    get: operations["service_get_api_service_get"];
+  };
+  "/api/service/hours": {
+    /** Set a printer's total print hours */
+    post: operations["service_set_hours_api_service_hours_post"];
+  };
+  "/api/service/log": {
+    /** Add a logbook entry */
+    post: operations["service_add_log_api_service_log_post"];
+  };
+  "/api/service/tasks": {
+    /** Add a service reminder */
+    post: operations["service_add_task_api_service_tasks_post"];
+  };
+  "/api/service/{what}/{item_id}": {
+    /** Delete a service reminder or logbook entry */
+    delete: operations["service_delete_api_service__what___item_id__delete"];
+  };
   "/api/setup": {
     /** Setup */
     post: operations["_setup_api_setup_post"];
@@ -223,13 +443,41 @@ export interface paths {
     /** Print statistics */
     get: operations["stats_get_api_stats_get"];
   };
+  "/api/storage": {
+    /** Read-only storage inventory */
+    get: operations["storage_get_api_storage_get"];
+  };
   "/api/thumbnail/{rest}": {
     /** Thumbnail of a file on a printer */
     get: operations["thumbnail_api_thumbnail__rest__get"];
   };
+  "/api/ui": {
+    /** Plugin UI slots for the signed-in user */
+    get: operations["ui_get_api_ui_get"];
+  };
+  "/api/update-skip": {
+    /** Skip a new-version notice */
+    post: operations["update_skip_api_update_skip_post"];
+  };
+  "/api/update-status": {
+    /** Version and update notice for the footer */
+    get: operations["update_status_api_update_status_get"];
+  };
   "/api/upload/{printer_id}": {
     /** Upload a G-code file to a printer */
     post: operations["upload_api_upload__printer_id__post"];
+  };
+  "/api/users": {
+    /** List users and the signed-in user */
+    get: operations["users_list_api_users_get"];
+    /** Create a user */
+    post: operations["users_create_api_users_post"];
+  };
+  "/api/users/{username}": {
+    /** Delete a user and sign them out */
+    delete: operations["users_delete_api_users__username__delete"];
+    /** Update a user's role, printers or password */
+    patch: operations["users_update_api_users__username__patch"];
   };
   "/api/v1/{rest}": {
     /** Spoolman UI API through the proxy */
@@ -303,6 +551,99 @@ export type webhooks = Record<string, never>;
 
 export interface components {
   schemas: {
+    /** ApiKeyInfo */
+    ApiKeyInfo: {
+      /** Created */
+      created: string;
+      /** Expires At */
+      expires_at?: string | null;
+      /** Hint */
+      hint: string;
+      /** Id */
+      id: string;
+      /** Last Used */
+      last_used?: string | null;
+      /** Name */
+      name: string;
+      /** Owner */
+      owner?: string | null;
+      /** Printers */
+      printers?: string[] | "*" | null;
+      /** Scope */
+      scope: string;
+      /** Scopes */
+      scopes?: string[] | null;
+    };
+    /** ApiTokenCreateResponse */
+    ApiTokenCreateResponse: {
+      /** Key */
+      key: string;
+      token: components["schemas"]["ApiKeyInfo"];
+    };
+    /** ApiTokenRotateResponse */
+    ApiTokenRotateResponse: {
+      /** Key */
+      key: string;
+      previous: components["schemas"]["ApiKeyInfo"];
+      token: components["schemas"]["ApiKeyInfo"];
+    };
+    /** ApiTokensListResponse */
+    ApiTokensListResponse: {
+      /** Max */
+      max: number;
+      /** Tokens */
+      tokens: components["schemas"]["ApiKeyInfo"][];
+    };
+    /** BackupFile */
+    BackupFile: {
+      /** Modified */
+      modified: number;
+      /** Name */
+      name: string;
+      /** Size */
+      size: number;
+    };
+    /** BackupManifest */
+    BackupManifest: {
+      /** Created At */
+      created_at?: string | null;
+      /** Files */
+      files?: components["schemas"]["BackupManifestEntry"][];
+      /**
+       * Includes Files
+       * @default false
+       */
+      includes_files?: boolean;
+      /**
+       * Includes Plugin Secrets
+       * @default true
+       */
+      includes_plugin_secrets?: boolean;
+      /**
+       * Includes Secrets
+       * @default false
+       */
+      includes_secrets?: boolean;
+      /** Skipped */
+      skipped?: components["schemas"]["BackupSkippedEntry"][];
+      /** Spooler Version */
+      spooler_version: string;
+      [key: string]: unknown;
+    };
+    /** BackupManifestEntry */
+    BackupManifestEntry: {
+      /** Name */
+      name: string;
+      /** Sha256 */
+      sha256: string;
+    };
+    /** BackupSkippedEntry */
+    BackupSkippedEntry: {
+      /** Name */
+      name: string;
+      /** Reason */
+      reason: string;
+    };
     /** CanvasTray */
     CanvasTray: {
       /** Brand */
@@ -348,6 +689,10 @@ export interface components {
       error: string;
       /** Feature */
       feature?: string | null;
+      /** Fields */
+      fields?: {
+        [key: string]: string;
+      } | null;
       /** Need */
       need?: string | null;
     };
@@ -722,6 +1067,36 @@ export interface components {
       /** Vendor */
       vendor?: string | null;
     };
+    /** FeatureInfo */
+    FeatureInfo: {
+      /** Description */
+      description: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Key */
+      key: string;
+      /** Lock Reason */
+      lock_reason?: string | null;
+      /** Locked */
+      locked: boolean;
+      /** Missing */
+      missing: boolean;
+      /** Name */
+      name: string;
+      /** Requires */
+      requires: string[];
+      /** Risky */
+      risky: boolean;
+    };
+    /** FeatureUpdateResponse */
+    FeatureUpdateResponse: {
+      /** Cascaded */
+      cascaded: string[];
+      /** Features */
+      features: components["schemas"]["FeatureInfo"][];
+      /** Ok */
+      ok: boolean;
+    };
     /** FilamentMaterial */
     FilamentMaterial: {
       /** Density */
@@ -735,6 +1110,170 @@ export interface components {
       brands: string[];
       /** Materials */
       materials: components["schemas"]["FilamentMaterial"][];
+    };
+    /** ForensicsCapture */
+    ForensicsCapture: {
+      /** Captured At */
+      captured_at: string;
+      /** Captured At Ts */
+      captured_at_ts?: number | null;
+      /** Fields */
+      fields?: {
+        [key: string]: unknown;
+      } | null;
+      /** Firmware Version */
+      firmware_version?: string | null;
+      /** Id */
+      id: string;
+      /** Issue */
+      issue: number;
+      /** Issue Url */
+      issue_url: string;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Printer Type */
+      printer_type?: string | null;
+      /** Probe */
+      probe: string;
+      /** Size */
+      size?: number | null;
+      /** Spooler Version */
+      spooler_version?: string | null;
+      [key: string]: unknown;
+    };
+    /** ForensicsCaptureLimits */
+    ForensicsCaptureLimits: {
+      /** Keep Days */
+      keep_days: number;
+      /** Max Probes */
+      max_probes: number;
+      /** Per Capture Bytes */
+      per_capture_bytes: number;
+      /** Total Bytes */
+      total_bytes: number;
+    };
+    /** ForensicsCaptureResponse */
+    ForensicsCaptureResponse: {
+      capture: components["schemas"]["ForensicsCapture"];
+    };
+    /** ForensicsCapturesEnabledResponse */
+    ForensicsCapturesEnabledResponse: {
+      /** Enabled */
+      enabled: boolean;
+      /** Ok */
+      ok: boolean;
+    };
+    /** ForensicsProbe */
+    ForensicsProbe: {
+      /** Description */
+      description: string;
+      /** Fields */
+      fields: string[];
+      /** Id */
+      id: string;
+      /** Issue */
+      issue: number;
+      /** Issue Url */
+      issue_url: string;
+      /** Max Bytes */
+      max_bytes: number;
+      /** Trigger */
+      trigger: string;
+    };
+    /** ForensicsRecent */
+    ForensicsRecent: {
+      /** Limit */
+      limit: number;
+      /** Records */
+      records: components["schemas"]["ForensicsTimelineRecord"][];
+    };
+    /** ForensicsSession */
+    ForensicsSession: {
+      /** Dropped */
+      dropped?: number | null;
+      /** Ended At */
+      ended_at?: string | null;
+      /** Ended At Ts */
+      ended_at_ts?: number | null;
+      /** Id */
+      id: string;
+      /** Note */
+      note?: string | null;
+      /** Pre Roll */
+      pre_roll?: boolean | null;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Raw */
+      raw?: boolean | null;
+      /** Record Count */
+      record_count?: number | null;
+      /** Started At */
+      started_at: string;
+      /** Started At Ts */
+      started_at_ts?: number | null;
+      /** Status */
+      status: string;
+      [key: string]: unknown;
+    };
+    /** ForensicsStartResponse */
+    ForensicsStartResponse: {
+      /** Ok */
+      ok: boolean;
+      session: components["schemas"]["ForensicsSession"];
+    };
+    /** ForensicsStatus */
+    ForensicsStatus: {
+      /** Active */
+      active: components["schemas"]["ForensicsSession"][];
+      capture_limits: components["schemas"]["ForensicsCaptureLimits"];
+      /** Captures */
+      captures: components["schemas"]["ForensicsCapture"][];
+      /** Captures Enabled */
+      captures_enabled: boolean;
+      /** Probes */
+      probes: components["schemas"]["ForensicsProbe"][];
+      /** Recent Count */
+      recent_count: number;
+      /** Recent Limit */
+      recent_limit: number;
+      /** Session Limit */
+      session_limit: number;
+      /** Sessions */
+      sessions: components["schemas"]["ForensicsSession"][];
+    };
+    /** ForensicsStopResponse */
+    ForensicsStopResponse: {
+      /** Ok */
+      ok: boolean;
+      session: components["schemas"]["ForensicsSession"];
+    };
+    /** ForensicsTimelineRecord */
+    ForensicsTimelineRecord: {
+      /** Correlation Id */
+      correlation_id?: string | null;
+      /** Kind */
+      kind: string;
+      /** Name */
+      name: string;
+      /** Payload */
+      payload?: unknown;
+      /** Print Id */
+      print_id?: string | null;
+      /** Printer Id */
+      printer_id?: string | null;
+      /** Raw */
+      raw?: string | null;
+      /** Seq */
+      seq: number;
+      /** Subsystem */
+      subsystem: string;
+      /** Time */
+      time: string;
+      /** Ts */
+      ts?: number | null;
+      /** V */
+      v?: number | null;
+      [key: string]: unknown;
     };
     /** GcodeEvent */
     GcodeEvent: {
@@ -969,6 +1508,59 @@ export interface components {
       /** Total */
       total: number;
     };
+    /** IntegrationField */
+    IntegrationField: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /** Locked */
+      locked: boolean;
+      /** Set */
+      set?: boolean | null;
+      /** Source */
+      source: string;
+      /** Type */
+      type: string;
+      /** Value */
+      value?: string | number | boolean | null;
+    };
+    /** IntegrationTestResponse */
+    IntegrationTestResponse: {
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+    };
+    /** IntegrationTestResult */
+    IntegrationTestResult: {
+      /** At */
+      at?: string | null;
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+    };
+    /** IntegrationsPatchResponse */
+    IntegrationsPatchResponse: {
+      /** Fields */
+      fields: components["schemas"]["IntegrationField"][];
+      /** Ok */
+      ok: boolean;
+    };
+    /** IntegrationsResponse */
+    IntegrationsResponse: {
+      /** Fields */
+      fields: components["schemas"]["IntegrationField"][];
+      /** Server Settings */
+      server_settings: {
+        [key: string]: string;
+      };
+      /** Tests */
+      tests: {
+        [key: string]: components["schemas"]["IntegrationTestResult"] | null;
+      };
+    };
     /** LedgerItem */
     LedgerItem: {
       /** Attempts */
@@ -1024,6 +1616,142 @@ export interface components {
       attention: number;
       /** Unsent */
       unsent: number;
+    };
+    /** MeDevice */
+    MeDevice: {
+      /** Added */
+      added?: number | string | null;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+    };
+    /** MeJob */
+    MeJob: {
+      /** Added At */
+      added_at?: string | null;
+      /** Filename */
+      filename?: string | null;
+      /** Id */
+      id?: string | null;
+      /** Printer */
+      printer?: string | null;
+      /** Status */
+      status?: string | null;
+      /** Via */
+      via?: string | null;
+    };
+    /** MeMilestone */
+    MeMilestone: {
+      /** Key */
+      key: string;
+      /** Progress */
+      progress: number;
+      /** Reached */
+      reached: boolean;
+      /** Title */
+      title: string;
+    };
+    /** MeNotificationSummary */
+    MeNotificationSummary: {
+      /** Channels On */
+      channels_on: number;
+      /** Events On */
+      events_on: number;
+      /** Own Events */
+      own_events: boolean;
+    };
+    /** MePermission */
+    MePermission: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+    };
+    /** MePrinter */
+    MePrinter: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+    };
+    /** MeProfile */
+    MeProfile: {
+      /** All Printers */
+      all_printers: boolean;
+      /** Commands */
+      commands: components["schemas"]["ControlLogEntry"][];
+      /** Devices */
+      devices: components["schemas"]["MeDevice"][];
+      /** Generated */
+      generated: number;
+      /** Jobs */
+      jobs: components["schemas"]["MeJob"][];
+      notifications: components["schemas"]["MeNotificationSummary"];
+      /** Permissions */
+      permissions: components["schemas"]["MePermission"][];
+      /** Printers */
+      printers: components["schemas"]["MePrinter"][];
+      role: components["schemas"]["MeRole"];
+      /** Sessions */
+      sessions: number;
+      stats: components["schemas"]["MeStats"];
+      /** User */
+      user: string;
+    };
+    /** MeRole */
+    MeRole: {
+      /** Label */
+      label: string;
+      /** Name */
+      name: string;
+    };
+    /** MeStats */
+    MeStats: {
+      /**
+       * Biggest File
+       * @default
+       */
+      biggest_file?: string;
+      /**
+       * Biggest G
+       * @default 0
+       */
+      biggest_g?: number;
+      /** Complete */
+      complete: number;
+      /** Favourite Material */
+      favourite_material?: string | null;
+      /** Favourite Printer */
+      favourite_printer?: string | null;
+      /**
+       * Favourite Printer Prints
+       * @default 0
+       */
+      favourite_printer_prints?: number;
+      /** First At */
+      first_at?: string | number | null;
+      /** Grams */
+      grams: number;
+      /** Hours */
+      hours: number;
+      /**
+       * Longest File
+       * @default
+       */
+      longest_file?: string;
+      /**
+       * Longest S
+       * @default 0
+       */
+      longest_s?: number;
+      /** Milestones */
+      milestones: components["schemas"]["MeMilestone"][];
+      /** Prints */
+      prints: number;
+      /** Success Rate */
+      success_rate?: number | null;
+      [key: string]: unknown;
     };
     /** MoonrakerLane */
     MoonrakerLane: {
@@ -1090,6 +1818,53 @@ export interface components {
       /** Print Started */
       print_started: boolean;
     };
+    /** MovedNotice */
+    MovedNotice: {
+      /** Image */
+      image: string;
+    };
+    /** MyChannelTestResponse */
+    MyChannelTestResponse: {
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+    };
+    /** MyChannelUpdateResponse */
+    MyChannelUpdateResponse: {
+      /** Channels */
+      channels: {
+        [key: string]: components["schemas"]["UserChannelView"];
+      };
+      /** Ok */
+      ok: boolean;
+    };
+    /** MyChannelsResponse */
+    MyChannelsResponse: {
+      /** Channels */
+      channels: {
+        [key: string]: components["schemas"]["UserChannelView"];
+      };
+    };
+    /** MyNotifications */
+    MyNotifications: {
+      /** Custom */
+      custom: boolean;
+      /** Events */
+      events: {
+        [key: string]: boolean;
+      };
+      /** Plugin Notifications */
+      plugin_notifications: components["schemas"]["PluginNotify"][];
+      /** User */
+      user: string;
+    };
+    /** NotificationSettings */
+    NotificationSettings: {
+      /** Plugin Notifications */
+      plugin_notifications: components["schemas"]["PluginNotify"][];
+      [key: string]: unknown;
+    };
     /** OctoPrintFileRefs */
     OctoPrintFileRefs: {
       /** Resource */
@@ -1127,6 +1902,23 @@ export interface components {
       /** Ok */
       ok: boolean;
     };
+    /** OnboardingStatus */
+    OnboardingStatus: {
+      /** Show */
+      show: boolean;
+      steps: components["schemas"]["OnboardingSteps"];
+    };
+    /** OnboardingSteps */
+    OnboardingSteps: {
+      /** Notifications */
+      notifications: boolean;
+      /** Printer */
+      printer: boolean;
+      /** Spoolman */
+      spoolman: boolean;
+      /** Users */
+      users: boolean;
+    };
     /** PlannedPrint */
     PlannedPrint: {
       /** Filename */
@@ -1141,6 +1933,319 @@ export interface components {
       /** Ok */
       ok: boolean;
       planned?: components["schemas"]["PlannedPrint"] | null;
+    };
+    /** PluginActionResult */
+    PluginActionResult: {
+      /**
+       * Message
+       * @default
+       */
+      message?: string;
+      /** Ok */
+      ok: boolean;
+      [key: string]: unknown;
+    };
+    /** PluginInstallActivation */
+    PluginInstallActivation: {
+      /** None */
+      none: boolean;
+      /** Supported */
+      supported: string[];
+      /** Unsupported */
+      unsupported: components["schemas"]["PluginInstallUnsupported"][];
+    };
+    /** PluginInstallAsks */
+    PluginInstallAsks: {
+      activation: components["schemas"]["PluginInstallActivation"];
+      /** Capabilities */
+      capabilities: string[];
+      /** Permissions */
+      permissions: string[];
+      /** Plugin Requires */
+      plugin_requires: string[];
+      /** Ui */
+      ui: components["schemas"]["PluginInstallUIEntry"][];
+    };
+    /** PluginInstallManifest */
+    PluginInstallManifest: {
+      /** Api Version */
+      api_version: number;
+      /** Checks */
+      checks: string[];
+      /** Entry */
+      entry: string;
+      /** Has Settings */
+      has_settings: boolean;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Requires */
+      requires: string[];
+      /** Version */
+      version: string;
+    };
+    /** PluginInstallPreview */
+    PluginInstallPreview: {
+      asks: components["schemas"]["PluginInstallAsks"];
+      /** Downgrade */
+      downgrade: boolean;
+      /** Expires In S */
+      expires_in_s: number;
+      manifest: components["schemas"]["PluginInstallManifest"];
+      /** Reinstall */
+      reinstall: boolean;
+      /** Token */
+      token: string;
+      /** Upgrade From */
+      upgrade_from?: string | null;
+    };
+    /** PluginInstallResult */
+    PluginInstallResult: {
+      /** Id */
+      id: string;
+      /** Ok */
+      ok: boolean;
+      /** State */
+      state: string;
+      /** Version */
+      version: string;
+    };
+    /** PluginInstallUIEntry */
+    PluginInstallUIEntry: {
+      /** Action */
+      action?: string | null;
+      /** Confirm */
+      confirm?: string | null;
+      /** Icon */
+      icon?: string | null;
+      /** Label */
+      label: string;
+      /** Permission */
+      permission: string;
+      /** Slot */
+      slot: string;
+      /** When */
+      when?: string | null;
+    };
+    /** PluginInstallUnsupported */
+    PluginInstallUnsupported: {
+      /** Missing */
+      missing: string[];
+      /** Printer Id */
+      printer_id: string;
+    };
+    /** PluginListResponse */
+    PluginListResponse: {
+      /** Plugins */
+      plugins: components["schemas"]["PluginView"][];
+      /** Refused */
+      refused: components["schemas"]["RefusedPlugin"][];
+      /** Upload Enabled */
+      upload_enabled: boolean;
+    };
+    /** PluginNotify */
+    PluginNotify: {
+      /** Burst */
+      burst: number;
+      /** Ceiling */
+      ceiling: number;
+      /** Consent */
+      consent: boolean;
+      /** Id */
+      id: string;
+      /**
+       * Images
+       * @default true
+       */
+      images?: boolean;
+      /** Name */
+      name: string;
+      /** Over Ceiling */
+      over_ceiling: boolean;
+      /** Per Hour */
+      per_hour: number;
+      /** State */
+      state: string;
+      /** Templates */
+      templates: components["schemas"]["PluginNotifyTemplate"][];
+      /** Version */
+      version: string;
+    };
+    /** PluginNotifyPatchResponse */
+    PluginNotifyPatchResponse: {
+      /** Enabled */
+      enabled: boolean;
+      /** Ok */
+      ok: boolean;
+      /** Plugin Id */
+      plugin_id: string;
+    };
+    /** PluginNotifyTemplate */
+    PluginNotifyTemplate: {
+      /** Description */
+      description: string;
+      /** Enabled */
+      enabled: boolean;
+      /** Event */
+      event: string;
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+      /** Priority */
+      priority: string;
+    };
+    /** PluginNotifyTemplateInfo */
+    PluginNotifyTemplateInfo: {
+      /** Description */
+      description: string;
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+      /** Priority */
+      priority: string;
+    };
+    /** PluginNotifyView */
+    PluginNotifyView: {
+      /** Burst */
+      burst: number;
+      /** Enabled */
+      enabled: boolean;
+      /** Per Hour */
+      per_hour: number;
+      /** Templates */
+      templates: components["schemas"]["PluginNotifyTemplateInfo"][];
+    };
+    /** PluginSettingsAction */
+    PluginSettingsAction: {
+      /** Fields */
+      fields: string[];
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+    };
+    /** PluginSettingsField */
+    PluginSettingsField: {
+      /** Choices */
+      choices?: string[] | null;
+      /** Default */
+      default?: string | number | boolean | null;
+      /** Error */
+      error?: string | null;
+      /** Group */
+      group: string | null;
+      /** Help */
+      help: string;
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /** Max */
+      max?: number | null;
+      /** Max Length */
+      max_length?: number | null;
+      /** Min */
+      min?: number | null;
+      /** Min Length */
+      min_length?: number | null;
+      /** Placeholder */
+      placeholder: string;
+      /** Required */
+      required: boolean;
+      /** Set */
+      set?: boolean | null;
+      /** Type */
+      type: string;
+      /** Value */
+      value?: string | number | boolean | null;
+      /** Visible If */
+      visible_if: components["schemas"]["PluginVisibilityCondition"][];
+    };
+    /** PluginSettingsGroup */
+    PluginSettingsGroup: {
+      /** Description */
+      description: string;
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+    };
+    /** PluginSettingsPatchResponse */
+    PluginSettingsPatchResponse: {
+      /** Changed */
+      changed: string[];
+      /** Ok */
+      ok: boolean;
+      settings: components["schemas"]["PluginView"];
+    };
+    /** PluginUIComponent */
+    PluginUIComponent: {
+      /** Component */
+      component: string;
+      /** Data */
+      data: {
+        [key: string]: unknown;
+      };
+    };
+    /** PluginUIItem */
+    PluginUIItem: {
+      /** Components */
+      components: components["schemas"]["PluginUIComponent"][];
+      /** Icon */
+      icon?: string | null;
+      /** Key */
+      key: string;
+      /** Label */
+      label?: string | null;
+      /** Permission */
+      permission: string;
+      /** Plugin Id */
+      plugin_id: string;
+      /** Slot */
+      slot: string;
+    };
+    /** PluginUISnapshot */
+    PluginUISnapshot: {
+      /** Contract */
+      contract: number;
+      /** Slots */
+      slots: components["schemas"]["PluginUIItem"][];
+    };
+    /** PluginView */
+    PluginView: {
+      /** Actions */
+      actions: components["schemas"]["PluginSettingsAction"][];
+      /** Error */
+      error?: string | null;
+      /** Fields */
+      fields: components["schemas"]["PluginSettingsField"][];
+      /** Groups */
+      groups: components["schemas"]["PluginSettingsGroup"][];
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      notify?: components["schemas"]["PluginNotifyView"] | null;
+      /** Plugin Id */
+      plugin_id?: string | null;
+      /** Schema */
+      schema?: number | null;
+      /** State */
+      state: string;
+      /** Version */
+      version: string;
+    };
+    /** PluginVisibilityCondition */
+    PluginVisibilityCondition: {
+      /** Equals */
+      equals?: unknown;
+      /** Field */
+      field: string;
+      /** In */
+      in?: unknown[] | null;
     };
     /** PrintRequest */
     PrintRequest: {
@@ -1457,6 +2562,19 @@ export interface components {
       SpeedFactor?: number | null;
       canvas_info?: components["schemas"]["PrinterCanvasInfo"] | null;
     };
+    /** PrinterStorage */
+    PrinterStorage: {
+      /** File Count */
+      file_count?: number | null;
+      /** Free Bytes */
+      free_bytes?: number | null;
+      /** Supported */
+      supported: boolean;
+      /** Total Bytes */
+      total_bytes?: number | null;
+      /** Used Bytes */
+      used_bytes?: number | null;
+    };
     /** PrinterTypeInfo */
     PrinterTypeInfo: {
       /** Access Code Hint */
@@ -1475,6 +2593,11 @@ export interface components {
       plugin?: string | null;
       /** Type */
       type: string;
+    };
+    /** PushResponse */
+    PushResponse: {
+      /** Ok */
+      ok: boolean;
     };
     /** QueueColorTool */
     QueueColorTool: {
@@ -1629,6 +2752,235 @@ export interface components {
       /** Reference */
       reference: string;
     };
+    /** RefusedPlugin */
+    RefusedPlugin: {
+      /** Directory */
+      directory: string;
+      /** Error */
+      error: string;
+      /** State */
+      state: string;
+    };
+    /** RestoreResponse */
+    RestoreResponse: {
+      manifest: components["schemas"]["BackupManifest"];
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+    };
+    /** RoleCreateResponse */
+    RoleCreateResponse: {
+      /** Ok */
+      ok: boolean;
+      role: components["schemas"]["RoleRef"];
+    };
+    /** RoleInfo */
+    RoleInfo: {
+      /** All */
+      all: boolean;
+      /** All Printers */
+      all_printers: boolean;
+      /** Builtin */
+      builtin: boolean;
+      /** In Use */
+      in_use: number;
+      /** Label */
+      label: string;
+      /** Name */
+      name: string;
+      /** Permissions */
+      permissions: string[];
+      /** Printers */
+      printers: string[] | "*";
+      /** Protected */
+      protected: boolean;
+    };
+    /** RolePermission */
+    RolePermission: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+    };
+    /** RoleRef */
+    RoleRef: {
+      /** Name */
+      name: string;
+    };
+    /** RolesListResponse */
+    RolesListResponse: {
+      /** Permissions */
+      permissions: components["schemas"]["RolePermission"][];
+      /** Roles */
+      roles: components["schemas"]["RoleInfo"][];
+    };
+    /** SecurityStatusResponse */
+    SecurityStatusResponse: {
+      /** Auth Enabled */
+      auth_enabled: boolean;
+    };
+    /** ServiceBook */
+    ServiceBook: {
+      /** Error Code Reference */
+      error_code_reference: {
+        [key: string]: components["schemas"]["ServiceErrorCode"][];
+      };
+      /** Errors */
+      errors: components["schemas"]["ServiceErrorEntry"][];
+      /** Kinds */
+      kinds: string[];
+      /** Log */
+      log: components["schemas"]["ServiceLogEntry"][];
+      /** Printers */
+      printers: components["schemas"]["ServicePrinter"][];
+      /** Tasks */
+      tasks: components["schemas"]["ServiceTask"][];
+    };
+    /** ServiceErrorCode */
+    ServiceErrorCode: {
+      /** Action */
+      action?: string | null;
+      /** Category */
+      category?: string | null;
+      /** Code */
+      code: string | number;
+      /** Message */
+      message?: string | null;
+      [key: string]: unknown;
+    };
+    /** ServiceErrorEntry */
+    ServiceErrorEntry: {
+      /** Error Code */
+      error_code?: string | number | null;
+      /** Error Message */
+      error_message?: string | null;
+      /** Filename */
+      filename?: string | null;
+      /** Printer Id */
+      printer_id: string;
+      /** Printer Name */
+      printer_name?: string | null;
+      /** Timestamp */
+      timestamp?: string | null;
+    };
+    /** ServiceHoursItem */
+    ServiceHoursItem: {
+      /** Hours */
+      hours: number;
+    };
+    /** ServiceHoursResponse */
+    ServiceHoursResponse: {
+      item: components["schemas"]["ServiceHoursItem"];
+      /** Ok */
+      ok: boolean;
+    };
+    /** ServiceLogEntry */
+    ServiceLogEntry: {
+      /** Created At */
+      created_at?: number | null;
+      /** Date */
+      date: string;
+      /** Hours */
+      hours: number;
+      /** Id */
+      id: string;
+      /** Kind */
+      kind: string;
+      /**
+       * Note
+       * @default
+       */
+      note?: string;
+      /** Printer Id */
+      printer_id: string;
+      /** Task Id */
+      task_id?: string | null;
+    };
+    /** ServiceLogResponse */
+    ServiceLogResponse: {
+      item: components["schemas"]["ServiceLogEntry"];
+      /** Ok */
+      ok: boolean;
+    };
+    /** ServicePrinter */
+    ServicePrinter: {
+      /** Hours */
+      hours: number;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Type */
+      type?: string | null;
+    };
+    /** ServiceTask */
+    ServiceTask: {
+      /** Due */
+      due: boolean;
+      /** Hours Since */
+      hours_since: number;
+      /** Id */
+      id: string;
+      /** Interval */
+      interval: number;
+      /** Interval Days */
+      interval_days?: number | null;
+      /** Interval Hours */
+      interval_hours?: number | null;
+      /** Kind */
+      kind?: string | null;
+      /** Last Done */
+      last_done?: string | null;
+      /** Name */
+      name: string;
+      /** Printer Id */
+      printer_id: string;
+      /** Remaining */
+      remaining: number;
+      /** Since */
+      since: number;
+      /** Unit */
+      unit: string;
+    };
+    /** ServiceTaskCreated */
+    ServiceTaskCreated: {
+      /** Created At */
+      created_at?: number | null;
+      /** Done At Hours */
+      done_at_hours?: number | null;
+      /** Id */
+      id: string;
+      /** Interval Days */
+      interval_days?: number | null;
+      /** Interval Hours */
+      interval_hours?: number | null;
+      /** Kind */
+      kind?: string | null;
+      /** Last Done */
+      last_done?: string | null;
+      /** Name */
+      name: string;
+      /** Notified */
+      notified?: boolean | null;
+      /** Printer Id */
+      printer_id: string;
+      /** Since Ts */
+      since_ts?: number | null;
+    };
+    /** ServiceTaskResponse */
+    ServiceTaskResponse: {
+      item: components["schemas"]["ServiceTaskCreated"];
+      /** Ok */
+      ok: boolean;
+    };
+    /** SignedOutOthersResponse */
+    SignedOutOthersResponse: {
+      /** Ok */
+      ok: boolean;
+      /** Signed Out */
+      signed_out: number;
+    };
     /** SpaghettiStatus */
     SpaghettiStatus: {
       /** At */
@@ -1670,6 +3022,57 @@ export interface components {
       weight?: number | null;
       [key: string]: unknown;
     };
+    /** StorageClass */
+    StorageClass: {
+      /** Bytes */
+      bytes: number;
+      /** Count */
+      count: number;
+      /** Id */
+      id: string;
+      /** Label */
+      label: string;
+      /** Newest Mtime */
+      newest_mtime?: number | null;
+      /** Oldest Mtime */
+      oldest_mtime?: number | null;
+      /**
+       * Unreadable
+       * @default 0
+       */
+      unreadable?: number;
+    };
+    /** StorageDisk */
+    StorageDisk: {
+      /** Free Bytes */
+      free_bytes?: number | null;
+      /** Total Bytes */
+      total_bytes?: number | null;
+      /** Used Bytes */
+      used_bytes?: number | null;
+    };
+    /** StoragePrinter */
+    StoragePrinter: {
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      storage: components["schemas"]["PrinterStorage"];
+      /** Type */
+      type: string;
+    };
+    /** StorageReport */
+    StorageReport: {
+      /** Classes */
+      classes: components["schemas"]["StorageClass"][];
+      disk: components["schemas"]["StorageDisk"];
+      /** Generated At */
+      generated_at: number;
+      /** Low Free */
+      low_free: boolean;
+      /** Printers */
+      printers: components["schemas"]["StoragePrinter"][];
+    };
     /** TraySpool */
     TraySpool: {
       /** Archived */
@@ -1700,6 +3103,24 @@ export interface components {
       /** Vendor */
       vendor?: string | null;
     };
+    /** UpdateNotice */
+    UpdateNotice: {
+      /** Notes */
+      notes: string;
+      /** Url */
+      url: string;
+      /** Version */
+      version: string;
+    };
+    /** UpdateStatusResponse */
+    UpdateStatusResponse: {
+      /** Channel */
+      channel?: string | null;
+      moved?: components["schemas"]["MovedNotice"] | null;
+      update?: components["schemas"]["UpdateNotice"] | null;
+      /** Version */
+      version: string;
+    };
     /** UploadResponse */
     UploadResponse: {
       /** Filename */
@@ -1708,6 +3129,53 @@ export interface components {
       ok: boolean;
       /** Started */
       started: boolean;
+    };
+    /** UserChannelField */
+    UserChannelField: {
+      /** Key */
+      key: string;
+      /** Secret */
+      secret: boolean;
+      /** Set */
+      set: boolean;
+      /**
+       * Value
+       * @default
+       */
+      value?: string;
+    };
+    /** UserChannelView */
+    UserChannelView: {
+      /** Configured */
+      configured: boolean;
+      /** Enabled */
+      enabled: boolean;
+      /** Fields */
+      fields: components["schemas"]["UserChannelField"][];
+    };
+    /** UserInfo */
+    UserInfo: {
+      /** Created */
+      created?: string | null;
+      /** Printers */
+      printers?: string[] | "*" | null;
+      /** Role */
+      role: string;
+      /** Username */
+      username: string;
+    };
+    /** UserResponse */
+    UserResponse: {
+      /** Ok */
+      ok: boolean;
+      user?: components["schemas"]["UserInfo"] | null;
+    };
+    /** UsersListResponse */
+    UsersListResponse: {
+      /** Current */
+      current: string;
+      /** Users */
+      users: components["schemas"]["UserInfo"][];
     };
     /** WarmupInfo */
     WarmupInfo: {
@@ -1738,6 +3206,315 @@ export type external = Record<string, never>;
 
 export interface operations {
 
+  /** List API keys */
+  api_tokens_list_api_api_tokens_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ApiTokensListResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Create an API key (shown once) */
+  api_tokens_create_api_api_tokens_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Name */
+          name: string;
+          /** Printer */
+          printer?: string | null;
+          /**
+           * Scope
+           * @default read
+           */
+          scope?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ApiTokenCreateResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Revoke an API key */
+  api_tokens_revoke_api_api_tokens__token_id__delete: {
+    parameters: {
+      path: {
+        token_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Rotate an API key with a 24-hour overlap */
+  api_tokens_rotate_api_api_tokens__token_id__rotate_post: {
+    parameters: {
+      path: {
+        token_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ApiTokenRotateResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Auth Status */
   _auth_status_api_auth_status_get: {
     responses: {
@@ -1745,6 +3522,224 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Download a backup zip */
+  backup_download_api_backup_get: {
+    responses: {
+      /** @description Backup zip */
+      200: {
+        content: {
+          "application/zip": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** List automatic backups */
+  backups_list_api_backups_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["BackupFile"][];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download one automatic backup */
+  backup_file_download_api_backups__name__get: {
+    parameters: {
+      path: {
+        name: string;
+      };
+    };
+    responses: {
+      /** @description Backup zip */
+      200: {
+        content: {
+          "application/zip": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
     };
@@ -1958,6 +3953,158 @@ export interface operations {
       };
       /** @description Too many failed attempts */
       429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Label a picture in the picture collection */
+  dataset_label_api_dataset_label_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Label */
+          label?: string | null;
+          /** Printer Id */
+          printer_id: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download a redacted diagnostics report */
+  diagnostics_get_api_diagnostics_get: {
+    responses: {
+      /** @description Plain-text diagnostics report */
+      200: {
+        content: {
+          "text/plain": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -2620,6 +4767,158 @@ export interface operations {
       };
     };
   };
+  /** List Spooler's feature flags */
+  features_get_api_features_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["FeatureInfo"][];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Turn a feature flag on or off */
+  features_patch_api_features_patch: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Enabled */
+          enabled: boolean;
+          /** Key */
+          key: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["FeatureUpdateResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Brands and materials from SpoolmanDB */
   filament_meta_api_filament_meta_get: {
     responses: {
@@ -2661,6 +4960,535 @@ export interface operations {
       };
       /** @description Upstream or server failed */
       500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Forensics status, sessions and diagnostic captures */
+  forensics_status_api_forensics_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ForensicsStatus"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Turn opt-in diagnostic captures on or off */
+  forensics_captures_enabled_api_forensics_captures_enabled_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Enabled */
+          enabled: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ForensicsCapturesEnabledResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Read one diagnostic capture */
+  forensics_capture_get_api_forensics_captures__capture_id__get: {
+    parameters: {
+      path: {
+        capture_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ForensicsCaptureResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete a diagnostic capture */
+  forensics_capture_delete_api_forensics_captures__capture_id__delete: {
+    parameters: {
+      path: {
+        capture_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download a diagnostic capture's evidence zip */
+  forensics_capture_download_api_forensics_captures__capture_id__download_get: {
+    parameters: {
+      path: {
+        capture_id: string;
+      };
+    };
+    responses: {
+      /** @description Evidence zip */
+      200: {
+        content: {
+          "application/zip": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Download a forensics evidence zip */
+  forensics_export_api_forensics_export_get: {
+    responses: {
+      /** @description Evidence zip */
+      200: {
+        content: {
+          "application/zip": string;
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** The recent redacted timeline */
+  forensics_recent_api_forensics_recent_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ForensicsRecent"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete a saved or active session */
+  forensics_session_delete_api_forensics_sessions__session_id__delete: {
+    parameters: {
+      path: {
+        session_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Start an evidence capture session */
+  forensics_start_api_forensics_start_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /**
+           * Note
+           * @default
+           */
+          note?: string;
+          /**
+           * Pre Roll
+           * @default true
+           */
+          pre_roll?: boolean;
+          /** Printer Id */
+          printer_id?: string | null;
+          /**
+           * Raw
+           * @default false
+           */
+          raw?: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ForensicsStartResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Stop and save an active capture session */
+  forensics_stop_api_forensics_stop_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Id */
+          id: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ForensicsStopResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -2970,6 +5798,378 @@ export interface operations {
       };
     };
   };
+  /** Integration settings and last test results */
+  integrations_get_api_integrations_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["IntegrationsResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Change integration settings */
+  integrations_patch_api_integrations_patch: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Clear */
+          clear?: string[];
+          /** Values */
+          values?: {
+            [key: string]: string | number | boolean | null;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["IntegrationsPatchResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Test the spaghetti detector connection */
+  integration_spaghetti_test_api_integrations_spaghetti_test_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["IntegrationTestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Test the Spoolman connection */
+  integration_spoolman_test_api_integrations_spoolman_test_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["IntegrationTestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Send a test through a notification channel */
+  integration_channel_test_api_integrations__channel__test_post: {
+    parameters: {
+      path: {
+        channel: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["IntegrationTestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Login */
   _login_api_login_post: {
     responses: {
@@ -3033,6 +6233,907 @@ export interface operations {
       };
       /** @description Upstream or server failed */
       500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** The signed-in user's own profile and print statistics */
+  me_get_api_me_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MeProfile"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Remove one of the signed-in user's own push devices */
+  me_device_delete_api_me_devices__device_id__delete: {
+    parameters: {
+      path: {
+        device_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Sign out the user's other sessions */
+  me_sign_out_others_api_me_sign_out_others_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["SignedOutOthersResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** The signed-in user's own channels */
+  my_channels_get_api_my_channels_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MyChannelsResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Change the signed-in user's own channels */
+  my_channels_patch_api_my_channels_patch: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Channel */
+          channel: string;
+          /** Clear */
+          clear?: string[];
+          /** Enabled */
+          enabled?: boolean | null;
+          /** Values */
+          values?: {
+            [key: string]: string;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MyChannelUpdateResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Send a test through a user's own channel */
+  my_channel_test_api_my_channels__channel__test_post: {
+    parameters: {
+      path: {
+        channel: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MyChannelTestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** The signed-in user's notification choices */
+  my_notifications_get_api_my_notifications_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MyNotifications"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Save the signed-in user's own notification choices */
+  my_notifications_post_api_my_notifications_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Events */
+          events?: {
+            [key: string]: boolean;
+          } | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Shared notification settings */
+  notification_settings_get_api_notification_settings_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationSettings"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Save shared notification settings */
+  notification_settings_post_api_notification_settings_post: {
+    requestBody: {
+      content: {
+        "application/json": Record<string, never>;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** First-run setup checklist */
+  onboarding_get_api_onboarding_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OnboardingStatus"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Finish, dismiss or reopen the setup checklist */
+  onboarding_post_api_onboarding_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Done */
+          done: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OnboardingStatus"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -3161,6 +7262,723 @@ export interface operations {
       };
       /** @description Request body too large */
       413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** List installed plugins and refused folders */
+  plugins_list_api_plugins_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginListResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Stage a plugin zip and return its preview */
+  plugin_install_upload_api_plugins_install_post: {
+    requestBody: {
+      content: {
+        "multipart/form-data": {
+          /** Format: binary */
+          file?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginInstallPreview"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Confirm a staged plugin install */
+  plugin_install_confirm_api_plugins_install__token__post: {
+    parameters: {
+      path: {
+        token: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginInstallResult"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Discard a staged plugin upload */
+  plugin_install_discard_api_plugins_install__token__delete: {
+    parameters: {
+      path: {
+        token: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Remove a plugin */
+  plugin_uninstall_api_plugins__plugin_id__delete: {
+    parameters: {
+      path: {
+        plugin_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Run a plugin settings or UI action */
+  plugin_action_api_plugins__plugin_id__actions__action_key__post: {
+    parameters: {
+      path: {
+        plugin_id: string;
+        action_key: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Print Id */
+          print_id?: string | null;
+          /** Printer Id */
+          printer_id?: string | null;
+          /** Values */
+          values?: {
+            [key: string]: string | number | boolean | null;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginActionResult"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Give or withdraw consent for a plugin's notifications */
+  plugin_notify_patch_api_plugins__plugin_id__notify_patch: {
+    parameters: {
+      path: {
+        plugin_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Enabled */
+          enabled: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginNotifyPatchResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** One plugin's settings view */
+  plugin_settings_get_api_plugins__plugin_id__settings_get: {
+    parameters: {
+      path: {
+        plugin_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginView"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Change a plugin's settings */
+  plugin_settings_patch_api_plugins__plugin_id__settings_patch: {
+    parameters: {
+      path: {
+        plugin_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Clear */
+          clear?: string[];
+          /** Values */
+          values?: {
+            [key: string]: string | number | boolean | null;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginSettingsPatchResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -3356,6 +8174,246 @@ export interface operations {
       200: {
         content: {
           "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Register a browser push subscription */
+  push_subscribe_api_push_subscribe_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /**
+           * Endpoint
+           * @default
+           */
+          endpoint?: string;
+          /** Keys */
+          keys?: {
+            [key: string]: string;
+          } | null;
+          [key: string]: unknown;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PushResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Send a test push notification to the caller's devices */
+  push_test_api_push_test_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PushResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Unregister a browser push subscription */
+  push_unsubscribe_api_push_unsubscribe_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /**
+           * Endpoint
+           * @default
+           */
+          endpoint?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PushResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
         };
       };
     };
@@ -4344,6 +9402,852 @@ export interface operations {
       };
     };
   };
+  /** Restore Spooler from a backup zip */
+  restore_upload_api_restore_post: {
+    requestBody: {
+      content: {
+        "application/octet-stream": string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["RestoreResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** List roles and permissions */
+  roles_list_api_roles_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["RolesListResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Create a role */
+  roles_create_api_roles_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /**
+           * Label
+           * @default
+           */
+          label?: string;
+          /** Name */
+          name: string;
+          /** Permissions */
+          permissions?: string[];
+          /** Printers */
+          printers?: string[] | "*" | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["RoleCreateResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete a role */
+  roles_delete_api_roles__name__delete: {
+    parameters: {
+      path: {
+        name: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Update a role's permissions and printers */
+  roles_update_api_roles__name__patch: {
+    parameters: {
+      path: {
+        name: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Label */
+          label?: string | null;
+          /** Permissions */
+          permissions?: string[] | null;
+          /** Printers */
+          printers?: string[] | "*" | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Whether login is switched on */
+  security_status_api_security_status_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["SecurityStatusResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Service logbook, reminders and error history */
+  service_get_api_service_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ServiceBook"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Set a printer's total print hours */
+  service_set_hours_api_service_hours_post: {
+    requestBody: {
+      content: {
+        "application/json": Record<string, never>;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ServiceHoursResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Add a logbook entry */
+  service_add_log_api_service_log_post: {
+    requestBody: {
+      content: {
+        "application/json": Record<string, never>;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ServiceLogResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Add a service reminder */
+  service_add_task_api_service_tasks_post: {
+    requestBody: {
+      content: {
+        "application/json": Record<string, never>;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ServiceTaskResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete a service reminder or logbook entry */
+  service_delete_api_service__what___item_id__delete: {
+    parameters: {
+      path: {
+        what: string;
+        item_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Setup */
   _setup_api_setup_post: {
     responses: {
@@ -5225,6 +11129,77 @@ export interface operations {
       };
     };
   };
+  /** Read-only storage inventory */
+  storage_get_api_storage_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["StorageReport"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** Thumbnail of a file on a printer */
   thumbnail_api_thumbnail__rest__get: {
     parameters: {
@@ -5275,6 +11250,230 @@ export interface operations {
       };
       /** @description Too many failed attempts */
       429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Plugin UI slots for the signed-in user */
+  ui_get_api_ui_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginUISnapshot"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Skip a new-version notice */
+  update_skip_api_update_skip_post: {
+    requestBody?: {
+      content: {
+        "application/json": {
+          /**
+           * Version
+           * @default
+           */
+          version?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Version and update notice for the footer */
+  update_status_api_update_status_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateStatusResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };
@@ -5362,6 +11561,326 @@ export interface operations {
       };
       /** @description Too many failed attempts */
       429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** List users and the signed-in user */
+  users_list_api_users_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UsersListResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Create a user */
+  users_create_api_users_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Password */
+          password: string;
+          /** Printers */
+          printers?: string[] | "*" | null;
+          /** Role */
+          role: string;
+          /** Username */
+          username: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UserResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete a user and sign them out */
+  users_delete_api_users__username__delete: {
+    parameters: {
+      path: {
+        username: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Update a user's role, printers or password */
+  users_update_api_users__username__patch: {
+    parameters: {
+      path: {
+        username: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Password */
+          password?: string | null;
+          /** Printers */
+          printers?: string[] | "*" | null;
+          /** Role */
+          role?: string | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UserResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

@@ -1,50 +1,14 @@
 // Plugin install from a .zip (#324): the check/preview response and the words
 // the Settings → Plugins page shows before the admin confirms.
 
-export type InstallManifest = {
-	id: string;
-	name: string;
-	version: string;
-	api_version: number;
-	requires: string[];
-	entry: string;
-	has_settings: boolean;
-	checks: string[];
-};
-
-export type InstallUIEntry = {
-	slot: string;
-	label: string;
-	permission: string;
-	action?: string;
-	when?: string;
-	icon?: string;
-	confirm?: string;
-};
-
-export type InstallActivation = {
-	supported: string[];
-	unsupported: { printer_id: string; missing: string[] }[];
-	none: boolean;
-};
-
-export type InstallAsks = {
-	capabilities: string[];
-	plugin_requires: string[];
-	activation: InstallActivation;
-	ui: InstallUIEntry[];
-	permissions: string[];
-};
-
-export type InstallPreview = {
-	token: string;
-	manifest: InstallManifest;
-	asks: InstallAsks;
-	upgrade_from: string | null;
-	downgrade: boolean;
-	reinstall: boolean;
-	expires_in_s: number;
-};
+import type {
+	PluginInstallActivation as InstallActivation,
+	PluginInstallAsks as InstallAsks,
+	PluginInstallManifest as InstallManifest,
+	PluginInstallPreview as InstallPreview,
+	PluginInstallUIEntry as InstallUIEntry
+} from './api-types';
+export type { InstallActivation, InstallAsks, InstallManifest, InstallPreview, InstallUIEntry };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);

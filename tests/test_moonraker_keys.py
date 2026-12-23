@@ -27,7 +27,6 @@ def test_a_scope_allows_queueing_and_starting(scope, queue, start):
 
 import auth
 import features
-import http_handler
 import state
 import users
 from test_external_token_visibility import _FakePrinter, _call, _session
@@ -36,7 +35,6 @@ from test_external_token_visibility import _FakePrinter, _call, _session
 @pytest.fixture
 def login_on(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     monkeypatch.setattr(state, "printers", {"p1": _FakePrinter("p1"), "p2": _FakePrinter("p2")})
     auth._sessions.clear()
     users.ensure_initialised()

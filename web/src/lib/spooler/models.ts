@@ -3,7 +3,8 @@
 
 import type { QueueColorTool } from './api-types';
 export type {
-	CanvasTray, GcodeEvent, Printer, Reason, TraySpool
+	CanvasTray, Feature, GcodeEvent, Printer, PrinterStorage, Reason, StorageClass,
+	StoragePrinter, StorageReport, TraySpool
 } from './api-types';
 export type {
 	PrintRequest, QuietHoursSummary, QueueJob
@@ -57,45 +58,6 @@ export type SpoolerButton = {
 // Answers to Detect, Load switches and Test on the button settings page.
 export type PowerMessage = { type: 'power_vendor' | 'power_targets' | 'power_test'; error?: string; vendor?: string; base_url?: string; targets?: { id: string; name: string }[]; state?: string };
 
-export type Feature = { key: string; enabled: boolean };
-
-// Read-only storage inventory (/api/storage, storage_inventory.py).
-export type StorageClass = {
-	id: string;
-	label: string;
-	count: number;
-	bytes: number;
-	oldest_mtime: number | null;
-	newest_mtime: number | null;
-	unreadable?: number;
-};
-
-export type PrinterStorage = {
-	supported: boolean;
-	total_bytes: number | null;
-	used_bytes: number | null;
-	free_bytes: number | null;
-	file_count: number | null;
-};
-
-export type StoragePrinter = {
-	id: string;
-	name: string;
-	type: string;
-	storage: PrinterStorage;
-};
-
-export type StorageReport = {
-	generated_at: number;
-	disk: {
-		total_bytes: number | null;
-		used_bytes: number | null;
-		free_bytes: number | null;
-	};
-	classes: StorageClass[];
-	printers: StoragePrinter[];
-	low_free: boolean;
-};
 
 // A file on a printer (file_list), with what the printer or the file says about it.
 export type PrinterFile = {

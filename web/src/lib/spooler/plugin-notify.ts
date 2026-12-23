@@ -2,27 +2,9 @@
 // (#144 §8): the shapes GET /api/notification-settings and
 // GET /api/my-notifications return, and what each save posts back.
 
-export type PluginTemplate = {
-	id: string;
-	event: string;
-	label: string;
-	description: string;
-	priority: string;
-	enabled: boolean;
-};
-
-export type PluginNotify = {
-	id: string;
-	name: string;
-	version: string;
-	state: string;
-	consent: boolean;
-	burst: number;
-	per_hour: number;
-	ceiling: number;
-	over_ceiling: boolean;
-	templates: PluginTemplate[];
-};
+import type { PluginNotify, PluginNotifyTemplate } from './api-types';
+export type PluginTemplate = PluginNotifyTemplate;
+export type { PluginNotify };
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 

@@ -8,9 +8,10 @@
 	import ChangelogDialog from './ChangelogDialog.svelte';
 	import { RELEASES_URL, movedText } from './project';
 	import ReportDialog from './ReportDialog.svelte';
+	import type { UpdateStatusResponse } from './api-types';
 
 	type Entry = { version: string; date: string; changes: string[] };
-	type Update = { version: string; url?: string; notes?: string };
+	type Update = NonNullable<UpdateStatusResponse['update']>;
 
 	let changelog = $state<Entry[]>([]);
 	let update = $state<Update | null>(null);

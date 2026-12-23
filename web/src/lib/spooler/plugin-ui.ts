@@ -5,9 +5,14 @@
 // know (another contract, a new slot, component, icon or tone) is skipped, so
 // a newer server cannot break the page.
 // The settings form (§7, GET /api/plugins/<id>/settings) is here too.
-// These shapes are written by hand until the API types are generated (#184).
+// The item and settings shapes come from the generated API types; the local
+// UIComponent union is the validated, drawable refinement of plugin data.
 
+import type {
+	PluginSettingsField as SettingsField, PluginUIItem, PluginView, RefusedPlugin
+} from './api-types';
 import { actionBody, isSlot, slotComponents, type Slot } from './plugin-slots';
+export type { PluginView, RefusedPlugin, SettingsField };
 
 export { actionBody };
 export const CONTRACT = 1;
@@ -24,14 +29,8 @@ export type UIComponent =
 	| { component: 'progress'; data: { percent: number; label?: string; text?: string } }
 	| { component: 'button'; data: { label: string; action: string; icon?: string; confirm?: string } };
 
-export type UIItem = {
+export type UIItem = Omit<PluginUIItem, 'slot' | 'components' | 'icon'> & {
 	slot: Slot;
-	plugin_id: string;
-	/** "main", a printer id or a print id, by slot. */
-	key: string;
-	permission: string;
-	/** nav.page only: the menu entry. */
-	label?: string;
 	icon?: string;
 	components: UIComponent[];
 };
@@ -116,48 +115,6 @@ export function isExternal(href: string): boolean {
 export type FieldType = 'string' | 'url' | 'int' | 'float' | 'bool' | 'choice' | 'password';
 export type Condition = { field: string; equals?: unknown; in?: unknown[] };
 export type Value = string | number | boolean | null;
-
-export type SettingsField = {
-	key: string;
-	label: string;
-	type: FieldType;
-	help: string;
-	placeholder: string;
-	required: boolean;
-	group: string | null;
-	visible_if: Condition[];
-	choices?: string[];
-	min?: number;
-	max?: number;
-	default?: Value;
-	/** A public field's value (stored, else its default). */
-	value?: Value;
-	/** A password field: whether a secret is saved, never the secret. */
-	set?: boolean;
-	error?: string | null;
-	min_length?: number;
-	max_length?: number;
-};
-
-export type PluginView = {
-	id: string;
-	name: string;
-	version: string;
-	state: string;
-	error: string | null;
-	schema: number | null;
-	groups: { key: string; label: string; description: string }[];
-	fields: SettingsField[];
-	actions: { key: string; label: string; fields: string[] }[];
-	notify?: {
-		enabled: boolean;
-		burst: number;
-		per_hour: number;
-		templates: { id: string; event: string; label: string; description: string; priority: string }[];
-	} | null;
-};
-
-export type RefusedPlugin = { directory: string; state: string; error: string };
 
 /** visible_if: every condition must hold against the form's current values,
  *  read as their fields' types (a number input gives "5", the manifest says 5). */
