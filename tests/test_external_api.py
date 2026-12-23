@@ -9,8 +9,8 @@ import pytest
 import api_tokens
 import features
 import http_external
-import http_handler
 import persistence
+import state
 import transport
 
 JPEG = b"\xff\xd8" + b"x" * 40 + b"\xff\xd9"
@@ -360,7 +360,7 @@ def test_printers_list_has_no_secrets(history, monkeypatch):
     enable()
     from printers.cc1 import CC1Connection
     p = CC1Connection("pid1", "10.9.9.9", "Bench", access_code="s3cret")
-    monkeypatch.setattr(http_handler.state, "printers", {"pid1": p})
+    monkeypatch.setattr(state, "printers", {"pid1": p})
     key, _ = api_tokens.create("x", "read")
     s, hdrs, body = call("GET", "/api/external/v1/printers", key)
     d = json.loads(body)
@@ -372,8 +372,8 @@ def test_printers_carry_the_tray_spool_inventory(history, monkeypatch):
     enable()
     from printers.cc1 import CC1Connection
     p = CC1Connection("pid1", "10.9.9.9", "Bench")
-    monkeypatch.setattr(http_handler.state, "printers", {"pid1": p})
-    monkeypatch.setattr(http_handler.state, "tray_spools", {"pid1": [{
+    monkeypatch.setattr(state, "printers", {"pid1": p})
+    monkeypatch.setattr(state, "tray_spools", {"pid1": [{
         "tray_id": 0, "spool_id": 7, "name": "Elegoo PETG Pro", "vendor": "Elegoo",
         "material": "PETG", "color_hex": "#FF0000", "remaining_g": 250.0,
         "total_g": 1000.0, "remaining_pct": 25, "archived": False,
@@ -401,7 +401,7 @@ def test_printers_carry_the_offline_reason(history, monkeypatch):
     p.offline_reason = "refused"
     p.offline_since = 1_760_000_000.0
     p.connected = True
-    monkeypatch.setattr(http_handler.state, "printers", {"pid1": p})
+    monkeypatch.setattr(state, "printers", {"pid1": p})
     key, _ = api_tokens.create("x", "read")
 
     item = jcall("GET", "/api/external/v1/printers", key)[1]["items"][0]
@@ -418,7 +418,7 @@ def test_printers_carry_the_slicers_pauses(history, monkeypatch):
     import gcode
     p = CC1Connection("pid1", "10.9.9.9", "Bench")
     p.status = {"PrintInfo": {"Filename": "box.gcode"}}
-    monkeypatch.setattr(http_handler.state, "printers", {"pid1": p})
+    monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {
         "layers": 40, "pauses": [{"line": 10, "layer": 26, "z": "5.2", "pct": 29.0}]})
     key, _ = api_tokens.create("x", "read")
@@ -435,7 +435,7 @@ def test_printers_have_no_pauses_without_slicer_metadata(history, monkeypatch):
     import gcode
     p = CC1Connection("pid1", "10.9.9.9", "Bench")
     p.status = {"PrintInfo": {"Filename": "slicer-direct.gcode"}}
-    monkeypatch.setattr(http_handler.state, "printers", {"pid1": p})
+    monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {})
     key, _ = api_tokens.create("x", "read")
 
@@ -453,7 +453,7 @@ def test_printers_carry_the_files_events_in_print_order(history, monkeypatch):
     import gcode
     p = CC1Connection("pid1", "10.9.9.9", "Bench")
     p.status = {"PrintInfo": {"Filename": "box.gcode"}}
-    monkeypatch.setattr(http_handler.state, "printers", {"pid1": p})
+    monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {
         "layers": 40,
         "events": [{"kind": "filament_change", "line": 8, "layer": 12, "z": "2.6", "pct": 20.5,

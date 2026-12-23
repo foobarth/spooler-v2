@@ -242,23 +242,43 @@ def test_auto_off_helpers_arm_and_due_time_inside_window():
 
 
 def test_http_integrations_patch_can_swap_the_window(monkeypatch):
-    import http_handler
+    import asyncio
+
+    import httpx
+
+    import auth
+    import transport
+    import users
 
     config.set("quiet_hours.start", "22:00")
     config.set("quiet_hours.end", "07:00")
+    users.ensure_initialised()
+    users.create_user("boss", "secret1", "admin")
+    cookie = auth._create_session("boss")
 
     def _patch(values):
-        h = http_handler.SPHandler.__new__(http_handler.SPHandler)
-        h._read_body = lambda: json.dumps({"values": values}).encode()
-        got = []
-        h._json = lambda body, code=200: got.append((code, body))
-        h._handle_patch_integrations()
-        return got[0]
+        raw = json.dumps({"values": values}).encode()
 
-    code, body = _patch({"quiet_hours.start": "07:00", "quiet_hours.end": "22:00"})
-    assert code == 200, body
-    assert config.get("quiet_hours.start") == "07:00"
-    assert config.get("quiet_hours.end") == "22:00"
-    code, body = _patch({"quiet_hours.start": "08:00", "quiet_hours.end": "08:00"})
-    assert code == 400 and "different" in body["error"]
-    assert config.get("quiet_hours.start") == "07:00" and config.get("quiet_hours.end") == "22:00"
+        async def go():
+            app = transport.create_app()
+            async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                    base_url="http://test") as c:
+                return await c.patch(
+                    "/api/integrations", content=raw,
+                    headers={"Content-Type": "application/json",
+                             "Cookie": f"{auth.SESSION_COOKIE}={cookie}"})
+
+        r = asyncio.run(go())
+        return r.status_code, r.json()
+
+    try:
+        code, body = _patch({"quiet_hours.start": "07:00", "quiet_hours.end": "22:00"})
+        assert code == 200, body
+        assert config.get("quiet_hours.start") == "07:00"
+        assert config.get("quiet_hours.end") == "22:00"
+        code, body = _patch({"quiet_hours.start": "08:00", "quiet_hours.end": "08:00"})
+        assert code == 400 and "different" in body["error"]
+        assert config.get("quiet_hours.start") == "07:00" and config.get("quiet_hours.end") == "22:00"
+    finally:
+        auth._sessions.clear()

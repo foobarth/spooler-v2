@@ -1,6 +1,5 @@
 """Read-only storage inventory: data classes, disk free space, printer storage."""
 
-import io
 import json
 import os
 import shutil
@@ -290,11 +289,9 @@ def test_storage_stats_capability_is_registered_and_not_yet_declared_by_a_driver
 @pytest.fixture
 def login_on(monkeypatch):
     import auth
-    import http_handler
     import users
 
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     yield
@@ -307,22 +304,24 @@ def _session(username: str) -> str:
 
 
 def _request(method: str, path: str, cookie: str | None = None) -> tuple[int, bytes]:
-    import http_handler
+    import asyncio
 
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = (
-        method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1")
-    hdrs = {"Content-Length": "0"}
+    import httpx
+    import transport
+
+    headers = {"Content-Length": "0"}
     if cookie:
-        hdrs["Cookie"] = f"{__import__('auth').SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(b""), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    head, _, body = out.partition(b"\r\n\r\n")
-    return (int(head.split(b" ")[1]) if head else 0), body
+        headers["Cookie"] = f"{__import__('auth').SESSION_COOKIE}={cookie}"
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=b"")
+
+    r = asyncio.run(go())
+    return r.status_code, r.content
 
 
 def _json_request(method: str, path: str, cookie: str | None = None) -> tuple[int, dict]:

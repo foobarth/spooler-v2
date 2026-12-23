@@ -11,7 +11,6 @@ import api_tokens
 import auth
 import features
 import http_external_api
-import http_handler
 import http_ui_printers
 import state
 import transport
@@ -74,7 +73,6 @@ def test_no_registered_feature_that_acts_on_printers_forgets_the_rule():
 
 def test_security_status_reports_the_login_state(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", False, raising=False)
     status, body = _call("GET", "/api/security-status")
     assert status == 200 and json.loads(body) == {"auth_enabled": False}
 
@@ -257,7 +255,6 @@ def _call_as(method, path, token, body=None):
 def accounts(monkeypatch):
     import users
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True)
     users.ensure_initialised()
     users.create_user("boss", "secret12", "admin")
     users.create_user("grandma", "secret12", "viewer")

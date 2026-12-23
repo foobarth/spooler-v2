@@ -6,7 +6,6 @@ import json
 import pytest
 
 import auth
-import http_handler
 from notify import notifiers
 import notify
 from notify import push
@@ -18,7 +17,6 @@ from test_rbac_http import _call, _session
 @pytest.fixture(autouse=True)
 def setup(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     notify.reset_spam_guard()

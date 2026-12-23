@@ -13,48 +13,12 @@
 	import { toast } from 'svelte-sonner';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
-
-	type Session = {
-		id: string;
-		status: string;
-		started_at: string;
-		ended_at?: string | null;
-		note?: string;
-		printer_id?: string | null;
-		raw?: boolean;
-		record_count?: number;
-		dropped?: number;
-	};
-	type Probe = {
-		id: string;
-		issue: number;
-		issue_url: string;
-		description: string;
-		trigger: string;
-		fields: string[];
-		max_bytes: number;
-	};
-	type Capture = {
-		id: string;
-		probe: string;
-		issue: number;
-		issue_url: string;
-		captured_at: string;
-		printer_id?: string | null;
-		printer_type?: string | null;
-		firmware_version?: string | null;
-		size?: number;
-	};
-	type TimelineRecord = {
-		seq: number;
-		time: string;
-		subsystem: string;
-		kind: string;
-		name: string;
-		printer_id?: string | null;
-		print_id?: string | null;
-		payload?: globalThis.Record<string, unknown>;
-	};
+	import type {
+		ForensicsCapture as Capture,
+		ForensicsProbe as Probe,
+		ForensicsSession as Session,
+		ForensicsTimelineRecord as TimelineRecord
+	} from '#lib/spooler/api-types.js';
 
 	let sessions = $state<Session[]>([]);
 	let active = $state<Session[]>([]);

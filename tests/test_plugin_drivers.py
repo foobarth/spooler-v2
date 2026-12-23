@@ -9,7 +9,6 @@ import zipfile
 import pytest
 
 import auth
-import http_handler
 import persistence
 import state
 from plugins import host as host_mod
@@ -317,7 +316,6 @@ def test_printer_types_api_lists_builtins_and_plugin_drivers(plugins_root, monke
     h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", False, raising=False)
     try:
         status, data = _http_call("GET", "/api/printer-types")
         assert status == 200, data
@@ -450,7 +448,6 @@ async def test_saved_printer_loading_skips_unknown_types_and_does_not_duplicate(
 def test_printer_types_api_requires_the_view_permission(monkeypatch):
     import users
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_role("blank", [])

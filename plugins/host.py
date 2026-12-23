@@ -88,7 +88,9 @@ PLUGIN_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
 FORBIDDEN_IMPORTS = frozenset({
     "state", "persistence", "store", "channels", "server", "job_queue", "printers",
     "prints", "spoolman", "ledger", "notify", "push", "records", "http_handler",
-    "http_admin", "http_external", "http_common", "ws_handler", "mqtt_bridge",
+    "http_external", "http_common", "http_ui_admin", "http_ui_forensics",
+    "http_ui_printers", "http_ui_queue", "http_ui_reports", "ws_handler",
+    "mqtt_bridge",
     "plugins", "auth", "users", "api_tokens", "config", "control",
     "printer_actions", "features", "backup",
 })

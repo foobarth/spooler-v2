@@ -14,7 +14,6 @@ import pytest
 import api_tokens
 import auth
 import features
-import http_handler
 import persistence
 import state
 import transport
@@ -44,7 +43,6 @@ class _FakePrinter:
 @pytest.fixture(autouse=True)
 def login_on(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     features.set_enabled("external_api", True)
@@ -231,7 +229,6 @@ def test_creating_a_key_records_its_creator_and_rotation_keeps_it(two_printers):
 
 def test_a_key_created_with_login_off_is_unrestricted(two_printers, history, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", False, raising=False)
 
     status, data = _call("POST", "/api/api-tokens", body={"name": "local", "scope": "read"})
 

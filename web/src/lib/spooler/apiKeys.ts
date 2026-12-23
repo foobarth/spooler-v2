@@ -1,15 +1,6 @@
 // Settings -> API access key helpers (#185).
-export type ApiKey = {
-	id: string;
-	name: string;
-	owner?: string | null;
-	scope: string;
-	printers?: string[] | '*' | null;
-	hint: string;
-	created: string;
-	last_used?: string | null;
-	expires_at?: string | null;
-};
+import type { ApiKeyInfo } from './api-types';
+export type ApiKey = ApiKeyInfo;
 
 /** After rotating `oldId`, put the old record (now expiring) in its place and append the replacement. */
 export function rotatedTokens(tokens: ApiKey[], oldId: string, previous: ApiKey, replacement: ApiKey): ApiKey[] {

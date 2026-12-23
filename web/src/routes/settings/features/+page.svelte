@@ -10,8 +10,7 @@
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
-
-	type F = { key: string; name: string; description: string; enabled: boolean; locked?: boolean; lock_reason?: string | null; missing?: boolean; risky?: boolean };
+	import type { FeatureInfo as F } from '#lib/spooler/api-types.js';
 	const GROUPS = [
 		{ title: 'Monitoring', keys: ['camera', 'print_snapshot', 'spaghetti_detection', 'dataset_collection'] },
 		{ title: 'Notifications', keys: ['notifications'] },

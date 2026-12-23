@@ -144,21 +144,36 @@ def test_requires_feature_marks_the_gated_key_for_introspection():
     assert handler._feature_gate == "spoolman"
 
 
-def test_http_handler_gated_methods_reference_real_features():
-    """Walks every method on SPHandler decorated with @requires_feature and
-    confirms it points at a feature that's actually registered -- catches a
-    typo'd feature key that would otherwise silently always-403 or
-    always-allow (is_enabled() raises on unknown keys, which would surface as
-    a 500 rather than the intended 403, so this is worth pinning down)."""
-    import http_handler
-    gated = [
-        name for name in dir(http_handler.SPHandler)
-        if hasattr(getattr(http_handler.SPHandler, name), "_feature_gate")
-    ]
-    assert gated, "expected at least one @requires_feature-decorated method"
-    for name in gated:
-        key = getattr(http_handler.SPHandler, name)._feature_gate
-        assert key in features.FEATURES, f"{name} is gated on unknown feature {key!r}"
+def test_native_router_feature_gates_reference_real_features():
+    """Walks every literal _feature_gate("...") call in the typed UI routers
+    and confirms it points at a registered feature -- catches a typo'd key
+    that would otherwise always-403 or raise on an unknown feature."""
+    import ast
+    import inspect
+
+    import http_ui_admin
+    import http_ui_forensics
+    import http_ui_printers
+    import http_ui_queue
+    import http_ui_reports
+    from notify import notifiers
+
+    keys = set()
+    for module in (http_ui_printers, http_ui_queue, http_ui_reports,
+                   http_ui_admin, http_ui_forensics):
+        tree = ast.parse(inspect.getsource(module))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "_feature_gate"
+                    and node.args and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)):
+                keys.add(node.args[0].value)
+    assert keys, "expected at least one literal feature gate in the UI routers"
+    for key in keys:
+        assert key in features.FEATURES, f"a UI route is gated on unknown feature {key!r}"
+    for channel, (feature, *_rest) in notifiers.CHANNELS.items():
+        assert feature in features.FEATURES, f"{channel} is gated on unknown feature {feature!r}"
 
 
 # ── mqtt_integration flag (renamed from mqtt_bridge, 2026-11-27) ─────────────

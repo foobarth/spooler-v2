@@ -21,7 +21,6 @@ import camera_hub
 import control
 import features
 import http_common
-import http_handler
 import http_ui_printers
 import idle_guard
 import persistence
@@ -77,7 +76,6 @@ def fresh(monkeypatch):
     api_tokens.reset_failures()
     auth._sessions.clear()
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     users.ensure_initialised()
     for key in ("camera", "print_snapshot", "external_api", "file_upload", "spoolman"):
         features.set_enabled(key, True)

@@ -12,7 +12,6 @@ import pytest
 
 import auth
 from notify import channels
-import http_handler
 import persistence
 import planned
 import state
@@ -96,7 +95,6 @@ class FakePrinter:
 @pytest.fixture
 def people(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_user("kid", "secret1", "operator")

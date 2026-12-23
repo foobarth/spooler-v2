@@ -48,10 +48,16 @@ def test_log_capture_keeps_lines_and_passes_through(capsys):
     assert lines[0].endswith("hello") and lines[1].endswith("partial")
 
 
-def test_feature_registered_and_endpoint_gated():
-    import http_handler
+def test_feature_registered_and_endpoint_gated(monkeypatch):
+    import json
+
+    import http_ui_admin
     assert features.FEATURES["report_problem"].default is True
-    assert http_handler.SPHandler._handle_diagnostics._feature_gate == "report_problem"
+    monkeypatch.setattr(features, "is_enabled", lambda key: False)
+    response = http_ui_admin._feature_gate("report_problem")
+    assert response.status_code == 403
+    assert json.loads(response.body) == {
+        "error": "feature_disabled", "feature": "report_problem"}
 
 
 def test_report_names_a_network_data_directory(monkeypatch, tmp_path):

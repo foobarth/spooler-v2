@@ -11,7 +11,6 @@ import pytest
 import api_tokens
 import auth
 import features
-import http_handler
 import http_ui_printers
 import persistence
 import state
@@ -39,7 +38,6 @@ class _FakePrinter:
 @pytest.fixture(autouse=True)
 def world(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     features.set_enabled("external_api", True)
@@ -206,7 +204,6 @@ def test_an_expired_session_gets_no_basic_challenge(world):
 
 def test_with_login_off_the_camera_stays_open(world, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", False, raising=False)
     assert _call("GET", "/api/camera/p1")[0] == 200
 
 

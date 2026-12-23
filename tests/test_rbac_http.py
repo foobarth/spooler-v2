@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 import auth
-import http_admin
 import http_handler
 import job_queue
 import users
@@ -18,7 +17,6 @@ import users
 @pytest.fixture(autouse=True)
 def login_on(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     yield
@@ -30,18 +28,7 @@ def _session(username: str) -> str:
 
 
 def _is_ported(path: str) -> bool:
-    p = path.split("?", 1)[0]
-    if p in ("/api/printers", "/api/printer-types", "/api/control/log",
-             "/api/control/idle-guard", "/api/queue", "/api/requests",
-             "/api/planned", "/api/history", "/api/history.csv", "/api/history/export",
-             "/api/stats", "/api/spoolman-ledger", "/api/lookup-ean",
-             "/api/filament-meta", "/api/import-filaments",
-             "/spoolman", "/api/spoolman"):
-        return True
-    return p.startswith(("/api/camera/", "/api/snapshot/", "/api/thumbnail/",
-                         "/api/upload/", "/api/spoolman/", "/api/v1/", "/spoolman/",
-                         "/api/queue/", "/api/requests/", "/api/planned/",
-                         "/api/history/", "/api/spoolman-ledger/"))
+    return path.split("?", 1)[0].startswith("/api/")
 
 
 def _asgi(method, path, cookie=None, raw=b""):
@@ -329,7 +316,6 @@ def test_a_linked_jobs_labels_are_edited_through_the_print(people, monkeypatch):
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     job = _linked_job()
     monkeypatch.setattr(job_queue, "get_job", lambda jid: job)
     monkeypatch.setattr(prints, "get", lambda pid: {"print_id": pid, "printer_id": "p1"})
@@ -349,7 +335,6 @@ def test_a_linked_job_edits_the_real_print(people, monkeypatch, tmp_path):
     import persistence
     import features
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     path = tmp_path / "b.gcode"
     path.write_bytes(b"x" * 100)
     job = job_queue.add_job(path, "b.gcode", {"note": "old"})
@@ -368,7 +353,6 @@ def test_a_printing_job_is_edited_through_its_running_record(people, monkeypatch
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     monkeypatch.setattr(job_queue, "get_job", lambda jid: _linked_job(status="printing", history_id=None))
     monkeypatch.setattr(prints, "current", lambda pid: {"print_id": "h9", "job_id": "job1"})
     monkeypatch.setattr(prints, "get", lambda pid: {"print_id": pid, "printer_id": "p1"})
@@ -384,7 +368,6 @@ def test_a_printing_job_the_printer_has_not_reported_yet_keeps_the_queue_path(pe
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     monkeypatch.setattr(job_queue, "get_job", lambda jid: _linked_job(status="printing", history_id=None))
     monkeypatch.setattr(prints, "current", lambda pid: None)
     written = []
@@ -401,7 +384,6 @@ def test_a_finished_job_is_edited_before_the_link_arrives(people, monkeypatch):
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     monkeypatch.setattr(job_queue, "get_job",
                         lambda jid: _linked_job(status="done", history_id=None, print_id="h7"))
     monkeypatch.setattr(prints, "get", lambda pid: {"print_id": pid, "printer_id": "p1"})
@@ -419,7 +401,6 @@ def test_a_job_without_a_print_yet_keeps_the_queue_permission_with_statistics_of
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda key: key != "statistics")
     monkeypatch.setattr(job_queue, "get_job", lambda jid: _linked_job(status="printing", history_id=None))
     monkeypatch.setattr(prints, "current", lambda pid: None)
     written = []
@@ -455,7 +436,6 @@ def test_a_mixed_patch_before_the_link_is_also_a_400(people, monkeypatch):
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     monkeypatch.setattr(job_queue, "get_job",
                         lambda jid: _linked_job(status="done", history_id=None, print_id="h7"))
     wrote = []
@@ -507,7 +487,6 @@ def test_a_linked_job_on_a_hidden_printer_is_404(two_printers, monkeypatch):
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     monkeypatch.setattr(job_queue, "get_job", lambda jid: _linked_job(assigned_printer_id="p2"))
     monkeypatch.setattr(prints, "get", lambda pid: {"print_id": pid, "printer_id": "p2"})
     edited = []
@@ -526,7 +505,6 @@ def test_a_viewer_cannot_edit_a_print_through_the_card(people, monkeypatch, tmp_
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     path = tmp_path / "c.gcode"
     path.write_bytes(b"x" * 100)
     job = job_queue.add_job(path, "c.gcode", {})
@@ -549,7 +527,6 @@ def test_a_cancelled_jobs_print_is_still_checked_for_its_own_printer(two_printer
     import features
     import prints
     monkeypatch.setattr(features, "is_enabled", lambda *_: True)
-    monkeypatch.setattr(http_admin, "is_enabled", lambda *_: True)
     path = tmp_path / "d.gcode"
     path.write_bytes(b"x" * 100)
     job = job_queue.add_job(path, "d.gcode", {})
@@ -669,14 +646,14 @@ def test_admin_diagnostics_cover_all_printers(two_printers):
     assert "Hidden print" in report and "printer_2" in report
 
 
-async def test_admin_diagnostics_include_the_plugin_status(two_printers, monkeypatch, tmp_path):
+def test_admin_diagnostics_include_the_plugin_status(two_printers, monkeypatch, tmp_path):
     from plugins import host as plugin_host
 
     root = tmp_path / "plugins"
     (root / "half").mkdir(parents=True)
     (root / "half" / "plugin.toml").write_text('id = "half"\n')
     host = plugin_host.PluginHost(root)
-    await host.load_all()
+    asyncio.run(host.load_all())
     monkeypatch.setattr(plugin_host, "host", host)
     users.create_user("boss", "secret1", "admin")
 

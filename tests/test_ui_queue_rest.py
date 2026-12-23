@@ -17,7 +17,6 @@ import api_models
 import auth
 import features
 import http_common
-import http_handler
 import http_ui_queue
 import job_queue
 import planned
@@ -72,7 +71,6 @@ class _Printer:
 def fresh(monkeypatch):
     auth._sessions.clear()
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     users.ensure_initialised()
     features.set_enabled("file_upload", True)
     features.set_enabled("job_queue", True)

@@ -55,12 +55,38 @@ def test_openapi_documents_the_ported_surfaces_with_tags():
         "/api/history/{entry_id}", "/api/stats", "/api/spoolman-ledger",
         "/api/spoolman-ledger/{entry_id}", "/api/spoolman-ledger/{entry_id}/retry",
         "/api/lookup-ean", "/api/filament-meta", "/api/import-filaments",
+        "/api/me", "/api/me/devices/{device_id}", "/api/me/sign-out-others",
+        "/api/features", "/api/onboarding", "/api/security-status",
+        "/api/notification-settings", "/api/my-notifications", "/api/my-channels",
+        "/api/my-channels/{channel}/test", "/api/push-subscribe",
+        "/api/push-unsubscribe", "/api/push-test",
+        "/api/users", "/api/users/{username}", "/api/roles", "/api/roles/{name}",
+        "/api/api-tokens", "/api/api-tokens/{token_id}",
+        "/api/api-tokens/{token_id}/rotate",
+        "/api/ui", "/api/plugins", "/api/plugins/{plugin_id}/settings",
+        "/api/plugins/{plugin_id}/notify", "/api/plugins/install",
+        "/api/plugins/install/{token}", "/api/plugins/{plugin_id}",
+        "/api/plugins/{plugin_id}/actions/{action_key}",
+        "/api/integrations", "/api/integrations/spoolman/test",
+        "/api/integrations/spaghetti/test", "/api/integrations/{channel}/test",
+        "/api/update-status", "/api/update-skip", "/api/dataset/label",
+        "/api/service", "/api/service/tasks", "/api/service/log",
+        "/api/service/hours", "/api/service/{what}/{item_id}",
+        "/api/backup", "/api/backups", "/api/backups/{name}", "/api/restore",
+        "/api/diagnostics", "/api/storage",
+        "/api/forensics", "/api/forensics/recent", "/api/forensics/export",
+        "/api/forensics/start", "/api/forensics/stop",
+        "/api/forensics/captures/enabled", "/api/forensics/captures/{capture_id}",
+        "/api/forensics/captures/{capture_id}/download",
+        "/api/forensics/sessions/{session_id}",
     ):
         assert path in spec["paths"], path
     tags = {tag["name"] for tag in spec.get("tags", [])}
     assert {"external", "octoprint", "moonraker",
             "printers", "control", "camera", "proxy", "queue", "requests",
-            "history", "stats", "ledger", "spoolman"} <= tags
+            "history", "stats", "ledger", "spoolman",
+            "account", "notifications", "users", "tokens", "plugins", "settings",
+            "service", "backup", "diagnostics", "forensics"} <= tags
     for path, methods in spec["paths"].items():
         for method, operation in methods.items():
             assert "422" not in operation.get("responses", {}), (method, path)
@@ -179,6 +205,92 @@ def test_openapi_schema_names_the_ui_history_stats_ledger_and_spoolman_contract(
         ("/api/lookup-ean", "get", "spoolman"),
         ("/api/filament-meta", "get", "spoolman"),
         ("/api/import-filaments", "post", "spoolman"),
+    ):
+        operation = spec["paths"][path][method]
+        assert operation["tags"] == [tag]
+        assert "422" not in operation["responses"]
+        assert operation["responses"]["default"]["content"]["application/json"][
+            "schema"]["$ref"] == "#/components/schemas/ErrorResponse"
+
+
+def test_openapi_schema_names_the_ui_admin_settings_and_forensics_contract():
+    spec = json.loads(COMMITTED.read_text())
+    schemas = spec["components"]["schemas"]
+    assert {"MeProfile", "MeStats", "FeatureInfo", "FeatureUpdateResponse",
+            "OnboardingStatus", "SecurityStatusResponse", "NotificationSettings",
+            "PluginNotify", "PluginNotifyTemplate", "MyNotifications",
+            "MyChannelsResponse", "UserChannelView", "UsersListResponse",
+            "RolesListResponse", "ApiTokensListResponse", "ApiTokenRotateResponse",
+            "PluginListResponse", "PluginView", "PluginSettingsField",
+            "PluginUISnapshot", "PluginInstallPreview", "PluginInstallResult",
+            "IntegrationsResponse", "IntegrationField", "UpdateStatusResponse",
+            "ServiceBook", "ServiceTask", "ServiceLogEntry", "BackupManifest",
+            "RestoreResponse", "StorageReport", "ForensicsStatus",
+            "ForensicsRecent", "ForensicsSession", "ForensicsCapture",
+            "ForensicsCaptureLimits", "ErrorResponse"} <= set(schemas)
+    assert {"user", "role", "permissions", "printers", "stats", "devices"} <= set(
+        schemas["MeProfile"]["required"])
+    assert {"plugins", "refused", "upload_enabled"} <= set(
+        schemas["PluginListResponse"]["required"])
+    assert {"fields", "tests", "server_settings"} <= set(
+        schemas["IntegrationsResponse"]["required"])
+    assert {"kinds", "printers", "tasks", "log", "errors"} <= set(
+        schemas["ServiceBook"]["required"])
+    assert {"generated_at", "disk", "classes", "printers", "low_free"} <= set(
+        schemas["StorageReport"]["required"])
+    for path, method, tag in (
+        ("/api/me", "get", "account"),
+        ("/api/features", "patch", "account"),
+        ("/api/onboarding", "get", "account"),
+        ("/api/security-status", "get", "account"),
+        ("/api/notification-settings", "post", "notifications"),
+        ("/api/my-notifications", "get", "notifications"),
+        ("/api/my-channels", "patch", "notifications"),
+        ("/api/my-channels/{channel}/test", "post", "notifications"),
+        ("/api/push-subscribe", "post", "notifications"),
+        ("/api/push-test", "post", "notifications"),
+        ("/api/users", "get", "users"),
+        ("/api/users/{username}", "patch", "users"),
+        ("/api/roles", "post", "users"),
+        ("/api/roles/{name}", "delete", "users"),
+        ("/api/api-tokens", "post", "tokens"),
+        ("/api/api-tokens/{token_id}", "delete", "tokens"),
+        ("/api/api-tokens/{token_id}/rotate", "post", "tokens"),
+        ("/api/ui", "get", "plugins"),
+        ("/api/plugins", "get", "plugins"),
+        ("/api/plugins/{plugin_id}/settings", "patch", "plugins"),
+        ("/api/plugins/{plugin_id}/notify", "patch", "plugins"),
+        ("/api/plugins/install", "post", "plugins"),
+        ("/api/plugins/install/{token}", "post", "plugins"),
+        ("/api/plugins/{plugin_id}", "delete", "plugins"),
+        ("/api/plugins/{plugin_id}/actions/{action_key}", "post", "plugins"),
+        ("/api/integrations", "get", "settings"),
+        ("/api/integrations/spoolman/test", "post", "settings"),
+        ("/api/integrations/spaghetti/test", "post", "settings"),
+        ("/api/integrations/{channel}/test", "post", "settings"),
+        ("/api/update-status", "get", "settings"),
+        ("/api/update-skip", "post", "settings"),
+        ("/api/dataset/label", "post", "settings"),
+        ("/api/service", "get", "service"),
+        ("/api/service/tasks", "post", "service"),
+        ("/api/service/log", "post", "service"),
+        ("/api/service/hours", "post", "service"),
+        ("/api/service/{what}/{item_id}", "delete", "service"),
+        ("/api/backup", "get", "backup"),
+        ("/api/backups", "get", "backup"),
+        ("/api/backups/{name}", "get", "backup"),
+        ("/api/restore", "post", "backup"),
+        ("/api/diagnostics", "get", "diagnostics"),
+        ("/api/storage", "get", "diagnostics"),
+        ("/api/forensics", "get", "forensics"),
+        ("/api/forensics/recent", "get", "forensics"),
+        ("/api/forensics/export", "get", "forensics"),
+        ("/api/forensics/start", "post", "forensics"),
+        ("/api/forensics/stop", "post", "forensics"),
+        ("/api/forensics/captures/enabled", "post", "forensics"),
+        ("/api/forensics/captures/{capture_id}", "get", "forensics"),
+        ("/api/forensics/captures/{capture_id}/download", "get", "forensics"),
+        ("/api/forensics/sessions/{session_id}", "delete", "forensics"),
     ):
         operation = spec["paths"][path][method]
         assert operation["tags"] == [tag]

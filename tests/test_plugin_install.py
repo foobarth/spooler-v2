@@ -7,11 +7,11 @@ import stat
 import textwrap
 import zipfile
 
+import httpx
 import pytest
 
 import auth
 import diagnostics
-import http_handler
 import persistence
 import state
 import users
@@ -61,29 +61,28 @@ def multipart(data, filename="plugin.zip"):
 
 
 def _call(method, path, cookie=None, body=None, raw=None, content_type=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = (
-        method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1")
     if raw is None:
         raw = json.dumps(body).encode() if body is not None else b""
-    hdrs = {"Content-Length": str(len(raw))}
+    headers = {"Content-Length": str(len(raw))}
     if content_type:
-        hdrs["Content-Type"] = content_type
+        headers["Content-Type"] = content_type
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("127.0.0.1", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    _, _, payload = out.partition(b"\r\n\r\n")
-    status = int(out.split(b" ")[1]) if out else 0
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        import transport
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    r = asyncio.run(go())
     try:
-        data = json.loads(payload)
+        data = r.json() if r.content else None
     except Exception:
         data = None
-    return status, data
+    return r.status_code, data
 
 
 class FakePrinter:
@@ -99,7 +98,6 @@ class FakePrinter:
 @pytest.fixture
 def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_user("boss", "secret1", "admin")
@@ -497,7 +495,6 @@ def test_plugin_install_and_removal_need_login_and_the_list_reports_upload_enabl
     assert status == 200 and data["upload_enabled"] is True
 
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", False, raising=False)
     status, data = _upload(login["boss"], plugin_zip("other"))
     assert status == 403 and "login" in data["error"].lower()
     status, data = _call("DELETE", "/api/plugins/example", login["boss"])

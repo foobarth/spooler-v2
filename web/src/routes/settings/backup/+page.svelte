@@ -11,6 +11,7 @@
 	import { Download, Upload, TriangleAlert, LoaderCircle } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
+	import type { BackupFile as Auto, IntegrationField } from '#lib/spooler/api-types.js';
 
 	let secrets = $state(false);
 	let pluginSecrets = $state(true);
@@ -43,7 +44,6 @@
 		setTimeout(() => location.reload(), 4000);
 	}
 
-	type Auto = { name: string; modified: number; size: number };
 	let autos = $state<Auto[] | null>(null);
 	let autoError = $state(false);
 	let interval = $state('1');
@@ -52,7 +52,8 @@
 		if (b?.ok) autos = await b.json();
 		else autoError = true;
 		if (i?.ok) {
-			const f = ((await i.json()).fields as { key: string; value?: number }[]).find((x) => x.key === 'backup.interval_days');
+			const fields = ((await i.json()).fields ?? []) as IntegrationField[];
+			const f = fields.find((x) => x.key === 'backup.interval_days');
 			interval = String(f?.value ?? 1);
 		}
 	});

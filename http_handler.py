@@ -1,42 +1,25 @@
 """
-Compatibility stdlib request handler for routes not yet moved to transport.py.
+Compatibility stdlib request handler for routes not yet moved to typed FastAPI
+handlers.
+
+All UI ``/api/`` REST groups, the external API, OctoPrint/Moonraker hosts,
+auth/public routes, WebSockets and static frontend pages now live in native
+ASGI/FastAPI handlers. This handler remains only as the streaming fallback
+dispatcher for unknown paths (and the legacy old-port compatibility window);
+it answers unknown ``/api/`` paths with Spooler's authenticated JSON 404.
 """
 
 import json
 import logging
 import socket
 import subprocess
-import urllib.parse
-import urllib.request
-import urllib.error
 from http.server import SimpleHTTPRequestHandler
 
-import os
-import diagnostics
-import state
-import visibility
-from auth import (
-    AUTH_ENABLED, SECURE_COOKIES, _auth_ok, current_user, has_permission,
-)
-import users
-from backup import list_auto_backups
-from features import describe_all as describe_all_features, is_enabled
-from persistence import DATA_DIR
-import http_common
-from http_external import ExternalRoutesMixin
-from http_forensics import ForensicsMixin
-from http_admin import AdminMixin
-import config
-import control
 import auth
-import job_queue
-import me
-import persistence
-from notify import push
-from notify import user_channels
-import api_tokens
-import update_check
-from notify import notifiers
+import diagnostics
+import http_common
+from auth import SECURE_COOKIES, _auth_ok
+from persistence import DATA_DIR
 
 log = logging.getLogger(__name__)
 
@@ -44,22 +27,6 @@ CERT_FILE = DATA_DIR / "cert.pem"
 KEY_FILE  = DATA_DIR / "key.pem"
 
 MAX_BODY = 100 * 1024 * 1024  # 100 MB
-EXTERNAL_MAX_BODY = 16 * 1024  # the external API only ever takes a few bytes of JSON
-
-
-def _server_settings_readonly() -> dict:
-    """Server network/auth settings -- deliberately never editable from the
-    UI (a wrong value here could lock the user out), shown read-only in
-    Settings -> Integrations alongside the fields that ARE editable there."""
-    return {
-        "HTTP_PORT":     os.getenv("HTTP_PORT", "8080"),
-        "HTTPS_PORT":    os.getenv("HTTPS_PORT", "8443"),
-        "WS_PORT":       os.getenv("WS_PORT", "8765"),
-        "WSS_PORT":      os.getenv("WSS_PORT", "8766"),
-        "HTTPS_ENABLED": os.getenv("HTTPS_ENABLED", "true"),
-        "AUTH_ENABLED":  os.getenv("AUTH_ENABLED", "true"),
-        "DATA_DIR":      str(DATA_DIR),
-    }
 
 
 def ensure_ssl_cert() -> bool:
@@ -91,8 +58,8 @@ def ensure_ssl_cert() -> bool:
         return False
 
 
-class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPRequestHandler):
-    """Serve the frontend (web/build) and handle /api/ calls."""
+class SPHandler(SimpleHTTPRequestHandler):
+    """The compatibility fallback (unknown paths only)."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(http_common.WEB_BUILD_DIR), **kwargs)
@@ -109,17 +76,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
         path = getattr(self, "path", "").split("?", 1)[0]
         diagnostics.record("http", str(status), f"{method} {path}")
 
-    def _send_text(self, status: int, text: str) -> None:
-        self._record_server_error(status)
-        body = text.encode()
-        self.send_response(status)
-        self.send_header("Content-Type", "text/plain; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    # ── Auth helpers ─────────────────────────────────────────────────────────
-
     def _check_auth(self) -> bool:
         if _auth_ok(self):
             return True
@@ -131,395 +87,26 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
             self.end_headers()
         return False
 
-    def _require(self, perm: str) -> bool:
-        """Authenticated AND the user's role grants `perm`. Sends 401 (not
-        logged in) or 403 (logged in, lacks the permission) and returns False
-        otherwise. When login is off, or a single open/admin session has no
-        bound identity, this is just the login check."""
-        if not self._check_auth():
-            return False
-        if has_permission(self, perm):
-            return True
-        self._json({"error": "forbidden", "need": perm}, 403)
-        return False
-
-    def _can_see_printer(self, printer_id: str) -> bool:
-        """Whether the signed-in user is allowed to see/act on this printer.
-        Login off or no bound identity (single-admin/tests) → yes."""
-        if not AUTH_ENABLED:
-            return True
-        user = current_user(self)
-        if not user:
-            return True
-        return users.can_see_printer(user, printer_id)
-
-    def _me_profile(self) -> dict:
-        """Everything the signed-in user's "Me" page shows (only their own data)."""
-        user = current_user(self)
-        ids = self._visible_printer_ids()
-        u = users.get_user(user) if user else None
-        roles = {r["name"]: r for r in users.list_roles()}
-        role = roles.get((u or {}).get("role", ""))
-        perms = users.permissions_for(user) if user else set(users.PERMISSION_KEYS)
-        own = push.user_event_choices(user) if user else None
-        if own is not None:
-            events_on = sum(1 for v in own.values() if v)
-        else:
-            events_on = sum(1 for v in push.load_notif_settings().values() if isinstance(v, dict) and v.get("enabled"))
-        visible = [{"id": pid, "name": p.name} for pid, p in state.printers.items() if pid in ids]
-        return me.profile(
-            user, role=role, permission_labels=dict(users.PERMISSIONS), permissions=perms,
-            printers=sorted(visible, key=lambda x: x["name"].lower()),
-            all_printers=len(visible) == len(state.printers),
-            jobs=job_queue.list_jobs(),
-            commands=control.read_log(ids, {pid: p.name for pid, p in state.printers.items()}, limit=200),
-            subs=list(push._push_subs),
-            history=self._visible_history(persistence.load_history()),
-            events_own=own is not None, events_on=events_on,
-            channels_on=len(user_channels.active(user)) if user else 0,
-            sessions=auth.user_session_count(user) if user else 0)
-
-    def _visible_printer_ids(self) -> set:
-        if not AUTH_ENABLED:
-            return set(state.printers)
-        user = current_user(self)
-        if not user:
-            return set(state.printers)
-        return users.visible_printer_ids(user, list(state.printers))
-
-    def _visible_history_printer_ids(self) -> set | None:
-        """The history printer ids this caller may see, or None when login is
-        off/unbound (no filtering). Derived from the history itself so removed
-        or offline printers keep their prints."""
-        if not AUTH_ENABLED:
-            return None
-        user = current_user(self)
-        if not user:
-            return None
-        # Include configured printers too: a print finishing between this query
-        # and the history load on a newly seen printer must not be omitted.
-        candidates = persistence.history_printer_ids() | set(state.printers)
-        return users.visible_printer_ids(user, candidates)
-
-    def _visible_history(self, history: list) -> list:
-        """Only the prints of printers this caller may see.
-
-        The candidates come from the history itself, not from the connected
-        printers, so a printer that was removed or is offline keeps its prints
-        with the users who may see it. An entry with no printer id (older
-        history) is left in: it cannot be attributed to one.
-        """
-        visible = self._visible_history_printer_ids()
-        if visible is None:
-            return history
-        scope = visibility.PrinterScope(frozenset(visible))
-        return [e for e in history if scope.allows(e.get("printer_id"))]
-
-    def _token_printer_scope(self):
-        """What a key made in this session may see: "*" when the caller sees
-        every printer (login off, no bound identity, or an all-printer role),
-        else the printer ids their role or own override allows."""
-        if not AUTH_ENABLED:
-            return users.ALL_PRINTERS
-        user = current_user(self)
-        if not user:
-            return users.ALL_PRINTERS
-        return users.printer_scope_for(user, state.printers)
-
     def _session_cookie(self, token: str, clear: bool = False) -> str:
         is_secure = SECURE_COOKIES or getattr(self.server, "_is_https", False)
         return auth.session_cookie(token, clear=clear, secure=is_secure)
 
-    def _read_body(self) -> bytes | None:
-        raw = int(self.headers.get("Content-Length", 0))
-        if raw > MAX_BODY:
-            self._json({"error": "Request body too large"}, 413)
-            return None
-        return self.rfile.read(raw) if raw else None
-
-    # ── HTTP verbs ────────────────────────────────────────────────────────────
+    def _not_found(self):
+        if not self._check_auth():
+            return
+        self._json({"error": "Not found"}, 404)
 
     def do_GET(self):
-        if self.path == "/api/notification-settings":
-            if not self._check_auth():
-                return
-            self._handle_notification_settings_get()
-            return
-
-        if not self._check_auth():
-            return
-
-        if self.path == "/api/my-notifications":
-            self._handle_my_notifications_get()
-        elif self.path == "/api/me":
-            self._json(self._me_profile())
-        elif self.path == "/api/my-channels":
-            self._handle_my_channels_get()
-        elif self.path == "/api/features":
-            self._json(describe_all_features())
-        elif self.path == "/api/onboarding":
-            if self._require("settings.manage"):
-                self._handle_onboarding_get()
-        elif self.path.split("?")[0] == "/api/ui":
-            self._handle_ui_get()
-        elif self.path.split("?")[0] == "/api/plugins":
-            if self._require("settings.manage"):
-                self._handle_plugin_list()
-        elif (self.path.split("?")[0].startswith("/api/plugins/")
-              and self.path.split("?")[0].endswith("/settings")):
-            if self._require("settings.manage"):
-                path = self.path.split("?")[0]
-                rest = path[len("/api/plugins/"):-len("/settings")]
-                if "/" in rest or not rest:
-                    self._json({"error": "Not found"}, 404)
-                else:
-                    self._handle_plugin_settings_get(urllib.parse.unquote(rest))
-        elif self.path.split("?")[0] == "/api/diagnostics":
-            self._handle_diagnostics()
-        elif self.path.split("?")[0] == "/api/storage":
-            self._handle_storage()
-        elif self.path.split("?")[0] == "/api/forensics":
-            self._handle_forensics_status()
-        elif self.path.split("?")[0] == "/api/forensics/recent":
-            self._handle_forensics_recent()
-        elif self.path.split("?")[0] == "/api/forensics/export":
-            self._handle_forensics_export()
-        elif self.path.split("?")[0].startswith("/api/forensics/captures/"):
-            self._handle_forensics_capture_get()
-        elif self.path == "/api/integrations":
-            if self._require("settings.manage"):
-                self._json({
-                    "fields": config.describe_all(),
-                    "tests": {k: config.last_test_result(k) for k in ("spoolman", "spaghetti", *notifiers.CHANNELS)},
-                    "server_settings": _server_settings_readonly(),
-                })
-        elif self.path == "/api/update-status":
-            self._json(update_check.footer_notices())
-        elif self.path == "/api/api-tokens":
-            if self._require("apitokens.manage"):
-                self._json({"tokens": api_tokens.list_tokens(), "max": api_tokens.MAX_TOKENS})
-        elif self.path == "/api/users":
-            if self._require("users.manage"):
-                self._handle_users_list()
-        elif self.path == "/api/roles":
-            if self._require("users.manage"):
-                self._handle_roles_list()
-        elif self.path == "/api/security-status":
-            import auth
-            self._json({"auth_enabled": bool(auth.AUTH_ENABLED)})
-        elif self.path == "/api/service":
-            self._handle_service_get()
-        elif self.path == "/api/backup" or self.path.startswith("/api/backup?"):
-            # A backup holds printer access codes, password hashes and the push key.
-            if self._require("backup.manage"):
-                self._handle_backup_download()
-        elif self.path == "/api/backups":
-            if not self._require("backup.manage"):
-                return
-            if not is_enabled("backup"):
-                self._json({"error": "feature_disabled", "feature": "backup"}, 403)
-                return
-            self._json(list_auto_backups())
-        elif self.path.startswith("/api/backups/"):
-            if self._require("backup.manage"):
-                self._handle_backup_file_download()
-        else:
-            self._json({"error": "Not found"}, 404)
-
-    def do_PATCH(self):
-        if not self._check_auth():
-            return
-        if self.path == "/api/features":
-            if self._require("settings.manage"):
-                self._handle_patch_features()
-            return
-        plugin_settings = self.path.split("?")[0]
-        if (plugin_settings.startswith("/api/plugins/")
-                and plugin_settings.endswith("/notify")):
-            if self._require("settings.manage"):
-                rest = plugin_settings[len("/api/plugins/"):-len("/notify")]
-                if "/" in rest or not rest:
-                    self._json({"error": "Not found"}, 404)
-                else:
-                    self._handle_plugin_notify_patch(urllib.parse.unquote(rest))
-            return
-        if (plugin_settings.startswith("/api/plugins/")
-                and plugin_settings.endswith("/settings")):
-            if self._require("settings.manage"):
-                rest = plugin_settings[len("/api/plugins/"):-len("/settings")]
-                if "/" in rest or not rest:
-                    self._json({"error": "Not found"}, 404)
-                else:
-                    self._handle_plugin_settings_patch(urllib.parse.unquote(rest))
-            return
-        if self.path == "/api/integrations":
-            if self._require("settings.manage"):
-                self._handle_patch_integrations()
-            return
-        if self.path == "/api/my-channels":
-            self._handle_my_channels_update()
-            return
-        if self.path.startswith("/api/users/"):
-            if self._require("users.manage"):
-                self._handle_users_update(urllib.parse.unquote(self.path[len("/api/users/"):]))
-            return
-        if self.path.startswith("/api/roles/"):
-            if self._require("users.manage"):
-                self._handle_roles_update(urllib.parse.unquote(self.path[len("/api/roles/"):]))
-            return
-        self._json({"error": "Not found"}, 404)
-
-    def do_DELETE(self):
-        if not self._check_auth():
-            return
-        if self.path.startswith("/api/me/devices/"):
-            # Remove one of the signed-in user's own push devices.
-            dev = self.path.rsplit("/", 1)[-1]
-            user = current_user(self)
-            before = len(push._push_subs)
-            push._push_subs[:] = [x for x in push._push_subs
-                                  if not (x.get("owner", "") == user and me.device_id(x.get("endpoint", "")) == dev)]
-            if len(push._push_subs) == before:
-                self._json({"error": "No such device"}, 404)
-                return
-            push._save_subs()
-            self._json({"ok": True})
-            return
-        if self.path.startswith("/api/forensics/captures/"):
-            self._handle_forensics_capture_delete()
-            return
-        if self.path.startswith("/api/forensics/sessions/"):
-            self._handle_forensics_delete()
-            return
-        if self.path.startswith("/api/plugins/install/"):
-            token = urllib.parse.unquote(self.path.split("?")[0][len("/api/plugins/install/"):])
-            if not token or "/" in token:
-                self._json({"error": "Not found"}, 404)
-            elif self._require("plugins.install"):
-                self._handle_plugin_install_discard(token)
-            return
-        if self.path.startswith("/api/plugins/"):
-            if not self._require("plugins.install"):
-                return
-            plugin_id = urllib.parse.unquote(self.path.split("?")[0][len("/api/plugins/"):])
-            if not plugin_id or "/" in plugin_id:
-                self._json({"error": "Not found"}, 404)
-                return
-            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            remove_data = (query.get("data", ["0"])[0] or "").lower() in ("1", "true", "yes")
-            self._handle_plugin_uninstall(plugin_id, remove_data)
-            return
-        if self.path.startswith("/api/service/"):
-            if self._require("maintenance"):
-                self._handle_service_delete()
-            return
-        if self.path.startswith("/api/users/"):
-            if self._require("users.manage"):
-                self._handle_users_delete(urllib.parse.unquote(self.path[len("/api/users/"):]))
-            return
-        if self.path.startswith("/api/roles/"):
-            if self._require("users.manage"):
-                self._handle_roles_delete(urllib.parse.unquote(self.path[len("/api/roles/"):]))
-            return
-        if self.path.startswith("/api/api-tokens/"):
-            if not self._require("apitokens.manage"):
-                return
-            ok = api_tokens.revoke(urllib.parse.unquote(self.path[len("/api/api-tokens/"):]))
-            self._json({"ok": True} if ok else {"error": "No such key"}, 200 if ok else 404)
-            return
-        self._json({"error": "Not found"}, 404)
+        self._not_found()
 
     def do_POST(self):
-        if not self._check_auth():
-            return
+        self._not_found()
 
-        if self.path == "/api/users":
-            if self._require("users.manage"):
-                self._handle_users_create()
-        elif self.path == "/api/roles":
-            if self._require("users.manage"):
-                self._handle_roles_create()
-        elif self.path == "/api/me/sign-out-others":
-            user = current_user(self)
-            if not user:
-                self._json({"error": "Not signed in"}, 400)
-                return
-            n = auth.sign_out_other_sessions(user, auth._parse_sid(self.headers.get("Cookie", "")))
-            self._json({"ok": True, "signed_out": n})
-        elif self.path == "/api/onboarding":
-            if self._require("settings.manage"):
-                self._handle_onboarding_post()
-        elif self.path == "/api/push-subscribe":
-            self._handle_push_subscribe()
-        elif self.path == "/api/push-unsubscribe":
-            self._handle_push_unsubscribe()
-        elif self.path.split("?")[0] == "/api/forensics/start":
-            self._handle_forensics_start()
-        elif self.path.split("?")[0] == "/api/forensics/stop":
-            self._handle_forensics_stop()
-        elif self.path.split("?")[0] == "/api/forensics/captures/enabled":
-            self._handle_forensics_captures_enabled()
-        elif self.path == "/api/notification-settings":
-            # The shared settings (thresholds, photos, shared channels' events).
-            if self._require("settings.manage"):
-                self._handle_notif_settings()
-        elif self.path == "/api/my-notifications":
-            self._handle_my_notifications_set()
-        elif self.path.startswith("/api/my-channels/") and self.path.endswith("/test") \
-                and self.path.split("/")[3] in notifiers.USER_CHANNELS:
-            self._handle_my_channel_test(self.path.split("/")[3])
-        elif self.path == "/api/push-test":
-            self._handle_push_test()
-        elif self.path in ("/api/service/tasks", "/api/service/log", "/api/service/hours"):
-            if self._require("maintenance"):
-                self._handle_service_post(self.path.rsplit("/", 1)[1])
-        elif self.path == "/api/api-tokens":
-            if self._require("apitokens.manage"):
-                self._handle_create_api_token()
-        elif self.path.split("?")[0].startswith("/api/api-tokens/") \
-                and self.path.split("?")[0].endswith("/rotate"):
-            if self._require("apitokens.manage"):
-                self._handle_rotate_api_token()
-        elif self.path == "/api/integrations/spoolman/test":
-            if self._require("settings.manage"):
-                self._handle_test_spoolman()
-        elif self.path == "/api/integrations/spaghetti/test":
-            if self._require("settings.manage"):
-                self._handle_test_spaghetti()
-        elif self.path == "/api/update-skip":
-            self._handle_update_skip()
-        elif self.path == "/api/dataset/label":
-            self._handle_dataset_label()
-        elif self.path.startswith("/api/integrations/") and self.path.endswith("/test") \
-                and self.path.split("/")[3] in notifiers.CHANNELS:
-            if self._require("settings.manage"):
-                self._handle_test_notifier(self.path.split("/")[3])
-        elif self.path == "/api/restore":
-            if self._require("backup.manage"):
-                self._handle_restore()
-        elif self.path.split("?")[0] == "/api/plugins/install":
-            if self._require("plugins.install"):
-                self._handle_plugin_install_upload()
-        elif self.path.split("?")[0].startswith("/api/plugins/install/"):
-            token = urllib.parse.unquote(
-                self.path.split("?")[0][len("/api/plugins/install/"):])
-            if not token or "/" in token:
-                self._json({"error": "Not found"}, 404)
-            elif self._require("plugins.install"):
-                self._handle_plugin_install_confirm(token)
-        elif (self.path.split("?")[0].startswith("/api/plugins/")
-              and "/actions/" in self.path.split("?")[0]):
-            path = self.path.split("?")[0]
-            rest = path[len("/api/plugins/"):]
-            plugin_id, _, action_key = rest.partition("/actions/")
-            if (not plugin_id or not action_key or "/" in plugin_id
-                    or "/" in action_key):
-                self._json({"error": "Not found"}, 404)
-            else:
-                self._handle_plugin_action(urllib.parse.unquote(plugin_id),
-                                           urllib.parse.unquote(action_key))
-        else:
-            self._json({"error": "Not found"}, 404)
+    def do_PATCH(self):
+        self._not_found()
+
+    def do_DELETE(self):
+        self._not_found()
 
     def do_OPTIONS(self):
         self.send_response(200)
@@ -527,16 +114,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
         self.end_headers()
-
-    # ── Complex POST handlers ─────────────────────────────────────────────────
-
-    # ── Backup / restore ─────────────────────────────────────────────────────
-
-    # ── Feature flags ─────────────────────────────────────────────────────────
-
-    # ── Integrations config ──────────────────────────────────────────────────
-
-    # ── Response helper ───────────────────────────────────────────────────────
 
     def _json(self, data, code: int = 200):
         log.debug("[HTTP] %s %s -> %s", self.command, self.path.split("?")[0], code)
@@ -546,6 +123,6 @@ class SPHandler(ExternalRoutesMixin, AdminMixin, ForensicsMixin, SimpleHTTPReque
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         if getattr(self, "_cors", False):
-            self.send_header("Access-Control-Allow-Origin", "*")   # token-only API: no cookies involved
+            self.send_header("Access-Control-Allow-Origin", "*")  # token-only API: no cookies involved
         self.end_headers()
         self.wfile.write(body)
