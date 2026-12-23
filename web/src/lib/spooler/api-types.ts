@@ -32,3 +32,20 @@ export type TraySpool = Schemas['TraySpool'];
 export type CanvasTray = Schemas['CanvasTray'];
 export type GcodeEvent = Schemas['GcodeEvent'];
 export type Reason = Schemas['Reason'];
+
+// UI REST: queue, planned starts and print requests (#184 slice 4 group 2).
+export type QueueJob = Schemas['QueueJob'];
+export type QueueList = Schemas['QueueList'];
+export type QueueJobResponse = Schemas['QueueJobResponse'];
+export type QueuePrintInfo = Schemas['QueuePrintInfo'];
+export type QueueColorTool = Schemas['QueueColorTool'];
+export type QuietHoursSummary = Schemas['QuietHoursSummary'];
+export type PlannedResponse = Schemas['PlannedResponse'];
+export type OkResponse = Schemas['OkResponse'];
+export type PrintRequest = Schemas['PrintRequest'];
+export type PrintRequestFile = Schemas['PrintRequestFile'];
+export type PrintRequestJob = Schemas['PrintRequestJob'];
+export type PrintRequestEstimate = Schemas['PrintRequestEstimate'];
+export type PrintRequestHistoryEntry = Schemas['PrintRequestHistoryEntry'];
+export type PrintRequestList = Schemas['PrintRequestList'];
+export type PrintRequestResponse = Schemas['PrintRequestResponse'];

@@ -45,11 +45,17 @@ def test_openapi_documents_the_ported_surfaces_with_tags():
         "/api/camera/{printer_id}", "/api/snapshot/{entry_id}",
         "/api/thumbnail/{rest}", "/spoolman", "/spoolman/{rest}",
         "/api/v1/{rest}", "/api/spoolman", "/api/spoolman/{rest}",
+        "/api/queue", "/api/queue/upload", "/api/queue/from-printer",
+        "/api/queue/{job_id}", "/api/queue/{job_id}/thumbnail",
+        "/api/queue/{job_id}/again", "/api/queue/{printer_id}/confirm",
+        "/api/planned/{printer_id}", "/api/requests",
+        "/api/requests/{req_id}", "/api/requests/{req_id}/files",
+        "/api/requests/{req_id}/files/{name}",
     ):
         assert path in spec["paths"], path
     tags = {tag["name"] for tag in spec.get("tags", [])}
     assert {"external", "octoprint", "moonraker",
-            "printers", "control", "camera", "proxy"} <= tags
+            "printers", "control", "camera", "proxy", "queue", "requests"} <= tags
     for path, methods in spec["paths"].items():
         for method, operation in methods.items():
             assert "422" not in operation.get("responses", {}), (method, path)
@@ -97,5 +103,44 @@ def test_openapi_schema_names_the_ui_printer_contract():
     ):
         operation = spec["paths"][path][method]
         assert operation["tags"] == [tag]
+        assert operation["responses"]["default"]["content"]["application/json"][
+            "schema"]["$ref"] == "#/components/schemas/ErrorResponse"
+
+
+def test_openapi_schema_names_the_ui_queue_and_requests_contract():
+    spec = json.loads(COMMITTED.read_text())
+    schemas = spec["components"]["schemas"]
+    assert {"QueueJob", "QueueList", "QueueJobResponse", "QueuePrintInfo",
+            "QueueColorTool", "QuietHoursSummary", "PlannedPrint",
+            "PlannedResponse", "OkResponse", "PrintRequest", "PrintRequestList",
+            "PrintRequestResponse", "PrintRequestFile", "PrintRequestJob",
+            "PrintRequestEstimate", "PrintRequestHistoryEntry"} <= set(schemas)
+    assert {"id", "status", "filename", "print_info", "quiet_hours_wait"} <= set(
+        schemas["QueueJob"]["properties"])
+    assert {"id", "status"} <= set(schemas["QueueJob"]["required"])
+    assert {"id", "title", "stage", "created_at"} <= set(
+        schemas["PrintRequest"]["required"])
+    assert {"jobs", "quiet_hours"} <= set(schemas["QueueList"]["required"])
+    for path, method, tag in (
+        ("/api/queue", "get", "queue"),
+        ("/api/queue/upload", "post", "queue"),
+        ("/api/queue/from-printer", "post", "queue"),
+        ("/api/queue/{job_id}", "patch", "queue"),
+        ("/api/queue/{job_id}", "delete", "queue"),
+        ("/api/queue/{job_id}/thumbnail", "get", "queue"),
+        ("/api/queue/{job_id}/again", "post", "queue"),
+        ("/api/queue/{printer_id}/confirm", "post", "queue"),
+        ("/api/planned/{printer_id}", "post", "queue"),
+        ("/api/planned/{printer_id}", "delete", "queue"),
+        ("/api/requests", "get", "requests"),
+        ("/api/requests", "post", "requests"),
+        ("/api/requests/{req_id}", "patch", "requests"),
+        ("/api/requests/{req_id}", "delete", "requests"),
+        ("/api/requests/{req_id}/files", "post", "requests"),
+        ("/api/requests/{req_id}/files/{name}", "get", "requests"),
+    ):
+        operation = spec["paths"][path][method]
+        assert operation["tags"] == [tag]
+        assert "422" not in operation["responses"]
         assert operation["responses"]["default"]["content"]["application/json"][
             "schema"]["$ref"] == "#/components/schemas/ErrorResponse"

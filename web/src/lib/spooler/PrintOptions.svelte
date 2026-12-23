@@ -22,9 +22,9 @@
 	// A queue job reads like a file: its name, and what the slicer wrote (job_queue.print_info).
 	const f = $derived<PrinterFile | null>(
 		job
-			? { path: job.filename ?? '', name: job.filename, print_time: job.print_info?.print_time ?? undefined, layers: job.print_info?.layers ?? undefined,
+			? { path: job.filename ?? '', name: job.filename ?? undefined, print_time: job.print_info?.print_time ?? undefined, layers: job.print_info?.layers ?? undefined,
 				filament_g: job.print_info?.filament_g ?? undefined,
-				color_map: (job.print_info?.color_map ?? []).map((t, i) => ({ t: t.t ?? i, color: t.color, name: t.name })) }
+				color_map: (job.print_info?.color_map ?? []).map((t, i) => ({ t: t.t ?? i, color: t.color ?? undefined, name: t.name ?? undefined })) }
 			: live.printFile
 	);
 	const printerId = $derived(job ? job.assigned_printer_id : live.filesFor);

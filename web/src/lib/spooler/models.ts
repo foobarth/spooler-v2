@@ -1,8 +1,12 @@
 // The parts of Spooler's payloads this frontend reads. Spooler sends more;
 // see PrinterConnection.to_dict() in printers/base.py for the full shape.
 
+import type { QueueColorTool } from './api-types';
 export type {
 	CanvasTray, GcodeEvent, Printer, Reason, TraySpool
+} from './api-types';
+export type {
+	PrintRequest, QuietHoursSummary, QueueJob
 } from './api-types';
 
 // A Spoolman spool, as /api/spoolman/api/v1/spool returns it.
@@ -23,80 +27,7 @@ export type Spool = {
 
 // A queue job as /api/queue sends it (job_queue.py).
 export type QueueStatus = 'queued' | 'assigned' | 'printing' | 'done' | 'error' | 'stopped' | 'cancelled';
-export type QueueTool = { t?: number; color?: string; name?: string; g?: number | null };
-export type QueueJob = {
-	id: string;
-	status: QueueStatus | string;
-	inbox?: boolean;
-	// A waiting job: a free printer it can start on now instead of the job ready there.
-	ready_on?: string | null;
-	/** Why quiet hours hold this waiting job back, or null when they don't. */
-	quiet_hours_wait?: string | null;
-	/** A free matching printer a manual override can start this queued job on. */
-	quiet_hours_override_on?: string | null;
-	/** Set on the copy passed to the start dialog when starting outside quiet hours. */
-	quiet_hours_override?: boolean;
-	source?: 'upload' | 'printer_file' | string;
-	filename?: string;
-	added_at?: string;
-	owner?: string | null;
-	via?: string | null;
-	printer_type?: string | null;
-	printer_id?: string | null;
-	assigned_printer_id?: string | null;
-	material?: string | null;
-	colour?: string | null;
-	quantity?: number;
-	priority?: number;
-	due?: number | null;
-	/** Earliest time the queue may hand this job to a printer (#327). */
-	not_before?: number | null;
-	/** Time it should be finished by (#327); the queue holds it until the latest start. */
-	finish_by?: number | null;
-	project?: string | null;
-	reference?: string | null;
-	note?: string | null;
-	result?: 'ok' | 'failed' | null;
-	error?: string | null;
-	filament_warning?: string | null;
-	thumbnail?: boolean | string | null;
-	history_id?: string | null;
-	print_id?: string | null;
-	run_of?: string | null;
-	gcode_filament_type?: string | null;
-	print_info?: {
-		print_time?: number | null;
-		filament_g?: number | null;
-		filament_m?: number | null;
-		layers?: number | null;
-		layer_height?: number | null;
-		color_map?: QueueTool[];
-	};
-};
-
-// A print request (print_requests.py), as /api/requests sends it.
-export type PrintRequest = {
-	id: string;
-	title: string;
-	stage: 'new' | 'approved' | 'queued' | 'printing' | 'done' | 'declined' | string;
-	created_at: string;
-	owner?: string | null;
-	name?: string;
-	email?: string;
-	link?: string;
-	note?: string;
-	colour?: string;
-	material?: string;
-	quantity?: number;
-	needed_by?: number | null;
-	files?: { name: string; size?: number }[];
-	reply?: string;
-	problem?: string;
-	notify?: boolean;
-	job_id?: string | null;
-	job?: { id: string; filename?: string; status: string; printer_id?: string | null } | null;
-	estimate?: { start: number | null; end: number | null } | null;
-};
+export type QueueTool = QueueColorTool;
 
 // A webhook or power button (buttons.py), as this user may see it.
 export type SpoolerButton = {
@@ -121,18 +52,6 @@ export type SpoolerButton = {
 	auto_off?: boolean;
 	auto_off_delay_min?: number | null;
 	auto_off_mode?: 'always' | 'quiet_hours';
-};
-
-// Summary of the global quiet-hours window sent with /api/queue.
-export type QuietHoursSummary = {
-	enabled: boolean;
-	/** Whether the queue is limited to the window (quiet_hours.queue). */
-	queue: boolean;
-	start: string;
-	end: string;
-	timezone: string;
-	/** Whether the window is open right now (start inclusive, end exclusive). */
-	open: boolean;
 };
 
 // Answers to Detect, Load switches and Test on the button settings page.
