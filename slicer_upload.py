@@ -18,6 +18,7 @@ straight in the queue. A folder in the name ("Garmin/stand.gcode", or the
 printer model the slicer wrote in the file.
 """
 
+import asyncio
 import re
 import uuid
 from pathlib import Path
@@ -168,6 +169,24 @@ def read_upload(handler) -> tuple[dict, str, Path]:
                                         uploads.UPLOAD_DIR)
     finally:
         body.unlink(missing_ok=True)
+    if found is None:
+        raise MultipartError("No file in the upload")
+    filename, part = found
+    return fields, filename, part
+
+
+async def read_upload_async(request) -> tuple[dict, str, Path]:
+    """The ASGI counterpart of read_upload: stream the multipart body to disk,
+    then split it in a worker thread so the event loop stays free."""
+    length = int(request.headers.get("Content-Length", 0) or 0)
+    body = await uploads.save_stream_async(request.stream(), length, "slicer-body")
+    try:
+        fields, found = await asyncio.to_thread(
+            split_multipart, body,
+            boundary_of(request.headers.get("Content-Type", "")),
+            uploads.UPLOAD_DIR)
+    finally:
+        await asyncio.to_thread(body.unlink, missing_ok=True)
     if found is None:
         raise MultipartError("No file in the upload")
     filename, part = found

@@ -1,8 +1,9 @@
 // First-run setup checklist (#376): the admin's "Set up Spooler" card on the dashboard.
 // Whether a step is done comes from the server (what is configured), never from clicks here.
 
-export type StepKey = 'printer' | 'spoolman' | 'notifications' | 'users';
-export type OnboardingStatus = { show: boolean; steps: Record<StepKey, boolean> };
+import type { OnboardingStatus } from './api-types';
+export type { OnboardingStatus };
+export type StepKey = keyof OnboardingStatus['steps'];
 
 const KEYS: StepKey[] = ['printer', 'spoolman', 'notifications', 'users'];
 

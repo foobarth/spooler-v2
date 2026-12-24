@@ -6,19 +6,20 @@ If one of these fails, you are about to break somebody's integration: add a
 field instead, or introduce /api/external/v2.
 """
 
-import io
+import asyncio
 import json
 import sqlite3
 from pathlib import Path
 
+import httpx
 import pytest
 
 import api_tokens
 import features
-import http_handler
 import http_external
 import persistence
 import state
+import transport
 
 S, N, B, NULL = str, (int, float), bool, type(None)
 A, E = "a" * 32, "e" * 32          # a finished print with everything, a failed one with little
@@ -66,20 +67,18 @@ def conforms(obj, schema, where="response"):
 
 
 def call(method, path, key=None, body=None, length=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
     raw = json.dumps(body).encode() if body is not None else b""
-    hdrs = {"Authorization": f"Bearer {key}" if key else "",
-            "Content-Length": str(len(raw)) if length is None else length}
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    head, _, payload = out.partition(b"\r\n\r\n")
-    hdr = {l.split(b": ", 1)[0].decode().lower(): l.split(b": ", 1)[1].decode() for l in head.split(b"\r\n")[1:]}
-    return int(head.split(b" ")[1]), hdr, payload
+    headers = {"Authorization": f"Bearer {key}" if key else "",
+               "Content-Length": str(len(raw)) if length is None else length}
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+    r = asyncio.run(go())
+    hdr = {k.lower(): v for k, v in r.headers.items()}
+    return r.status_code, hdr, r.content
 
 
 def jcall(*a, **k):

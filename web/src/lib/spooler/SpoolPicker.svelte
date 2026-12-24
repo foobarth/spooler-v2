@@ -9,7 +9,7 @@
 	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Check, ChevronLeft, ChevronRight, CircleOff } from '@lucide/svelte';
 	import { live } from './live.svelte';
-	import type { Printer, Spool } from './types';
+	import type { Printer, Spool } from './models';
 
 	const pick = $derived(live.picker);
 	const printer = $derived(pick ? live.printers[pick.printerId] : undefined);

@@ -1,7 +1,9 @@
 // The spool page's logic, as the previous interface: spools of one kind stacked
 // together, what is low or empty, the filters, where each spool is, and the
 // deductions still waiting for Spoolman. Pure, so it is tested on its own.
-import type { Spool } from './types';
+import type { LedgerItem } from './api-types';
+import type { Spool } from './models';
+export type { LedgerItem } from './api-types';
 
 export const remaining = (s: Spool) => Math.round(s.remaining_weight ?? 0);
 export const total = (s: Spool) => Math.round(s.initial_weight ?? 1000);
@@ -81,26 +83,6 @@ export function spoolSlot(
 }
 
 // ── Deductions waiting for Spoolman (/api/spoolman-ledger) ──
-export type LedgerItem = {
-	id?: string;
-	status: 'pending' | 'sending' | 'failed' | 'sent' | 'discarded' | string;
-	grams?: number;
-	spool_id?: number | null;
-	printer_name?: string;
-	filename?: string;
-	created_at?: number;
-	attempts?: number;
-	next_try_at?: number | null;
-	last_error?: string | null;
-	note?: string | null;
-	history_id?: string;
-	part?: number;
-	/** Sent, but a corrected link asks the person to check it in Spoolman (#142). */
-	check?: string | null;
-	/** Discarded because a corrected link moved it to this spool (#142). */
-	moved_to?: number | null;
-};
-
 export type LedgerGroup = { key: string; items: LedgerItem[]; grams: number };
 
 /** Deductions made while a print ran come in parts (#142): one row per print

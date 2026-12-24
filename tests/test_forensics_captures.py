@@ -18,23 +18,37 @@ def _bundle(data):
         return {n: z.read(n) for n in z.namelist()}
 
 
-def _call(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
-    import http_handler
-    import http_forensics
+def _asgi(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
+    import asyncio
 
-    monkeypatch.setattr(http_handler.SPHandler, "_check_auth", lambda self: True)
-    monkeypatch.setattr(http_handler.SPHandler, "_visible_printer_ids", lambda self: set(visible or set()))
-    monkeypatch.setattr(http_forensics, "has_permission", lambda self, perm: allowed and perm == "maintenance")
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path = method, path
+    import httpx
+    import http_ui_forensics
+    import transport
+
+    async def fake_require(request, perm):
+        if allowed and perm == "maintenance":
+            return None
+        return http_ui_forensics._json({"error": "forbidden", "need": perm}, 403)
+
+    monkeypatch.setattr(http_ui_forensics, "_require", fake_require)
+    monkeypatch.setattr(http_ui_forensics, "_visible_printer_ids_sync",
+                        lambda view: set(visible or set()))
     raw = json.dumps(body).encode() if body is not None else b""
-    h.headers = {"Content-Length": str(len(raw))}
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.send_response = lambda code: setattr(h, "status", code)
-    h.send_header = lambda *args: None
-    h.end_headers = lambda: None
-    getattr(h, f"do_{method}")()
-    return getattr(h, "status", 200), h.wfile.getvalue()
+    headers = {"Content-Length": str(len(raw))}
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    return asyncio.run(go())
+
+
+def _call(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
+    r = _asgi(monkeypatch, method, path, body, allowed=allowed, visible=visible)
+    return r.status_code, r.content
 
 
 def test_probe_registry_is_valid_and_has_open_issue_references():
@@ -100,24 +114,12 @@ def test_capture_download_name_carries_probe_name_timestamp_and_id():
 
 
 def test_http_capture_download_name_carries_the_probe(monkeypatch):
-    import http_handler
-    import http_forensics
-
     forensics.set_captures_enabled(True)
     rec = forensics.capture("pause_unknown", {"print_status_state": "paused"}, printer_id="p1")
-    monkeypatch.setattr(http_handler.SPHandler, "_check_auth", lambda self: True)
-    monkeypatch.setattr(http_handler.SPHandler, "_visible_printer_ids", lambda self: {"p1"})
-    monkeypatch.setattr(http_forensics, "has_permission", lambda self, perm: perm == "maintenance")
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path = "GET", f"/api/forensics/captures/{rec['id']}/download"
-    h.headers = {}
-    h.rfile, h.wfile = io.BytesIO(b""), io.BytesIO()
-    headers = {}
-    h.send_response = lambda code: setattr(h, "status", code)
-    h.send_header = lambda name, value: headers.__setitem__(name.lower(), value)
-    h.end_headers = lambda: None
-    h.do_GET()
-    assert h.status == 200 and _bundle(h.wfile.getvalue())["manifest.json"]
+    r = _asgi(monkeypatch, "GET", f"/api/forensics/captures/{rec['id']}/download",
+              visible={"p1"})
+    headers = {k.lower(): v for k, v in r.headers.items()}
+    assert r.status_code == 200 and _bundle(r.content)["manifest.json"]
     assert re.fullmatch(
         rf'attachment; filename="spooler-diagnostic-capture-pause-unknown-\d{{8}}-\d{{6}}-{rec["id"]}\.zip"',
         headers["content-disposition"])

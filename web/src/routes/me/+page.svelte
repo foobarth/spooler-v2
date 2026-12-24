@@ -13,25 +13,9 @@
 	import { ask } from '#lib/spooler/confirm.svelte.js';
 	import { signOut } from '#lib/spooler/account.js';
 	import { theme } from '#lib/spooler/theme.svelte.js';
+	import type { MeProfile } from '#lib/spooler/api-types.js';
 
-	type Me = {
-		user: string | null;
-		role: { name?: string; label?: string };
-		stats: {
-			prints: number; complete: number; success_rate: number | null; grams: number; hours: number; favourite_material?: string;
-			first_at?: number | string; longest_s?: number; longest_file?: string; biggest_g?: number; biggest_file?: string;
-			favourite_printer?: string; favourite_printer_prints?: number;
-			milestones: { title: string; reached: boolean; progress: number }[];
-		};
-		all_printers: boolean;
-		printers: { name: string }[];
-		permissions: { key: string; label: string }[];
-		notifications: { events_on: number; own_events: boolean; channels_on: number };
-		devices: { id: string; name: string; added?: number | string }[];
-		jobs: { filename?: string; status?: string; printer?: string; via?: string | null }[];
-		commands: { action: string; params?: Record<string, string | number>; printer: string; time: number; result: string }[];
-		sessions: number;
-	};
+	type Me = MeProfile;
 
 	let me = $state<Me | null>(null);
 	let error = $state<string | null>(null);

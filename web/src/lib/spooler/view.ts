@@ -1,7 +1,7 @@
 // Turns Spooler's payloads into what the printer card shows. Pure functions,
 // so they can be unit-tested without a browser.
 
-import type { GcodeEvent, Printer, Reason, Spool } from './types';
+import type { GcodeEvent, Printer, Reason, Spool } from './models';
 
 export const STATE: Record<string, { label: string; tone: string; live: boolean }> = {
 	printing: { label: 'Printing', tone: 'bg-info/15 text-info', live: true },
@@ -462,15 +462,15 @@ export function singleSpool(p: Printer, spools: Spool[]): SlotView | null {
 /** The fields the idle card reads from one history entry. Narrower than stats.ts's
  *  HistoryEntry, so this module keeps no dependency on the Stats page. */
 export type LastPrintEntry = {
-	printer_id?: string;
-	filename?: string;
-	timestamp?: string;
+	printer_id?: string | null;
+	filename?: string | null;
+	timestamp?: string | null;
 	end_state?: string | null;
-	completed?: boolean;
-	print_time_s?: number;
+	completed?: boolean | null;
+	print_time_s?: number | null;
 	current_layer?: number | null;
 	total_layers?: number | null;
-	filament_g?: number;
+	filament_g?: number | null;
 };
 
 export type LastPrintView = {

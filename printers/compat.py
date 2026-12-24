@@ -1,11 +1,9 @@
-"""Temporary compatibility adapter for the drivers not yet on the contract.
+"""Temporary compatibility helpers kept until #183 slice 5.
 
-CC1 and CC2 run on the driver contract. PrusaLink and Moonraker keep their
-existing legacy ``PrinterConnection`` subclasses until slice 4, but they are
-described and translated through this adapter so the registry, the canonical
-snapshot and the semantic operations have one seam. Slice 5 deletes this module
-once every built-in driver pushes snapshots and implements the operations
-itself.
+All built-in drivers (CC1, CC2, PrusaLink and Moonraker) run on the driver
+contract, so no protocol uses a compatibility adapter any more.  The shared
+legacy snapshot translation helpers stay until slice 5 removes the legacy
+fallback branches and deletes this module.
 """
 
 from __future__ import annotations
@@ -146,26 +144,7 @@ class CompatibilityAdapter:
         await printer.send_cmd(CMD_STATUS, {})
 
 
-class PrusaCompatibilityAdapter(CompatibilityAdapter):
-    type = "prusa"
-
-    # Bulk delete stays the legacy no-op send_cmd path until slice 4; only the
-    # per-file delete existed before this refactor.
-    async def delete_file(self, printer, filename: str) -> bool:
-        return await printer.delete_file_prusa(filename)
-
-
-class MoonrakerCompatibilityAdapter(CompatibilityAdapter):
-    type = "moonraker"
-
-    async def delete_file(self, printer, filename: str) -> bool:
-        return await printer.delete_file_moonraker(filename)
-
-
-_ADAPTERS: dict[str, CompatibilityAdapter] = {
-    "prusa": PrusaCompatibilityAdapter(),
-    "moonraker": MoonrakerCompatibilityAdapter(),
-}
+_ADAPTERS: dict[str, CompatibilityAdapter] = {}
 
 
 def adapter_for(printer_type: str) -> CompatibilityAdapter | None:

@@ -8,7 +8,7 @@
 	import { HardDrive, LoaderCircle, RefreshCw, TriangleAlert } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { formatBytes, formatWhen, hasReportedStorage } from '#lib/spooler/storage.js';
-	import type { StorageReport } from '#lib/spooler/types.js';
+	import type { StorageReport } from '#lib/spooler/models.js';
 
 	let report = $state<StorageReport | null>(null);
 	let loading = $state(true);

@@ -34,12 +34,20 @@ from starlette.routing import Route
 import auth
 import diagnostics
 import http_common
+import http_external_api
 import http_handler
+import http_moonraker
+import http_ui_admin
+import http_ui_forensics
+import http_ui_printers
+import http_ui_queue
+import http_ui_reports
 import moonraker_host
 import persistence
 import spaghetti
 import state
 import users
+from api_models import ErrorResponse
 from notify.push import WEBPUSH_AVAILABLE, get_public_key
 from spoolman import spoolman_ui_url
 
@@ -373,11 +381,10 @@ def _spaghetti_image(token: str) -> Response:
 
 def _ask_page():
     from features import is_enabled
-    from http_requests import RequestsMixin
 
     if not is_enabled("print_requests"):
         return _response_json({"error": "Not found"}, 404)
-    page = RequestsMixin._ask_page_file()
+    page = http_ui_queue.ask_page_file()
     if page is None:
         return _response_json({"error": "Not found"}, 404)
     data = page.read_bytes()
@@ -465,7 +472,7 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     if path in ("/spoolman", "/spoolman/") or path.startswith("/spoolman/"):
         return None
 
-    if (http_handler.proxy_spoolman_enabled()
+    if (http_ui_printers.proxy_spoolman_enabled()
             and "text/html" in request.headers.get("Accept", "")
             and raw_path not in ("/", "")
             and not Path(bare).suffix):
@@ -481,7 +488,7 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     path_part = raw_path.lstrip("/").split("?")[0] or "index.html"
     if path_part == "changelog.json":
         return _file_response(persistence.CHANGELOG_FILE)
-    if http_handler.proxy_spoolman_enabled() and Path(path_part).suffix:
+    if http_ui_printers.proxy_spoolman_enabled() and Path(path_part).suffix:
         return None
     return Response(status_code=404, content=b"Not Found", media_type="text/plain")
 
@@ -715,6 +722,11 @@ class _FallbackApp:
                 else:
                     await response(scope, receive, send)
                 return
+            if method == "GET":
+                response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
+                if response is not None:
+                    await response(scope, receive, send)
+                    return
         await _delegate(scope, receive, send)
 
 
@@ -802,7 +814,38 @@ async def legacy_browser_handler(websocket: Any) -> None:
 # ── app factory ────────────────────────────────────────────────────────────
 
 def create_app() -> FastAPI:
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="Spooler API",
+        version="3.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        openapi_tags=[
+            {"name": "external", "description": "External API v1 (/api/external/v1)"},
+            {"name": "octoprint", "description": "OctoPrint upload routes for slicers"},
+            {"name": "moonraker", "description": "Moonraker host routes for OrcaSlicer"},
+            {"name": "printers", "description": "UI API: visible printers and driver types"},
+            {"name": "control", "description": "UI API: advanced-control log and idle guard"},
+            {"name": "camera", "description": "UI API: camera streams, snapshots and thumbnails"},
+            {"name": "proxy", "description": "UI proxy: Spoolman API and UI"},
+            {"name": "queue", "description": "UI API: print queue, planned starts and uploads"},
+            {"name": "requests", "description": "UI API: print requests, board and files"},
+            {"name": "history", "description": "UI API: print history, CSV and export"},
+            {"name": "stats", "description": "UI API: print statistics"},
+            {"name": "ledger", "description": "UI API: Spoolman filament ledger"},
+            {"name": "spoolman", "description": "UI API: Spoolman catalogue lookup and import"},
+            {"name": "account", "description": "UI API: Me, onboarding, features and login status"},
+            {"name": "notifications", "description": "UI API: notifications, push and own channels"},
+            {"name": "users", "description": "UI API: users and roles"},
+            {"name": "tokens", "description": "UI API: external API keys"},
+            {"name": "plugins", "description": "UI API: plugins, settings and plugin UI"},
+            {"name": "settings", "description": "UI API: integrations, update notice and dataset labels"},
+            {"name": "service", "description": "UI API: service logbook and reminders"},
+            {"name": "backup", "description": "UI API: backups and restore"},
+            {"name": "diagnostics", "description": "UI API: diagnostics and storage inventory"},
+            {"name": "forensics", "description": "UI API: forensics sessions and diagnostic captures"},
+        ],
+    )
 
     @app.middleware("http")
     async def _cors_options(request: Request, call_next):
@@ -813,6 +856,10 @@ def create_app() -> FastAPI:
                 "Access-Control-Allow-Headers": "Content-Type, Authorization",
             })
         response = await call_next(request)
+        if (request.url.path.startswith("/api/external/")
+                and not request.scope.get("_spooler_delegated")
+                and "access-control-allow-origin" not in response.headers):
+            response.headers["Access-Control-Allow-Origin"] = "*"
         if response.status_code >= 500 and not request.scope.get("_spooler_delegated"):
             _record_error(response.status_code, request.method, request.url.path)
         return response
@@ -841,9 +888,9 @@ def create_app() -> FastAPI:
     app.add_api_route("/api/change-password", _change_password, methods=["POST"])
     app.add_api_route("/api/push-public-key", lambda: _push_public_key(), methods=["GET"])
     app.add_api_route("/api/spaghetti-image/{token}", lambda token: _spaghetti_image(token),
-                      methods=["GET"])
+                      methods=["GET"], responses={"default": {"model": ErrorResponse}})
     app.add_api_route("/api/public/requests/{token}", lambda token: _public_request(token),
-                      methods=["GET"])
+                      methods=["GET"], responses={"default": {"model": ErrorResponse}})
     app.add_api_route("/ask", lambda: _ask_page(), methods=["GET"])
     app.add_api_route("/ask.html", lambda: _ask_page(), methods=["GET"])
     app.add_api_route("/config.js", lambda: _config_js(), methods=["GET"])
@@ -851,6 +898,15 @@ def create_app() -> FastAPI:
 
     app.add_api_websocket_route("/ws", _ws_endpoint)
     app.add_api_websocket_route("/", _ws_endpoint)
+
+    app.include_router(http_external_api.router)
+    app.include_router(http_external_api.octoprint_router)
+    app.include_router(http_moonraker.router)
+    app.include_router(http_ui_printers.router)
+    app.include_router(http_ui_queue.router)
+    app.include_router(http_ui_reports.router)
+    app.include_router(http_ui_admin.router)
+    app.include_router(http_ui_forensics.router)
 
     app.router.routes.append(Route(
         "/{full_path:path}", _FallbackApp(), include_in_schema=False,

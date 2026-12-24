@@ -14,6 +14,7 @@ import pytest
 import auth
 import diagnostics
 import http_handler
+import http_ui_printers
 import persistence
 import state
 import transport
@@ -236,20 +237,17 @@ async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, 
 
 
 async def test_proxied_spoolman_assets_still_reach_the_spoolman_proxy(client, monkeypatch):
+    from starlette.responses import Response
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: True)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     called = []
 
-    def proxy(self, method, path):
+    async def proxy(method, path, body=None):
         called.append((method, path))
-        body = b"png"
-        self.send_response(200)
-        self.send_header("Content-Type", "image/png")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        return Response(content=b"png", status_code=200, headers={
+            "Content-Type": "image/png", "Content-Length": "3"})
 
-    monkeypatch.setattr(http_handler.SPHandler, "_proxy_spoolman_ui", proxy)
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", proxy)
     r = await client.get("/kofi.png")
     assert r.status_code == 200 and r.content == b"png"
     assert called == [("GET", "/kofi.png")]

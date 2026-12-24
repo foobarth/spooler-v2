@@ -1,7 +1,7 @@
 // Planned starts (#313): start a print at a set time, or so it finishes by one.
 // The server (planned.py) keeps a plan's start; the "finish by" arithmetic is
 // here, where the print's time and the printer's warm-up (#315) are known.
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 export type When = 'now' | 'at' | 'by';
 

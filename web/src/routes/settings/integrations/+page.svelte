@@ -15,9 +15,7 @@
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { loadFilamentMeta } from '#lib/spooler/filament-meta.js';
-
-	type Field = { key: string; label: string; type: string; value?: string | number | boolean; set?: boolean; locked?: boolean; source?: 'env' | 'ui' | 'default' };
-	type Test = { ok: boolean; message: string } | null;
+	import type { IntegrationField as Field, IntegrationTestResult as Test } from '#lib/spooler/api-types.js';
 
 	const GROUPS = [
 		{ title: 'MQTT', prefix: 'mqtt.', test: null,

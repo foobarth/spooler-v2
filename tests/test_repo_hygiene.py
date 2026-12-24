@@ -11,6 +11,7 @@ ROOT = Path(__file__).parent.parent
 # package (printers/, power/, ...); #231 moves the remaining groups out one at a
 # time and shrinks this list. server.py stays as the entry point.
 ROOT_MODULES = {
+    "api_models.py",
     "api_tokens.py",
     "auth.py",
     "backup.py",
@@ -29,14 +30,16 @@ ROOT_MODULES = {
     "firmware.py",
     "forensics.py",
     "gcode.py",
-    "http_admin.py",
     "http_common.py",
     "http_external.py",
-    "http_forensics.py",
+    "http_external_api.py",
     "http_handler.py",
     "http_moonraker.py",
-    "http_proxy.py",
-    "http_requests.py",
+    "http_ui_admin.py",
+    "http_ui_forensics.py",
+    "http_ui_printers.py",
+    "http_ui_queue.py",
+    "http_ui_reports.py",
     "idle_guard.py",
     "job_queue.py",
     "ledger.py",
@@ -88,7 +91,10 @@ def test_the_web_sources_do_not_point_at_the_removed_interface():
     import re
     stale = re.compile(r"public/|\bapp-[a-z]+\.js\b")
     found = []
+    generated = ROOT / "web" / "src" / "lib" / "spooler" / "types.ts"
     for path in sorted((ROOT / "web" / "src").rglob("*")):
+        if path == generated:
+            continue        # generated from openapi.json; contains /api/public/requests/
         if path.suffix in (".ts", ".svelte", ".js", ".css") and stale.search(path.read_text()):
             found.append(str(path.relative_to(ROOT)))
     assert found == []

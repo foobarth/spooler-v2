@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PrintRequest, QueueJob } from './types';
+import type { PrintRequest, QueueJob } from './models';
 import { askBody, askProblem, requestBoard, formStartsOpen, inboxCount, inboxRequests, inboxWhat, linkableJobs, requestActions, requestDates, requestHost, requestSteps, requestsBadge, requestWho } from './requests';
 
 const req = (over: Partial<PrintRequest> & { id: string }): PrintRequest => ({ title: 'A thing', stage: 'new', created_at: '2026-12-08T09:00:00', quantity: 1, files: [], ...over });

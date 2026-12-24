@@ -14,7 +14,7 @@
 	import { live } from './live.svelte';
 	import { patchJob, removeJob, printAgain } from './queue-api';
 	import { ask } from './confirm.svelte';
-	import type { QueueJob } from './types';
+	import type { QueueJob } from './models';
 	import {
 		FINISHED, PRIORITIES, STATUS_LABEL, addedText, canEditLabels, dueText, finishAt, timeFromInput, timeToInput,
 		infoText, isWaiting, jobTimeText, labelsFollowPrint, linkedPrinterVisible, priorityLabel, priorityLevel, printerName, requirementsText, usedTools, type Schedule,

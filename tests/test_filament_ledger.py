@@ -590,40 +590,42 @@ async def test_active_state_file_is_cleared_when_the_print_ends(make_printer):
 
 # ── HTTP ─────────────────────────────────────────────────────────────────────
 
-class _Req:
-    def __init__(self, path):
-        self.path, self.out = path, None
+async def _ledger_http(method, path, monkeypatch, body=None):
+    import json
 
-    def _read_body(self):
-        return b""
+    import httpx
 
-    def _json(self, data, code=200):
-        self.out = (code, data)
+    import auth
+    import transport
 
-    def _ledger_changed(self):
-        pass
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    raw = json.dumps(body).encode() if body is not None else b""
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=transport.create_app()),
+            base_url="http://test") as client:
+        r = await client.request(method, path, content=raw)
+    return r.status_code, (r.json() if r.content else None)
 
 
-def test_ledger_http_actions_and_gating(sm):
-    import http_handler
+async def test_ledger_http_actions_and_gating(sm, monkeypatch):
+    features.set_enabled("spoolman", True)
     add()
     sm.script = [{"outcome": "error", "message": "down"}]
     ledger.process_due(sm.use, never, now=NOW)
-    r = _Req("/api/spoolman-ledger")
-    http_handler.SPHandler._handle_ledger_list(r)
-    assert r.out[0] == 200 and r.out[1]["summary"]["unsent"] == 1 and r.out[1]["items"][0]["id"] == "h1:12"
+    status, body = await _ledger_http("GET", "/api/spoolman-ledger", monkeypatch)
+    assert status == 200 and body["summary"]["unsent"] == 1 and body["items"][0]["id"] == "h1:12"
 
-    r = _Req("/api/spoolman-ledger/h1:12/retry")
-    http_handler.SPHandler._handle_ledger_action(r, "retry")
-    assert r.out == (200, {"ok": True}) and ledger.get("h1:12")["next_try_at"] == 0
-    r = _Req("/api/spoolman-ledger/h1:12")
-    http_handler.SPHandler._handle_ledger_action(r, "discard")
-    assert r.out == (200, {"ok": True}) and ledger.get("h1:12")["status"] == "discarded"
-    r = _Req("/api/spoolman-ledger/nope")
-    http_handler.SPHandler._handle_ledger_action(r, "discard")
-    assert r.out[0] == 404
-    assert http_handler.SPHandler._handle_ledger_list._feature_gate == "spoolman"
-    assert http_handler.SPHandler._handle_ledger_action._feature_gate == "spoolman"
+    status, body = await _ledger_http("POST", "/api/spoolman-ledger/h1:12/retry", monkeypatch)
+    assert (status, body) == (200, {"ok": True}) and ledger.get("h1:12")["next_try_at"] == 0
+    status, body = await _ledger_http("DELETE", "/api/spoolman-ledger/h1:12", monkeypatch)
+    assert (status, body) == (200, {"ok": True}) and ledger.get("h1:12")["status"] == "discarded"
+    status, _ = await _ledger_http("DELETE", "/api/spoolman-ledger/nope", monkeypatch)
+    assert status == 404
+    features.set_enabled("spoolman", False)
+    status, body = await _ledger_http("GET", "/api/spoolman-ledger", monkeypatch)
+    assert status == 403 and body == {"error": "feature_disabled", "feature": "spoolman"}
+    status, body = await _ledger_http("POST", "/api/spoolman-ledger/h1:12/retry", monkeypatch)
+    assert status == 403 and body == {"error": "feature_disabled", "feature": "spoolman"}
 
 
 @pytest.mark.asyncio
@@ -1017,23 +1019,22 @@ async def test_a_printer_without_slots_waits_for_the_end_when_its_spool_is_unkno
     assert ledger.all_entries() == []
 
 
-def test_the_ledger_list_carries_the_sent_parts_of_a_print_still_listed_and_parts_to_check(sm):
-    import http_handler
+async def test_the_ledger_list_carries_the_sent_parts_of_a_print_still_listed_and_parts_to_check(
+        sm, monkeypatch):
+    features.set_enabled("spoolman", True)
     add(spool=7, grams=50, hid="h1", part=1)
     add(spool=7, grams=50, hid="h2", part=1)
     add(spool=9, grams=5, hid="h3", part=1)
     ledger.process_due(sm.use, never, now=NOW)                     # all three parts sent
     add(spool=7, grams=10, hid="h1")                                # h1's rest is still pending
     ledger.correct_spool("h2", 7, 8)                                # h2's part was the wrong spool
-    r = _Req("/api/spoolman-ledger")
-    http_handler.SPHandler._handle_ledger_list(r)
-    ids = sorted(e["id"] for e in r.out[1]["items"])
+    status, body = await _ledger_http("GET", "/api/spoolman-ledger", monkeypatch)
+    ids = sorted(e["id"] for e in body["items"])
     assert ids == ["h1:7", "h1:7:1", "h2:7:1"]                     # not h3, done and nothing to check
-    assert r.out[1]["summary"]["unsent"] == 1
+    assert body["summary"]["unsent"] == 1
 
-    r = _Req("/api/spoolman-ledger/h2:7:1")
-    http_handler.SPHandler._handle_ledger_action(r, "discard")     # "Done in Spoolman"
-    assert r.out == (200, {"ok": True}) and ledger.get("h2:7:1")["status"] == "sent"
+    status, body = await _ledger_http("DELETE", "/api/spoolman-ledger/h2:7:1", monkeypatch)
+    assert (status, body) == (200, {"ok": True}) and ledger.get("h2:7:1")["status"] == "sent"
     assert not ledger.get("h2:7:1")["check"]
 
 

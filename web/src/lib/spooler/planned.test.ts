@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { nextClock, overrunText, planTimes, plannedText } from './planned';
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 // Local times, built the way the code reads them.
 const at = (h: number, m: number, dayOffset = 0) => {

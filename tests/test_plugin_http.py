@@ -6,12 +6,13 @@ import json
 import textwrap
 import zipfile
 
+import httpx
 import pytest
 
 import auth
-import http_handler
 import persistence
 import state
+import transport
 import users
 from plugins import data as plugin_data
 from plugins import host as host_mod
@@ -75,7 +76,6 @@ def use_temp_host(monkeypatch):
 @pytest.fixture
 def login(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_user("boss", "secret1", "admin")
@@ -84,27 +84,29 @@ def login(monkeypatch):
     auth._sessions.clear()
 
 
-def _call(method, path, cookie=None, body=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = (
-        method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1")
-    raw = json.dumps(body).encode() if body is not None else b""
-    hdrs = {"Content-Length": str(len(raw))}
+def _raw_call(method, path, cookie=None, raw=b""):
+    headers = {"Content-Length": str(len(raw))}
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("127.0.0.1", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    _, _, payload = out.partition(b"\r\n\r\n")
-    status = int(out.split(b" ")[1]) if out else 0
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    return asyncio.run(go())
+
+
+def _call(method, path, cookie=None, body=None):
+    raw = json.dumps(body).encode() if body is not None else b""
+    r = _raw_call(method, path, cookie, raw)
     try:
-        data = json.loads(payload)
+        data = r.json() if r.content else None
     except Exception:
         data = None
-    return status, data
+    return r.status_code, data
 
 
 def test_plugin_settings_routes_need_settings_manage(tmp_path, use_temp_host, login):
@@ -187,24 +189,16 @@ def test_the_action_route_returns_the_handler_result_and_uses_typed_or_saved_sec
     assert status == 200 and data_err["ok"] is False and "internal bug" in data_err["message"]
 
 
-def test_backup_download_honours_the_include_plugin_secrets_flag(tmp_path, use_temp_host):
+def test_backup_download_honours_the_include_plugin_secrets_flag(
+        tmp_path, use_temp_host, login):
     h = use_temp_host(_make_plugin(tmp_path))
     data = plugin_data.PluginData("example", h.plugins["example"].manifest.settings)
     data.set_secret("token", "s3cret-value")
 
     def download(query):
-        h2 = object.__new__(http_handler.SPHandler)
-        h2.command, h2.path, h2.request_version = "GET", f"/api/backup?{query}", "HTTP/1.1"
-        h2.requestline = f"GET /api/backup?{query} HTTP/1.1"
-        h2.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})({})
-        h2.client_address = ("127.0.0.1", 1234)
-        h2.rfile, h2.wfile = io.BytesIO(), io.BytesIO()
-        h2.server = type("S", (), {})()
-        h2._handle_backup_download()
-        out = h2.wfile.getvalue()
-        head, _, body = out.partition(b"\r\n\r\n")
-        assert head.startswith(b"HTTP/1.0 200") or head.startswith(b"HTTP/1.1 200")
-        return zipfile.ZipFile(io.BytesIO(body))
+        r = _raw_call("GET", f"/api/backup?{query}", login["boss"])
+        assert r.status_code == 200, r.text
+        return zipfile.ZipFile(io.BytesIO(r.content))
 
     with download("include_secrets=1&include_plugin_secrets=0") as zf:
         manifest = json.loads(zf.read("manifest.json"))

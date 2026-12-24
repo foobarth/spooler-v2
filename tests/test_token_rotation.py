@@ -9,7 +9,6 @@ import pytest
 import api_tokens
 import auth
 import features
-import http_handler
 import state
 import users
 from test_external_token_visibility import _FakePrinter, _call, _session
@@ -25,7 +24,6 @@ def fresh():
 @pytest.fixture
 def login_on(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     features.set_enabled("external_api", True)
@@ -35,7 +33,6 @@ def login_on(monkeypatch):
 
 def _login_off(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", False, raising=False)
 
 
 def _expire(token_id: str, when: str = "2020-01-01T00:00:00") -> None:

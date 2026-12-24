@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Printer } from './types';
+import type { Printer } from './models';
 import { cameraUrls, isMoonrakerKey, printerChoices } from './slicerKeys';
 
 const printer = (id: string, name: string, capabilities: string[]) => ({ id, name, capabilities }) as unknown as Printer;

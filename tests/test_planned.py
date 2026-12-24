@@ -4,15 +4,14 @@ planned.py is a consumer on the bus: these tests wire it with channels.wire()
 and drive it with state.publish(), and check people with the real users module."""
 
 import asyncio
-import io
 import json
 import time as _time
 
+import httpx
 import pytest
 
 import auth
 from notify import channels
-import http_handler
 import persistence
 import planned
 import state
@@ -96,7 +95,6 @@ class FakePrinter:
 @pytest.fixture
 def people(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    monkeypatch.setattr(http_handler, "AUTH_ENABLED", True, raising=False)
     auth._sessions.clear()
     users.ensure_initialised()
     users.create_user("kid", "secret1", "operator")
@@ -271,20 +269,21 @@ def test_the_real_printer_state_carries_the_plan():
 # ── over HTTP ───────────────────────────────────────────────────────────────
 
 def _call(method, path, cookie=None, body=None, raw=None):
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
     raw = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
-    hdrs = {"Content-Length": str(len(raw))}
+    headers = {"Content-Length": str(len(raw))}
     if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    _, _, payload = out.partition(b"\r\n\r\n")
-    return int(out.split(b" ")[1]), json.loads(payload or b"null")
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        import transport
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    r = asyncio.run(go())
+    return r.status_code, r.json()
 
 
 @pytest.fixture
@@ -356,8 +355,8 @@ def test_a_busy_offline_or_unknown_printer_or_a_bad_time_is_refused(http_world):
 
 
 def test_a_refused_body_gets_one_answer(http_world, monkeypatch):
-    import http_handler as hh
-    monkeypatch.setattr(hh, "MAX_BODY", 10)
+    import http_ui_queue
+    monkeypatch.setattr(http_ui_queue, "MAX_BODY", 10)
     status, data = _call("POST", "/api/planned/p1", http_world["kid"],
                          {"filename": "a.gcode", "start_at": _time.time() + 3600})
     assert status == 413 and planned.get("p1") is None

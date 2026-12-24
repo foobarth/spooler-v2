@@ -1,4 +1,5 @@
-export type FilamentMeta = { brands: string[]; materials: { name: string; density: number }[] };
+import type { FilamentMeta } from './api-types';
+export type { FilamentMeta } from './api-types';
 
 // The brands and materials Spoolman's catalogue knows. The server answers 403 while the
 // Spoolman feature is off, so we do not ask then (that 403 showed up as a console error).

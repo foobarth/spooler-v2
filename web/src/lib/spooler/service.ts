@@ -4,30 +4,11 @@
 
 import { NEW_ISSUE_URL } from './project';
 
-export type Part = {
-	id: string;
-	printer_id: string;
-	name: string;
-	kind?: string;
-	unit: 'hours' | 'days';
-	interval: number;
-	since: number;
-	remaining: number;
-	due: boolean;
-	last_done?: string | null;
-};
-export type LogEntry = { id: string; printer_id: string; kind?: string; note?: string; date: string; hours: number };
-export type ErrorEntry = { timestamp?: string | null; printer_id: string; printer_name?: string; filename?: string | null; error_code?: string | number | null; error_message?: string | null };
-export type ErrorCode = { code: string | number; category?: string; message?: string; action?: string };
-export type ServicePrinter = { id: string; name: string; type?: string | null; hours: number };
-export type ServiceBook = {
-	kinds: string[];
-	printers: ServicePrinter[];
-	tasks: Part[];
-	log: LogEntry[];
-	errors: ErrorEntry[];
-	error_code_reference: Record<string, ErrorCode[]>;
-};
+import type {
+	ServiceBook, ServiceErrorCode as ErrorCode, ServiceErrorEntry as ErrorEntry,
+	ServiceLogEntry as LogEntry, ServicePrinter, ServiceTask as Part
+} from './api-types';
+export type { ErrorCode, ErrorEntry, LogEntry, Part, ServiceBook, ServicePrinter };
 export type Tone = 'success' | 'warning' | 'danger';
 export type ServiceTab = 'parts' | 'logbook' | 'errors';
 
@@ -45,8 +26,8 @@ const words = (k: string) => {
 	const s = k.replace(/_/g, ' ');
 	return s.charAt(0).toUpperCase() + s.slice(1);
 };
-export const kindLabel = (k: string | undefined) => words(k || 'other');
-export const categoryName = (c: string | undefined) => words(c || 'unknown');
+export const kindLabel = (k: string | null | undefined) => words(k || 'other');
+export const categoryName = (c: string | null | undefined) => words(c || 'unknown');
 
 // A part counts down like a consumable: what is left until it is due.
 export const partLeft = (t: Part) => Math.max(0, Math.min(100, Math.round(100 * (1 - t.since / t.interval))));

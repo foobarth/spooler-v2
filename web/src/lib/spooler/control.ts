@@ -1,4 +1,4 @@
-import type { Printer } from './types';
+import type { Printer } from './models';
 
 /** The advanced-control panel needs the feature, the permission, and a
  * printer that reports a control capability (the server computes

@@ -9,7 +9,7 @@
 	import { pluginUi } from './plugin-ui.svelte';
 	import { pluginIcon } from './plugin-icons';
 	import type { UIComponent, UIItem } from './plugin-ui';
-	import type { Printer } from './types';
+	import type { Printer } from './models';
 	import { SPEED_MODES, effectiveSpeed, isActive, isPaused, isPrinting, powerButtonHint, speed } from './view';
 
 	type CardAction = { item: UIItem; data: Extract<UIComponent, { component: 'button' }>['data'] };
