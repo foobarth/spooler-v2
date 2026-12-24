@@ -30,7 +30,6 @@ class DriverDescriptor:
     metadata: DriverMetadata = field(default_factory=DriverMetadata)
     builtin: bool = False
     plugin: str | None = None
-    compat: bool = False
 
     @property
     def capabilities(self):
@@ -129,7 +128,6 @@ class DriverRegistry:
                 type=descriptor.type, factory=descriptor.factory,
                 connection_cls=descriptor.connection_cls, metadata=meta,
                 builtin=descriptor.builtin, plugin=descriptor.plugin,
-                compat=descriptor.compat,
             )
         self._entries[descriptor.type] = descriptor
         return descriptor
@@ -138,12 +136,11 @@ class DriverRegistry:
                  metadata: DriverMetadata | None = None,
                  connection_cls: type | None = None,
                  builtin: bool = False,
-                 plugin: str | None = None,
-                 compat: bool = False) -> DriverDescriptor:
+                 plugin: str | None = None) -> DriverDescriptor:
         return self.register_descriptor(DriverDescriptor(
             type=driver_type, factory=factory, connection_cls=connection_cls,
             metadata=metadata or DriverMetadata(), builtin=builtin,
-            plugin=plugin, compat=compat,
+            plugin=plugin,
         ))
 
     def check_plugin_driver_type(self, driver_type: str,

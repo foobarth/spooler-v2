@@ -24,7 +24,7 @@ import fake_mqtt
 import mqtt_bridge
 import state
 from config import set as config_set
-from printers.base import PrinterConnection
+from printers.cc1 import CC1Connection
 
 
 @pytest.fixture
@@ -229,8 +229,8 @@ def test_discovery_topics_match_has_grammar():
 
 def _register_printer(monkeypatch, capabilities=("temp_nozzle", "temp_bed", "temp_chamber", "layer"), **status):
     import state
-    from printers.base import PrinterConnection
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    from printers.cc1 import CC1Connection
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.tray_slots = 4          # the base class has none; test printers model a CC
     pr.capabilities = frozenset(capabilities)
     pr.attrs = {"FirmwareVersion": "1.2.3"}
@@ -279,7 +279,7 @@ def test_bridge_state_eta_is_the_wall_clock_finish_time():
     server's clock, as ISO 8601 with the local UTC offset — HA's timestamp
     device class renders it correctly in any timezone."""
     from datetime import datetime, timedelta
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.connected = True
     pr.status = {"PrintInfo": {"Status": 3, "RemainTime": 88 * 60}}
     out = mqtt_bridge.bridge_state(pr.to_dict())
@@ -290,7 +290,7 @@ def test_bridge_state_eta_is_the_wall_clock_finish_time():
 
 
 def test_bridge_state_eta_is_none_when_nothing_remains():
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.connected = True
     pr.status = {"PrintInfo": {"Status": 0}}       # idle: remaining reads 0
     assert mqtt_bridge.bridge_state(pr.to_dict())["eta"] is None
@@ -629,7 +629,7 @@ CANVAS_INFO = {
 
 
 def test_bridge_state_projects_canvas_canonical_keys():
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.status = {"canvas_info": CANVAS_INFO}
     out = mqtt_bridge.bridge_state(pr.to_dict())
     # tray_id 2 is "Tray 3" (0-based protocol, 1-based screen/entities): the
@@ -645,14 +645,14 @@ def test_bridge_state_projects_canvas_canonical_keys():
 
 def test_bridge_state_renders_negative_active_tray_as_none():
     ci = {**CANVAS_INFO, "active_tray_id": -1}
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.status = {"canvas_info": ci}
     out = mqtt_bridge.bridge_state(pr.to_dict())
     assert out["canvas_active_tray"] == "none"     # never invent a tray 0
 
 
 def test_bridge_state_without_canvas_has_no_canvas_keys():
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.status = {}
     out = mqtt_bridge.bridge_state(pr.to_dict())
     assert not [k for k in out if k.startswith("canvas_")]
@@ -717,7 +717,7 @@ TRAY_SPOOLS = [{
 
 
 def test_bridge_state_projects_the_tray_spool_inventory():
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.connected = True
     d = pr.to_dict()
     d["tray_slots"] = 4
@@ -818,7 +818,7 @@ def test_discovery_never_uses_the_removed_json_attributes_key():
     drops keys it doesn't know (REMOVE_EXTRA), which silently exposes the whole
     state payload as attributes. Anything selecting attributes has to use
     json_attributes_template."""
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.tray_slots = 4
     pr.status = {"canvas_info": CANVAS_INFO}
     d = pr.to_dict()
@@ -1547,8 +1547,8 @@ def test_discovery_config_is_ha_quality():
     """Units, device classes, state classes and icons: HA should render every
     entity as a first-class citizen — duration switchable in more-info,
     weight with proper class, themed icons."""
-    from printers.base import PrinterConnection
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    from printers.cc1 import CC1Connection
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.connected = True
     pr.attrs = {"FirmwareVersion": "1.2.3"}
     pr.status = {"PrintInfo": {"CurrentLayer": 12, "TotalLayer": 100, "RemainTime": 300}}

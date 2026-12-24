@@ -300,7 +300,7 @@ def test_an_uploaded_file_leaves_its_metadata_for_the_planned_sensor(tmp_path):
     once the print starts; a file forwarded straight to the printer is never
     parsed again, so the upload hook has to do it while the file is local."""
     import gcode
-    from printers.base import PrinterConnection
+    from printers.cc1 import CC1Connection
 
     path = tmp_path / "box.gcode"
     path.write_bytes(b"G28\n" + b"x" * 1000 + b"""
@@ -310,7 +310,7 @@ def test_an_uploaded_file_leaves_its_metadata_for_the_planned_sensor(tmp_path):
     uploads.on_file_uploaded("p1", path, "box.gcode")
 
     assert gcode.cached_meta("box.gcode")["filament_used_g"] == 12.3
-    pr = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
     pr.status = {"PrintInfo": {"Filename": "box.gcode"}}
     assert pr.to_dict()["filament_planned_g"] == 12.3
 

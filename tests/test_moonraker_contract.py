@@ -1,4 +1,4 @@
-"""Moonraker as a first-party adapter on the driver contract."""
+"""Moonraker as a first-party driver on the driver contract."""
 
 import asyncio
 
@@ -6,7 +6,6 @@ import pytest
 
 import state
 from printers import make_printer, registry
-from printers.compat import adapter_for
 from printers.contract import PrinterDriver, STATES
 from printers.moonraker import MoonrakerConnection, MoonrakerDriver
 import printers.moonraker as moonraker_mod
@@ -44,10 +43,9 @@ def test_moonraker_is_a_contract_driver_with_unchanged_metadata():
     assert p.limits == {} and p.tray_slots == 0
     assert p.controls_verified is False and p.estimated_filament is False
     assert p.host is p.driver.host
-    assert adapter_for("moonraker") is None
 
     d = registry.descriptor("moonraker")
-    assert d.compat is False and d.builtin is True
+    assert d.builtin is True
     assert d.connection_cls is MoonrakerConnection
     assert d.capabilities == MoonrakerDriver.capabilities
     assert d.model_hints == ("klipper", "voron", "ratrig")

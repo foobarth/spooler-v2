@@ -1,4 +1,4 @@
-"""PrusaLink as a first-party adapter on the driver contract."""
+"""PrusaLink as a first-party driver on the driver contract."""
 
 import asyncio
 import urllib.error
@@ -7,7 +7,6 @@ import pytest
 
 import state
 from printers import make_printer, registry
-from printers.compat import adapter_for
 from printers.contract import PrinterDriver, STATES
 from printers.prusa import PrusaConnection, PrusaDriver
 import printers.prusa as prusa_mod
@@ -49,10 +48,9 @@ def test_prusa_is_a_contract_driver_with_unchanged_metadata():
     assert p.limits == {} and p.tray_slots == 0
     assert p.controls_verified is False and p.estimated_filament is False
     assert p.host is p.driver.host
-    assert adapter_for("prusa") is None
 
     d = registry.descriptor("prusa")
-    assert d.compat is False and d.builtin is True
+    assert d.builtin is True
     assert d.connection_cls is PrusaConnection
     assert d.capabilities == PrusaDriver.capabilities
     assert d.model_hints == ("prusa",)

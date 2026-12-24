@@ -7,7 +7,7 @@ accounting, history, notifications and the browser payload; it hands a driver a
 small host object for every side effect.
 
 The snapshot follows the #190 rule: every key is present, an unknown value is
-``None`` and a reported ``0`` stays ``0``.  First-party adapters may also carry
+``None`` and a reported ``0`` stays ``0``.  First-party drivers may also carry
 the legacy ``raw_status`` / ``attrs`` blocks so the current browser keeps
 reading today's wire shape until #190/#184 migrate the frontend.
 """
@@ -26,9 +26,8 @@ STATES = frozenset({
     "complete", "cancelled", "error", "unknown",
 })
 
-# The old shared numeric status space (drivers translated their own enum onto
-# it).  Kept here as the canonical mapping for the compatibility adapter and
-# for the existing public classify_display_state() helper.
+# The shared numeric status space protocol drivers translate their own enum
+# onto; the public classify_display_state() helper and the drivers use it.
 STATE_BY_LEGACY_CODE = {
     0:  "idle",
     1:  "preparing",   # homing
@@ -79,8 +78,8 @@ KIND_BY_STATE = {
     "error":     "error",
 }
 
-# Reverse map used only to build a legacy-shaped PrintInfo for compatibility
-# helpers when a driver supplies only the canonical snapshot.
+# Reverse map used to build the legacy-shaped PrintInfo from a canonical
+# snapshot when a driver supplies only the canonical snapshot.
 LEGACY_CODE_BY_STATE = {
     "idle": 0, "preparing": 1, "printing": 2, "pausing": 5, "paused": 6,
     "stopping": 7, "complete": 9, "cancelled": 8, "error": 14, "unknown": None,
@@ -219,16 +218,16 @@ def normalize_snapshot(snapshot: dict | None) -> dict:
     return out
 
 
-# ── Small canonical helpers shared by adapters ───────────────────────────────
+# ── Small canonical helpers shared by drivers ───────────────────────────────
 
 def is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def first_num(d: dict, *keys, default=None):
-    """First key in ``keys`` that holds a number — the legacy field fallback
-    chains (CC1 SDCP names vs CC2/Prusa/Moonraker names), kept for the
-    compatibility adapter and the canonical progress rule."""
+    """First key in ``keys`` that holds a number — the protocol field name
+    variants (CC1 SDCP names vs CC2/Prusa/Moonraker names) and the canonical
+    progress rule."""
     if not isinstance(d, dict):
         return default
     for k in keys:

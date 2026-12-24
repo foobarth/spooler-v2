@@ -1,11 +1,13 @@
 """The driver registry/factory."""
 
+import importlib.util
+from pathlib import Path
+
 import pytest
 
 from printers import PRINTER_TYPES, make_printer, registry
 from printers.cc1 import CC1Connection, CC1Driver
 from printers.cc2 import CC2Connection, CC2Driver
-from printers.compat import adapter_for, snapshot_from_legacy
 from printers.contract import DriverMetadata, PrinterDriver
 from printers.moonraker import MoonrakerConnection, MoonrakerDriver
 from printers.prusa import PrusaConnection, PrusaDriver
@@ -26,17 +28,14 @@ def test_builtin_types_are_registered_descriptors():
 
 def test_builtin_drivers_on_the_contract():
     cc1 = registry.descriptor("cc1")
-    assert cc1.compat is False
     assert cc1.silence_timeout_s == CC1Driver.silence_timeout_s == 45
     assert cc1.capabilities == CC1Connection.capabilities
     assert cc1.tray_slots == 4
     p = make_printer("cc1", "p1", "192.0.2.1", "Bench")
     assert isinstance(p, CC1Connection)
     assert isinstance(p.driver, CC1Driver)
-    assert adapter_for("cc1") is None
 
     cc2 = registry.descriptor("cc2")
-    assert cc2.compat is False
     assert cc2.silence_timeout_s == CC2Driver.silence_timeout_s == 15
     assert cc2.capabilities == CC2Connection.capabilities
     assert cc2.tray_slots == 4
@@ -44,14 +43,11 @@ def test_builtin_drivers_on_the_contract():
     obj2 = make_printer("cc2", "p1", "192.0.2.1", "Bench")
     assert isinstance(obj2, CC2Connection)
     assert isinstance(obj2.driver, CC2Driver)
-    assert adapter_for("cc2") is None
 
     for kind, cls, driver_cls in (
             ("prusa", PrusaConnection, PrusaDriver),
             ("moonraker", MoonrakerConnection, MoonrakerDriver)):
         entry = registry.descriptor(kind)
-        assert entry.compat is False
-        assert adapter_for(kind) is None
         assert entry.capabilities == frozenset(cls.capabilities)
         obj = make_printer(kind, "p1", "192.0.2.1", "Bench")
         assert isinstance(obj, cls)
@@ -100,26 +96,53 @@ def test_builtin_driver_cannot_be_unregistered_or_shadowed_by_a_plugin():
     assert registry.has("cc1")
 
 
-def test_snapshot_from_legacy_translates_a_legacy_status():
-    class Legacy:
-        printer_type = "legacy"
-        connected = True
-        attrs = {}
-        status = {
-            "PrintInfo": {"Status": 3, "Filename": "box.gcode", "CurrentLayer": 10,
-                          "TotalLayer": 20, "CurrentTicks": 40, "TotalTicks": 100,
-                          "PrintTime": 100, "RemainTime": 300, "TotalExtrusion": 500},
-            "TempOfNozzle": 210, "TempTargetNozzle": 215,
-            "TempOfHotbed": 60, "TempTargetHotbed": 65,
-            "SpeedFactor": 130,
-        }
+def test_the_temporary_compat_layer_is_gone():
+    assert importlib.util.find_spec("printers.compat") is None
+    import printers.base
+    import printers.contract
+    import printers.registry
+    for module in (printers.base, printers.contract, printers.registry):
+        source = Path(module.__file__).read_text()
+        assert "printers.compat" not in source, module.__name__
+        assert "adapter_for" not in source, module.__name__
+    for descriptor in registry.descriptors():
+        assert not hasattr(descriptor, "compat")
+    assert "compat" not in registry.DriverRegistry.register.__code__.co_varnames
 
-    snap = snapshot_from_legacy(Legacy())
-    assert snap["state"] == "printing"
-    assert snap["print"]["filename"] == "box.gcode"
-    assert snap["print"]["progress"] == 40
-    assert snap["temps"]["nozzle"] == 210 and snap["temps"]["bed_target"] == 65
-    assert snap["speed_factor"] == 130
+
+def test_connection_without_a_driver_has_no_legacy_fallback():
+    from printers.base import PrinterConnection
+    from printers.contract import normalize_snapshot
+
+    p = PrinterConnection("p1", "192.0.2.10", "Bench")
+    p.status = {"PrintInfo": {"Status": 13, "Filename": "a.gcode"}}
+    assert p.snapshot() == normalize_snapshot(None)
+    assert p._decoded_printinfo() == {}
+
+
+@pytest.mark.asyncio
+async def test_connection_without_a_driver_does_not_fall_back_to_send_cmd():
+    from printers.base import PrinterConnection
+
+    p = PrinterConnection("p1", "192.0.2.10", "Bench")
+    called = []
+
+    async def send_cmd(cmd, data=None):
+        called.append((cmd, data))
+        return True
+
+    p.send_cmd = send_cmd
+    assert await p.pause() is False
+    assert await p.resume() is False
+    assert await p.stop_print() is False
+    assert await p.request_status() is False
+    assert await p.camera_on() is False
+    assert await p.request_file_list() is False
+    assert await p.start_print_file("a.gcode") is False
+    assert await p.delete_file("a.gcode") is False
+    assert await p.set_speed(100) is False
+    assert await p.after_light_change() is None
+    assert called == []
 
 
 @pytest.mark.asyncio

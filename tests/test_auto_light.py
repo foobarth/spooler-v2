@@ -14,7 +14,7 @@ from printers.cc2 import CC2Connection
 
 @pytest.fixture
 def printer(monkeypatch):
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.connected = True
     p.capabilities = frozenset({"light"})
     p.auto_light = True

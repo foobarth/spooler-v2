@@ -10,7 +10,7 @@ import state
 import tray_links
 import users
 import ws_handler
-from printers.base import PrinterConnection
+from printers.cc1 import CC1Connection
 
 
 class WS:
@@ -33,7 +33,7 @@ def setup(monkeypatch):
     users.create_user("boss", "secret1", "admin")
     users.create_user("gran", "secret1", "viewer")
     users.create_user("kid", "secret1", "operator")
-    p = PrinterConnection("a", "10.0.0.1", "A")
+    p = CC1Connection("a", "10.0.0.1", "A")
     p.connected = True                  # no "offline" timer from _broadcast_state
     calls = []
 

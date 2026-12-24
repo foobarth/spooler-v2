@@ -3,9 +3,8 @@ Base printer connection: core lifecycle, canonical snapshot, state machine,
 history, accounting and broadcast.
 
 A contract driver (``PrinterConnection.driver_cls``) owns the protocol and talks
-to core through the host callbacks in printers/contract.py.  Legacy subclasses
-(Prusa/Moonraker until slice 4) still override connect()/send_cmd() and
-translate through printers/compat.py.
+to core through the host callbacks in printers/contract.py.  Built-in protocols
+are configured through the driver registry in printers/registry.py.
 """
 
 import asyncio
@@ -339,8 +338,8 @@ class PrinterConnection:
     def supports_light(self) -> bool:
         return "light" in self.capabilities
     # Filament slots in the printer's tray unit (Canvas/AMS); 0 when it has
-    # none. The adapters that do override it — consumers read the canonical
-    # key instead of checking the printer brand.
+    # none. Drivers that do override it — consumers read the canonical key
+    # instead of checking the printer brand.
     tray_slots: int = 0
     # Advanced control (T12). Empty until the protocol commands are verified on
     # a real printer; see control.py for how they are checked.
@@ -355,9 +354,9 @@ class PrinterConnection:
 
     async def _driver_op(self, name: str, *args, default=False, **kwargs):
         driver = self._driver_or_none()
-        fn = getattr(driver, name, None)
+        fn = getattr(driver, name, None) if driver is not None else None
         if not callable(fn):
-            if getattr(self, "_plugin_driver", False):
+            if driver is None or getattr(self, "_plugin_driver", False):
                 return default
             raise AttributeError(name)
         try:
@@ -371,53 +370,28 @@ class PrinterConnection:
             raise
 
     async def set_temperature(self, heater: str, target: float) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("set_temperature", heater, target)
-        return False
+        return await self._driver_op("set_temperature", heater, target)
 
     async def set_fan(self, fan: str, percent: int) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("set_fan", fan, percent)
-        return False
+        return await self._driver_op("set_fan", fan, percent)
 
     async def move_axis(self, axis: str, distance_mm: float) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("move_axis", axis, distance_mm)
-        return False
+        return await self._driver_op("move_axis", axis, distance_mm)
 
     async def home(self, axes: str = "XYZ") -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("home", axes)
-        return False
+        return await self._driver_op("home", axes)
 
     async def auto_level(self) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("auto_level")
-        return False
+        return await self._driver_op("auto_level")
 
     async def pid_calibrate(self, target: int) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("pid_calibrate", target)
-        return False
+        return await self._driver_op("pid_calibrate", target)
 
     async def shaper_calibrate(self) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("shaper_calibrate")
-        return False
+        return await self._driver_op("shaper_calibrate")
 
     async def heaters_off(self, heaters: list) -> bool:
-        driver = self._driver_or_none()
-        if driver is not None:
-            return await self._driver_op("heaters_off", heaters)
-        results = [await self.set_temperature(h, 0.0) for h in heaters]
-        return bool(results) and all(results)
+        return await self._driver_op("heaters_off", heaters)
 
     def __init__(
         self,
@@ -590,7 +564,7 @@ class PrinterConnection:
         # the last time we actually heard from the printer, not construction.
         self.last_seen: float | None = None
 
-    # ── Canonical snapshot and legacy compatibility ────────────────────────────
+    # ── Canonical snapshot and print-state transitions ─────────────────────────
 
     @property
     def _last_print_status(self):
@@ -616,19 +590,14 @@ class PrinterConnection:
             self._last_legacy_code = LEGACY_CODE_BY_STATE.get(state)
 
     def snapshot(self) -> dict:
-        """The current canonical snapshot from the driver (or legacy adapter)."""
+        """The current canonical snapshot from the driver."""
         if self._snapshot is not None:
             return self._snapshot
         if self.driver is not None:
             translate = getattr(self.driver, "translate_status", None)
             if translate is not None:
                 return normalize_snapshot(translate(self.status, self.attrs, self.connected))
-            return normalize_snapshot(None)
-        from printers.compat import adapter_for, snapshot_from_legacy
-        adapter = adapter_for(self.printer_type)
-        if adapter is not None:
-            return normalize_snapshot(adapter.snapshot(self))
-        return normalize_snapshot(snapshot_from_legacy(self))
+        return normalize_snapshot(None)
 
     def _raw_status_code(self, snapshot: dict):
         raw = snapshot.get("raw_status") if isinstance(snapshot, dict) else None
@@ -788,19 +757,17 @@ class PrinterConnection:
         return pi
 
     def _decoded_printinfo(self) -> dict:
-        """Legacy-shaped PrintInfo for existing accounting/UI helpers; the
-        protocol-specific decoding itself lives in the driver/adapter."""
+        """Legacy-shaped PrintInfo for existing accounting/UI helpers.
+
+        A driver may decode its own protocol payload; drivers that only
+        publish a canonical snapshot still get the fields derived from it."""
         if self.driver is not None:
             decoder = getattr(self.driver, "decoded_printinfo", None)
             if decoder is not None:
                 return decoder(self.status)
-            if self._snapshot is not None:
-                return self._legacy_pi_from_snapshot(self._snapshot)
-            return {}
         if self._snapshot is not None:
             return self._legacy_pi_from_snapshot(self._snapshot)
-        from printers.compat import legacy_decoded_printinfo
-        return legacy_decoded_printinfo(self)
+        return {}
 
     def _series_reason_hint(self) -> dict | None:
         if self.driver is not None and self._snapshot is not None:
@@ -1138,8 +1105,7 @@ class PrinterConnection:
     # ── Subclass contract ──────────────────────────────────────────────────────
 
     async def connect(self) -> None:
-        """One contract-driver session; legacy subclasses override this with
-        their own protocol loop."""
+        """One contract-driver session."""
         if self.driver is None:
             raise NotImplementedError
         await self._connect_driver_once()
@@ -1311,9 +1277,9 @@ class PrinterConnection:
         return FILAMENT_DENSITY if density is None else density
 
     def _estimate_density(self, filename: str) -> float:
-        """Density for an adapter's file-estimate conversion: the print's
-        pinned density, else the slicer metadata, else the last known printer
-        density. Never silently the hardcoded default while a known one exists."""
+        """Density for a driver's file-estimate conversion: the print's pinned
+        density, else the slicer metadata, else the last known printer density.
+        Never silently the hardcoded default while a known one exists."""
         if self._acct is not None:
             pinned = self._acct.density_for(self._acct.current_spool)
             if pinned is not None:
@@ -1528,10 +1494,10 @@ class PrinterConnection:
 
     def _reset_per_print_extrusion(self) -> None:
         """Called when a genuinely new print starts (the moment the accounting
-        is created). Protocols that keep per-print filament bookkeeping on the
-        adapter reset it here; the default is nothing, because protocols whose
-        filament figure comes straight from the printer's status have no
-        per-print state to leak."""
+        is created). Drivers that keep per-print filament bookkeeping reset it
+        here; the default is nothing, because protocols whose filament figure
+        comes straight from the printer's status have no per-print state to
+        leak."""
 
     PLANNED_MEMO_TTL_S = 60.0
 
@@ -2211,113 +2177,48 @@ class PrinterConnection:
                   f"{('spool ' + str(spool_id)) if spool_id is not None else 'unknown spool'} ({st})")
         return used, entries
 
-    def _compat_adapter(self):
-        if self.driver is not None:
-            return None
-        from printers.compat import adapter_for
-        return adapter_for(self.printer_type)
-
     async def pause(self) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("pause")
-        from printers.protocol import CMD_PAUSE
-        return await self.send_cmd(CMD_PAUSE, {})
+        return await self._driver_op("pause")
 
     async def resume(self) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("resume")
-        from printers.protocol import CMD_RESUME
-        return await self.send_cmd(CMD_RESUME, {})
+        return await self._driver_op("resume")
 
     async def stop_print(self) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("stop")
-        from printers.protocol import CMD_STOP
-        return await self.send_cmd(CMD_STOP, {})
+        return await self._driver_op("stop")
 
     async def request_status(self) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("request_status")
-        adapter = self._compat_adapter()
-        if adapter is not None:
-            return await adapter.request_status(self)
-        from printers.protocol import CMD_STATUS
-        return await self.send_cmd(CMD_STATUS, {})
+        return await self._driver_op("request_status")
 
     async def camera_on(self) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("camera_on")
-        adapter = self._compat_adapter()
-        if adapter is not None:
-            return await adapter.camera_on(self)
-        from printers.protocol import CMD_CAMERA
-        return await self.send_cmd(CMD_CAMERA, {"Enable": True})
+        return await self._driver_op("camera_on")
 
     async def request_file_list(self) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("request_file_list")
-        from printers.protocol import CMD_LIST_FILES
-        return await self.send_cmd(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
+        return await self._driver_op("request_file_list")
 
     async def fetch_file_info(self, filename: str) -> None:
-        if self.driver is not None:
-            await self._driver_op("fetch_file_info", filename, default=None)
+        await self._driver_op("fetch_file_info", filename, default=None)
 
     async def learn_file(self, filename: str) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("learn_file", filename)
-        return False
+        return await self._driver_op("learn_file", filename)
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("start_file", filename, print_opts)
-        from printers.protocol import CMD_START
-        return await self.send_cmd(CMD_START, {"Filename": filename})
+        return await self._driver_op("start_file", filename, print_opts)
 
     async def delete_files(self, names: list[str]) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("delete_files", names)
-        adapter = self._compat_adapter()
-        if adapter is not None:
-            return await adapter.delete_files(self, names)
-        from printers.protocol import CMD_DELETE_FILES
-        return await self.send_cmd(CMD_DELETE_FILES, {"FileList": names})
+        return await self._driver_op("delete_files", names)
 
     async def delete_file(self, filename: str) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("delete_file", filename)
-        adapter = self._compat_adapter()
-        if adapter is not None:
-            return await adapter.delete_file(self, filename)
-        from printers.protocol import CMD_DELETE_FILES
-        return await self.send_cmd(CMD_DELETE_FILES, {"FileList": [filename]})
+        return await self._driver_op("delete_file", filename)
 
     async def set_speed(self, percent: int) -> bool:
-        if self.driver is not None:
-            return await self._driver_op("set_speed", percent)
-        adapter = self._compat_adapter()
-        if adapter is not None:
-            return await adapter.set_speed(self, percent)
-        from printers.protocol import CMD_LIGHT
-        return await self.send_cmd(CMD_LIGHT, {"PrintSpeedPct": int(percent)})
+        return await self._driver_op("set_speed", percent)
 
     async def after_light_change(self) -> None:
-        if self.driver is not None:
-            await self._driver_op("after_light_change", default=None)
-            return
-        adapter = self._compat_adapter()
-        if adapter is not None:
-            await adapter.after_light_change(self)
-            return
-        await asyncio.sleep(0.4)
-        from printers.protocol import CMD_STATUS
-        await self.send_cmd(CMD_STATUS, {})
+        await self._driver_op("after_light_change", default=None)
 
     async def set_light(self, on: bool) -> bool:
         """Switch the printer's light. Only meaningful where supports_light."""
-        if self.driver is not None:
-            return await self._driver_op("set_light", on)
-        return False
+        return await self._driver_op("set_light", on)
 
     def _light_state(self) -> bool | None:
         ls = self.status.get("LightStatus")
@@ -2351,17 +2252,14 @@ class PrinterConnection:
         starting the print. Returns True on success; raises
         uploads.UploadError with a readable message on failure."""
         from uploads import UploadError
-        if self.driver is not None:
-            try:
-                return await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
-            except UploadError:
-                raise
-            except Exception as e:
-                from printers.contract import DriverError
-                if isinstance(e, DriverError):
-                    raise UploadError(str(e)) from e
-                raise
-        raise UploadError(self.upload_unsupported_reason)
+        if self.driver is None:
+            raise UploadError(self.upload_unsupported_reason)
+        try:
+            return await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
+        except UploadError:
+            raise
+        except DriverError as e:
+            raise UploadError(str(e)) from e
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -2944,8 +2842,8 @@ class PrinterConnection:
             self._print_start_time = time.time()
             self._max_total_layer   = total_value
             self._max_current_layer = layer_value
-            # A genuinely new print: per-print bookkeeping that survived on the
-            # adapter must not leak into the fresh accounting.
+            # A genuinely new print: per-print bookkeeping that survived in the
+            # driver must not leak into the fresh accounting.
             self._reset_per_print_extrusion()
             self._eta_shadow, self._eta_file = None, None     # a new print measures its own pace
             # The accounting (and its print id) exists before the event, so both
