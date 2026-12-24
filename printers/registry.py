@@ -1,8 +1,7 @@
 """The one driver registry/factory.
 
-Built-in protocols and future plugin drivers register here.  CC1, Prusa and
-Moonraker are on the driver contract; CC2 is registered through the temporary
-compatibility adapter until its own change lands.
+Built-in protocols (CC1, CC2, PrusaLink, Moonraker) and future plugin drivers
+all register here on the driver contract.
 """
 
 from __future__ import annotations
@@ -428,7 +427,7 @@ def _builtin_metadata(kind: str, metadata: DriverMetadata, **extra: Any) -> Driv
 
 def _register_builtins() -> None:
     from printers.cc1 import CC1Connection, CC1Driver
-    from printers.cc2 import CC2Connection
+    from printers.cc2 import CC2Connection, CC2Driver
     from printers.moonraker import MoonrakerConnection, MoonrakerDriver
     from printers.prusa import PrusaConnection, PrusaDriver
 
@@ -442,30 +441,14 @@ def _register_builtins() -> None:
             access_code_label=None, access_code_required=False, access_code_hint=None),
         builtin=True,
     ))
-
-    # Temporary compatibility adapter: CC2 keeps its legacy connection class
-    # until its own change lands.
     REGISTRY.register_descriptor(DriverDescriptor(
         type="cc2",
         factory=CC2Connection,
         connection_cls=CC2Connection,
         metadata=_builtin_metadata(
-            "cc2",
-            DriverMetadata(
-                capabilities=frozenset(CC2Connection.capabilities),
-                limits=dict(CC2Connection.limits),
-                controls_verified=bool(CC2Connection.controls_verified),
-                estimated_filament=bool(CC2Connection.estimated_filament),
-                tray_slots=int(CC2Connection.tray_slots),
-                silence_timeout_s=15,
-                levelling_statuses=frozenset(CC2Connection.LEVELLING_STATUSES),
-                model_hints=("centauri carbon 2",),
-            ),
-            label="CC2 – Centauri Carbon 2 (MQTT)",
-            access_code_label="MQTT password", access_code_required=True,
-            access_code_hint="12345"),
+            "cc2", CC2Driver.metadata(),
+            label="CC2 – Centauri Carbon 2 (MQTT)"),
         builtin=True,
-        compat=True,
     ))
     REGISTRY.register_descriptor(DriverDescriptor(
         type="prusa",

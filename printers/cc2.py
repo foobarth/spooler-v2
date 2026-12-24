@@ -9,18 +9,17 @@ import math
 import secrets
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
-import forensics
-import state
-from persistence import dump_raw_message
-from printers.base import PrinterConnection, classify_offline_reason
+from printers.base import PrinterConnection
+from printers.contract import (
+    DriverError, PrinterDriver, canonical_canvas, first_num,
+    print_state_from_status_code, progress_percent, speed_factor,
+    state_from_status_code,
+)
 from printers.error_codes import is_api_result_code, lookup as lookup_error_code
-from spoolman import spoolman_set_location
 from printers.protocol import (
-    CMD_LIGHT, CMD_PAUSE, CMD_RESUME, CMD_STOP,
-    deep_merge,
+    CMD_LIGHT, CMD_PAUSE, CMD_RESUME, CMD_STOP, decode_printinfo, deep_merge,
 )
 
 log = logging.getLogger(__name__)
@@ -31,23 +30,6 @@ try:
 except ImportError:
     AIOMQTT_AVAILABLE = False
 
-
-def _serial_cache_path(printer_id: str) -> Path:
-    from persistence import DATA_DIR
-    return DATA_DIR / f"cc2_serial_{printer_id}.txt"
-
-def _load_cached_serial(printer_id: str) -> str | None:
-    try:
-        v = _serial_cache_path(printer_id).read_text().strip()
-        return v or None
-    except FileNotFoundError:
-        return None
-
-def _save_cached_serial(printer_id: str, serial: str) -> None:
-    try:
-        _serial_cache_path(printer_id).write_text(serial)
-    except Exception:
-        pass
 
 # Official CC2 method codes (elegooofficial/CentauriCarbon2 method.h)
 _CC2_METHODS = {
@@ -158,11 +140,13 @@ STATUS_SILENCE_S = 15
 MQTT_KEEPALIVE = 15
 
 
-class CC2Connection(PrinterConnection):
+class CC2Driver(PrinterDriver):
+    type = "cc2"
     # This driver turns the CC2's auto-levelling (sub_status 2901/2902, machine status
     # 5, see _MS_PREPARING and the sub_status map) into print status 20, so 20 is its
     # own word for levelling (#325).
-    LEVELLING_STATUSES = frozenset({20})
+    levelling_statuses = frozenset({20})
+    LEVELLING_STATUSES = levelling_statuses
     estimated_filament = True
     # Advanced control: every command below was tested on a real CC2 in Nov 2026
     # (1028 temperatures, 1030 fans, 1026 home, 1027 move, 1032 leveling,
@@ -181,11 +165,21 @@ class CC2Connection(PrinterConnection):
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True},
               # Firmware refuses box_fan (error 1009) while printing
               "fan_chamber": {"idle_only": True}}
+    silence_timeout_s = STATUS_SILENCE_S
+    access_code_label = "MQTT password"
+    access_code_required = True
+    access_code_hint = "12345"
+    model_hints = ("centauri carbon 2",)
 
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="cc2", access_code=access_code)
+    def __init__(self, config: dict, host=None) -> None:
+        super().__init__(config, host)
+        self.status: dict = {}
+        self.attrs: dict = {}
+        self.phase = ""
+        self.camera_url: str | None = None
+        self.camera_connected: bool | None = None
+        self._poll_task: asyncio.Task | None = None
+        self._plog_seen: dict[str, float] = {}
         self._mqtt_client: Any = None
         self._mqtt_serial: str | None = None
         self._mqtt_client_id: str | None = None
@@ -198,10 +192,8 @@ class CC2Connection(PrinterConnection):
         self._last_extruder    = 0.0
         self._awaiting_file_list  = False
         self._current_filename    = ""
-        self._mqtt_serial         = _load_cached_serial(self.id)
         self._extruded_this_print = False  # this print has had a non-zero duration
         self._unanswered          = 0  # requests sent since the printer last answered this client
-        self._prev_active_tray_id = -2  # sentinel: not yet seen
         self._pending_thumb_fut: asyncio.Future | None = None
         self._pending_meta_fut:  asyncio.Future | None = None
         self._expected_filament_g    = 0.0  # from method 1046 at print start
@@ -221,12 +213,92 @@ class CC2Connection(PrinterConnection):
         self._read_tasks: set[asyncio.Task] = set()   # strong refs to fire-and-forget read-backs
         self.start_error = ""              # why the last start was refused/failed, for the UI
 
-    async def connect(self) -> None:
-        self._prev_active_tray_id = -2
+    def _plog(self, msg: str) -> None:
+        seen = self._plog_seen.get(msg)
+        now = time.monotonic()
+        if seen is None or now - seen >= 600.0:
+            log.info(f"[Printer {self.name}] {msg}")
+            self._plog_seen[msg] = now
+
+    def decoded_printinfo(self, status: dict | None = None) -> dict:
+        st = self.status if status is None else status
+        raw = st.get("PrintInfo") if isinstance(st, dict) else {}
+        return decode_printinfo(raw) if isinstance(raw, dict) else {}
+
+    def translate_status(self, status: dict | None = None, attrs: dict | None = None,
+                         connected: bool | None = None) -> dict:
+        st = self.status if status is None else status
+        if not isinstance(st, dict):
+            st = {}
+        at = self.attrs if attrs is None else attrs
+        if not isinstance(at, dict):
+            at = {}
+        if connected is None:
+            connected = self.host.is_connected() if self.host is not None else False
+        raw_pi = st.get("PrintInfo")
+        pi = decode_printinfo(raw_pi) if isinstance(raw_pi, dict) else {}
+        raw_status = {**st, "PrintInfo": pi} if "PrintInfo" in st else dict(st)
+        code = pi.get("Status")
+        fans_raw = st.get("FanSpeed")
+        if not isinstance(fans_raw, dict):
+            fans_raw = {}
+
+        def fan(name):
+            return first_num(fans_raw, name)
+
+        firmware = at.get("FirmwareVersion")
+        return {
+            "state": state_from_status_code(code),
+            "print_state": print_state_from_status_code(code),
+            "phase": self.phase or None,
+            "print": {
+                "filename": pi.get("Filename") or None,
+                "progress": progress_percent(pi),
+                "layer": first_num(pi, "CurrentLayer"),
+                "total_layer": first_num(pi, "TotalLayer"),
+                "time_elapsed_s": first_num(pi, "PrintTime"),
+                "time_remaining_s": first_num(pi, "RemainTime"),
+                "time_total_s": first_num(pi, "TotalTicks"),
+                "filament_mm": first_num(pi, "TotalExtrusion"),
+            },
+            "temps": {
+                "nozzle": first_num(st, "TempOfNozzle", "NozzleTemp"),
+                "nozzle_target": first_num(st, "TempTargetNozzle", "NozzleTempTarget"),
+                "bed": first_num(st, "TempOfHotbed", "BedTemp"),
+                "bed_target": first_num(st, "TempTargetHotbed", "BedTempTarget"),
+                "chamber": first_num(st, "TempOfBox", "ChamberTemp"),
+                "chamber_target": first_num(st, "TempTargetBox"),
+            },
+            "fans": {
+                "part": fan("part"),
+                "aux": fan("aux"),
+                "chamber": fan("chamber"),
+            },
+            "speed_factor": speed_factor(st, pi),
+            "canvas": canonical_canvas(st.get("canvas_info")),
+            "reason": self._protocol_reason_hint(),
+            "firmware_version": str(firmware) if firmware else None,
+            "camera_url": self.camera_url,
+            "camera_connected": self.camera_connected,
+            "attrs": dict(at),
+            "raw_status": raw_status,
+            "levelling": bool(connected and code in self.levelling_statuses),
+        }
+
+    async def _publish(self) -> None:
+        if self._print_status_seen:
+            await self.host.update(self.translate_status())
+        else:
+            self.host.update_metadata(attrs=dict(self.attrs), camera_url=self.camera_url,
+                                      camera_connected=self.camera_connected)
+            await self.host.update(self.translate_status(), check_transition=False)
+
+    async def connect(self, host=None) -> None:
+        if host is not None:
+            self.host = host
         self._print_status_seen = False
         if not AIOMQTT_AVAILABLE:
             log.warning(f"[Printer {self.name}] aiomqtt not installed — CC2 unavailable")
-            await self._broadcast_state()
             return
         try:
             self._plog(f"Connecting via MQTT to {self.ip}:1883 …")
@@ -235,7 +307,10 @@ class CC2Connection(PrinterConnection):
             self._mqtt_client_id  = f"0cli{ts_hex}{rnd_hex}"[:10]
             self._mqtt_request_id = uuid.uuid4().hex[:16]
             self._mqtt_registered = False
-            # Keep any cached serial from __init__; cleared only on explicit reset
+            if self._mqtt_serial is None:
+                cached = await asyncio.to_thread(self.host.storage.get, "serial")
+                if isinstance(cached, str) and cached:
+                    self._mqtt_serial = cached
 
             async with aiomqtt.Client(
                 hostname=self.ip,
@@ -249,7 +324,6 @@ class CC2Connection(PrinterConnection):
                 self.camera_url = f"http://{self.ip}:8080/mjpeg"
 
                 if self._mqtt_serial:
-                    # Fast path: serial known from cache — subscribe only to what we need
                     sn = self._mqtt_serial
                     await client.subscribe(f"elegoo/{sn}/api_status")
                     await client.subscribe(f"elegoo/{sn}/{self._mqtt_client_id}/api_response")
@@ -262,11 +336,10 @@ class CC2Connection(PrinterConnection):
                     )
                     log.info(f"[Printer {self.name}] MQTT open — registration sent (cached SN {sn})")
                 else:
-                    # Cold start: subscribe to everything so the VERY FIRST message from
-                    # this broker (whatever it is) reveals the serial number immediately.
                     await client.subscribe("elegoo/#")
                     log.info(f"[Printer {self.name}] MQTT open — listening for serial (cold start)…")
                 poll_task = asyncio.create_task(self._mqtt_status_poller())
+                self._poll_task = poll_task
                 try:
                     async for message in client.messages:
                         await self._handle_mqtt_message(message)
@@ -276,17 +349,33 @@ class CC2Connection(PrinterConnection):
                         await poll_task
                     except asyncio.CancelledError:
                         pass
+                    if self._poll_task is poll_task:
+                        self._poll_task = None
         except asyncio.CancelledError:
             raise
         except Exception as e:
             self._plog(f"MQTT failed: {e}")
-            self._mark_offline(classify_offline_reason(e))
+            raise
         finally:
             self._mqtt_client     = None
             self._mqtt_registered = False
-            self.connected        = False
             self.camera_url       = f"http://{self.ip}:8080/mjpeg"
-            await self._broadcast_state()
+
+    async def close(self) -> None:
+        task = self._poll_task
+        self._poll_task = None
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    async def _send(self, cmd: int, data: dict | None = None) -> bool:
+        host_send = getattr(self.host, "send_cmd", None)
+        if callable(host_send):
+            return await host_send(cmd, data if data is not None else {})
+        return await self.send_cmd(cmd, data)
 
     async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
         if not self._mqtt_client or not self._mqtt_serial:
@@ -310,10 +399,9 @@ class CC2Connection(PrinterConnection):
         text = json.dumps(payload)
         try:
             await self._mqtt_client.publish(topic, text)
-            dump_raw_message(self.id, f"cc2_mqtt_out:{topic}", text)
-            forensics.record_wire(self.id, "cc2_mqtt", "tx", text, decoded=payload,
+            self.host.capture_raw("cc2_mqtt", text, direction="tx", decoded=payload,
                                   method=method, correlation_id=str(payload["id"]),
-                                  print_id=self.forensic_print_id())
+                                  dump_surface=f"cc2_mqtt_out:{topic}")
             self._unanswered += 1
             return True
         except Exception as e:
@@ -334,27 +422,6 @@ class CC2Connection(PrinterConnection):
         except Exception as e:
             log.warning(f"[Printer {self.name}] MQTT re-register error: {e}")
 
-    async def _track_alive(self) -> None:
-        """`connected` follows the status stream, not the TCP socket.
-
-        A printer that loses power sends no FIN, so paho's keepalive is the
-        only socket-level signal and it is slow (#20). The CC2 talks every few
-        seconds while it is alive, so silence is the honest liveness test — and
-        the same check brings the flag back when the stream resumes.
-        """
-        if not self._mqtt_registered or self.last_seen is None:
-            return
-        silent = time.time() - self.last_seen > STATUS_SILENCE_S
-        if silent and self.connected:
-            log.info(f"[Printer {self.name}] No status for {STATUS_SILENCE_S} s — marking disconnected")
-            self.connected = False
-            self._mark_offline("silent")
-            await self._broadcast_state()
-        elif not silent and not self.connected:
-            self.connected = True
-            self._mark_online()
-            await self._broadcast_state()
-
     async def _mqtt_status_poller(self) -> None:
         # Full state (1002), not just machine_status (1003) -- the printer's
         # unsolicited api_status pushes (method 6000) are a delta stream, and
@@ -370,7 +437,6 @@ class CC2Connection(PrinterConnection):
         unreg = 0
         while True:
             await asyncio.sleep(POLL_INTERVAL_S)
-            await self._track_alive()
             if self._mqtt_registered and self._unanswered >= UNANSWERED_LIMIT:
                 # The printer has stopped answering us although its status
                 # broadcasts still arrive: our registration is gone (the printer
@@ -385,41 +451,40 @@ class CC2Connection(PrinterConnection):
                     await self._reregister()
             elif self._mqtt_registered:
                 unreg = 0
-                await self.send_cmd(1002)   # full state (includes machine_status)
+                await self._send(1002)   # full state (includes machine_status)
                 if tick % 2 == 0:
-                    await self.send_cmd(2005)  # canvas channel info
+                    await self._send(2005)  # canvas channel info
                 tick += 1
 
     async def _handle_mqtt_message(self, message) -> None:
         topic = str(message.topic)
-        dump_raw_message(self.id, f"cc2_mqtt:{topic}", message.payload)
         log.debug("[Printer %s] mqtt %s", self.name, topic.rsplit("/", 1)[-1])
         # Only what the printer sent counts. With the cold-start wildcard
         # subscription the broker also echoes our own requests back.
         if topic.endswith(("/api_status", "/api_response", "/register_response")):
-            self._mark_seen()
+            self.host.mark_seen()
 
         if "register_response" in topic:
             try:
                 p = json.loads(message.payload.decode())
+                self.host.capture_raw("cc2_mqtt", message.payload, direction="rx", decoded=p,
+                                      method=p.get("method"), correlation_id=p.get("id"),
+                                      dump_surface=f"cc2_mqtt:{topic}")
                 # We subscribe with a wildcard, so this may be ANOTHER client's
                 # (the Elegoo app, a slicer) registration. Only our own counts.
                 if p.get("client_id") not in (None, self._mqtt_client_id):
                     return
                 if p.get("error") == "ok":
                     self._mqtt_registered = True
-                    self.connected = True
-                    self._mark_online()
+                    self.host.connected()
                     log.info(f"[Printer {self.name}] CC2 registered OK — ready")
-                    await self._broadcast_state()
-                    await self.send_cmd(1001)  # device attributes (model/firmware/sn)
-                    await self.send_cmd(1002)  # full state
-                    await self.send_cmd(1003)  # machine_status
-                    await self.send_cmd(1042)  # camera URL
-                    await self.send_cmd(2005)  # canvas channel info
-                    await self.send_cmd(1056)  # extruder filament info
-                    loop = asyncio.get_running_loop()
-                    loop.run_in_executor(None, self._sync_spoolman_locations)
+                    await self.host.broadcast()
+                    await self._send(1001)  # device attributes (model/firmware/sn)
+                    await self._send(1002)  # full state
+                    await self._send(1003)  # machine_status
+                    await self._send(1042)  # camera URL
+                    await self._send(2005)  # canvas channel info
+                    await self._send(1056)  # extruder filament info
                 else:
                     log.warning(f"[Printer {self.name}] CC2 registration failed: {p}")
             except Exception:
@@ -430,14 +495,13 @@ class CC2Connection(PrinterConnection):
             payload = json.loads(message.payload.decode())
         except Exception:
             if topic.endswith(("/api_status", "/api_response")):
-                forensics.record_wire(self.id, "cc2_mqtt", "rx", message.payload, decoded=None,
-                                      print_id=self.forensic_print_id())
+                self.host.capture_raw("cc2_mqtt", message.payload, direction="rx", decoded=None,
+                                      dump_surface=f"cc2_mqtt:{topic}")
             return
-        if topic.endswith(("/api_status", "/api_response")):
-            forensics.record_wire(self.id, "cc2_mqtt", "rx", message.payload, decoded=payload,
-                                  method=payload.get("method"),
-                                  correlation_id=payload.get("id"),
-                                  print_id=self.forensic_print_id())
+        self.host.capture_raw("cc2_mqtt", message.payload, direction="rx", decoded=payload,
+                              method=payload.get("method"),
+                              correlation_id=payload.get("id"),
+                              dump_surface=f"cc2_mqtt:{topic}")
 
         if "api_response" in topic:
             self._unanswered = 0
@@ -465,9 +529,7 @@ class CC2Connection(PrinterConnection):
                     for f in raw_list
                     if isinstance(f, dict)
                 ]
-                await state.broadcast_to_browsers({
-                    "type": "file_list", "printer_id": self.id, "files": files,
-                })
+                await self.host.file_list(files)
                 return
 
             # Camera URL response (method 1042 GET_MONITOR_VIDENO_URL)
@@ -476,7 +538,8 @@ class CC2Connection(PrinterConnection):
                 url = inner.get("url") or inner.get("video_url") or inner.get("mjpeg_url")
                 if url:
                     self.camera_url = url
-                    await self._broadcast_state()
+                    self.host.update_metadata(camera_url=url, camera_connected=self.camera_connected)
+                    await self._publish()
                 return
 
             # Delete-file answer (method 1047): the printer says no with a non-zero code when it
@@ -485,11 +548,9 @@ class CC2Connection(PrinterConnection):
                 code = inner.get("error_code")
                 log.warning(f"[Printer {self.name}] delete file (1047) answer: error_code={code}")
                 if code:
-                    await state.broadcast_to_browsers({
-                        "type": "error", "printer_id": self.id,
-                        "message": f"The printer refused to delete the file (error {code}). "
-                                   "You can delete it on the printer's touchscreen.",
-                    })
+                    await self.host.message(
+                        f"The printer refused to delete the file (error {code}). "
+                        "You can delete it on the printer's touchscreen.", error=True)
                 return
 
             # Thumbnail response (method 1045)
@@ -556,9 +617,7 @@ class CC2Connection(PrinterConnection):
                 # Wait for the first full print_status before deciding whether a
                 # saved print is still running: early responses such as 1001
                 # (device attributes) have no print state and would look idle.
-                if self._print_status_seen:
-                    await self._check_print_transition()
-                await self._broadcast_state()
+                await self._publish()
             return
 
         # Cold-start serial discovery: extract SN from any elegoo/{sn}/... topic
@@ -567,7 +626,7 @@ class CC2Connection(PrinterConnection):
             if len(parts) >= 3 and parts[0] == "elegoo" and parts[1]:
                 sn = parts[1]
                 self._mqtt_serial = sn
-                _save_cached_serial(self.id, sn)
+                await asyncio.to_thread(self.host.storage.set, "serial", sn)
                 log.info(f"[Printer {self.name}] SN discovered: {sn} (saved to cache)")
                 if self._mqtt_client:
                     # Switch from wildcard to specific subscriptions
@@ -593,27 +652,19 @@ class CC2Connection(PrinterConnection):
         self._apply_cc2_status()
         if isinstance(result.get("print_status"), dict):
             self._print_status_seen = True
-        if self._print_status_seen:
-            await self._check_print_transition()
-        await self._broadcast_state()
+        await self._publish()
 
     async def request_file_list(self) -> bool:
         if not self._mqtt_registered:
             msg = ("Printer MQTT not ready yet — wait a moment and try again."
-                   if self.connected else "Printer not connected.")
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": [],
-                "error": msg,
-            })
+                   if self.host.is_connected() else "Printer not connected.")
+            await self.host.file_list([], error=msg)
             return False
         self._awaiting_file_list = True
-        ok = await self.send_cmd(1044, {"storage_media": "local", "offset": 0, "limit": 50})
+        ok = await self._send(1044, {"storage_media": "local", "offset": 0, "limit": 50})
         if not ok:
             self._awaiting_file_list = False
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": [],
-                "error": "Failed to send file list request.",
-            })
+            await self.host.file_list([], error="Failed to send file list request.")
         else:
             asyncio.create_task(self._file_list_timeout())
         return ok
@@ -627,8 +678,8 @@ class CC2Connection(PrinterConnection):
         self._pending_meta_fut  = loop.create_future()
         # The printer firmware reads the name from "file_name" for the thumbnail request and
         # answers "file name is empty" otherwise; "filename" is what the detail request (1046) uses.
-        await self.send_cmd(1045, {"storage_media": "local", "file_name": filename, "filename": filename})
-        await self.send_cmd(1046, {"storage_media": "local", "filename": filename})
+        await self._send(1045, {"storage_media": "local", "file_name": filename, "filename": filename})
+        await self._send(1046, {"storage_media": "local", "filename": filename})
         try:
             results: tuple[object, ...] | list[object] = await asyncio.wait_for(
                 asyncio.gather(self._pending_thumb_fut, self._pending_meta_fut,
@@ -643,9 +694,7 @@ class CC2Connection(PrinterConnection):
 
         thumb_b64 = results[0] if isinstance(results[0], str) else None
         meta      = results[1] if isinstance(results[1], dict) else {}
-        await state.broadcast_to_browsers({
-            "type":         "file_info",
-            "printer_id":   self.id,
+        await self.host.file_info({
             "filename":     filename,
             "thumbnail_b64": thumb_b64,
             "print_time":   meta.get("print_time"),
@@ -653,19 +702,6 @@ class CC2Connection(PrinterConnection):
             "filament_g":   meta.get("total_filament_used"),
             "color_map":    meta.get("color_map"),
         })
-
-    def _drop_stale_temperatures(self) -> None:
-        super()._drop_stale_temperatures()
-        # A small update deep-merges into _cc2_state; drop the old readings
-        # there too or _apply_cc2_status would rebuild them from the stale dict.
-        self._cc2_state.pop("extruder", None)
-        self._cc2_state.pop("heater_bed", None)
-
-    def _sync_spoolman_locations(self) -> None:
-        """On connect, push all tray-linked spool locations to Spoolman."""
-        for spool_id in (state.tray_map.get(self.id) or {}).values():
-            if spool_id is not None:
-                spoolman_set_location(spool_id, self.id)
 
     def _active_error_codes(self) -> list:
         """Printer fault codes currently reported, in report order.
@@ -734,16 +770,45 @@ class CC2Connection(PrinterConnection):
         await asyncio.sleep(10)
         if self._awaiting_file_list:
             self._awaiting_file_list = False
-            await state.broadcast_to_browsers({
-                "type": "file_list", "printer_id": self.id, "files": [],
-                "error": "File list request timed out.",
-            })
+            await self.host.file_list([], error="File list request timed out.")
+
+    CC2_SPEED_MODES = {50: 0, 100: 1, 130: 2, 160: 3}
+
+    async def pause(self) -> bool:
+        return await self._send(CMD_PAUSE, {})
+
+    async def resume(self) -> bool:
+        return await self._send(CMD_RESUME, {})
+
+    async def stop(self) -> bool:
+        return await self._send(CMD_STOP, {})
+
+    async def request_status(self) -> bool:
+        return await self._send(1002)
+
+    async def camera_on(self) -> bool:
+        return await self._send(1042)
+
+    async def set_speed(self, percent: int) -> bool:
+        mode = self.CC2_SPEED_MODES.get(int(percent))
+        if mode is None:
+            raise DriverError("Speed must be 50, 100, 130 or 160 % on this printer")
+        return await self._send(1031, {"mode": mode})
+
+    async def after_light_change(self) -> None:
+        await asyncio.sleep(0.5)
+        await self._send(1002)
+        await asyncio.sleep(1.5)
+        await self._send(1002)
+
+    async def delete_file(self, filename: str) -> bool:
+        return await self.delete_files([filename])
 
     # Verified on a real CC2 (fw 02.01.00.00) by the owner, 2026-10-08. Follows what
     # Elegoo's own elegoo-link SDK (the library ElegooSlicer uses) does -- chunked
     # PUT /upload on port 80, see uploads.put_file_chunked and spooler-cc2-research.md.
     async def set_light(self, on: bool) -> bool:
-        return await self.send_cmd(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on)}})
+        return await self._send(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on)}})
 
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
         from uploads import UploadError, forward_timeout, put_file_chunked
@@ -760,7 +825,7 @@ class CC2Connection(PrinterConnection):
         except OSError as e:
             raise UploadError(f"Could not reach the printer: {e}") from e
         log.info(f"[Printer {self.name}] CC2 upload -> {reply}")
-        if start_after and not await self.start_print_file(remote_name):
+        if start_after and not await self.start_file(remote_name):
             raise UploadError(self.start_error
                               or "File uploaded, but the printer didn't accept the start command.")
         return True
@@ -872,12 +937,12 @@ class CC2Connection(PrinterConnection):
             # Older firmware is documented to take a single "filename"; a firmware that reads
             # "file_path" ignores it, and one that reads "filename" ignores the list.
             data["filename"] = names[0]
-        return await self.send_cmd(1047, data)
+        return await self._send(1047, data)
 
     async def move_axis(self, axis: str, distance_mm: float) -> bool:
         # Method 1027 → MANUAL_MOVE (relative); the firmware refuses moves on
         # axes that are not homed and moves outside the axis range.
-        return await self.send_cmd(1027, {"axes": axis.lower(), "distance": distance_mm})
+        return await self._send(1027, {"axes": axis.lower(), "distance": distance_mm})
 
     async def auto_level(self) -> bool:
         # Method 1032 runs "BED_MESH_CALIBRATE PROFILE=default BED_TEMP=60"
@@ -886,13 +951,13 @@ class CC2Connection(PrinterConnection):
         # The bed temperature is fixed by the firmware; the printer's own screen
         # can choose it only because it talks to Klipper locally, which isn't
         # reachable over the network on stock firmware.
-        return await self.send_cmd(1032, {"layout": "A"})
+        return await self._send(1032, {"layout": "A"})
 
     async def home(self, axes: str = "XYZ") -> bool:
         # Method 1026 always runs a plain G28 (all axes) and only when the
         # printer is idle; control.validate_command refuses partial homing.
         nozzle_was_off = not (self._cc2_state.get("extruder", {}).get("target") or 0)
-        ok = await self.send_cmd(1026, {"homed_axes": "xyz"})
+        ok = await self._send(1026, {"homed_axes": "xyz"})
         if ok and nozzle_was_off:
             asyncio.create_task(self._nozzle_off_after_homing())
         return ok
@@ -915,7 +980,7 @@ class CC2Connection(PrinterConnection):
             elif started:
                 break
         if self._cc2_state.get("extruder", {}).get("target") == _SAFE_HOME_TEMP:
-            await self.send_cmd(1028, {"extruder": 0})
+            await self._send(1028, {"extruder": 0})
 
     async def set_temperature(self, heater: str, target: float) -> bool:
         # Method 1028: "extruder" -> M104, "heater_bed" -> M140, whole degrees.
@@ -923,7 +988,7 @@ class CC2Connection(PrinterConnection):
         key = {"nozzle": "extruder", "bed": "heater_bed"}.get(heater)
         if key is None:
             return False
-        return await self.send_cmd(1028, {key: round(target)})
+        return await self._send(1028, {key: round(target)})
 
     async def set_fan(self, fan: str, percent: int) -> bool:
         # Method 1030 takes PWM 0-255 per fan: "fan" (part cooling), "aux_fan",
@@ -931,24 +996,24 @@ class CC2Connection(PrinterConnection):
         key = _FAN_KEYS.get(fan)
         if key is None:
             return False
-        return await self.send_cmd(1030, {key: round(max(0, min(100, percent)) * 255 / 100)})
+        return await self._send(1030, {key: round(max(0, min(100, percent)) * 255 / 100)})
 
     async def pid_calibrate(self, target: int) -> bool:
         # Method 1034 (handle_pid_check) runs "PID_CALIBRATE HEATER=extruder
         # TARGET=<target_temp>" (200 when missing). Read from the firmware
         # binary; not yet tested on a real printer.
-        return await self.send_cmd(1034, {"target_temp": int(target)})
+        return await self._send(1034, {"target_temp": int(target)})
 
     async def shaper_calibrate(self) -> bool:
         # Method 1033 (handle_ringing_optimize) runs SHAPER_CALIBRATE, the
         # resonance test for input shaping. No parameters. Read from the
         # firmware binary; not yet tested on a real printer.
-        return await self.send_cmd(1033, {})
+        return await self._send(1033, {})
 
     async def heaters_off(self, heaters: list) -> bool:
         # Method 1028 reads "extruder" (M104) and "heater_bed" (M140) independently,
         # so one request switches both off.
-        return await self.send_cmd(1028, {"extruder": 0, "heater_bed": 0})
+        return await self._send(1028, {"extruder": 0, "heater_bed": 0})
 
     READ_RETRY_S = 600
 
@@ -986,24 +1051,9 @@ class CC2Connection(PrinterConnection):
         finally:
             dest.unlink(missing_ok=True)
         self._read_failed.pop(filename, None)
-        self._meta_memo = None                # the minute-long memo still says "unknown"
-        await loop.run_in_executor(None, self._fill_last_estimate, filename, meta)
+        await loop.run_in_executor(None, self.host.file_learned, filename, meta)
         log.info(f"[Printer {self.name}] Read {filename} back from the printer; its pauses and layer times are known now")
         return True
-
-    def _fill_last_estimate(self, filename: str, meta: dict) -> None:
-        """The print of `filename` that just ended here was saved without the
-        slicer's estimate, which Stats measures it against (#157): add it."""
-        import gcode
-        from persistence import load_history, update_history_entry
-        planned = gcode.planned_time_s(meta)
-        if not planned:
-            return
-        for entry in reversed(load_history()):
-            if entry.get("printer_id") == self.id and entry.get("filename") == filename:
-                if entry.get("estimated_time_s") is None:
-                    update_history_entry(entry["id"], {"estimated_time_s": planned})
-                return
 
     def _token(self) -> str:
         return self.access_code or "123456"   # the SDK's default when no code is set
@@ -1032,7 +1082,7 @@ class CC2Connection(PrinterConnection):
     def _idle(self) -> bool:
         return (self._cc2_state.get("machine_status") or {}).get("status") == 1
 
-    async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
+    async def start_file(self, filename: str, print_opts: dict | None = None) -> bool:
         # The printer is busy while it sends a file, so a start waits for a
         # read in progress. A file Spooler never saw (sent straight from the
         # slicer, or queued from the printer's list) is read first, so its
@@ -1063,25 +1113,23 @@ class CC2Connection(PrinterConnection):
                 self.start_error = ("Choose a Canvas slot for each filament in the Print dialog before "
                                     "starting; the printer would otherwise use its old Canvas mapping.")
                 log.warning(f"[Printer {self.name}] Start of {filename} refused: {self.start_error}")
-                forensics.record("printer.cc2", "decision", "print_start_result",
-                                 {"filename": filename, "sent": False,
-                                  "error": self.start_error},
-                                 printer_id=self.id, print_id=self.forensic_print_id())
+                self.host.forensic_record("decision", "print_start_result",
+                                          {"filename": filename, "sent": False,
+                                           "error": self.start_error})
                 return False
             slot_map = auto
         if slot_map:
             config["slot_map"] = slot_map
         self._forensic_print_decision(filename, opts, requested_slot_map, slot_map, config)
-        ok = await self.send_cmd(1020, {
+        ok = await self._send(1020, {
             "filename":      filename,
             "storage_media": "local",
             "config":        config,
         })
         if not ok:
             self.start_error = "The printer did not accept the start command."
-        forensics.record("printer.cc2", "decision", "print_start_result",
-                         {"filename": filename, "sent": bool(ok)},
-                         printer_id=self.id, print_id=self.forensic_print_id())
+        self.host.forensic_record("decision", "print_start_result",
+                                  {"filename": filename, "sent": bool(ok)})
         return ok
 
     def _forensic_print_decision(self, filename: str, opts: dict, requested, cleaned,
@@ -1107,7 +1155,7 @@ class CC2Connection(PrinterConnection):
                                               "filament_color", "filament_name", "brand",
                                               "min_nozzle_temp", "max_nozzle_temp")
                         if k in t}})
-        forensics.record("printer.cc2", "decision", "print_start_config", {
+        self.host.forensic_record("decision", "print_start_config", {
             "filename": filename,
             "print_opts": opts,
             "requested_slot_map": requested,
@@ -1116,7 +1164,7 @@ class CC2Connection(PrinterConnection):
             "file_meta": file_meta,
             "canvas_slots": slots,
             "canvas_active_tray": canvas.get("active_tray_id"),
-        }, printer_id=self.id, print_id=self.forensic_print_id())
+        })
 
     def _reset_per_print_extrusion(self) -> None:
         """A new print starts at the base level (the accounting is created).
@@ -1153,12 +1201,10 @@ class CC2Connection(PrinterConnection):
                 "MainboardID":     s.get("sn", self.attrs.get("MainboardID", "")),
                 "Hostname":        s.get("hostname", self.attrs.get("Hostname", "")),
             }
-            self._note_firmware()
 
         raw_duration   = _num(ps.get("print_duration"))
         print_duration = raw_duration if raw_duration is not None else 0
         remaining      = _num(ps.get("remaining_time_sec"))
-        self._note_remaining_estimate(remaining, ps.get("current_layer"))
         state_str      = ps.get("state", "")
         # On the CC2, remaining_time_sec 0 while printing means "not computed
         # yet" (the end burst sends 0/0 with state still "printing"), not done:
@@ -1331,7 +1377,7 @@ class CC2Connection(PrinterConnection):
                 try:
                     loop = asyncio.get_running_loop()
                     loop.create_task(
-                        self.send_cmd(1046, {"storage_media": "local", "filename": fname})
+                        self._send(1046, {"storage_media": "local", "filename": fname})
                     )
                 except RuntimeError:
                     pass
@@ -1342,7 +1388,7 @@ class CC2Connection(PrinterConnection):
         # CC2 MQTT never sends filament_used or reliable gcode_move.extruder.
         # Use time-progress × expected grams (from method 1046) instead.
         if self._expected_filament_g > 0:
-            density = self._estimate_density(self._current_filename)
+            density = self.host.estimate_density(self._current_filename)
             expected_mm = self._expected_filament_g * 10.0 / (math.pi * 0.0875 ** 2 * density)
             just_finished = state_str in ("complete", "standby") and self._prev_state_str in ("printing", "paused")
             if state_str == "printing" and (print_duration + remaining_num) > 0:
@@ -1422,17 +1468,87 @@ class CC2Connection(PrinterConnection):
         ci = s.get("canvas_info", {})
         if ci:
             self.status["canvas_info"] = ci
-            active_tray = ci.get("active_tray_id", -1)
-            if active_tray != self._prev_active_tray_id:
-                from_idle = self._prev_active_tray_id < 0
-                prev_active = self._prev_active_tray_id
-                self._prev_active_tray_id = active_tray
-                spool_id = (state.tray_map.get(self.id) or {}).get(str(active_tray)) if active_tray >= 0 else None
-                forensics.record("printer.cc2", "state", "active_tray_changed",
-                                 {"previous": prev_active, "active_tray": active_tray,
-                                  "spool_id": spool_id, "from_idle": from_idle},
-                                 printer_id=self.id, print_id=self.forensic_print_id())
-                loop = asyncio.get_running_loop()
-                loop.run_in_executor(None, self._update_filament_density)
-                self._on_tray_change(spool_id, from_idle=from_idle)
-                log.info(f"[Printer {self.name}] Active tray changed → {active_tray}, spool {spool_id}")
+
+
+_CC2_DRIVER_ATTRS = frozenset({
+    "_cc2_state", "_mqtt_client", "_mqtt_serial", "_mqtt_client_id",
+    "_mqtt_request_id", "_mqtt_registered", "_unanswered", "_current_filename",
+    "_prev_state_str", "_extruded_this_print", "_expected_filament_g",
+    "_expected_print_time_s", "_expected_total_layer", "_last_active_filament_mm",
+    "_filament_mm_max", "_extruder_offset", "_last_extruder", "_meta_fetch_filename",
+    "_print_status_seen", "_awaiting_file_list", "_pending_thumb_fut",
+    "_pending_meta_fut", "_read_failed", "_read_after_print", "_read_tasks",
+    "_printer_reported_remaining", "start_error",
+})
+
+
+class CC2Connection(PrinterConnection):
+    """Core printer configured with the first-party CC2 driver.
+
+    Kept as the public class for existing callers and tests; the protocol lives
+    in CC2Driver."""
+
+    driver_cls = CC2Driver
+    LEVELLING_STATUSES = CC2Driver.levelling_statuses
+    estimated_filament = CC2Driver.estimated_filament
+    capabilities = CC2Driver.capabilities
+    tray_slots = CC2Driver.tray_slots
+    limits = CC2Driver.limits
+    controls_verified = CC2Driver.controls_verified
+    silence_timeout_s = CC2Driver.silence_timeout_s
+    # CC2 keeps its fixed 5 s reconnect cadence.
+    retry_backoff = False
+
+    def __init__(self, printer_id: str, ip: str, name: str,
+                 mainboard_id: str = "", access_code: str = "") -> None:
+        super().__init__(printer_id, ip, name, mainboard_id,
+                         printer_type="cc2", access_code=access_code)
+
+    def __getattr__(self, name: str):
+        driver = self.__dict__.get("driver")
+        if driver is not None and not name.startswith("__"):
+            return getattr(driver, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value) -> None:
+        driver = self.__dict__.get("driver")
+        if driver is not None and name in _CC2_DRIVER_ATTRS:
+            setattr(driver, name, value)
+            return
+        if driver is not None and name in ("ip", "name", "access_code", "mainboard_id"):
+            object.__setattr__(self, name, value)
+            setattr(driver, name, value)
+            driver.config = {**getattr(driver, "config", {}), name: value}
+            return
+        object.__setattr__(self, name, value)
+
+    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
+        return await self.driver.send_cmd(cmd, data)
+
+    def _protocol_reason_hint(self) -> dict | None:
+        return self.driver._protocol_reason_hint()
+
+    def diagnostic_capture_fields(self, probe_id: str) -> dict:
+        return self.driver.diagnostic_capture_fields(probe_id)
+
+    def _reset_per_print_extrusion(self) -> None:
+        self.driver._reset_per_print_extrusion()
+
+    def _drop_stale_temperatures(self) -> None:
+        super()._drop_stale_temperatures()
+        # A small update deep-merges into _cc2_state; drop the old readings
+        # there too or _apply_cc2_status would rebuild them from the stale dict.
+        self.driver._cc2_state.pop("extruder", None)
+        self.driver._cc2_state.pop("heater_bed", None)
+
+    def _apply_cc2_status(self) -> None:
+        self.driver._apply_cc2_status()
+        self.status = self.driver.status
+        self.attrs = self.driver.attrs
+        self.phase = self.driver.phase
+        self.camera_url = self.driver.camera_url
+        self.camera_connected = self.driver.camera_connected
+        self._snapshot = None
+        pi = self.driver.decoded_printinfo(self.status)
+        if pi.get("RemainTime") is not None:
+            self._note_remaining_estimate(pi.get("RemainTime"), pi.get("CurrentLayer"))

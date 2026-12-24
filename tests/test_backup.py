@@ -707,7 +707,7 @@ def test_every_file_spooler_writes_in_data_dir_is_backed_up_or_left_out_on_purpo
     """When a feature gets its own file in DATA_DIR, add it to BACKUP_FILES,
     OPTIONAL_FILES or BACKUP_EXCLUDED (with the reason) in backup.py."""
     names = _names_written_in_data_dir()
-    assert {"printers.json", "users.json", "queue", "cc2_serial_*.txt"} <= names   # the scan itself works
+    assert {"printers.json", "users.json", "queue", "drivers"} <= names   # the scan itself works
     missing = sorted(n for n in names if not _covered(n))
     assert missing == [], f"Not in the backup and not left out on purpose: {missing}"
 

@@ -4,7 +4,7 @@ history, accounting and broadcast.
 
 A contract driver (``PrinterConnection.driver_cls``) owns the protocol and talks
 to core through the host callbacks in printers/contract.py.  Legacy subclasses
-(CC2/Prusa/Moonraker until slices 3/4) still override connect()/send_cmd() and
+(Prusa/Moonraker until slice 4) still override connect()/send_cmd() and
 translate through printers/compat.py.
 """
 
@@ -219,8 +219,8 @@ class _DriverHost:
         self.printer = printer
         self.storage = printer._driver_storage
 
-    async def update(self, snapshot: dict) -> None:
-        await self.printer._apply_snapshot(snapshot)
+    async def update(self, snapshot: dict, *, check_transition: bool = True) -> None:
+        await self.printer._apply_snapshot(snapshot, check_transition=check_transition)
 
     def mark_seen(self) -> None:
         self.printer._mark_seen()
@@ -244,6 +244,9 @@ class _DriverHost:
             loop.run_in_executor(None, p._sync_spoolman_locations)
         except RuntimeError:
             pass
+
+    def is_connected(self) -> bool:
+        return bool(self.printer.connected)
 
     def disconnect_reason(self, reason: str) -> None:
         if reason not in OFFLINE_REASONS:
@@ -284,11 +287,15 @@ class _DriverHost:
         })
 
     def capture_raw(self, surface: str, payload, **meta) -> None:
+        """Route a frame through forensics and the optional raw dump.
+        `dump_surface` can name a more specific source for the debug dump
+        (CC2 includes the MQTT topic there) without changing the forensics
+        transport."""
         p = self.printer
         direction = str(meta.get("direction", "rx"))
         try:
             if direction == "rx":
-                dump_raw_message(p.id, surface, payload)
+                dump_raw_message(p.id, meta.get("dump_surface", surface), payload)
             forensics.record_wire(
                 p.id, surface, direction, payload,
                 decoded=meta.get("decoded"),
@@ -298,6 +305,18 @@ class _DriverHost:
             )
         except Exception:
             pass
+
+    def estimate_density(self, filename: str) -> float:
+        return self.printer._estimate_density(filename)
+
+    def file_learned(self, filename: str, meta: dict) -> None:
+        self.printer._meta_memo = None
+        self.printer._fill_last_estimate(filename, meta)
+
+    def forensic_record(self, kind: str, name: str, payload) -> None:
+        p = self.printer
+        forensics.record(f"printer.{p.printer_type}", kind, name, payload,
+                         printer_id=p.id, print_id=p.forensic_print_id())
 
 
 class PrinterConnection:
@@ -621,7 +640,7 @@ class PrinterConnection:
                     return code
         return None
 
-    async def _apply_snapshot(self, snapshot: dict) -> None:
+    async def _apply_snapshot(self, snapshot: dict, *, check_transition: bool = True) -> None:
         """Core reaction to one driver snapshot: store it, update the legacy
         browser shape, run the state machine and broadcast."""
         incoming = snapshot if isinstance(snapshot, dict) else {}
@@ -644,7 +663,11 @@ class PrinterConnection:
         raw_status = snap.get("raw_status") if isinstance(snap.get("raw_status"), dict) else None
         canvas_info = raw_status.get("canvas_info") if raw_status else None
         self._observe_canvas_info(canvas_info, snap.get("canvas"))
-        await self._check_print_transition()
+        snap_print = snap.get("print") or {}
+        if snap_print.get("time_remaining_s") is not None:
+            self._note_remaining_estimate(snap_print["time_remaining_s"], snap_print.get("layer"))
+        if check_transition:
+            await self._check_print_transition()
         await self._broadcast_state()
 
     def _observe_canvas_info(self, raw_ci=None, snapshot_canvas: dict | None = None) -> None:
@@ -674,6 +697,12 @@ class PrinterConnection:
                           "spool_id": spool_id, "from_idle": from_idle},
                          printer_id=self.id, print_id=self.forensic_print_id())
         self._on_tray_change(spool_id, from_idle=from_idle)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.debug("[Printer %s] no running loop; density refresh skipped", self.name)
+        else:
+            loop.run_in_executor(None, self._update_filament_density)
         log.info(f"[Printer {self.name}] Active tray changed → {active}, spool {spool_id}")
 
     def _sync_spoolman_locations(self) -> None:
@@ -702,7 +731,11 @@ class PrinterConnection:
 
     def diagnostic_capture_fields(self, probe_id: str) -> dict:
         """Allowlisted sanitized fields for a diagnostic capture probe (#371).
-        Drivers override this for protocol-specific fields; never raw frames."""
+        Protocol-specific fields live on the driver; never raw frames."""
+        driver = self.driver
+        fn = getattr(driver, "diagnostic_capture_fields", None) if driver is not None else None
+        if callable(fn):
+            return fn(probe_id)
         return {}
 
     def _is_busy_between_prints(self) -> bool:
@@ -1184,6 +1217,19 @@ class PrinterConnection:
         info = last_spool_info(self.id)
         spool_id = info.get("spool_id") if info.get("status") == "found" else None
         self._remember_density(spool_id, density)
+
+    def _fill_last_estimate(self, filename: str, meta: dict) -> None:
+        """The print of `filename` that just ended here was saved without the
+        slicer's estimate, which Stats measures it against (#157): add it."""
+        from persistence import load_history, update_history_entry
+        planned = gcode.planned_time_s(meta)
+        if not planned:
+            return
+        for entry in reversed(load_history()):
+            if entry.get("printer_id") == self.id and entry.get("filename") == filename:
+                if entry.get("estimated_time_s") is None:
+                    update_history_entry(entry["id"], {"estimated_time_s": planned})
+                return
 
     def _meta_density(self, filename: str) -> float | None:
         if not filename:
@@ -2212,6 +2258,15 @@ class PrinterConnection:
             return await self._driver_op("request_file_list")
         from printers.protocol import CMD_LIST_FILES
         return await self.send_cmd(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
+
+    async def fetch_file_info(self, filename: str) -> None:
+        if self.driver is not None:
+            await self._driver_op("fetch_file_info", filename, default=None)
+
+    async def learn_file(self, filename: str) -> bool:
+        if self.driver is not None:
+            return await self._driver_op("learn_file", filename)
+        return False
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
         if self.driver is not None:
