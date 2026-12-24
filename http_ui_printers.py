@@ -1,9 +1,8 @@
 """Typed FastAPI router for the UI printers/control/camera/proxy group (#184 slice 4).
 
-The routes keep the contract the stdlib handler served: session auth and
-permissions, printer visibility, feature gates, the Spooler error shape,
-streaming camera/upload bodies, the legacy /api/printers payload and the
-Spoolman proxies. Other UI REST groups stay on the compatibility bridge.
+The routes keep the API contract: session auth and permissions, printer
+visibility, feature gates, the Spooler error shape, streaming camera/upload
+bodies, the legacy /api/printers payload and the Spoolman proxies.
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ from spoolman import get_spoolman_url, spoolman_auth_header
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB, as the stdlib handler's _read_body
+MAX_BODY = 100 * 1024 * 1024  # 100 MB
 _CAMERA_CHUNK = 64 * 1024
 # Long-lived camera streams must not occupy Spooler's default executor
 # (accounting saves, login's bcrypt, static pages).

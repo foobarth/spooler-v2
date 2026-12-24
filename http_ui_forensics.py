@@ -39,7 +39,7 @@ import users
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB, as the stdlib handler's _read_body
+MAX_BODY = 100 * 1024 * 1024  # 100 MB
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorResponse, "description": "Bad request"},

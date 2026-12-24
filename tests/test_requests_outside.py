@@ -55,7 +55,7 @@ def call(method, path, key=None, body=None, raw=None):
 
 
 def acall(method, path, body=None, raw=None):
-    """Hit the native ASGI app for routes that already moved out of SPHandler."""
+    """Hit the native ASGI app for the external requests API."""
     return call(method, path, body=body, raw=raw)
 
 

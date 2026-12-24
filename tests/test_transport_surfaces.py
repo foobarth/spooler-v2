@@ -58,11 +58,7 @@ def _key(scope="read", printers="*"):
     return api_tokens.create("test", scope, printers=printers)[0]
 
 
-def test_external_and_slicer_routes_do_not_use_the_compatibility_dispatcher(monkeypatch):
-    async def forbidden(*args, **kwargs):
-        raise AssertionError("route was delegated to the old handler")
-    monkeypatch.setattr(transport, "_delegate", forbidden)
-
+def test_external_and_slicer_routes_are_native(monkeypatch):
     key = _key()
     r = _request("GET", "/api/external/v1", key=key)
     assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"

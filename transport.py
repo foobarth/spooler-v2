@@ -1,9 +1,10 @@
 """ASGI transport for Spooler (#184).
 
-Slice 1: one FastAPI app on the existing HTTP/HTTPS ports, native routes for
-auth/public/health/static/config.js and the same-origin WebSocket, and a
-temporary streaming dispatcher to the existing stdlib handler for paths that
-have not moved yet. Creating the app has no side effects.
+One FastAPI app serves the HTTP/HTTPS ports natively: auth/public/health,
+static/SPA pages, config.js, the external API, OctoPrint/Moonraker hosts, the
+UI REST routers, proxies and the same-origin WebSocket. The old standalone
+WebSocket ports remain for the #186 compatibility window (removed in 3.1).
+Creating the app has no side effects.
 """
 
 from __future__ import annotations
@@ -15,11 +16,13 @@ import logging
 import mimetypes
 import os
 import posixpath
+import socket
 import ssl
+import subprocess
 import threading
 import time
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +38,6 @@ import auth
 import diagnostics
 import http_common
 import http_external_api
-import http_handler
 import http_moonraker
 import http_ui_admin
 import http_ui_forensics
@@ -53,14 +55,12 @@ from spoolman import spoolman_ui_url
 
 log = logging.getLogger(__name__)
 
-# Unported paths still run in the old handler's worker threads and include
-# long-lived streams (camera MJPEG). Keep them off the loop's default executor
-# so they cannot starve the rest of Spooler's asyncio.to_thread calls
-# (accounting and ledger saves, login's bcrypt, static pages).
-_DELEGATE_POOL = ThreadPoolExecutor(max_workers=64, thread_name_prefix="http-compat")
+MAX_BODY = 100 * 1024 * 1024  # 100 MB
 
-# Existing routes still reach the stdlib handler through this module; tests
-# and production both use the same auth predicate.
+CERT_FILE = persistence.DATA_DIR / "cert.pem"
+KEY_FILE = persistence.DATA_DIR / "key.pem"
+
+# Tests and production both use the same auth predicate.
 _auth_ok = auth._auth_ok
 
 _WEB_OPEN = ("/login", "/login.html", "/icon.svg", "/favicon.ico", "/sw.js", "/manifest.json",
@@ -171,7 +171,7 @@ def _client_ip(request: Request) -> str:
     return client[0] if client else ""
 
 
-async def _read_body(request: Request, limit: int = http_handler.MAX_BODY) -> bytes | None:
+async def _read_body(request: Request, limit: int = MAX_BODY) -> bytes | None:
     try:
         raw_len = int(request.headers.get("Content-Length", 0) or 0)
     except ValueError:
@@ -336,8 +336,37 @@ def _health() -> Response:
     })
 
 
+def ensure_ssl_cert() -> bool:
+    if CERT_FILE.exists() and KEY_FILE.exists():
+        return True
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        local_ip = s.getsockname()[0]
+        s.close()
+    except Exception:
+        local_ip = "127.0.0.1"
+    try:
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048",
+                "-keyout", str(KEY_FILE), "-out", str(CERT_FILE),
+                "-days", "3650", "-nodes",
+                "-subj", "/CN=spooler.local",
+                "-addext", f"subjectAltName=IP:{local_ip},IP:127.0.0.1,DNS:localhost",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        log.info(f"[SSL] Certificate generated (IP: {local_ip})")
+        return True
+    except Exception as e:
+        log.warning(f"[SSL] Could not generate certificate: {e}")
+        return False
+
+
 def _cert_pem() -> Response:
-    path = http_handler.CERT_FILE
+    path = CERT_FILE
     data = path.read_bytes() if path.exists() else b""
     return Response(content=data, status_code=200, headers={
         "Content-Type": "application/x-pem-file",
@@ -411,7 +440,7 @@ def _public_request(token: str) -> Response:
 
 # ── static/SPA native routing ──────────────────────────────────────────────
 
-def _raw_path(scope: dict) -> str:
+def _raw_path(scope: Mapping[str, Any]) -> str:
     raw = scope.get("raw_path")
     if isinstance(raw, (bytes, bytearray)):
         path = bytes(raw).decode("latin-1")
@@ -424,10 +453,10 @@ def _raw_path(scope: dict) -> str:
 
 
 def _native_static(request: Request, raw_path: str) -> Response | None:
-    """The static/SPA surface that used to live in SPHandler.do_GET.
+    """The native static/SPA surface.
 
-    Returns None when the path belongs to a route still handled by the
-    compatibility dispatcher (API, Spoolman proxy, slicer hosts, ...)."""
+    Returns None when the path belongs to an API, Spoolman proxy or slicer host
+    route; matching routers handle it before this fallback runs."""
     bare, _, query = raw_path.partition("?")
     path = bare
 
@@ -493,241 +522,31 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     return Response(status_code=404, content=b"Not Found", media_type="text/plain")
 
 
-# ── compatibility dispatcher (stdlib handler behind ASGI) ──────────────────
+# ── native fallback and unknown paths ──────────────────────────────────────
 
-class _AsgiInputStream:
-    """A blocking rfile for the old handler, fed by the ASGI receive call."""
-
-    def __init__(self, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue):
-        self._loop = loop
-        self._queue = queue
-        self._buf = bytearray()
-        self._eof = False
-
-    def _chunk(self) -> bytes:
-        if self._eof:
-            return b""
-        item = asyncio.run_coroutine_threadsafe(self._queue.get(), self._loop).result()
-        if item is None:
-            self._eof = True
-            return b""
-        return item
-
-    def read(self, n: int = -1) -> bytes:
-        if n is None or n < 0:
-            chunks = []
-            while True:
-                chunk = self._chunk()
-                if not chunk:
-                    break
-                chunks.append(chunk)
-            return b"".join(chunks)
-        while len(self._buf) < n and not self._eof:
-            chunk = self._chunk()
-            if not chunk:
-                break
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
+def _unknown_response(request: Request, raw_path: str) -> Response:
+    if not _auth_ok(request):
+        if raw_path.split("?", 1)[0].startswith("/api/"):
+            return _response_json({"error": "Unauthorized"}, 401)
+        return _redirect("/login")
+    return _response_json({"error": "Not found"}, 404)
 
 
-class _ResponseChannel:
-    """A wfile that turns the old handler's socket writes into ASGI events."""
-
-    def __init__(self, loop: asyncio.AbstractEventLoop, queue: asyncio.Queue):
-        self._loop = loop
-        self._queue = queue
-        self._status = 200
-        self._headers: list[tuple[bytes, bytes]] = []
-        self._started = False
-        self._aborted = threading.Event()
-
-    def abort(self) -> None:
-        self._aborted.set()
-
-    def _put(self, item: tuple[str, Any]) -> None:
-        if self._aborted.is_set():
-            raise ConnectionResetError("client disconnected")
-        future = asyncio.run_coroutine_threadsafe(self._queue.put(item), self._loop)
-        while True:
-            try:
-                future.result(timeout=0.2)
-                return
-            except TimeoutError:
-                if self._aborted.is_set():
-                    future.cancel()
-                    raise ConnectionResetError("client disconnected") from None
-
-    def send_response(self, code: int, message: str | None = None) -> None:
-        self._status = int(code)
-        self._headers = []
-
-    def send_header(self, keyword: str, value: str) -> None:
-        self._headers.append((str(keyword).lower().encode("latin-1"),
-                              str(value).encode("latin-1")))
-
-    def end_headers(self) -> None:
-        if not self._started:
-            self._started = True
-            self._put(("start", {
-                "type": "http.response.start",
-                "status": self._status,
-                "headers": self._headers,
-            }))
-
-    def write(self, data: Any) -> int:
-        if isinstance(data, memoryview):
-            data = bytes(data)
-        if isinstance(data, str):
-            data = data.encode()
-        if not self._started:
-            self.end_headers()
-        if data:
-            self._put(("body", bytes(data)))
-        return len(data)
-
-    def flush(self) -> None:
-        pass
-
-
-async def _delegate(scope: dict, receive: Any, send: Any) -> None:
-    """Run one ASGI request through the existing SPHandler in a worker thread."""
-    loop = asyncio.get_running_loop()
-    input_queue: asyncio.Queue = asyncio.Queue(maxsize=16)
-    output_queue: asyncio.Queue = asyncio.Queue(maxsize=16)
-    scope["_spooler_delegated"] = True
-
-    async def feed_input() -> None:
-        try:
-            while True:
-                message = await receive()
-                if message["type"] == "http.request":
-                    body = message.get("body") or b""
-                    if body:
-                        await input_queue.put(body)
-                    if not message.get("more_body", False):
-                        break
-                elif message["type"] == "http.disconnect":
-                    break
-            await input_queue.put(None)
-        except asyncio.CancelledError:
-            raise
-
-    receiver_task = asyncio.create_task(feed_input())
-    channel = _ResponseChannel(loop, output_queue)
-    raw_path = _raw_path(scope)
-    method = str(scope.get("method") or "GET").upper()
-    headers = Headers(raw=scope.get("headers") or [])
-    client = scope.get("client") or ("", 0)
-    handler: Any = object.__new__(http_handler.SPHandler)
-    handler.command = method
-    handler.path = raw_path
-    handler.request_version = str(scope.get("http_version") or "HTTP/1.1")
-    handler.requestline = f"{method} {raw_path} {handler.request_version}"
-    handler.headers = headers
-    handler.client_address = (client[0], client[1])
-    handler.rfile = _AsgiInputStream(loop, input_queue)
-    handler.wfile = channel
-    handler.send_response = channel.send_response
-    handler.send_header = channel.send_header
-    handler.end_headers = channel.end_headers
-    handler.server = type("_Server", (), {"_is_https": scope.get("scheme") == "https"})()
-    handler.directory = str(http_common.WEB_BUILD_DIR)
-    handler.close_connection = False
-
-    def run_handler() -> None:
-        try:
-            do = getattr(handler, f"do_{method}", None)
-            if do is None:
-                handler.send_error(501, "Unsupported method")
-            else:
-                do()
-        except Exception as exc:
-            log.warning("[HTTP] delegated %s %s failed: %s: %s", method,
-                        raw_path.split("?", 1)[0], type(exc).__name__, exc)
-            diagnostics.record("http", "500", f"{method} {raw_path.split('?', 1)[0]}")
-            if not channel._started:
-                try:
-                    body = b'{"error": "Internal server error"}'
-                    channel.send_response(500)
-                    channel.send_header("Content-Type", "application/json")
-                    channel.send_header("Content-Length", str(len(body)))
-                    channel.end_headers()
-                    channel.write(body)
-                except Exception as exc:
-                    log.warning("[HTTP] could not send fallback 500 for %s %s: %s: %s",
-                                method, raw_path.split("?", 1)[0], type(exc).__name__, exc)
-        finally:
-            try:
-                channel._put(("end", None))
-            except Exception as exc:
-                log.debug("[HTTP] response already closed for %s %s: %s: %s",
-                          method, raw_path.split("?", 1)[0], type(exc).__name__, exc)
-
-    work_task = loop.run_in_executor(_DELEGATE_POOL, run_handler)
-    try:
-        while True:
-            kind, payload = await output_queue.get()
-            if kind == "start":
-                await send(payload)
-                break
-            if kind == "end":
-                # A handler that wrote nothing still gets a valid empty response.
-                await send({"type": "http.response.start", "status": 204, "headers": []})
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
-                return
-        while True:
-            kind, payload = await output_queue.get()
-            if kind == "body":
-                await send({"type": "http.response.body", "body": payload, "more_body": True})
-            elif kind == "end":
-                await send({"type": "http.response.body", "body": b"", "more_body": False})
-                break
-    except BaseException:
-        channel.abort()
-        raise
-    finally:
-        receiver_task.cancel()
-        await asyncio.gather(receiver_task, return_exceptions=True)
-        # Unblock a handler still waiting on rfile.read after a client disconnect.
-        while not input_queue.empty():
-            try:
-                input_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-        try:
-            input_queue.put_nowait(None)
-        except asyncio.QueueFull:
-            pass
-        await work_task
-
-
-class _FallbackApp:
-    """Catch-all ASGI endpoint: static pages natively, everything else via the
-    temporary dispatcher to SPHandler."""
-
-    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
-        request = Request(scope, receive, send)
-        method = str(scope.get("method") or "GET").upper()
-        raw_path = _raw_path(scope)
-        if method in ("GET", "HEAD"):
-            response = await asyncio.to_thread(_native_static, request, raw_path)
-            if response is not None:
-                if method == "HEAD":
-                    headers = dict(response.headers)
-                    headers["Content-Length"] = headers.get("Content-Length", "0")
-                    await Response(status_code=response.status_code, headers=headers)(
-                        scope, receive, send)
-                else:
-                    await response(scope, receive, send)
-                return
-            if method == "GET":
-                response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
-                if response is not None:
-                    await response(scope, receive, send)
-                    return
-        await _delegate(scope, receive, send)
+async def _fallback(request: Request) -> Response:
+    """Native static/SPA pages and proxies, then the unknown-path answer."""
+    method = request.method.upper()
+    raw_path = _raw_path(request.scope)
+    if method in ("GET", "HEAD"):
+        response = await asyncio.to_thread(_native_static, request, raw_path)
+        if response is None and method == "GET":
+            response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
+        if response is not None:
+            if method == "HEAD":
+                headers = dict(response.headers)
+                headers["Content-Length"] = headers.get("Content-Length", "0")
+                return Response(status_code=response.status_code, headers=headers)
+            return response
+    return _unknown_response(request, raw_path)
 
 
 # ── WebSocket native routes ────────────────────────────────────────────────
@@ -857,10 +676,9 @@ def create_app() -> FastAPI:
             })
         response = await call_next(request)
         if (request.url.path.startswith("/api/external/")
-                and not request.scope.get("_spooler_delegated")
                 and "access-control-allow-origin" not in response.headers):
             response.headers["Access-Control-Allow-Origin"] = "*"
-        if response.status_code >= 500 and not request.scope.get("_spooler_delegated"):
+        if response.status_code >= 500:
             _record_error(response.status_code, request.method, request.url.path)
         return response
 
@@ -909,7 +727,7 @@ def create_app() -> FastAPI:
     app.include_router(http_ui_forensics.router)
 
     app.router.routes.append(Route(
-        "/{full_path:path}", _FallbackApp(), include_in_schema=False,
+        "/{full_path:path}", _fallback, include_in_schema=False,
         methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]))
     return app
 

@@ -2,14 +2,12 @@
 auth-status exposing the caller's role, and job-cancel ownership."""
 
 import asyncio
-import io
 import json
 
 import httpx
 import pytest
 
 import auth
-import http_handler
 import job_queue
 import users
 
@@ -25,10 +23,6 @@ def login_on(monkeypatch):
 
 def _session(username: str) -> str:
     return auth._create_session(username)
-
-
-def _is_ported(path: str) -> bool:
-    return path.split("?", 1)[0].startswith("/api/")
 
 
 def _asgi(method, path, cookie=None, raw=b""):
@@ -48,31 +42,12 @@ def _asgi(method, path, cookie=None, raw=b""):
 
 def _call(method, path, cookie=None, body=None):
     raw = json.dumps(body).encode() if body is not None else b""
-    if _is_ported(path):
-        r = _asgi(method, path, cookie, raw)
-        try:
-            data = r.json() if r.content else None
-        except Exception:
-            data = None
-        return r.status_code, data
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
-    hdrs = {"Content-Length": str(len(raw))}
-    if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    out = h.wfile.getvalue()
-    _, _, payload = out.partition(b"\r\n\r\n")
-    status = int(out.split(b" ")[1]) if out else 0
+    r = _asgi(method, path, cookie, raw)
     try:
-        data = json.loads(payload)
+        data = r.json() if r.content else None
     except Exception:
         data = None
-    return status, data
+    return r.status_code, data
 
 
 @pytest.fixture
@@ -851,23 +826,10 @@ def test_per_user_printer_override_in_api(two_printers):
 # ── the queue's preview pictures ─────────────────────────────────────────────
 
 def _raw_call(method, path, cookie=None):
-    if _is_ported(path):
-        r = _asgi(method, path, cookie)
-        head = f"HTTP/1.1 {r.status_code}\r\n" + "\r\n".join(
-            f"{k.title()}: {v}" for k, v in r.headers.items())
-        return r.status_code, head, r.content
-    h = object.__new__(http_handler.SPHandler)
-    h.command, h.path, h.request_version, h.requestline = method, path, "HTTP/1.1", f"{method} {path} HTTP/1.1"
-    hdrs = {"Content-Length": "0"}
-    if cookie:
-        hdrs["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
-    h.headers = type("H", (dict,), {"get": lambda self, k, d=None: dict.get(self, k, d)})(hdrs)
-    h.client_address = ("10.0.0.9", 1234)
-    h.rfile, h.wfile = io.BytesIO(b""), io.BytesIO()
-    h.server = type("S", (), {})()
-    getattr(h, f"do_{method}")()
-    head, _, body = h.wfile.getvalue().partition(b"\r\n\r\n")
-    return int(head.split(b" ")[1]), head.decode("latin-1"), body
+    r = _asgi(method, path, cookie)
+    head = f"HTTP/1.1 {r.status_code}\r\n" + "\r\n".join(
+        f"{k.title()}: {v}" for k, v in r.headers.items())
+    return r.status_code, head, r.content
 
 
 def test_queue_picture_needs_a_login_and_serves_the_png(people, tmp_path):

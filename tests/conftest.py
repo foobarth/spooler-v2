@@ -26,6 +26,7 @@ import service
 import spoolman
 import state
 import store
+import transport
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +64,8 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(features, "_FORCE_DISABLED", set())
     monkeypatch.setattr(features, "_on_change_callbacks", {})
     monkeypatch.setattr(service, "SERVICE_FILE", tmp_path / "service_log.json")
+    monkeypatch.setattr(transport, "CERT_FILE", tmp_path / "cert.pem")
+    monkeypatch.setattr(transport, "KEY_FILE", tmp_path / "key.pem")
     monkeypatch.setattr(config, "INTEGRATIONS_FILE", tmp_path / "integrations.json")
     monkeypatch.setattr(config, "LOCK_CONFIG", False)
     monkeypatch.setattr(config, "_on_change", [])

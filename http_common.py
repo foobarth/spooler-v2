@@ -14,7 +14,7 @@ WEB_BUILD_DIR = Path(os.getenv("SPOOLER_WEB_DIR", str(Path(__file__).parent / "w
 # frontend; served from here when it isn't built, for the current one at /.
 WEB_STATIC_DIR = Path(__file__).parent / "web" / "static"
 
-# The asyncio loop; set by http_handler.set_ws_adopter().
+# The asyncio loop; set by printers.runtime.startup() at startup.
 _ws_loop: asyncio.AbstractEventLoop | None = None
 
 

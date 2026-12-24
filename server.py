@@ -244,12 +244,12 @@ async def main() -> None:
     https_server = None
     ssl_ctx = None
     if HTTPS_ENABLED:
-        from http_handler import CERT_FILE, KEY_FILE, ensure_ssl_cert
-        ensure_ssl_cert()
-        if CERT_FILE.exists() and KEY_FILE.exists():
+        transport.ensure_ssl_cert()
+        if transport.CERT_FILE.exists() and transport.KEY_FILE.exists():
             try:
-                ssl_ctx = transport.ssl_context(CERT_FILE, KEY_FILE)
-                https_server = _server(HTTPS_PORT, cert=str(CERT_FILE), key=str(KEY_FILE))
+                ssl_ctx = transport.ssl_context(transport.CERT_FILE, transport.KEY_FILE)
+                https_server = _server(HTTPS_PORT, cert=str(transport.CERT_FILE),
+                                       key=str(transport.KEY_FILE))
             except Exception as e:
                 log.warning(f"[HTTPS] SSL context error: {e}")
 

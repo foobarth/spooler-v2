@@ -1,6 +1,6 @@
 """Typed FastAPI router for the external API (/api/external/v1) and OctoPrint.
 
-Slice 3 of #184 moves these surfaces out of the stdlib handler. The routes
+Slice 3 of #184 moved these surfaces to native FastAPI routes. The routes
 keep the exact v1 contract in guide/docs/api.md: API-key auth, scopes, printer
 visibility, CORS, body limits, status codes and the {"error": ...} error shape.
 """

@@ -1,19 +1,18 @@
-"""ASGI transport slice 1 (#184): native auth/public/health/static/config.js routes,
-the streaming compatibility dispatcher, same-origin WebSockets and the old-port
+"""ASGI transport (#184): native auth/public/health/static/config.js routes,
+unknown-path fallback, proxies, same-origin WebSockets and the old-port
 warnings."""
 
 import asyncio
+import importlib.util
+import inspect
 import json
-import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
 
 import auth
 import diagnostics
-import http_handler
 import http_ui_printers
 import persistence
 import state
@@ -97,7 +96,7 @@ async def test_setup_creates_the_first_admin_and_signs_in(client, monkeypatch):
 async def test_native_auth_body_limit_answers_413(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     r = await client.post("/api/login", content=b"x",
-                          headers={"Content-Length": str(http_handler.MAX_BODY + 1)})
+                          headers={"Content-Length": str(transport.MAX_BODY + 1)})
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
 
 
@@ -194,12 +193,32 @@ async def test_public_request_view_and_cors(client, monkeypatch):
     assert r2.status_code == 200 and r2.headers.get("access-control-allow-origin") == "*"
 
 
-# ── compatibility dispatcher: still streaming, not buffering ───────────────
+# ── native fallback, proxies and compatibility paths ───────────────────────
 
-async def test_delegated_path_still_serves_the_old_handler(client, monkeypatch):
-    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    r = await client.get("/api/printers")
-    assert r.status_code == 200 and r.json() == []
+@pytest.mark.parametrize("method", ["GET", "POST", "PATCH", "DELETE"])
+async def test_unknown_api_paths_keep_auth_and_spoolers_error_shape(client, monkeypatch, method):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    try:
+        r = await client.request(method, "/api/does-not-exist?token=secret")
+        assert r.status_code == 401 and r.json() == {"error": "Unauthorized"}
+
+        token = auth._create_session("boss")
+        r2 = await client.request(method, "/api/does-not-exist?token=secret",
+                                  headers={"Cookie": f"spooler_sid={token}"})
+        assert r2.status_code == 404 and r2.json() == {"error": "Not found"}
+    finally:
+        auth._sessions.clear()
+
+
+def test_the_compatibility_handler_and_dispatcher_are_gone():
+    assert importlib.util.find_spec("http_handler") is None
+    for name in ("_delegate", "_DELEGATE_POOL", "_AsgiInputStream", "_ResponseChannel",
+                 "_FallbackApp"):
+        assert not hasattr(transport, name), name
+    assert "_spooler_delegated" not in inspect.getsource(transport)
 
 
 async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, monkeypatch):
@@ -251,74 +270,6 @@ async def test_proxied_spoolman_assets_still_reach_the_spoolman_proxy(client, mo
     r = await client.get("/kofi.png")
     assert r.status_code == 200 and r.content == b"png"
     assert called == [("GET", "/kofi.png")]
-
-
-async def test_dispatcher_streams_request_body_and_response_chunks(app, monkeypatch):
-    def echo(self):
-        body = self.rfile.read(11)
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body[:5])
-        self.wfile.flush()
-        self.wfile.write(body[5:])
-
-    monkeypatch.setattr(http_handler.SPHandler, "do_POST", echo)
-    messages = []
-
-    async def receive():
-        return {"type": "http.request", "body": b"hello world", "more_body": False}
-
-    async def send(msg):
-        messages.append(msg)
-
-    scope = {
-        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
-        "method": "POST", "scheme": "http", "path": "/echo", "raw_path": b"/echo",
-        "query_string": b"", "headers": [(b"host", b"test"), (b"content-length", b"11")],
-        "client": ("127.0.0.1", 1234), "server": ("test", 80),
-    }
-    await app(scope, receive, send)
-    start = next(m for m in messages if m["type"] == "http.response.start")
-    assert start["status"] == 200
-    bodies = [m for m in messages if m["type"] == "http.response.body" and m.get("body")]
-    assert b"".join(m["body"] for m in messages if m["type"] == "http.response.body") == b"hello world"
-    assert len(bodies) >= 2                     # the two writes stayed separate chunks
-
-
-async def test_long_lived_delegated_requests_do_not_fill_the_default_executor(client, monkeypatch):
-    loop = asyncio.get_running_loop()
-    default = ThreadPoolExecutor(max_workers=2)
-    loop.set_default_executor(default)
-    release = threading.Event()
-    entered = 0
-    entered_all = asyncio.Event()
-    lock = threading.Lock()
-
-    def hold(self):
-        nonlocal entered
-        with lock:
-            entered += 1
-            if entered == 4:
-                loop.call_soon_threadsafe(entered_all.set)
-        release.wait(10)
-        self.send_response(200)
-        self.send_header("Content-Length", "2")
-        self.end_headers()
-        self.wfile.write(b"ok")
-
-    monkeypatch.setattr(http_handler.SPHandler, "do_GET", hold)
-    tasks = [asyncio.create_task(client.get("/api/stream")) for _ in range(4)]
-    try:
-        # Four long-lived delegated requests are more than the two default workers:
-        # they must not occupy the executor the rest of Spooler uses.
-        await asyncio.wait_for(entered_all.wait(), 1)
-        assert await asyncio.wait_for(asyncio.to_thread(lambda: "free"), 0.5) == "free"
-    finally:
-        release.set()
-        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
-        default.shutdown(wait=True)
 
 
 # ── same-origin WebSocket and old-port warnings ────────────────────────────

@@ -87,7 +87,7 @@ PLUGIN_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
 #: Modules a plugin may not import directly (the draft's §10).
 FORBIDDEN_IMPORTS = frozenset({
     "state", "persistence", "store", "channels", "server", "job_queue", "printers",
-    "prints", "spoolman", "ledger", "notify", "push", "records", "http_handler",
+    "prints", "spoolman", "ledger", "notify", "push", "records",
     "http_external", "http_common", "http_ui_admin", "http_ui_forensics",
     "http_ui_printers", "http_ui_queue", "http_ui_reports", "ws_handler",
     "mqtt_bridge",

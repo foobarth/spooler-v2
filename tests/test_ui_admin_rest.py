@@ -71,17 +71,6 @@ def fresh(monkeypatch):
     api_tokens.reset_failures()
 
 
-@pytest.fixture(autouse=True)
-def native_only(monkeypatch):
-    real = transport._delegate
-
-    async def forbidden(*args, **kwargs):
-        raise AssertionError("route delegated to the old SPHandler")
-
-    monkeypatch.setattr(transport, "_delegate", forbidden)
-    return real
-
-
 @pytest.fixture
 def app():
     return transport.create_app()
@@ -1158,7 +1147,7 @@ async def test_forensics_routes_native_visibility_models_and_bundles(client, pri
 
 # ── transport-level behaviour ───────────────────────────────────────────────
 
-async def test_cors_options_unknown_api_and_body_limit(client, native_only, monkeypatch):
+async def test_cors_options_unknown_api_and_body_limit(client, monkeypatch):
     r = await client.options("/api/users")
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == "*"
@@ -1166,7 +1155,6 @@ async def test_cors_options_unknown_api_and_body_limit(client, native_only, monk
     assert "Authorization" in r.headers["access-control-allow-headers"]
 
     admin = _admin()
-    monkeypatch.setattr(transport, "_delegate", native_only)
     r = await client.get("/api/does-not-exist")
     assert r.status_code == 401 and r.json() == {"error": "Unauthorized"}
     r = await client.get("/api/does-not-exist", headers=_headers(admin))

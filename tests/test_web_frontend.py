@@ -1,5 +1,5 @@
-"""http_handler.py — `/` serves the frontend (web/build); the old addresses go to it, and a
-checkout that has not built it says how to."""
+"""transport.py — `/` serves the frontend (web/build); the old addresses redirect to it,
+and a checkout that has not built it says how to."""
 
 import asyncio
 
@@ -7,7 +7,6 @@ import httpx
 import pytest
 
 import http_common
-import http_handler
 import http_ui_printers
 import transport
 
@@ -43,7 +42,6 @@ def build(tmp_path, monkeypatch):
     (tmp_path / "secret.txt").write_text("not for the browser")
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", b)
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     return b
 
@@ -112,7 +110,7 @@ def test_the_old_frontends_addresses_go_to_the_same_page_at_root(build):
 
 def test_the_old_frontends_folder_is_gone():
     from pathlib import Path
-    root = Path(http_handler.__file__).parent
+    root = Path(transport.__file__).parent
     assert not (root / "public").exists()
     assert not (root / "asset_versions.py").exists()
 
@@ -137,7 +135,6 @@ def test_our_pages_win_over_the_spoolman_proxy(build, monkeypatch):
 def test_without_a_build_the_pages_say_how_to_build_it(tmp_path, monkeypatch):
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", tmp_path / "missing")
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     for path in ("/", "/login", "/queue"):
         head, body = _get(path)
@@ -149,7 +146,6 @@ def test_without_a_build_the_app_files_still_come_from_web_static(tmp_path, monk
     """The installed app's files live in web/static, so they are there even before a build."""
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", tmp_path / "missing")
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
     for path in ("/sw.js", "/manifest.json", "/icon-192.png", "/icon.svg"):
         head, body = _get(path)
         assert _status(head) == "200" and body, path
@@ -161,7 +157,6 @@ def test_without_a_build_the_app_files_still_come_from_web_static(tmp_path, monk
 @pytest.fixture
 def signed_out(build, monkeypatch):
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: False)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: False)
     return build
 
 
@@ -216,7 +211,6 @@ def test_the_changelog_is_served_without_a_web_build_too(tmp_path, monkeypatch):
     import persistence
     monkeypatch.setattr(http_common, "WEB_BUILD_DIR", tmp_path / "nothing-built")
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: True)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: True)
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: False)
     f = tmp_path / "changelog.json"
     f.write_text('[{"version": "9.9.9"}]')
@@ -227,7 +221,6 @@ def test_the_changelog_is_served_without_a_web_build_too(tmp_path, monkeypatch):
 
 def test_a_signed_out_browser_does_not_get_the_changelog(build, monkeypatch):
     monkeypatch.setattr(transport, "_auth_ok", lambda handler: False)
-    monkeypatch.setattr(http_handler, "_auth_ok", lambda handler: False)
     head, _ = _get("/changelog.json")
     assert _status(head) == "302" and "/login" in head
 
@@ -237,6 +230,6 @@ def test_the_version_file_lives_at_the_repo_root():
     from here, so it does not depend on which frontend is shipped."""
     import persistence
     from pathlib import Path
-    root = Path(http_handler.__file__).parent
+    root = Path(transport.__file__).parent
     assert (root / "changelog.json") == persistence.CHANGELOG_FILE
     assert persistence.CHANGELOG_FILE.is_file()
