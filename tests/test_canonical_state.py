@@ -6,7 +6,7 @@ once, in to_dict(). Every consumer of printer state — browser UI, MQTT
 bridge, future channels — reads these keys and owns no protocol logic.
 """
 
-from printers.base import PrinterConnection
+from printers.cc2 import CC2Connection
 
 
 # Real CC1 SDCP shape: no top-level SpeedFactor exists — the CC1 reports its
@@ -25,7 +25,8 @@ REPORTING_CAPS = frozenset({
 
 
 def _p(status, caps=REPORTING_CAPS, **attrs):
-    p = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    p = CC2Connection("p1", "192.0.2.5", "Workshop")
+    p.tray_slots = 0
     p.connected = True
     p.capabilities = frozenset(caps)
     p.attrs = {"FirmwareVersion": "1.2.3"}
@@ -70,7 +71,8 @@ def test_canonical_fan_keys_absent_read_null():
 def test_canonical_fan_keys_of_an_offline_printer_read_null():
     """An offline printer's last readings are history, not a measurement —
     same rule as the canonical temps."""
-    p = PrinterConnection("p1", "192.0.2.5", "Workshop")
+    p = CC2Connection("p1", "192.0.2.5", "Workshop")
+    p.tray_slots = 0
     p.connected = False
     p.capabilities = REPORTING_CAPS
     p.status = {"FanSpeed": {"part": 85, "aux": 0, "chamber": 100}}

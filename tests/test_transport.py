@@ -205,9 +205,9 @@ async def test_delegated_path_still_serves_the_old_handler(client, monkeypatch):
 async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, monkeypatch):
     """During the #186 compatibility window the old `/api/printers` route keeps
     the 2.5 0/"" defaults, while the canonical state carries null (#190)."""
-    from printers.base import PrinterConnection
+    from printers.cc1 import CC1Connection
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    p = PrinterConnection("p1", "192.0.2.5", "Bench")
+    p = CC1Connection("p1", "192.0.2.5", "Bench")
     p.connected = True
     p.capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber",
                                 "fan_part", "fan_aux", "fan_chamber", "layer"})

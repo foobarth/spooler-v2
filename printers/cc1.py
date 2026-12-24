@@ -701,7 +701,7 @@ class CC1Connection(PrinterConnection):
         return self.driver.reason_hint(self.status)
 
     def _apply_canvas(self, ci: dict) -> None:
-        """Store canvas_info and account for a tray change (compatibility)."""
+        """Store canvas_info and account for a tray change."""
         self.driver.status["canvas_info"] = ci
         self.status["canvas_info"] = ci
         self._observe_canvas_info(ci)

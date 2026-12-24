@@ -13,7 +13,7 @@ import printers.base as base
 import printaccount
 import state
 from printaccount import PrintAccounting
-from printers.base import PrinterConnection
+from printers.cc1 import CC1Connection
 from persistence import filament_mm_to_grams
 
 
@@ -263,7 +263,7 @@ def make_printer(monkeypatch):
     monkeypatch.setattr(state, "tray_map", {"pid1": {"0": 1, "1": 2}})
 
     def make():
-        p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+        p = CC1Connection("pid1", "10.0.0.5", "Bench")
         p.connected = True
         p.emitted = []
         # bus-level recorder: every published event name lands here (the

@@ -39,7 +39,7 @@ def wired():
 
 @pytest.fixture
 def printer(monkeypatch):
-    p = PrinterConnection("pid1", "10.0.0.5", "Test Printer")
+    p = CC1Connection("pid1", "10.0.0.5", "Test Printer")
     p.connected = True
     monkeypatch.setattr(base_mod, "get_spool_density", lambda printer_id: 1.24)
     p._last_print_status = 0

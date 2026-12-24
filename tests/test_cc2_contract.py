@@ -1,4 +1,4 @@
-"""CC2 as a first-party adapter on the driver contract."""
+"""CC2 as a first-party driver on the driver contract."""
 
 import json
 

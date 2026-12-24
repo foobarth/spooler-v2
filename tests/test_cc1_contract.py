@@ -1,4 +1,4 @@
-"""CC1 as a first-party adapter on the driver contract."""
+"""CC1 as a first-party driver on the driver contract."""
 
 import asyncio
 import json

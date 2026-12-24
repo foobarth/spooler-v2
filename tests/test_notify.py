@@ -15,7 +15,7 @@ from notify import push
 import snapshot
 import state
 from notify import Notification
-from printers.base import PrinterConnection
+from printers.cc1 import CC1Connection
 
 
 @pytest.fixture(autouse=True)
@@ -307,7 +307,7 @@ def test_grab_jpeg_none_on_error_or_bad_url(camera):
 
 @pytest.fixture
 def printer(monkeypatch):
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.connected = True
     captured = []
     monkeypatch.setattr(notify, "is_event_on", lambda event: True)
@@ -393,6 +393,7 @@ async def test_offline_at_startup_arms_the_notice_through_the_connection_loop(pr
     silent. The connection loop itself must arm the tracker."""
     import printers.base as base
     monkeypatch.setattr(notify, "event_settings", lambda event: {"minutes": 5})
+    printer.driver.silence_timeout_s = None       # no watchdog in this loop test
     real_sleep = asyncio.sleep
 
     async def fast_sleep(t):
@@ -402,6 +403,7 @@ async def test_offline_at_startup_arms_the_notice_through_the_connection_loop(pr
 
     attempts = 0
     proceed = asyncio.Event()
+    hold = asyncio.Event()
 
     async def connect_seq():
         nonlocal attempts
@@ -412,8 +414,10 @@ async def test_offline_at_startup_arms_the_notice_through_the_connection_loop(pr
         elif attempts == 2:
             printer.connected = False
             await proceed.wait()        # hold: the test asserts the offline state first
+        elif attempts == 3:
+            printer.connected = True    # start() records the online transition
         else:
-            printer.connected = True
+            await hold.wait()           # stay connected without spinning the start loop
 
     printer.connect = connect_seq
 
@@ -429,6 +433,7 @@ async def test_offline_at_startup_arms_the_notice_through_the_connection_loop(pr
     proceed.set()                   # third attempt reconnects
     await real_sleep(0.1)
     assert [n.event for n in printer.captured] == ["printer_offline", "printer_online"]
+    hold.set()
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
 
@@ -510,7 +515,7 @@ def test_hot_nozzle_idle_warns_once_even_if_the_status_flickers(monkeypatch):
     import printers.base as base_mod
     monkeypatch.setattr(base_mod, "HOT_IDLE_SETTLE_S", 0)     # the settle time has its own tests
     push.save_notif_settings({"nozzle_idle": {"enabled": True, "threshold": 40}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -531,7 +536,7 @@ def test_hot_nozzle_idle_waits_until_the_printer_has_been_idle_a_while(monkeypat
     a nozzle that stays hot on an idle printer still does, a minute later."""
     import printers.base as base_mod
     push.save_notif_settings({"nozzle_idle": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
     t = [1000.0]
@@ -559,7 +564,7 @@ def test_hot_nozzle_idle_needs_the_cc1_machine_to_be_idle_too(monkeypatch):
     leveling, homing or busy, an idle print status is not an idle printer."""
     import printers.base as base_mod
     push.save_notif_settings({"nozzle_idle": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
     t = [1000.0]
@@ -585,7 +590,7 @@ def test_nozzle_cooled_fires_once_on_the_hot_to_cool_transition():
     armed hot while idle, one fire, silent on re-arm. Independent of the
     hot-idle warning's switch."""
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -611,7 +616,7 @@ def test_nozzle_cooled_tracks_through_a_print_that_starts_while_hot():
     between), so the cooled event still announces the end of the whole hot
     stretch — but it never fires while the printer is busy mid-print."""
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -633,7 +638,7 @@ def test_nozzle_cooled_threshold_is_independent_of_the_hot_warning(monkeypatch):
     monkeypatch.setattr(base_mod, "HOT_IDLE_SETTLE_S", 0)
     push.save_notif_settings({"nozzle_idle": {"enabled": True, "threshold": 40},
                               "nozzle_cooled": {"enabled": True, "threshold": 25}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -655,7 +660,7 @@ def test_bed_cooled_fires_once_when_the_bed_crosses_below_the_threshold():
     threshold block, armed hot (any state), fired exactly at the threshold —
     once the printer is no longer printing."""
     push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -683,7 +688,7 @@ def test_cooled_notifications_do_not_fire_after_the_printer_was_offline(monkeypa
     monkeypatch.setattr(base_mod.time, "time", lambda: t[0])
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
                               "bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -705,7 +710,7 @@ def test_cooled_notification_fires_after_a_short_connection_drop():
     """A brief drop is not a power-off: the bed cooling across the threshold
     while reconnected (or during the short gap) is still observed news."""
     push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -724,7 +729,7 @@ def test_cooled_notification_does_not_repeat_after_a_short_drop_and_hover():
     """A drop must not undo the hover latch: after the first cooled event, a
     slight rise, a short drop and another dip must stay silent."""
     push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -751,7 +756,7 @@ async def test_cooled_notifications_stay_quiet_after_a_long_outage_even_when_rec
     monkeypatch.setattr(base_mod.time, "time", lambda: t[0])
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
                               "bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -869,7 +874,7 @@ async def test_cooled_notifications_stay_quiet_when_a_cc1_sends_attributes_befor
 def test_cooled_notifications_still_fire_if_the_printer_is_hot_after_reconnecting():
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
                               "bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -891,7 +896,7 @@ def test_bed_cooled_does_not_refire_while_hovering_at_the_threshold():
     re-fired (10.5 min apart — past the spam guard). After a fire, re-arming
     needs a meaningfully hot reading (threshold + 5), not 0.5° above it."""
     push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 30}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -913,7 +918,7 @@ def test_bed_cooled_does_not_refire_while_hovering_at_the_threshold():
 
 def test_nozzle_cooled_does_not_refire_while_hovering_at_the_threshold():
     push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -938,7 +943,7 @@ async def test_hot_idle_warning_stays_silent_right_after_a_print_ends(monkeypatc
     a grace window after a print ends, then warns if it is still hot."""
     import printers.base as base_mod
     push.save_notif_settings({"nozzle_idle": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
     t = [1000.0]
@@ -962,7 +967,7 @@ async def test_hot_idle_warning_stays_silent_right_after_a_print_ends(monkeypatc
 
 def test_bed_cooled_does_not_fire_while_still_printing():
     push.save_notif_settings({"bed_cooled": {"enabled": True, "threshold": 50}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1000,7 +1005,7 @@ def test_the_cooled_events_are_switched_by_their_own_settings():
 def test_print_complete_is_announced_even_if_the_printer_is_busy_just_before_it_goes_idle():
     """Real CC2: history was saved but no 'complete' notification came; its last status before idle was a busy one."""
     push.save_notif_settings({"finished": {"enabled": True}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1017,7 +1022,7 @@ def test_print_complete_is_announced_even_if_the_printer_is_busy_just_before_it_
 
 def _layer_printer():
     push.save_notif_settings({"layer": {"enabled": True, "layer": 3}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1056,7 +1061,7 @@ def test_layer_notice_can_carry_a_picture():
 def test_print_complete_and_layer_notices_work_for_the_cc1_printing_status():
     """Real CC1: a finished print sent no notification because its printing status (13) wasn't counted as a print."""
     push.save_notif_settings({"finished": {"enabled": True}, "layer": {"enabled": True, "layer": 3}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1186,7 +1191,7 @@ async def test_subscriber_skips_events_switched_off(wired_and_notifying):
 
 def _overheat_printer():
     push.save_notif_settings({"nozzle_printing": {"enabled": True, "threshold": 260}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1217,7 +1222,7 @@ def test_nozzle_overheat_resets_when_the_printer_stops_printing():
 
 def test_nozzle_overheat_is_silent_when_the_setting_is_off():
     push.save_notif_settings({"nozzle_printing": {"enabled": False}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
     p.status = {"PrintInfo": {"Status": 3}, "TempOfNozzle": 270}
@@ -1231,7 +1236,7 @@ def test_nozzle_overheat_is_silent_when_the_setting_is_off():
 
 def test_print_cancelled_carries_the_filename_and_fires_once():
     push.save_notif_settings({"finished": {"enabled": True}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1252,7 +1257,7 @@ def test_print_cancelled_carries_the_filename_and_fires_once():
 def test_service_due_publishes_when_a_reminder_comes_due(monkeypatch):
     import service
     features.set_enabled("service_log", True)
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
     monkeypatch.setattr(service, "take_due",
@@ -1264,7 +1269,7 @@ def test_service_due_publishes_when_a_reminder_comes_due(monkeypatch):
 
 def test_service_due_is_silent_when_service_log_is_off():
     features.set_enabled("service_log", False)
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
     p._announce_service_due()
@@ -1276,7 +1281,7 @@ async def test_offline_notice_falls_back_to_five_minutes_on_a_bad_setting(monkey
     to the 5-minute default, not crash the offline task."""
     import printers.base as base
     push.save_notif_settings({"offline": {"enabled": True, "minutes": "abc"}})
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.emitted = []
     _record_events(p)
 
@@ -1297,7 +1302,7 @@ async def test_offline_notice_falls_back_to_five_minutes_on_a_bad_setting(monkey
 
 def test_check_notifications_is_silent_when_the_master_switch_is_off():
     features.set_enabled("notifications", False)
-    p = PrinterConnection("pid1", "10.0.0.5", "Bench")
+    p = CC1Connection("pid1", "10.0.0.5", "Bench")
     p.status = {"PrintInfo": {"Status": 0}, "TempOfNozzle": 300}
     p._check_notifications()          # early return: nothing loads, nothing publishes
 

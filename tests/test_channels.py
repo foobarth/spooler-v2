@@ -250,7 +250,7 @@ async def test_the_entry_base_builds_is_labeled_and_announced(tmp_path, monkeypa
     and the finished record is announced only after the append (so a re-read
     finds it)."""
     import job_queue
-    from printers.base import PrinterConnection
+    from printers.cc1 import CC1Connection
     features.set_enabled("job_queue", True)
     features.set_enabled("file_upload", True)
     features.set_enabled("spoolman", False)
@@ -270,7 +270,7 @@ async def test_the_entry_base_builds_is_labeled_and_announced(tmp_path, monkeypa
     off = prints.subscribe(lambda payload: seen.append(
         (payload["print_id"], [e["id"] for e in persistence.load_history()])))
 
-    p = PrinterConnection("p1", "192.0.2.5", "Bench")
+    p = CC1Connection("p1", "192.0.2.5", "Bench")
     p._pending_job_id = job_id
     p._pending_labels = job_queue.planned_labels(job)
     p.status = {"PrintInfo": {"Status": 2, "Filename": "a.gcode"}}

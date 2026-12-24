@@ -1,9 +1,8 @@
 """
 printers/base.py — print-start/print-end transition handling.
 
-These exercise PrinterConnection directly (not a protocol subclass): connect()
-and send_cmd() are never called, only the status-transition machinery, so the
-abstract methods raising NotImplementedError never matters here.
+These exercise the core state-transition machinery through a real contract
+driver (CC1Connection); connect() and send_cmd() are never called.
 """
 
 import asyncio
@@ -21,6 +20,7 @@ import state
 import users
 from printaccount import PrintAccounting
 from printers.base import PrinterConnection, classify_display_state, classify_offline_reason, classify_print_transition
+from printers.cc1 import CC1Connection
 
 PERMS = frozenset(users.PERMISSION_KEYS)
 
@@ -123,7 +123,7 @@ def test_classify_offline_reason_from_paho_auth_errors(connack_rc):
 
 @pytest.fixture
 def printer(monkeypatch):
-    p = PrinterConnection("pid1", "10.0.0.5", "Test Printer")
+    p = CC1Connection("pid1", "10.0.0.5", "Test Printer")
     p.connected = True
     monkeypatch.setattr(base_mod, "get_spool_density", lambda printer_id: 1.24)
     p._last_print_status = 0     # an idle status has already been seen (a first status that is already
@@ -905,8 +905,8 @@ async def test_a_spooler_pause_wins_over_a_planned_layer(printer, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_printer_hint_wins_over_a_planned_layer(printer, monkeypatch):
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {"pauses": [{"layer": 25}]})
-    monkeypatch.setattr(printer, "_protocol_reason_hint",
-                        lambda: {"code": 42, "category": "sensor"})
+    monkeypatch.setattr(printer.driver, "reason_hint",
+                        lambda status=None: {"code": 42, "category": "sensor"})
     _set_status(printer, 2, TotalExtrusion=0, Filename="box.gcode", CurrentLayer=25)
     await printer._check_print_transition()
     _set_status(printer, 6, TotalExtrusion=0, Filename="box.gcode", CurrentLayer=26)
@@ -1502,16 +1502,15 @@ async def test_start_retries_when_the_first_connect_fails(printer, monkeypatch, 
     assert "Retrying in 5 s" in capsys.readouterr().out
 
 
-def test_the_base_subclass_contract_raises_for_unimplemented_commands(printer):
+def test_the_base_subclass_contract_raises_for_unimplemented_commands():
     import pytest
+    printer = PrinterConnection("pid1", "10.0.0.5", "Test Printer")
     with pytest.raises(NotImplementedError):
         asyncio.run(printer.connect())
     with pytest.raises(NotImplementedError):
         asyncio.run(printer.send_cmd(1, {}))
-    with pytest.raises(NotImplementedError):
-        asyncio.run(printer.request_file_list())
-    with pytest.raises(NotImplementedError):
-        asyncio.run(printer.start_print_file("a.gcode"))
+    assert asyncio.run(printer.request_file_list()) is False
+    assert asyncio.run(printer.start_print_file("a.gcode")) is False
     assert asyncio.run(printer.set_light(True)) is False   # a stub, not a raise
 
 
@@ -1858,7 +1857,7 @@ def test_a_failed_start_leaves_no_started_by_for_the_next_print(tmp_path, monkey
     import job_queue
     import state
     features.set_enabled("job_queue", True)
-    p = PrinterConnection("pid9", "10.0.0.9", "P9")
+    p = CC1Connection("pid9", "10.0.0.9", "P9")
     p.connected = True
 
     async def refuse(*a, **kw):
