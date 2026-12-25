@@ -1,11 +1,11 @@
 """Typed FastAPI router for the UI account, settings, plugins, service, backups,
 diagnostics and admin group (#184 slice 4).
 
-The routes keep the contract the stdlib handler served: session auth and
-permissions, own-user vs admin rules, printer visibility, feature and plugin
-gates, the Spooler error shape, streaming uploads/downloads, and blocking
-store, plugin, service, backup and diagnostics work off the event loop. Other
-UI REST groups live in their own typed routers.
+The routes keep the API contract: session auth and permissions, own-user vs
+admin rules, printer visibility, feature and plugin gates, the Spooler error
+shape, streaming uploads/downloads, and blocking store, plugin, service, backup
+and diagnostics work off the event loop. Other UI REST groups live in their own
+typed routers.
 """
 
 from __future__ import annotations
@@ -83,7 +83,7 @@ from spoolman import test_spoolman_connection
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB, as the stdlib handler's _read_body
+MAX_BODY = 100 * 1024 * 1024  # 100 MB
 PLUGIN_OP_TIMEOUT_S = 120.0  # bounded plugin install/upgrade/remove as before
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {

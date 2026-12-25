@@ -1,9 +1,9 @@
 """Typed FastAPI router for the UI queue, planned starts and print requests (#184 slice 4).
 
-The routes keep the contract the stdlib handler served: session auth and
-permissions, printer visibility, feature gates, the Spooler error shape,
-streaming file uploads/downloads, the legacy queue/request payloads and the
-job-ownership rules. Other UI REST groups stay on the compatibility bridge.
+The routes keep the API contract: session auth and permissions, printer
+visibility, feature gates, the Spooler error shape, streaming file
+uploads/downloads, the legacy queue/request payloads and the job-ownership
+rules.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ import users
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB, as the stdlib handler's _read_body
+MAX_BODY = 100 * 1024 * 1024  # 100 MB
 MANAGE = "requests.manage"
 REQUEST = "print.request"
 _INLINE_TYPES = {"image/png", "image/jpeg", "image/webp"}

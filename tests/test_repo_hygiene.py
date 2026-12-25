@@ -33,7 +33,6 @@ ROOT_MODULES = {
     "http_common.py",
     "http_external.py",
     "http_external_api.py",
-    "http_handler.py",
     "http_moonraker.py",
     "http_ui_admin.py",
     "http_ui_forensics.py",

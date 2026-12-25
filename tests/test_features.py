@@ -1,4 +1,4 @@
-"""features.py — registry, dependency enforcement, and the @requires_feature gate."""
+"""features.py — registry and dependency enforcement."""
 
 import json
 
@@ -6,7 +6,7 @@ import pytest
 
 import features
 from config import set as config_set
-from features import FeatureError, is_enabled, on_change, requires_feature, set_enabled
+from features import FeatureError, is_enabled, on_change, set_enabled
 
 
 # Features that must be switched on deliberately (they open Spooler to other programs).
@@ -95,53 +95,6 @@ def test_describe_all_shape():
     assert keys == set(features.FEATURES)
     for e in entries:
         assert set(e) == {"key", "name", "description", "enabled", "locked", "lock_reason", "missing", "risky", "requires"}
-
-
-# ── requires_feature decorator ───────────────────────────────────────────────
-
-class _FakeHandler:
-    def __init__(self):
-        self.json_calls = []
-
-    def _json(self, data, code=200):
-        self.json_calls.append((data, code))
-
-
-def test_requires_feature_blocks_call_when_disabled():
-    set_enabled("camera", False)
-
-    @requires_feature("camera")
-    def handler(self):
-        self.called = True
-
-    fake = _FakeHandler()
-    fake.called = False
-    handler(fake)
-
-    assert fake.called is False
-    assert fake.json_calls == [({"error": "feature_disabled", "feature": "camera"}, 403)]
-
-
-def test_requires_feature_calls_through_when_enabled():
-    @requires_feature("camera")
-    def handler(self, x):
-        self.called_with = x
-        return "result"
-
-    fake = _FakeHandler()
-    result = handler(fake, 42)
-
-    assert result == "result"
-    assert fake.called_with == 42
-    assert fake.json_calls == []
-
-
-def test_requires_feature_marks_the_gated_key_for_introspection():
-    @requires_feature("spoolman")
-    def handler(self):
-        pass
-
-    assert handler._feature_gate == "spoolman"
 
 
 def test_native_router_feature_gates_reference_real_features():

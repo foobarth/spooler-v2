@@ -1,6 +1,6 @@
 """Typed FastAPI router for Spooler as a Moonraker host (moonraker_host.py, #145).
 
-Slice 3 of #184 moved the Moonraker surface out of the stdlib handler. The
+Slice 3 of #184 moved the Moonraker surface to native FastAPI routes. The
 shapes follow what Orca parses (see moonraker_host.py) and keep the existing
 feature/auth/bound-printer checks, upload streaming and error statuses.
 """

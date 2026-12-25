@@ -16,7 +16,6 @@ resume/stop), the file browser, and the settings page itself always work
 regardless of feature state.
 """
 
-import functools
 import json
 import logging
 import os
@@ -318,24 +317,6 @@ def on_change(key: str, callback) -> Callable[[], None]:
             callbacks.remove(callback)
 
     return remove
-
-
-def requires_feature(key: str):
-    """Decorator for SPHandler (http_handler.py) methods: reject with 403
-    {"error": "feature_disabled", "feature": key} when the feature is off,
-    otherwise call through unchanged. The handler instance's own _json()
-    helper is used for the rejection response."""
-    def decorator(fn):
-        @functools.wraps(fn)
-        def wrapper(self, *args, **kwargs):
-            if not is_enabled(key):
-                self._json({"error": "feature_disabled", "feature": key}, 403)
-                return
-            return fn(self, *args, **kwargs)
-        # introspectable for tests
-        wrapper._feature_gate = key  # type: ignore[attr-defined]
-        return wrapper
-    return decorator
 
 
 def describe_all() -> list:

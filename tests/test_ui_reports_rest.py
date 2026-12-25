@@ -54,13 +54,6 @@ def fresh(monkeypatch):
     auth._sessions.clear()
 
 
-@pytest.fixture(autouse=True)
-def native_only(monkeypatch):
-    async def forbidden(*args, **kwargs):
-        raise AssertionError("route delegated to the old SPHandler")
-    monkeypatch.setattr(transport, "_delegate", forbidden)
-
-
 @pytest.fixture
 def app():
     return transport.create_app()

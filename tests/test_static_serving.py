@@ -1,4 +1,4 @@
-"""http_handler.py — index.html must never be cached (it's the only thing that
+"""transport.py — index.html must never be cached (it's the only thing that
 names which ?v= of each script to load; a stale cached copy of it keeps a
 browser/PWA stuck on old JS even after every asset underneath has updated)."""
 

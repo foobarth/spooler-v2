@@ -1,9 +1,8 @@
 """Typed FastAPI router for the UI history, stats, ledger and Spoolman group (#184 slice 4).
 
-The routes keep the contract the stdlib handler served: session auth and
-permissions, printer visibility, feature gates, the Spooler error shape,
-CSV/export responses and the Spoolman catalogue and ledger actions. Other UI
-REST groups stay on the compatibility bridge.
+The routes keep the API contract: session auth and permissions, printer
+visibility, feature gates, the Spooler error shape, CSV/export responses and
+the Spoolman catalogue and ledger actions.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ import users
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB, as the stdlib handler's _read_body
+MAX_BODY = 100 * 1024 * 1024  # 100 MB
 FILAMENT_MANAGE = "filament.manage"
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {

@@ -70,9 +70,11 @@ minor (#186):
   a warning when an old client or port is used.
 - Keep payloads additive: add fields, never rename or remove one in the window; use `null` for
   unknown values (the #190 rule).
-- #184's ASGI/FastAPI app implements the old routes and ports as a compatibility layer. The new
-  OpenAPI/generated types cover the same endpoints additively; generated types are checked in and
-  CI fails on drift, not regenerated in a way that changes the 2.5 contract.
+- #184's ASGI/FastAPI app serves the 2.5 HTTP routes natively, including the `/` WebSocket upgrade
+  for cached 2.5 PWAs, and keeps the old standalone WebSocket ports (8765/8766) with a removal
+  warning until 3.1. The new OpenAPI/generated types cover the same endpoints additively; generated
+  types are checked in and CI fails on drift, not regenerated in a way that changes the 2.5
+  contract.
 - #185 keeps the session cookie and the no-auth/loopback behaviour for the window. A new token
   flow can be added, not swapped in under the 2.5 UI.
 - A released 2.5 or later 2.5.x PWA/service worker is an old client on a device. "Keep the old app

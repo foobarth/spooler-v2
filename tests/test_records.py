@@ -1,12 +1,13 @@
 """Structured records: the bounded ring, redaction, and the bus-fed events."""
 
 import asyncio
-import io
+
+import httpx
 
 import diagnostics
-import http_handler
 import records
 import state
+import transport
 
 
 async def _wait_for(cond, timeout=2.0):
@@ -121,40 +122,41 @@ async def test_a_record_does_not_carry_the_print_filename():
     assert "print aaaaaaaa" in message
 
 
-def _handler():
-    """A real SPHandler with the socket writes stubbed out."""
-    h = object.__new__(http_handler.SPHandler)
-    h.command = "POST"
-    h.path = "/api/setup?token=abcdefghijklmnopqrstuvwxyz0123"
-    h.wfile = io.BytesIO()
-    h.code = None
-    h.send_response = lambda code: setattr(h, "code", code)
-    h.send_header = lambda *args: None
-    h.end_headers = lambda: None
-    return h
+async def _get(path):
+    app = transport.create_app()
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test") as c:
+        return await c.get(path)
 
 
-def test_a_5xx_response_is_recorded_but_a_4xx_is_not():
+async def test_a_5xx_response_is_recorded_but_a_4xx_is_not(monkeypatch):
     records.reset()
-    h = _handler()
 
-    h._json({"error": "boom"}, 500)
-    h._json({"error": "not found"}, 404)
+    def boom():
+        raise RuntimeError("boom")
+    monkeypatch.setattr(transport, "_health", boom)
+    r = await _get("/api/health?token=abcdefghijklmnopqrstuvwxyz0123")
+    assert r.status_code == 500
+
+    monkeypatch.setattr(transport, "_health",
+                        lambda: transport._response_json({"error": "not found"}, 404))
+    r2 = await _get("/api/health")
+    assert r2.status_code == 404
 
     got = diagnostics.recent_records()
     assert len(got) == 1
     assert (got[0]["subsystem"], got[0]["code"]) == ("http", "500")
-    assert "POST /api/setup" in got[0]["message"]
+    assert "GET /api/health" in got[0]["message"]
     assert "abcdefghijklmnopqrstuvwxyz0123" not in got[0]["message"]
 
 
 def test_repeated_5xx_responses_collapse_and_keep_the_earlier_records():
     records.reset()
     diagnostics.record("print", "started", "Print started", "p1")
-    h = _handler()
 
     for _ in range(300):
-        h._json({"error": "boom"}, 502)
+        transport._record_error(502, "POST", "/api/setup")
 
     got = diagnostics.recent_records()
     assert [(r["subsystem"], r["code"]) for r in got] == [("print", "started"), ("http", "502")]

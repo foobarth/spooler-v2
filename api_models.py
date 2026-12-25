@@ -17,7 +17,7 @@ from starlette.responses import Response
 
 def json_response(data: Any, status: int = 200, *, headers: dict[str, str] | None = None,
                   cors: bool = False) -> Response:
-    """A JSON response in the exact shape the stdlib handler used to send."""
+    """A JSON response in Spooler's API error/success shape."""
     body = json.dumps(data).encode()
     hdrs = {"Content-Type": "application/json", "Content-Length": str(len(body))}
     if cors:
