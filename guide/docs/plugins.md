@@ -130,12 +130,24 @@ A plugin can provide one printer protocol. Declare it in `plugin.toml` with a
 [driver]
 type = "example"                 # lowercase letters, digits, '_' and '-' (max 32)
 capabilities = ["temp_nozzle", "temp_bed", "layer", "light"]
+label = "Example printer"        # optional catalog display name (fallback: manifest name)
+access_code_label = "Access code"
+access_code_required = true
+access_code_hint = "From the printer"
+model_hints = ["Example"]
 ```
+
+The optional `label`, `access_code_label`, `access_code_required`,
+`access_code_hint` and `model_hints` fields let the catalog show a bundled
+driver that is still disabled (manifest metadata only, no plugin code runs).
+After the plugin starts, the factory's own descriptor metadata remains
+authoritative.
 
 - `type` is the persisted `printer_type` (and the value saved in
   `printers.json`). It must be unique and cannot shadow a built-in type
   (`cc1`, `cc2`, `prusa`, `moonraker`). The type is reserved and checked before
-  an install/upgrade replaces a plugin.
+  an install/upgrade replaces a plugin. A duplicate id or driver type declared
+  by both a bundled and a user plugin is refused for both copies.
 - `capabilities` are printer capability names from `capabilities.py` (the
   short names, without the `printer.` prefix). Unknown names refuse the
   manifest.
@@ -180,7 +192,10 @@ the factory declares `capabilities`, it must match the manifest.
 A driver's type is active only while its plugin is `STARTED`. Stopping,
 suspending, disabling or uninstalling the plugin removes the type and stops
 its printers' sessions; their saved configs and offline cards stay, and
-resuming or reinstalling the plugin reconnects them. A plugin driver's
+resuming or reinstalling the plugin reconnects them. Disabling a driver plugin
+while any configured or live printer uses its type is refused with a clear
+`PluginInUse` message naming the printers; remove or change those printers
+first. A plugin driver's
 `host.storage` lives in the plugin's own data folder
 (`plugin-data/<plugin_id>/drivers/`), so uninstalling with **Remove data**
 removes it too. An upgrade stops the old
@@ -191,12 +206,29 @@ configs.
 `GET /api/printer-types` (any user with `view`) returns the registry list used
 by Settings → Printers:
 `[{type, name, capabilities, access_code_label, access_code_required,
-access_code_hint, builtin, plugin}]`. The Add printer dialog's types, labels
-and access-code fields come from that list (refreshed when the dialog opens),
-so a plugin driver appears there as soon as it is running.
+access_code_hint, builtin, plugin, model_hints, enabled, source}]`. The Add
+printer dialog's types, labels and access-code fields come from that list
+(refreshed when the dialog opens), so a plugin driver appears there as soon as
+it is running; bundled driver plugins that are still disabled are listed from
+their manifest metadata with `enabled: false` and `source: "bundled"` (no
+plugin code runs). `GET /api/plugins` likewise lists disabled/available
+catalog entries with `source`, `enabled` and `driver` metadata.
 
 `examples/plugins/example-driver/` is a working simulated driver. Copy it into
 `DATA_DIR/plugins/example-driver/` and add a printer of type `example`.
+
+## Bundled plugins and explicit enablement
+
+Bundled plugins ship in the read-only image source alongside the plugin host
+and are discovered together with user-installed plugins under
+`DATA_DIR/plugins/`. Discovery reads manifests only: a disabled plugin's code
+is never imported. Bundled plugins are disabled by default; user-installed
+plugins stay enabled unless you disable them. Explicit enable/disable choices
+are stored in `DATA_DIR/plugin-state.json` (written atomically); unknown plugin
+ids in that file are preserved. Disabling a plugin stops its tasks, UI,
+notifications and driver type while keeping its code and data; removing a
+dependent plugin or a driver type still used by configured printers is refused
+with a readable message.
 
 ## Uninstall
 

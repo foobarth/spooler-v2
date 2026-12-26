@@ -1945,6 +1945,26 @@ export interface components {
       ok: boolean;
       [key: string]: unknown;
     };
+    /** PluginDriverInfo */
+    PluginDriverInfo: {
+      /** Access Code Hint */
+      access_code_hint?: string | null;
+      /** Access Code Label */
+      access_code_label?: string | null;
+      /**
+       * Access Code Required
+       * @default false
+       */
+      access_code_required?: boolean;
+      /** Capabilities */
+      capabilities: string[];
+      /** Label */
+      label: string;
+      /** Model Hints */
+      model_hints?: string[];
+      /** Type */
+      type: string;
+    };
     /** PluginInstallActivation */
     PluginInstallActivation: {
       /** None */
@@ -2218,6 +2238,9 @@ export interface components {
     PluginView: {
       /** Actions */
       actions: components["schemas"]["PluginSettingsAction"][];
+      driver?: components["schemas"]["PluginDriverInfo"] | null;
+      /** Enabled */
+      enabled?: boolean | null;
       /** Error */
       error?: string | null;
       /** Fields */
@@ -2233,6 +2256,8 @@ export interface components {
       plugin_id?: string | null;
       /** Schema */
       schema?: number | null;
+      /** Source */
+      source?: string | null;
       /** State */
       state: string;
       /** Version */
@@ -2587,10 +2612,19 @@ export interface components {
       builtin: boolean;
       /** Capabilities */
       capabilities: string[];
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled?: boolean;
+      /** Model Hints */
+      model_hints?: string[];
       /** Name */
       name: string;
       /** Plugin */
       plugin?: string | null;
+      /** Source */
+      source?: string | null;
       /** Type */
       type: string;
     };

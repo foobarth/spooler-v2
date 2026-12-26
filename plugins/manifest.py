@@ -47,6 +47,11 @@ MAX_ACTION_LABEL = 40
 MAX_SECRET_FIELDS = 32
 MAX_SECRET_LEN = 4096
 MIN_SECRET_LEN = 6
+MAX_DRIVER_LABEL = 120
+MAX_DRIVER_ACCESS_CODE_LABEL = 60
+MAX_DRIVER_HINT = 300
+MAX_DRIVER_MODEL_HINTS = 32
+MAX_DRIVER_MODEL_HINT = 80
 _UNSET = object()
 
 #: [notify] (the draft's §8): templates and this plugin's own rate limits.
@@ -135,10 +140,19 @@ class CheckSpec:
 
 @dataclass(frozen=True)
 class DriverSpec:
-    """The `[driver]` block: one printer protocol a plugin registers."""
+    """The `[driver]` block: one printer protocol a plugin registers.
+
+    The optional display/access-code metadata lets the Add printer catalog
+    show a disabled bundled driver before its code is loaded; after load the
+    factory's own metadata remains authoritative."""
 
     type: str
     capabilities: tuple[str, ...]
+    label: str | None = None
+    access_code_label: str | None = None
+    access_code_required: bool = False
+    access_code_hint: str | None = None
+    model_hints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -353,7 +367,8 @@ def _driver(raw, directory: Path) -> DriverSpec:
     where = f"{directory / MANIFEST_NAME} [driver]"
     if not isinstance(raw, dict):
         raise PluginError(f"{where} must be a table")
-    _only_keys(raw, {"type", "capabilities"}, where)
+    _only_keys(raw, {"type", "capabilities", "label", "access_code_label",
+                     "access_code_required", "access_code_hint", "model_hints"}, where)
     if "type" not in raw:
         raise PluginError(f"{where} needs type")
     dtype = raw["type"]
@@ -376,7 +391,55 @@ def _driver(raw, directory: Path) -> DriverSpec:
         if capabilities.get(f"printer.{name}") is None:
             raise PluginError(f"{where}: unknown printer capability {name!r}")
         caps.append(name)
-    return DriverSpec(type=dtype, capabilities=tuple(caps))
+
+    label = (_bounded_text(raw["label"], f"{where}.label", MAX_DRIVER_LABEL)
+             if "label" in raw else None)
+    access_code_label = (
+        _optional_driver_text(raw["access_code_label"], f"{where}.access_code_label",
+                              MAX_DRIVER_ACCESS_CODE_LABEL)
+        if "access_code_label" in raw else None)
+    access_code_hint = (
+        _optional_driver_text(raw["access_code_hint"], f"{where}.access_code_hint",
+                              MAX_DRIVER_HINT)
+        if "access_code_hint" in raw else None)
+    access_code_required = raw.get("access_code_required", False)
+    if not isinstance(access_code_required, bool):
+        raise PluginError(f"{where}.access_code_required must be true or false")
+    model_hints: list[str] = []
+    if "model_hints" in raw:
+        raw_hints = raw["model_hints"]
+        if not isinstance(raw_hints, list):
+            raise PluginError(f"{where}.model_hints must be a list of strings")
+        if len(raw_hints) > MAX_DRIVER_MODEL_HINTS:
+            raise PluginError(
+                f"{where}.model_hints: at most {MAX_DRIVER_MODEL_HINTS} entries")
+        for item in raw_hints:
+            if not isinstance(item, str):
+                raise PluginError(f"{where}.model_hints must contain only strings")
+            text = item.strip()
+            if not text:
+                raise PluginError(f"{where}.model_hints must not contain empty strings")
+            if len(text) > MAX_DRIVER_MODEL_HINT:
+                raise PluginError(
+                    f"{where}.model_hints entry is longer than "
+                    f"{MAX_DRIVER_MODEL_HINT} characters")
+            if text in model_hints:
+                raise PluginError(f"{where}.model_hints lists {text!r} twice")
+            model_hints.append(text)
+    return DriverSpec(
+        type=dtype, capabilities=tuple(caps), label=label,
+        access_code_label=access_code_label,
+        access_code_required=access_code_required,
+        access_code_hint=access_code_hint, model_hints=tuple(model_hints))
+
+
+def _optional_driver_text(value, where: str, limit: int) -> str | None:
+    if not isinstance(value, str):
+        raise PluginError(f"{where} must be a string")
+    text = value.strip()
+    if len(text) > limit:
+        raise PluginError(f"{where} is longer than {limit} characters")
+    return text or None
 
 
 # ── [[check]] ────────────────────────────────────────────────────────────────

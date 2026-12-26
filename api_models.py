@@ -255,6 +255,9 @@ class PrinterTypeInfo(BaseModel):
     access_code_hint: str | None = None
     builtin: bool
     plugin: str | None = None
+    model_hints: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    source: str | None = None
 
 
 class ControlLogEntry(BaseModel):
@@ -990,6 +993,16 @@ class PluginSettingsAction(BaseModel):
     fields: list[str]
 
 
+class PluginDriverInfo(BaseModel):
+    type: str
+    capabilities: list[str]
+    label: str
+    access_code_label: str | None = None
+    access_code_required: bool = False
+    access_code_hint: str | None = None
+    model_hints: list[str] = Field(default_factory=list)
+
+
 class PluginView(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -1004,6 +1017,9 @@ class PluginView(BaseModel):
     fields: list[PluginSettingsField]
     actions: list[PluginSettingsAction]
     notify: PluginNotifyView | None = None
+    source: str | None = None
+    enabled: bool | None = None
+    driver: PluginDriverInfo | None = None
 
 
 class RefusedPlugin(BaseModel):

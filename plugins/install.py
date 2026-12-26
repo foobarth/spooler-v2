@@ -343,9 +343,9 @@ def _checked_manifest(host: PluginHost, directory: Path) -> manifest_mod.Manifes
         m = host.validate_manifest(directory)
     except (manifest_mod.PluginError, PluginLoadError) as e:
         raise _bad(str(e)) from e
-    missing = host.missing_plugin_requires(m)
-    if missing:
-        raise _bad(f"{m.id!r} requires plugin {missing[0]!r}, which is not installed.")
+    dep_error = host.plugin_requires_error(m)
+    if dep_error:
+        raise _bad(dep_error)
     return m
 
 
