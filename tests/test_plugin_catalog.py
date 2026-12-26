@@ -186,25 +186,44 @@ async def test_bundled_driver_is_listed_from_manifest_only_without_running_code(
     assert views["user-plugin"]["state"] == "started"
 
 
-async def test_default_bundled_directory_ships_the_disabled_prusalink_plugin(tmp_path):
+async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_path):
     bundled = host_mod.bundled_plugins_dir()
     assert bundled.is_dir()
-    dirs = [p.name for p in bundled.iterdir() if p.is_dir()]
-    assert dirs == ["spooler.printer.prusa.prusalink"]
-    m = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
-    assert m.id == "spooler.printer.prusa.prusalink"
-    assert m.driver is not None and m.driver.type == "prusa"
+    dirs = sorted(p.name for p in bundled.iterdir() if p.is_dir())
+    assert dirs == [
+        "spooler.printer.klipper.moonraker",
+        "spooler.printer.prusa.prusalink",
+    ]
+    prusa = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
+    assert prusa.id == "spooler.printer.prusa.prusalink"
+    assert prusa.driver is not None and prusa.driver.type == "prusa"
+    moonraker = manifest_mod.load(bundled / "spooler.printer.klipper.moonraker")
+    assert moonraker.id == "spooler.printer.klipper.moonraker"
+    assert moonraker.name == "Moonraker"
+    assert moonraker.version == "1.0.0" and moonraker.api_version == 1
+    assert moonraker.driver is not None
+    assert moonraker.driver.type == "moonraker"
+    assert moonraker.driver.capabilities == ("upload", "temp_nozzle", "temp_bed", "layer")
+    assert moonraker.driver.label == "Klipper – Moonraker HTTP API"
+    assert moonraker.driver.access_code_label == "API key"
+    assert moonraker.driver.access_code_required is False
+    assert moonraker.driver.access_code_hint == "API key (optional)"
+    assert moonraker.driver.model_hints == ("klipper", "voron", "ratrig")
 
     user = tmp_path / "user-plugins"
     user.mkdir()
     h = host_mod.PluginHost(user, long_timeout=1.0, short_timeout=1.0)
     assert await h.load_all() == []
-    entry = h.catalog_entry("spooler.printer.prusa.prusalink")
-    assert entry is not None and entry["source"] == "bundled"
-    assert entry["enabled"] is False and entry["state"] == "disabled"
-    assert entry["driver"]["type"] == "prusa"
+    for plugin_id, driver_type in (
+            ("spooler.printer.prusa.prusalink", "prusa"),
+            ("spooler.printer.klipper.moonraker", "moonraker")):
+        entry = h.catalog_entry(plugin_id)
+        assert entry is not None and entry["source"] == "bundled"
+        assert entry["enabled"] is False and entry["state"] == "disabled"
+        assert entry["driver"]["type"] == driver_type
     from printers import registry
     assert registry.get("prusa") is None
+    assert registry.get("moonraker") is None
 
 
 async def test_reserved_spooler_namespace_is_bundled_only_and_dotted_ids_load(tmp_path):
@@ -317,6 +336,37 @@ async def test_upgrade_auto_enables_bundled_prusalink_for_saved_prusa_printer(tm
     state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
     assert json.loads(state_file.read_text())["overrides"] == {
         "spooler.printer.prusa.prusalink": True}
+
+
+async def test_upgrade_auto_enables_only_bundled_moonraker_for_saved_moonraker_printer(
+        tmp_path):
+    import shutil
+
+    from printers import make_printer, registry
+
+    plugin_id = "spooler.printer.klipper.moonraker"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="moonraker")]))
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == [plugin_id]
+    descriptor = registry.get("moonraker")
+    assert descriptor is not None
+    assert descriptor.plugin == plugin_id
+    assert descriptor.source == "bundled" and descriptor.builtin is False
+    assert h.catalog_entry(plugin_id)["enabled"] is True
+    other = h.catalog_entry("spooler.printer.prusa.prusalink")
+    assert other is not None and other["enabled"] is False
+    assert "spooler.printer.prusa.prusalink" not in h.plugins
+    assert registry.get("prusa") is None
+    p = make_printer("moonraker", "p1", "192.0.2.5", "Saved printer")
+    assert p.printer_type == "moonraker" and p.driver.type == "moonraker"
+    assert p.capabilities == frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
+    state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+    assert json.loads(state_file.read_text())["overrides"] == {plugin_id: True}
 
 
 async def test_defaults_are_bundled_disabled_user_enabled_without_state_file(tmp_path):

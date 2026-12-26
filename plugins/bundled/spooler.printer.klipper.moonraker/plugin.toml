@@ -1,0 +1,15 @@
+# Bundled driver plugin: Klipper Moonraker HTTP API (v1).
+id = "spooler.printer.klipper.moonraker"
+name = "Moonraker"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[driver]
+type = "moonraker"
+capabilities = ["upload", "temp_nozzle", "temp_bed", "layer"]
+label = "Klipper – Moonraker HTTP API"
+access_code_label = "API key"
+access_code_required = false
+access_code_hint = "API key (optional)"
+model_hints = ["klipper", "voron", "ratrig"]

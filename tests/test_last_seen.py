@@ -82,23 +82,20 @@ async def test_cc2_counts_printer_topics_but_not_our_own_echoes():
 
 
 @pytest.mark.asyncio
-async def test_moonraker_marks_seen_on_a_successful_poll(monkeypatch):
-    from printers.moonraker import MoonrakerConnection
-    import printers.moonraker as mr
+async def test_moonraker_marks_seen_on_a_successful_poll(monkeypatch, moonraker_plugin):
+    from printers import make_printer
 
     async def stop(*a):
         raise asyncio.CancelledError
 
-    p = MoonrakerConnection("a", "10.0.0.1", "A")
+    p = make_printer("moonraker", "a", "10.0.0.1", "A")
 
     async def req(*a, **k):
         return {"result": {"status": {}}}
-    p._req = req
-    monkeypatch.setattr(mr.asyncio, "sleep", stop)
-    monkeypatch.setattr(p, "_apply_status", lambda *a, **k: None)
-    async def noop(*a, **k):
-        pass
-    monkeypatch.setattr(p, "_check_print_transition", noop)
+    monkeypatch.setattr(p.driver, "_req", req)
+    moonraker_mod = moonraker_plugin.plugins[
+        "spooler.printer.klipper.moonraker"].module
+    monkeypatch.setattr(moonraker_mod.asyncio, "sleep", stop)
     with pytest.raises(asyncio.CancelledError):
         await p.connect()
     assert p.last_seen is not None

@@ -153,8 +153,9 @@ authoritative.
 - `type` is the persisted `printer_type` (and the value saved in
   `printers.json`). It must be unique. The legacy type names (`cc1`, `cc2`,
   `prusa`, `moonraker`) are reserved for bundled first-party driver plugins
-  (CC1, CC2 and Moonraker are still built in; PrusaLink ships as the bundled
-  plugin `spooler.printer.prusa.prusalink`). The type is reserved and checked
+  (CC1 and CC2 are still built in; PrusaLink and Moonraker ship as the bundled
+  plugins `spooler.printer.prusa.prusalink` and
+  `spooler.printer.klipper.moonraker`). The type is reserved and checked
   before an install/upgrade replaces a plugin. A duplicate id or driver type
   declared by both a bundled and a user plugin is refused for both copies.
 - `capabilities` are printer capability names from `capabilities.py` (the
@@ -197,15 +198,16 @@ Optional descriptor metadata is read from attributes on the factory: `label`
 `levelling_statuses`, `upload_unsupported_reason`, `firmware_tested`,
 `firmware_notes` and `error_codes`. `retry_backoff` defaults to `true`; set it
 to `false` for a fixed 5-second reconnect delay (as the HTTP-polling PrusaLink
-driver does). Unknown metadata values are refused with the field named. If the
-factory declares `capabilities`, it must match the manifest.
+and Moonraker drivers do). Unknown metadata values are refused with the field
+named. If the factory declares `capabilities`, it must match the manifest.
 
 ### The public driver SDK (`spooler_plugin`)
 
 Driver plugins may import the standard-library-only `spooler_plugin` package
 instead of Spooler's core modules (which remain forbidden). The bundled
 PrusaLink plugin in `plugins/bundled/spooler.printer.prusa.prusalink/` is the
-reference implementation.
+reference implementation; the bundled Moonraker plugin in
+`plugins/bundled/spooler.printer.klipper.moonraker/` uses the same SDK.
 
 ```python
 import asyncio
@@ -311,10 +313,10 @@ with a readable message.
 **Upgrades preserve configured printers.** When Spooler starts and a bundled
 driver plugin is still disabled with no explicit enablement choice, it enables
 that plugin if a saved printer already uses its driver type — for example a
-Prusa printer configured before PrusaLink moved out of core. Only the matching
-plugin is enabled; an explicit `false` in `plugin-state.json` is respected, and
-no other bundled plugin is turned on. A fresh install keeps bundled plugins
-disabled until Add printer (or Settings → Plugins) enables one.
+Prusa or Moonraker printer configured before those drivers moved out of core.
+Only the matching plugin is enabled; an explicit `false` in `plugin-state.json`
+is respected, and no other bundled plugin is turned on. A fresh install keeps
+bundled plugins disabled until Add printer (or Settings → Plugins) enables one.
 
 Settings → Plugins lists disabled and available catalog entries as well as
 running plugins. An admin with `plugins.install` can enable or disable a plugin

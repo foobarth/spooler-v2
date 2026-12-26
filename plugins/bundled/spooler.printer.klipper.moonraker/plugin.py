@@ -1,15 +1,17 @@
-"""
-Klipper/Moonraker printer connection via Moonraker HTTP API.
+"""Klipper/Moonraker printer connection via Moonraker HTTP API (v1).
 
 The driver owns the Moonraker protocol: HTTP polling session, status
 translation, reason hints, commands, file list/upload/delete and metadata
 fetches. The core (printers/base.py) owns reconnect/backoff, the silence
 watchdog, the state machine and the canonical browser payload.
 
-Polls /printer/objects/query every 2 seconds — Moonraker supports WebSocket push
-but HTTP polling is simpler and consistent with the Prusa implementation.
+Polls /printer/objects/query every 2 seconds — Moonraker supports WebSocket
+push but HTTP polling is simpler and consistent with the Prusa implementation.
 API key is optional (sent as X-Api-Key header if provided).
 Default Moonraker port: 7125.
+
+This is a bundled driver plugin: it imports only stdlib and the public
+``spooler_plugin`` SDK.
 """
 
 import asyncio
@@ -19,13 +21,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from printers.base import PrinterConnection
-from printers.contract import (
-    PrinterDriver, canonical_canvas, first_num, print_state_from_status_code,
+from spooler_plugin import (
+    PrinterDriver, UploadError, canonical_canvas, decode_printinfo, first_num,
+    forward_timeout, post_multipart_file, print_state_from_status_code,
     progress_percent, speed_factor, state_from_status_code,
 )
-from printers.protocol import decode_printinfo
-from uploads import UploadError, forward_timeout, post_multipart_file
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +80,7 @@ def categorize_moonraker_message(message: str) -> str:
 
 class MoonrakerDriver(PrinterDriver):
     type = "moonraker"
+    label = "Klipper – Moonraker HTTP API"
     capabilities = frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
     model_hints = ("klipper", "voron", "ratrig")
     access_code_label = "API key"
@@ -438,57 +439,5 @@ class MoonrakerDriver(PrinterDriver):
         return all(results)
 
 
-class MoonrakerConnection(PrinterConnection):
-    """Core printer configured with the first-party Moonraker driver.
-
-    Kept as the public class for existing callers and tests; the protocol lives
-    in MoonrakerDriver."""
-
-    driver_cls = MoonrakerDriver
-    capabilities = MoonrakerDriver.capabilities
-    limits = MoonrakerDriver.limits
-    controls_verified = MoonrakerDriver.controls_verified
-    estimated_filament = MoonrakerDriver.estimated_filament
-    tray_slots = MoonrakerDriver.tray_slots
-    silence_timeout_s = MoonrakerDriver.silence_timeout_s
-    # HTTP polling keeps the old fixed retry cadence.
-    retry_backoff = False
-
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="moonraker", access_code=access_code)
-
-    def __getattr__(self, name: str):
-        driver = self.__dict__.get("driver")
-        if driver is not None and not name.startswith("__"):
-            return getattr(driver, name)
-        raise AttributeError(name)
-
-    def __setattr__(self, name: str, value) -> None:
-        driver = self.__dict__.get("driver")
-        if driver is not None and name in _MOONRAKER_DRIVER_ATTRS:
-            setattr(driver, name, value)
-            return
-        object.__setattr__(self, name, value)
-
-    def _apply_status(self, status: dict) -> None:
-        self.driver._apply_status(status)
-        self.status = self.driver.status
-        self.attrs = self.driver.attrs
-        self._snapshot = None
-
-    async def _fetch_version(self) -> None:
-        await self.driver._fetch_version()
-        self.attrs = self.driver.attrs
-        self._snapshot = None
-        self._note_firmware()
-
-    def _protocol_reason_hint(self) -> dict | None:
-        return self.driver.reason_hint()
-
-
-_MOONRAKER_DRIVER_ATTRS = frozenset({
-    "_req", "_expected_filament_mm", "_expected_print_time_s",
-    "_last_filename", "_print_stats_message", "_webhooks_state_message",
-})
+def setup(core):
+    core.drivers.register(MoonrakerDriver)

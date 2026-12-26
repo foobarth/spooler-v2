@@ -115,12 +115,11 @@ async def test_print_start_and_end_drive_the_light(printer, monkeypatch):
     assert printer.calls == [True, False]
 
 
-def test_only_the_centauri_carbons_support_it(prusa_plugin):
+def test_only_the_centauri_carbons_support_it(prusa_plugin, moonraker_plugin):
     from printers import make_printer
     assert "light" in CC1Connection.capabilities and "light" in CC2Connection.capabilities
     assert "light" not in PrinterConnection.capabilities
-    from printers.moonraker import MoonrakerConnection
-    assert "light" not in MoonrakerConnection.capabilities
+    assert "light" not in make_printer("moonraker", "pid3", "10.0.0.7", "Moonraker").capabilities
     assert "light" not in make_printer("prusa", "pid2", "10.0.0.6", "Prusa").capabilities
 
 

@@ -9,7 +9,6 @@ import firmware
 from printers import make_printer
 from printers.cc1 import CC1Connection
 from printers.cc2 import CC2Connection
-from printers.moonraker import MoonrakerConnection
 
 
 @pytest.fixture
@@ -99,14 +98,14 @@ def test_cc2_takes_the_version_from_method_1001_status(tested):
 
 
 @pytest.mark.asyncio
-async def test_moonraker_reads_klipper_version(tested):
-    p = MoonrakerConnection("m", "10.0.0.3", "M")
+async def test_moonraker_reads_klipper_version(tested, moonraker_plugin):
+    p = make_printer("moonraker", "m", "10.0.0.3", "M")
 
     async def req(method, path, body=None):
         assert path == "/printer/info"
         return {"result": {"software_version": "v0.12.0-1-gabc"}}
-    p._req = req
-    await p._fetch_version()
+    p.driver._req = req
+    await p.driver._fetch_version()
     assert p.firmware_version == "v0.12.0-1-gabc" and p.to_dict()["firmware_tested"] is False
 
 

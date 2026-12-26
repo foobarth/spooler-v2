@@ -472,7 +472,9 @@ async def test_host_callbacks_and_storage(tmp_path, monkeypatch, broadcasts):
         q.host.storage.set("", 1)
 
 
-def test_http_polling_drivers_keep_the_fixed_five_second_retry_delay(prusa_plugin):
+def test_http_polling_drivers_keep_the_fixed_five_second_retry_delay(
+        prusa_plugin, moonraker_plugin):
     from printers import registry
-    p = registry.make_printer("prusa", "p1", "192.0.2.10", "Prusa")
-    assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
+    for kind, name in (("prusa", "Prusa"), ("moonraker", "Moonraker")):
+        p = registry.make_printer(kind, "p1", "192.0.2.10", name)
+        assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5

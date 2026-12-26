@@ -9,11 +9,10 @@ from printers import PRINTER_TYPES, make_printer, registry
 from printers.cc1 import CC1Connection, CC1Driver
 from printers.cc2 import CC2Connection, CC2Driver
 from printers.contract import DriverMetadata, PrinterDriver
-from printers.moonraker import MoonrakerConnection, MoonrakerDriver
 
 
 def test_builtin_types_are_registered_descriptors():
-    assert set(PRINTER_TYPES) == {"cc1", "cc2", "moonraker"}
+    assert set(PRINTER_TYPES) == {"cc1", "cc2"}
     assert set(registry.types()) == set(PRINTER_TYPES)
     for driver_type in PRINTER_TYPES:
         d = registry.get(driver_type)
@@ -21,9 +20,9 @@ def test_builtin_types_are_registered_descriptors():
         assert d.capabilities
     assert PRINTER_TYPES["cc1"] is CC1Connection
     assert registry.get("cc2").connection_cls is CC2Connection
-    assert registry.get("moonraker").connection_cls is MoonrakerConnection
-    # PrusaLink is a bundled plugin driver, not a built-in type.
+    # PrusaLink and Moonraker are bundled plugin drivers, not built-in types.
     assert registry.get("prusa") is None
+    assert registry.get("moonraker") is None
 
 
 def test_builtin_drivers_on_the_contract():
@@ -43,12 +42,6 @@ def test_builtin_drivers_on_the_contract():
     obj2 = make_printer("cc2", "p1", "192.0.2.1", "Bench")
     assert isinstance(obj2, CC2Connection)
     assert isinstance(obj2.driver, CC2Driver)
-
-    entry = registry.descriptor("moonraker")
-    assert entry.capabilities == frozenset(MoonrakerConnection.capabilities)
-    obj = make_printer("moonraker", "p1", "192.0.2.1", "Bench")
-    assert isinstance(obj, MoonrakerConnection)
-    assert isinstance(obj.driver, MoonrakerDriver)
 
 
 def test_unknown_type_raises_readable_error():
@@ -144,9 +137,9 @@ async def test_connection_without_a_driver_does_not_fall_back_to_send_cmd():
 
 @pytest.mark.asyncio
 async def test_prusa_and_moonraker_delete_through_their_drivers(
-        prusa_plugin, monkeypatch):
+        prusa_plugin, moonraker_plugin, monkeypatch):
     pr = make_printer("prusa", "p1", "192.0.2.1", "Prusa")
-    mr = MoonrakerConnection("p2", "192.0.2.2", "Moonraker")
+    mr = make_printer("moonraker", "p2", "192.0.2.2", "Moonraker")
     called = []
 
     async def prusa_req(method, path, body=None):

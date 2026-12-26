@@ -1,4 +1,4 @@
-"""Moonraker as a first-party driver on the driver contract."""
+"""Moonraker as a bundled first-party driver plugin on the driver contract."""
 
 import asyncio
 
@@ -6,10 +6,11 @@ import pytest
 
 import state
 from printers import make_printer, registry
+from printers.base import PluginDriverConnection
 from printers.contract import PrinterDriver, STATES
-from printers.moonraker import MoonrakerConnection, MoonrakerDriver
-import printers.moonraker as moonraker_mod
 from uploads import UploadError
+
+MOONRAKER_PLUGIN_ID = "spooler.printer.klipper.moonraker"
 
 
 @pytest.fixture
@@ -32,8 +33,14 @@ async def until(check, timeout=3.0):
         await asyncio.sleep(0.005)
 
 
-def test_moonraker_is_a_contract_driver_with_unchanged_metadata():
-    p = MoonrakerConnection("pid1", "192.0.2.10", "Bench")
+def plugin_module(host):
+    return host.plugins[MOONRAKER_PLUGIN_ID].module
+
+
+def test_moonraker_is_a_bundled_plugin_driver_with_unchanged_metadata(moonraker_plugin):
+    MoonrakerDriver = plugin_module(moonraker_plugin).MoonrakerDriver
+    p = make_printer("moonraker", "pid1", "192.0.2.10", "Bench")
+    assert isinstance(p, PluginDriverConnection)
     assert isinstance(p.driver, MoonrakerDriver)
     assert isinstance(p.driver, PrinterDriver)
     assert p.driver.type == "moonraker"
@@ -45,23 +52,29 @@ def test_moonraker_is_a_contract_driver_with_unchanged_metadata():
     assert p.host is p.driver.host
 
     d = registry.descriptor("moonraker")
-    assert d.builtin is True
-    assert d.connection_cls is MoonrakerConnection
+    assert d.builtin is False
+    assert d.plugin == MOONRAKER_PLUGIN_ID and d.source == "bundled"
+    assert d.connection_cls is None
     assert d.capabilities == MoonrakerDriver.capabilities
+    assert d.label == "Klipper – Moonraker HTTP API"
     assert d.model_hints == ("klipper", "voron", "ratrig")
     assert d.access_code_label == "API key"
     assert d.access_code_required is False
     assert d.access_code_hint == "API key (optional)"
-    # Hardware claims stay unchanged: no tested firmware is claimed.
-    assert d.firmware_tested == () and d.firmware_notes == {}
+    # Hardware claims stay unchanged: no tested firmware or error codes are claimed.
+    assert d.firmware_tested == () and d.firmware_notes == {} and d.error_codes == ()
+    # HTTP polling keeps the fixed 5 s retry cadence.
+    assert d.retry_backoff is False
+    assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
 
     made = make_printer("moonraker", "pid1", "192.0.2.10", "Bench")
-    assert isinstance(made, MoonrakerConnection)
+    assert isinstance(made, PluginDriverConnection)
     assert isinstance(made.driver, MoonrakerDriver)
+    assert made.retry_backoff is False
 
 
-def test_moonraker_translation_produces_a_complete_canonical_snapshot():
-    p = MoonrakerConnection("pid1", "192.0.2.10", "Bench")
+def test_moonraker_translation_produces_a_complete_canonical_snapshot(moonraker_plugin):
+    p = make_printer("moonraker", "pid1", "192.0.2.10", "Bench")
     p.connected = True
     p.driver.attrs = {"FirmwareVersion": "v0.12.0"}
     p.driver._apply_status({
@@ -104,8 +117,9 @@ def test_moonraker_translation_produces_a_complete_canonical_snapshot():
     assert snap["levelling"] is False
 
 
-def test_moonraker_translation_keeps_unknown_as_null_and_reported_zero_as_zero():
-    p = MoonrakerConnection("pid1", "192.0.2.10", "Bench")
+def test_moonraker_translation_keeps_unknown_as_null_and_reported_zero_as_zero(
+        moonraker_plugin):
+    p = make_printer("moonraker", "pid1", "192.0.2.10", "Bench")
     p.connected = True
     p.driver._apply_status({
         "print_stats": {
@@ -137,8 +151,9 @@ def test_moonraker_translation_keeps_unknown_as_null_and_reported_zero_as_zero()
 
 
 @pytest.mark.asyncio
-async def test_moonraker_semantic_commands_go_through_the_driver(monkeypatch):
-    p = MoonrakerConnection("pid1", "192.0.2.10", "Bench")
+async def test_moonraker_semantic_commands_go_through_the_driver(
+        moonraker_plugin, monkeypatch):
+    p = make_printer("moonraker", "pid1", "192.0.2.10", "Bench")
     calls = []
 
     async def req(method, path, body=None):
@@ -168,8 +183,9 @@ async def test_moonraker_semantic_commands_go_through_the_driver(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_moonraker_file_list_delete_and_upload_operations(monkeypatch, tmp_path, broadcasts):
-    p = MoonrakerConnection("pid1", "192.0.2.10", "Bench", access_code="secret")
+async def test_moonraker_file_list_delete_and_upload_operations(
+        moonraker_plugin, monkeypatch, tmp_path, broadcasts):
+    p = make_printer("moonraker", "pid1", "192.0.2.10", "Bench", access_code="secret")
     calls = []
 
     async def req(method, path, body=None):
@@ -227,6 +243,7 @@ async def test_moonraker_file_list_delete_and_upload_operations(monkeypatch, tmp
                         headers=headers, timeout=timeout)
         return 201, b"{}"
 
+    moonraker_mod = plugin_module(moonraker_plugin)
     monkeypatch.setattr(moonraker_mod, "post_multipart_file", fake_post)
     assert await p.upload_file(f, "a.gcode", start_after=True) is True
     assert captured["host"] == "192.0.2.10" and captured["port"] == 7125
@@ -251,8 +268,8 @@ async def test_moonraker_file_list_delete_and_upload_operations(monkeypatch, tmp
 
 @pytest.mark.asyncio
 async def test_moonraker_polling_and_reconnect_run_through_core_lifecycle(
-        monkeypatch, broadcasts):
-    p = MoonrakerConnection("pid1", "192.0.2.10", "Bench")
+        moonraker_plugin, monkeypatch, broadcasts):
+    p = make_printer("moonraker", "pid1", "192.0.2.10", "Bench")
     p._retry_delay = lambda attempt: 0.005
     mode = {"ok": True}
     requests = []
@@ -276,6 +293,7 @@ async def test_moonraker_polling_and_reconnect_run_through_core_lifecycle(
             }}}
         return {}
 
+    moonraker_mod = plugin_module(moonraker_plugin)
     monkeypatch.setattr(moonraker_mod, "POLL_INTERVAL", 0.01)
     monkeypatch.setattr(p.driver, "_req", req)
     task = asyncio.create_task(p.start())
