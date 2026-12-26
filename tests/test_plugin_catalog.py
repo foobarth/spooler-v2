@@ -377,12 +377,17 @@ async def test_enable_failure_cleans_up_and_reports_readable_error(tmp_path):
     await h.load_all()
     with pytest.raises(host_mod.PluginLoadError, match="setup exploded"):
         await h.enable("broken")
-    assert h.catalog_entry("broken")["enabled"] is True
+    # A failed enable must not persist enablement and retry on every restart.
+    assert h.catalog_entry("broken")["enabled"] is False
+    assert "broken" not in catalog_mod.load_overrides()
     assert h.catalog_entry("broken")["state"] == "disabled"
     loaded = h.plugins["broken"]
     assert loaded.state == host_mod.DISABLED
     assert "setup exploded" in (loaded.error or "")
     assert not h.ui_snapshot({"view"}, set())["slots"]
+    h2 = make_host(user, bundled)
+    assert await h2.load_all() == []
+    assert h2.catalog_entry("broken")["enabled"] is False
     # Retry/cleanup does not leave driver state behind.
     await h.disable_plugin("broken")
     assert "broken" not in h.plugins
@@ -657,6 +662,33 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
         assert active["plugin"] == "bundled-driver"
     finally:
         await h.disable_plugin("bundled-driver")
+
+
+async def test_printer_types_survives_catalog_failure_and_records_it(
+        tmp_path, monkeypatch, caplog):
+    import diagnostics
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled-driver", driver=driver_block())
+    h = make_host(user, bundled)
+    await h.load_all()
+    monkeypatch.setattr(host_mod, "host", h)
+
+    def broken_catalog():
+        raise RuntimeError("catalog exploded")
+
+    monkeypatch.setattr(h, "catalog", broken_catalog)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    diagnostics.clear_records()
+    status, data = await _http_call("GET", "/api/printer-types")
+    assert status == 200, data
+    types = {item["type"] for item in data}
+    assert "cc2" in types and "example" not in types
+    records = [r for r in diagnostics.recent_records()
+               if r["subsystem"] == "plugin" and r["code"] == "catalog_failed"]
+    assert len(records) == 1 and "catalog exploded" in records[0]["message"]
+    assert any("catalog" in r.message and "catalog exploded" in r.message
+               for r in caplog.records)
 
 
 # ── enable/disable API and bundled removal ─────────────────────────────────

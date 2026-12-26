@@ -29,6 +29,7 @@ import api_tokens
 import camera_hub
 import config
 import control
+import diagnostics
 import features
 import http_common
 import idle_guard
@@ -201,7 +202,12 @@ async def _handle_printer_types(request: Request) -> Response:
         active_types = {d.type for d in descriptors}
         try:
             catalog = plugin_host.host.catalog()
-        except Exception:
+        except (OSError, ValueError, RuntimeError) as e:
+            log.warning("[Plugins] could not read the printer catalog: %s",
+                        diagnostics.redact(str(e)))
+            diagnostics.record(
+                "plugin", "catalog_failed",
+                f"printer-type catalog unavailable: {type(e).__name__}: {e}")
             catalog = []
         catalog_by_id = {e["id"]: e for e in catalog}
         out: list[dict] = []

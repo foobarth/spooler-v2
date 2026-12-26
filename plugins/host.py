@@ -1255,8 +1255,8 @@ class PluginHost:
         entry = self._catalog.get(plugin_id)
         if loaded is None and entry is None:
             raise PluginNotFound(plugin_id)
-        catalog_mod.set_override(plugin_id, True)
         if loaded is not None and loaded.state in (STARTED, LOADED, SUSPENDED):
+            catalog_mod.set_override(plugin_id, True)
             return loaded
         m: manifest_mod.Manifest | None = (
             entry[0] if entry is not None
@@ -1264,7 +1264,17 @@ class PluginHost:
         if m is None:
             raise PluginNotFound(plugin_id)
         overrides = catalog_mod.load_overrides()
-        return await self._enable_manifest(m, overrides, stack=set())
+        result = await self._enable_manifest(m, overrides, stack=set())
+        try:
+            catalog_mod.set_override(plugin_id, True)
+        except Exception:
+            # Never leave a plugin running whose enablement was not saved.
+            try:
+                await self._shutdown_disabled(result, "could not save plugin state")
+            finally:
+                self.plugins.pop(plugin_id, None)
+            raise
+        return result
 
     async def _enable_manifest(self, m: manifest_mod.Manifest,
                                overrides: dict[str, bool],
