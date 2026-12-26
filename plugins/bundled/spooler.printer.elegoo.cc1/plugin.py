@@ -1,10 +1,13 @@
 """
-CC1 driver via WebSocket (SDCP protocol).
+Elegoo Centauri Carbon 1 (CC1) driver via WebSocket (SDCP protocol).
 
 The driver owns the CC1 protocol: WebSocket transport, status translation,
 phase/reason hints, commands, file list/upload/delete and the status poll.
 The core (printers/base.py) owns reconnect/backoff, the silence watchdog, the
 state machine and the canonical browser payload.
+
+This is a bundled driver plugin: it imports only the standard library, the
+``websockets`` runtime and the public ``spooler_plugin`` SDK.
 """
 
 import asyncio
@@ -14,17 +17,14 @@ import re
 import time
 from typing import Any
 
-from printers.base import PrinterConnection
-from printers.contract import (
-    PrinterDriver, canonical_canvas, first_num, print_state_from_status_code,
+from spooler_plugin import (
+    CC1_UPLOAD_CHUNK, CMD_ATTRS, CMD_CAMERA, CMD_CANVAS, CMD_DELETE_FILES,
+    CMD_HOME_AXIS, CMD_LIGHT, CMD_LIST_FILES, CMD_MOVE_AXIS, CMD_PAUSE,
+    CMD_RESUME, CMD_SET_STATUS, CMD_START, CMD_STATUS, CMD_STOP, PrinterDriver,
+    UploadError, canonical_canvas, decode_printinfo, first_num, forward_timeout,
+    make_msg, post_multipart_chunked, print_state_from_status_code,
     progress_percent, speed_factor, state_from_status_code,
 )
-from printers.protocol import (
-    CMD_ATTRS, CMD_CAMERA, CMD_CANVAS, CMD_DELETE_FILES, CMD_HOME_AXIS,
-    CMD_LIGHT, CMD_LIST_FILES, CMD_MOVE_AXIS, CMD_PAUSE, CMD_RESUME,
-    CMD_SET_STATUS, CMD_START, CMD_STATUS, CMD_STOP, decode_printinfo, make_msg,
-)
-from uploads import CC1_UPLOAD_CHUNK, UploadError, forward_timeout, post_multipart_chunked
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +75,39 @@ STATUS_SILENCE_S = 45
 _CMD_NAMES = {128: "Start print", 129: "Pause", 130: "Stop", 131: "Resume"}
 
 _TIME_RE = re.compile(r'_(?:(\d+)h)?(\d+)m(?:(\d+)s)?\.[^.]+$')
+
+# Codes the original Centauri Carbon (CC1) shows on its own screen, from
+# Elegoo's open-source CC1 firmware (github.com/elegooofficial/CentauriCarbon,
+# firmware/app/e100/app_top.cpp for the code and
+# firmware/resources/e100/translation.csv for the English text — quoted or
+# condensed, not invented; GPL-3.0, compatible with this project's AGPL-3.0).
+# Bundled here so the plugin owns its descriptor metadata without importing
+# Spooler core modules. Only 402 is CC1-only: CC1 splits the accelerometer
+# fault per axis (401 X / 402 Y) where CC2 has a single 401.
+_CC1_ERROR_CODES = {
+    101: {"category": "thermal", "message": "The heated bed didn't heat up as expected."},
+    102: {"category": "thermal", "message": "Anomaly in reading the heated bed NTC.",
+          "action": "Check the heated bed NTC and its wiring."},
+    103: {"category": "thermal", "message": "The printhead didn't heat up as expected."},
+    104: {"category": "thermal", "message": "Anomaly in reading the printhead NTC.",
+          "action": "Check the printhead NTC and its wiring."},
+    302: {"category": "motion",  "message": "X-axis returning to home failed (abnormal motor or limit switch).",
+          "action": "Check the X-axis motor, limit switch and wiring."},
+    303: {"category": "motion",  "message": "Y-axis returning to home failed (abnormal motor or limit switch).",
+          "action": "Check the Y-axis motor, limit switch and wiring."},
+    304: {"category": "motion",  "message": "Z-axis returning to home failed (abnormal motor).",
+          "action": "Check the Z-axis motor and its wiring."},
+    401: {"category": "sensor",  "message": "Accelerometer chip error (X axis)."},
+    402: {"category": "sensor",  "message": "Accelerometer chip error (Y axis)."},
+    502: {"category": "leveling", "message": "Abnormal leveling sensor.",
+          "action": "Check the leveling sensor and its wiring."},
+    701: {"category": "fan",     "message": "Abnormal mainboard fan.",
+          "action": "Check the mainboard fan and its wiring."},
+    702: {"category": "fan",     "message": "Abnormal heat break cooling fan.",
+          "action": "Check the heat break cooling fan and its wiring."},
+    703: {"category": "fan",     "message": "Abnormal model fan.",
+          "action": "Check the model fan and its wiring."},
+}
 
 
 def _parse_print_time(filename: str) -> int | None:
@@ -139,6 +172,7 @@ def _phase_for(status: dict, pi: dict) -> str:
 
 class CC1Driver(PrinterDriver):
     type = "cc1"
+    label = "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
     # PrintInfo.Status 20 was seen on a real CC1 while it levelled (2026-10-07, with
     # nozzle 140 and bed 60 already at target; see _PHASE_BY_PRINT_STATUS). Elegoo's
     # SDK also names 15 and 19 levelling; unverified on a printer, so not counted (#325).
@@ -158,10 +192,22 @@ class CC1Driver(PrinterDriver):
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True}}
     silence_timeout_s = STATUS_SILENCE_S
     model_hints = ("centauri carbon",)
+    access_code_label = None
+    access_code_required = False
+    access_code_hint = None
     # Slice 1 keeps the old 5 s retry cadence for the CC1.
     retry_backoff = False
+    # Hardware claims bundled with the plugin (same data as the core driver's
+    # former registration): tested firmware and the CC1 screen error table.
+    firmware_tested = ("V0.4.0-o", "V1.4.49")
+    firmware_notes = {
+        "V0.4.0-o": "OpenCentauri patched firmware",
+        "V1.4.49": "OpenCentauri firmware; status, files, camera and advanced control (temperatures) tested 2026-11",
+    }
+    error_codes = tuple({"code": code, **info}
+                        for code, info in sorted(_CC1_ERROR_CODES.items()))
 
-    def __init__(self, config: dict, host) -> None:
+    def __init__(self, config: dict, host=None) -> None:
         super().__init__(config, host)
         self.ws: Any = None
         self.status: dict = {}
@@ -190,10 +236,10 @@ class CC1Driver(PrinterDriver):
 
     def reason_hint(self, status: dict | None = None) -> dict | None:
         # Nothing in Elegoo's SDK or the SDCP spec tells us where (or whether)
-        # CC1 reports the codes its screen shows (101, 304, ...; see
-        # printers/error_codes.py CC1_ERROR_CODES), so only what the status
-        # itself says is used: PrintInfo.Status 14 means "stopped because of an
-        # error", and a non-zero ErrorNumber (SDCP spec field) is kept raw.
+        # CC1 reports the codes its screen shows (101, 304, ...; see the
+        # bundled CC1 error table), so only what the status itself says is
+        # used: PrintInfo.Status 14 means "stopped because of an error", and a
+        # non-zero ErrorNumber (SDCP spec field) is kept raw.
         st = self.status if status is None else status
         if not isinstance(st, dict):
             st = {}
@@ -379,9 +425,6 @@ class CC1Driver(PrinterDriver):
     # ── Commands ──────────────────────────────────────────────────────────────
 
     async def _send(self, cmd: int, data: dict | None = None) -> bool:
-        host_send = getattr(self.host, "send_cmd", None)
-        if callable(host_send):
-            return await host_send(cmd, data)
         return await self.send_cmd(cmd, data)
 
     async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
@@ -659,54 +702,5 @@ class CC1Driver(PrinterDriver):
         await self._publish()
 
 
-class CC1Connection(PrinterConnection):
-    """Core printer configured with the first-party CC1 driver.
-
-    Kept as the public class for existing callers and tests; the protocol lives
-    in CC1Driver."""
-
-    driver_cls = CC1Driver
-    LEVELLING_STATUSES = CC1Driver.levelling_statuses
-    estimated_filament = CC1Driver.estimated_filament
-    capabilities = CC1Driver.capabilities
-    tray_slots = CC1Driver.tray_slots
-    limits = CC1Driver.limits
-    controls_verified = CC1Driver.controls_verified
-    silence_timeout_s = CC1Driver.silence_timeout_s
-    # Slice 1 keeps the old 5 s retry cadence for the CC1.
-    retry_backoff = False
-
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="cc1", access_code=access_code)
-
-    @property
-    def ws(self):
-        return self.driver.ws
-
-    @ws.setter
-    def ws(self, value):
-        self.driver.ws = value
-
-    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
-        return await self.driver.send_cmd(cmd, data)
-
-    def _decoded_printinfo(self) -> dict:
-        return self.driver.decoded_printinfo(self.status)
-
-    def _update_phase(self) -> None:
-        self.driver._update_phase(self.status)
-        self.phase = self.driver.phase
-
-    def _protocol_reason_hint(self) -> dict | None:
-        return self.driver.reason_hint(self.status)
-
-    def _apply_canvas(self, ci: dict) -> None:
-        """Store canvas_info and account for a tray change."""
-        self.driver.status["canvas_info"] = ci
-        self.status["canvas_info"] = ci
-        self._observe_canvas_info(ci)
-
-    async def _handle_message(self, raw: str | bytes) -> None:
-        await self.driver.handle_message(raw)
+def setup(core):
+    core.drivers.register(CC1Driver)

@@ -2,18 +2,24 @@ import asyncio
 
 import pytest
 
-from printers.cc1 import CC1Connection, _fan_percents
+from printers import make_printer
+
+CC1_PLUGIN_ID = "spooler.printer.elegoo.cc1"
+
+
+def plugin_module(host):
+    return host.plugins[CC1_PLUGIN_ID].module
 
 
 @pytest.fixture
-def cc1(monkeypatch):
-    p = CC1Connection("p1", "192.0.2.10", "CC1")
+def cc1(cc1_plugin, monkeypatch):
+    p = make_printer("cc1", "p1", "192.0.2.10", "CC1")
     sent = []
 
     async def fake_send(cmd, data):
         sent.append((cmd, data))
         return True
-    monkeypatch.setattr(p, "send_cmd", fake_send)
+    monkeypatch.setattr(p.driver, "send_cmd", fake_send)
     return p, sent
 
 
@@ -61,6 +67,7 @@ def test_no_calibration_over_sdcp(cc1):
     assert run(p.auto_level()) is False and sent == []
 
 
-def test_fan_status_is_normalised():
+def test_fan_status_is_normalised(cc1_plugin):
+    _fan_percents = plugin_module(cc1_plugin)._fan_percents
     assert _fan_percents({"ModelFan": 30, "AuxiliaryFan": 0, "BoxFan": 100}) == {"part": 30, "aux": 0, "chamber": 100}
     assert _fan_percents(None) == {}

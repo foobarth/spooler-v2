@@ -7,7 +7,6 @@ import pytest
 
 import firmware
 from printers import make_printer
-from printers.cc1 import CC1Connection
 from printers.cc2 import CC2Connection
 
 
@@ -69,23 +68,45 @@ def test_the_shipped_list_has_what_was_confirmed_as_tested():
 # ── on the printer ───────────────────────────────────────────────────────────
 
 def test_to_dict_flags_follow_the_list_removing_a_version_turns_the_notice_on(tested):
-    p = CC1Connection("a", "10.0.0.1", "A")
-    p.attrs = {"FirmwareVersion": "V0.4.0-o"}
+    p = CC2Connection("a", "10.0.0.1", "A")
+    p.attrs = {"FirmwareVersion": "02.01.00.00"}
     d = p.to_dict()
-    assert d["firmware_version"] == "V0.4.0-o" and d["firmware_tested"] is True and d["firmware_note"] == "OpenCentauri"
-    tested({"cc1": {"tested": [], "notes": {}}})                         # the version leaves the list
+    assert d["firmware_version"] == "02.01.00.00" and d["firmware_tested"] is True
+    tested({"cc1": {"tested": [], "notes": {}}, "cc2": {"tested": [], "notes": {}}})
     d = p.to_dict()
     assert d["firmware_tested"] is False and d["firmware_note"] is None
 
 
-def test_no_version_means_no_verdict_on_the_card(tested, prusa_plugin):
-    p = make_printer("prusa", "a", "10.0.0.1", "A")
+def test_cc1_plugin_bundles_its_firmware_claims(tested, cc1_plugin):
+    p = make_printer("cc1", "a", "10.0.0.1", "A")
+    p.attrs = {"FirmwareVersion": "V0.4.0-o"}
     d = p.to_dict()
-    assert d["firmware_version"] is None and d["firmware_tested"] is None
+    assert (d["firmware_version"], d["firmware_tested"], d["firmware_note"]) == (
+        "V0.4.0-o", True, "OpenCentauri patched firmware")
+    p.attrs = {"FirmwareVersion": "V1.4.49"}
+    d = p.to_dict()
+    assert d["firmware_tested"] is True and "advanced control" in d["firmware_note"]
+    p.attrs = {"FirmwareVersion": "V9.9.9"}
+    assert p.to_dict()["firmware_tested"] is False
+    # The plugin's metadata is authoritative; a runtime list edit does not
+    # silently change the claims shipped with this image.
+    tested({"cc1": {"tested": [], "notes": {}}})
+    assert p.to_dict()["firmware_tested"] is False
+    p.attrs = {"FirmwareVersion": "V0.4.0-o"}
+    assert p.to_dict()["firmware_tested"] is True
 
 
-def test_each_printer_type_reports_its_version(tested):
-    c1 = CC1Connection("a", "10.0.0.1", "A"); c1.attrs = {"FirmwareVersion": "V0.4.0-o"}
+def test_no_version_means_no_verdict_on_the_card(
+        tested, cc1_plugin, prusa_plugin):
+    for kind in ("cc1", "prusa"):
+        p = make_printer(kind, "a", "10.0.0.1", "A")
+        d = p.to_dict()
+        assert d["firmware_version"] is None and d["firmware_tested"] is None
+
+
+def test_each_printer_type_reports_its_version(tested, cc1_plugin):
+    c1 = make_printer("cc1", "a", "10.0.0.1", "A")
+    c1.attrs = {"FirmwareVersion": "V0.4.0-o"}
     c2 = CC2Connection("b", "10.0.0.2", "B"); c2.attrs = {"FirmwareVersion": "02.01.00.00"}
     assert (c1.firmware_version, c2.firmware_version) == ("V0.4.0-o", "02.01.00.00")
 
@@ -144,8 +165,8 @@ def quiet(monkeypatch):
     return emitted
 
 
-def test_first_sight_is_logged_not_announced(tested, quiet, capsys):
-    p = CC1Connection("a", "10.0.0.1", "Bench")
+def test_first_sight_is_logged_not_announced(tested, quiet, capsys, cc1_plugin):
+    p = make_printer("cc1", "a", "10.0.0.1", "Bench")
     p.attrs = {"FirmwareVersion": "V9.9.9"}
     p._note_firmware()
     out = capsys.readouterr().out
@@ -155,19 +176,20 @@ def test_first_sight_is_logged_not_announced(tested, quiet, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_a_change_is_logged_and_announced_and_survives_a_restart(tested, quiet, capsys):
-    p = CC1Connection("a", "10.0.0.1", "Bench")
+def test_a_change_is_logged_and_announced_and_survives_a_restart(
+        tested, quiet, capsys, cc1_plugin):
+    p = make_printer("cc1", "a", "10.0.0.1", "Bench")
     p.attrs = {"FirmwareVersion": "V0.4.0-o"}
     p._note_firmware()
     assert capsys.readouterr().out.count("has not been tested") == 0       # tested: no complaint
-    q = CC1Connection("a", "10.0.0.1", "Bench")                 # Spooler restarted; printer updated meanwhile
+    q = make_printer("cc1", "a", "10.0.0.1", "Bench")          # Spooler restarted; printer updated meanwhile
     q.attrs = {"FirmwareVersion": "V2.0.0"}
     q._note_firmware()
     assert "Firmware changed: V0.4.0-o -> V2.0.0" in capsys.readouterr().out
     [(n)] = quiet
     assert n.event == "firmware_changed" and "V0.4.0-o → V2.0.0" in n.body and "not been tested" in n.body
     assert n.extra == {"from": "V0.4.0-o", "to": "V2.0.0", "tested": False}
-    r = CC1Connection("a", "10.0.0.1", "Bench")
+    r = make_printer("cc1", "a", "10.0.0.1", "Bench")
     r.attrs = {"FirmwareVersion": "V2.0.0"}
     r._note_firmware()
     assert len(quiet) == 1                                      # same version after another restart: silent

@@ -1,0 +1,20 @@
+# Bundled driver plugin: Elegoo Centauri Carbon 1 SDCP over WebSocket (v1).
+id = "spooler.printer.elegoo.cc1"
+name = "CC1"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[driver]
+type = "cc1"
+capabilities = [
+    "fan_aux", "fan_chamber", "fan_part",
+    "home", "home_axes", "layer", "light", "move",
+    "set_fan_aux", "set_fan_chamber", "set_fan_part",
+    "set_temp_bed", "set_temp_nozzle",
+    "temp_bed", "temp_chamber", "temp_nozzle",
+    "upload",
+]
+label = "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
+access_code_required = false
+model_hints = ["centauri carbon"]

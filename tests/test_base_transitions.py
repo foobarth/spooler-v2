@@ -2,7 +2,7 @@
 printers/base.py — print-start/print-end transition handling.
 
 These exercise the core state-transition machinery through a real contract
-driver (CC1Connection); connect() and send_cmd() are never called.
+driver (the bundled CC1 plugin); connect() and send_cmd() are never called.
 """
 
 import asyncio
@@ -20,7 +20,7 @@ import state
 import users
 from printaccount import PrintAccounting
 from printers.base import PrinterConnection, classify_display_state, classify_offline_reason, classify_print_transition
-from printers.cc1 import CC1Connection
+from printers import make_printer
 
 PERMS = frozenset(users.PERMISSION_KEYS)
 
@@ -123,7 +123,7 @@ def test_classify_offline_reason_from_paho_auth_errors(connack_rc):
 
 @pytest.fixture
 def printer(monkeypatch):
-    p = CC1Connection("pid1", "10.0.0.5", "Test Printer")
+    p = make_printer("cc1", "pid1", "10.0.0.5", "Test Printer")
     p.connected = True
     monkeypatch.setattr(base_mod, "get_spool_density", lambda printer_id: 1.24)
     p._last_print_status = 0     # an idle status has already been seen (a first status that is already
@@ -1857,7 +1857,7 @@ def test_a_failed_start_leaves_no_started_by_for_the_next_print(tmp_path, monkey
     import job_queue
     import state
     features.set_enabled("job_queue", True)
-    p = CC1Connection("pid9", "10.0.0.9", "P9")
+    p = make_printer("cc1", "pid9", "10.0.0.9", "P9")
     p.connected = True
 
     async def refuse(*a, **kw):
@@ -1904,3 +1904,8 @@ def test_update_filament_density_ignores_an_unavailable_lookup(printer, monkeypa
     monkeypatch.setattr(base_mod, "get_spool_density", lambda pid: None)
     printer._update_filament_density()
     assert printer.filament_density == 1.3
+
+
+@pytest.fixture(autouse=True)
+def _load_cc1_plugin(cc1_plugin):
+    return cc1_plugin

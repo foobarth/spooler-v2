@@ -1,8 +1,7 @@
 """The one driver registry/factory.
 
-Built-in protocols (CC1, CC2) and plugin drivers (including the bundled
-PrusaLink and Moonraker driver plugins) all register here on the driver
-contract.
+Built-in protocol CC2 and plugin drivers (including the bundled CC1, PrusaLink
+and Moonraker driver plugins) all register here on the driver contract.
 """
 
 from __future__ import annotations
@@ -372,7 +371,7 @@ def metadata_from_factory(factory: Any, capabilities: Iterable[str], *,
 REGISTRY = DriverRegistry()
 
 # Legacy driver type names: reserved for bundled first-party driver plugins
-# (and the still-built-in CC1/CC2 registrations).
+# (CC2 is still built in).
 RESERVED_TYPES = frozenset({"cc1", "cc2", "prusa", "moonraker"})
 
 # Backwards-compatible names used by callers.
@@ -435,19 +434,8 @@ def _builtin_metadata(kind: str, metadata: DriverMetadata, **extra: Any) -> Driv
 
 
 def _register_builtins() -> None:
-    from printers.cc1 import CC1Connection, CC1Driver
     from printers.cc2 import CC2Connection, CC2Driver
 
-    REGISTRY.register_descriptor(DriverDescriptor(
-        type="cc1",
-        factory=CC1Connection,
-        connection_cls=CC1Connection,
-        metadata=_builtin_metadata(
-            "cc1", CC1Driver.metadata(),
-            label="CC1 – Centauri Carbon 1 (WebSocket/SDCP)",
-            access_code_label=None, access_code_required=False, access_code_hint=None),
-        builtin=True,
-    ))
     REGISTRY.register_descriptor(DriverDescriptor(
         type="cc2",
         factory=CC2Connection,

@@ -167,9 +167,9 @@ def test_the_external_api_only_has_the_routes_it_documents():
         assert forbidden not in asking
 
 
-def test_external_printer_list_exposes_state_only(monkeypatch):
-    from printers.cc1 import CC1Connection
-    p = CC1Connection("pid1", "10.9.9.9", "Bench", access_code="s3cret")
+def test_external_printer_list_exposes_state_only(monkeypatch, cc1_plugin):
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench", access_code="s3cret")
     monkeypatch.setattr(state, "printers", {"pid1": p})
     features.set_enabled("external_api", True)
     key, _ = api_tokens.create("r", "read")

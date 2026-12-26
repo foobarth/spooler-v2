@@ -87,7 +87,7 @@ def jcall(*a, **k):
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, cc1_plugin):
     features.set_enabled("external_api", True)
     persistence.append_history({
         "id": A, "timestamp": "2026-10-06T21:00:00", "started_at": "2026-10-06T20:00:00", "printer_id": "p1",
@@ -101,8 +101,8 @@ def api(monkeypatch):
         "filament_mm": 900, "filament_g": 2.7, "print_time_s": 600, "end_state": "error",
         "error_message": "Hotend isn't heating", "error_code": "103", "stop_reason": "thermal", "initiated_by": "printer"})
     persistence.save_snapshot(A, b"\xff\xd8x\xff\xd9")
-    from printers.cc1 import CC1Connection
-    monkeypatch.setattr(state, "printers", {"p2": CC1Connection("p2", "10.0.0.2", "CC1")})
+    from printers import make_printer
+    monkeypatch.setattr(state, "printers", {"p2": make_printer("cc1", "p2", "10.0.0.2", "CC1")})
     monkeypatch.setattr(state, "tray_spools", {"p2": [{
         "tray_id": 0, "spool_id": 2, "name": "Elegoo PETG", "material": "PETG",
         "vendor": "Elegoo", "color_hex": "#FF0000", "remaining_g": 412.0,

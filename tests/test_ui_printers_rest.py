@@ -184,7 +184,7 @@ async def test_printer_types_requires_view_and_matches_the_model(client):
     assert r.status_code == 200
     items = r.json()
     by_type = {item["type"]: item for item in items}
-    assert {"cc1", "cc2"} <= set(by_type)
+    assert "cc2" in by_type
     for item in items:
         api_models.PrinterTypeInfo.model_validate(item)
     assert by_type["cc2"]["access_code_label"] == "MQTT password"

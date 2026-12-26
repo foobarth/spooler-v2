@@ -15,7 +15,7 @@ import printers.base as base_mod
 import state
 import warmup
 from printers.base import PrinterConnection
-from printers.cc1 import CC1Connection
+from printers import make_printer
 from printers.cc2 import CC2Connection
 
 
@@ -39,7 +39,7 @@ def wired():
 
 @pytest.fixture
 def printer(monkeypatch):
-    p = CC1Connection("pid1", "10.0.0.5", "Test Printer")
+    p = make_printer("cc1", "pid1", "10.0.0.5", "Test Printer")
     p.connected = True
     monkeypatch.setattr(base_mod, "get_spool_density", lambda printer_id: 1.24)
     p._last_print_status = 0
@@ -148,10 +148,10 @@ async def test_a_print_adopted_after_a_restart_has_no_start_time(printer, clock)
 
 # ── what the drivers say levelling is ────────────────────────────────────────
 
-def test_the_drivers_name_their_levelling_status():
+def test_the_drivers_name_their_levelling_status(cc1_plugin):
     # CC1: PrintInfo.Status 20 was seen on a real CC1 while it levelled (2026-10-07);
     # Elegoo's SDK labels 15 and 19 as levelling too, unverified, so they are not used.
-    assert {20} == CC1Connection.LEVELLING_STATUSES
+    assert {20} == make_printer("cc1", "pid1", "10.0.0.5", "Test").LEVELLING_STATUSES
     # CC2: the driver itself turns the printer's auto-levelling (sub_status 2901/2902,
     # machine status 5) into 20, so 20 is the CC2 driver's own word for it.
     assert {20} == CC2Connection.LEVELLING_STATUSES
@@ -333,3 +333,8 @@ async def test_a_cc1_that_has_only_its_total_yet_counts_that(printer, clock, mon
     await _step(printer, 16, TotalTicks=2880, CurrentTicks=0)   # a CC1 heating: no RemainTime yet
     await _step(printer, 16, TotalTicks=2880, CurrentTicks=0)
     assert _view(printer)["finish_in_s"] == 510 + 2880
+
+
+@pytest.fixture(autouse=True)
+def _load_cc1_plugin(cc1_plugin):
+    return cc1_plugin

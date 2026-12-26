@@ -338,12 +338,12 @@ async def test_cc2_send_and_receive_hooks_feed_a_raw_session(monkeypatch):
     assert stopped["record_count"] >= 2
 
 
-async def test_active_tray_change_is_recorded_with_context():
-    from printers.cc1 import CC1Connection
+async def test_active_tray_change_is_recorded_with_context(cc1_plugin):
+    from printers import make_printer
 
     forensics.reset()
-    p = CC1Connection("p1", "192.0.2.10", "Printer")
-    p._apply_canvas({"active_tray_id": 1})
+    p = make_printer("cc1", "p1", "192.0.2.10", "Printer")
+    p._observe_canvas_info({"active_tray_id": 1})
     rec = next(r for r in forensics.recent() if r["name"] == "active_tray_changed")
     assert rec["payload"] == {"previous": -2, "active_tray": 1, "spool_id": None, "from_idle": True}
     assert rec["printer_id"] == "p1"
@@ -408,11 +408,12 @@ def test_forensics_has_session_count_and_byte_budgets(monkeypatch):
     assert meta["record_count"] >= 1 and meta["dropped"] >= 1 and meta["truncated"] is True
 
 
-def test_printer_names_stay_readable_locally_and_are_redacted_in_the_share_bundle(monkeypatch):
-    from printers.cc1 import CC1Connection
+def test_printer_names_stay_readable_locally_and_are_redacted_in_the_share_bundle(
+        monkeypatch, cc1_plugin):
+    from printers import make_printer
 
     forensics.reset()
-    monkeypatch.setattr(state, "printers", {"p1": CC1Connection("p1", "192.0.2.10", "CC2")})
+    monkeypatch.setattr(state, "printers", {"p1": make_printer("cc1", "p1", "192.0.2.10", "CC2")})
     forensics.record("printer.cc1", "event", "note", {"text": "CC2 heater warm"}, printer_id="p1")
     assert "CC2 heater warm" in forensics.recent()[-1]["payload"]["text"]
 
@@ -426,11 +427,12 @@ def test_printer_names_stay_readable_locally_and_are_redacted_in_the_share_bundl
     assert rec["payload"]["text"] == "CC2 heater warm"
 
 
-def test_share_bundle_redacts_printer_names_in_manifest_session_note(monkeypatch):
-    from printers.cc1 import CC1Connection
+def test_share_bundle_redacts_printer_names_in_manifest_session_note(
+        monkeypatch, cc1_plugin):
+    from printers import make_printer
 
     forensics.reset()
-    monkeypatch.setattr(state, "printers", {"p1": CC1Connection("p1", "192.0.2.10", "CC2")})
+    monkeypatch.setattr(state, "printers", {"p1": make_printer("cc1", "p1", "192.0.2.10", "CC2")})
     session = forensics.start_session(note="Check CC2 slot map", printer_id="p1")
     forensics.stop_session(session["id"])
 

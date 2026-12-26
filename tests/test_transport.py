@@ -221,12 +221,13 @@ def test_the_compatibility_handler_and_dispatcher_are_gone():
     assert "_spooler_delegated" not in inspect.getsource(transport)
 
 
-async def test_versionless_printers_route_keeps_the_legacy_zero_payload(client, monkeypatch):
+async def test_versionless_printers_route_keeps_the_legacy_zero_payload(
+        client, monkeypatch, cc1_plugin):
     """During the #186 compatibility window the old `/api/printers` route keeps
     the 2.5 0/"" defaults, while the canonical state carries null (#190)."""
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
-    p = CC1Connection("p1", "192.0.2.5", "Bench")
+    p = make_printer("cc1", "p1", "192.0.2.5", "Bench")
     p.connected = True
     p.capabilities = frozenset({"temp_nozzle", "temp_bed", "temp_chamber",
                                 "fan_part", "fan_aux", "fan_chamber", "layer"})

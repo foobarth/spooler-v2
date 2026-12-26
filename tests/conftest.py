@@ -142,6 +142,7 @@ def fast_password_hashing(monkeypatch):
 
 PRUSA_PLUGIN_ID = "spooler.printer.prusa.prusalink"
 MOONRAKER_PLUGIN_ID = "spooler.printer.klipper.moonraker"
+CC1_PLUGIN_ID = "spooler.printer.elegoo.cc1"
 
 
 @pytest.fixture
@@ -162,6 +163,36 @@ def prusa_plugin(tmp_path):
     yield h
     try:
         asyncio.run(h.discard(PRUSA_PLUGIN_ID))
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def cc1_plugin(tmp_path):
+    """Load the bundled CC1 driver plugin through the real plugin host."""
+    import asyncio
+    import shutil
+
+    from plugins import host as host_mod
+
+    bundled = tmp_path / "bundled-plugins-cc1"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins-cc1"
+    user.mkdir()
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(h.enable(CC1_PLUGIN_ID))
+    finally:
+        loop.close()
+    yield h
+    try:
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(h.discard(CC1_PLUGIN_ID))
+        finally:
+            loop.close()
     except Exception:
         pass
 

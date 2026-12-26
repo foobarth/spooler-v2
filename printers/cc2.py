@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import secrets
 import time
 import uuid
@@ -70,6 +71,21 @@ _logged_sub_status: set = set()
 _SPEED_MODE_FACTOR = {0: 0.5, 1: 1.0, 2: 1.3, 3: 1.6}
 # Nozzle target G28 sets before homing (safe_home_temp in the firmware log)
 _SAFE_HOME_TEMP = 140
+_TIME_RE = re.compile(r'_(?:(\d+)h)?(\d+)m(?:(\d+)s)?\.[^.]+$')
+
+
+def _parse_print_time(filename: str) -> int | None:
+    """Extract estimated print time in seconds from Elegoo slicer filename."""
+    m = _TIME_RE.search(filename)
+    if m:
+        h    = int(m.group(1) or 0)
+        mins = int(m.group(2))
+        secs = int(m.group(3) or 0)
+        total = h * 3600 + mins * 60 + secs
+        return total if total > 0 else None
+    return None
+
+
 _HOMING_SUBS = {2801, 1045, 1066}
 # Spooler fan name → key under the status "fans" object
 _FAN_KEYS = {"part": "fan", "aux": "aux_fan", "chamber": "box_fan"}
@@ -515,7 +531,6 @@ class CC2Driver(PrinterDriver):
                 if raw_list:
                     log.debug(f"[CC2 file_list] first item keys: {list(raw_list[0].keys())}")
                     log.debug(f"[CC2 file_list] first item: {json.dumps(raw_list[0])[:400]}")
-                from printers.cc1 import _parse_print_time
                 files = [
                     {
                         "name":       f.get("filename", ""),

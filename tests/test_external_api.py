@@ -356,10 +356,10 @@ def test_history_page_decodes_only_the_requested_page(history, monkeypatch):
     assert seen == [1]
 
 
-def test_printers_list_has_no_secrets(history, monkeypatch):
+def test_printers_list_has_no_secrets(history, monkeypatch, cc1_plugin):
     enable()
-    from printers.cc1 import CC1Connection
-    p = CC1Connection("pid1", "10.9.9.9", "Bench", access_code="s3cret")
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench", access_code="s3cret")
     monkeypatch.setattr(state, "printers", {"pid1": p})
     key, _ = api_tokens.create("x", "read")
     s, hdrs, body = call("GET", "/api/external/v1/printers", key)
@@ -368,10 +368,10 @@ def test_printers_list_has_no_secrets(history, monkeypatch):
     assert b"s3cret" not in body and b"10.9.9.9" not in body
 
 
-def test_printers_carry_the_tray_spool_inventory(history, monkeypatch):
+def test_printers_carry_the_tray_spool_inventory(history, monkeypatch, cc1_plugin):
     enable()
-    from printers.cc1 import CC1Connection
-    p = CC1Connection("pid1", "10.9.9.9", "Bench")
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
     monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(state, "tray_spools", {"pid1": [{
         "tray_id": 0, "spool_id": 7, "name": "Elegoo PETG Pro", "vendor": "Elegoo",
@@ -394,10 +394,10 @@ def test_printers_carry_the_tray_spool_inventory(history, monkeypatch):
     assert tray["status"] == "ok"
 
 
-def test_printers_carry_the_offline_reason(history, monkeypatch):
+def test_printers_carry_the_offline_reason(history, monkeypatch, cc1_plugin):
     enable()
-    from printers.cc1 import CC1Connection
-    p = CC1Connection("pid1", "10.9.9.9", "Bench")
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
     p.offline_reason = "refused"
     p.offline_since = 1_760_000_000.0
     p.connected = True
@@ -412,11 +412,11 @@ def test_printers_carry_the_offline_reason(history, monkeypatch):
     assert item["offline_reason"] == "refused" and item["offline_since"] == 1_760_000_000.0
 
 
-def test_printers_carry_the_slicers_pauses(history, monkeypatch):
+def test_printers_carry_the_slicers_pauses(history, monkeypatch, cc1_plugin):
     enable()
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
     import gcode
-    p = CC1Connection("pid1", "10.9.9.9", "Bench")
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
     p.status = {"PrintInfo": {"Filename": "box.gcode"}}
     monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {
@@ -429,11 +429,11 @@ def test_printers_carry_the_slicers_pauses(history, monkeypatch):
     assert item["gcode_layers"] == 40
 
 
-def test_printers_have_no_pauses_without_slicer_metadata(history, monkeypatch):
+def test_printers_have_no_pauses_without_slicer_metadata(history, monkeypatch, cc1_plugin):
     enable()
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
     import gcode
-    p = CC1Connection("pid1", "10.9.9.9", "Bench")
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
     p.status = {"PrintInfo": {"Filename": "slicer-direct.gcode"}}
     monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {})
@@ -445,13 +445,13 @@ def test_printers_have_no_pauses_without_slicer_metadata(history, monkeypatch):
     assert item["gcode_events"] == []
 
 
-def test_printers_carry_the_files_events_in_print_order(history, monkeypatch):
+def test_printers_carry_the_files_events_in_print_order(history, monkeypatch, cc1_plugin):
     # #396: pauses and filament changes in one list, so a client can show what
     # comes next. Kinds Spooler doesn't know are left out, as on the card.
     enable()
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
     import gcode
-    p = CC1Connection("pid1", "10.9.9.9", "Bench")
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
     p.status = {"PrintInfo": {"Filename": "box.gcode"}}
     monkeypatch.setattr(state, "printers", {"pid1": p})
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {

@@ -186,11 +186,10 @@ def test_file_upload_feature_registered_and_gates_handler():
     assert err is not None and err.status_code == 403
 
 
-def test_supports_upload_flags(prusa_plugin, moonraker_plugin):
+def test_supports_upload_flags(cc1_plugin, prusa_plugin, moonraker_plugin):
     from printers import make_printer
-    from printers.cc1 import CC1Connection
     from printers.cc2 import CC2Connection
-    assert "upload" in CC1Connection.capabilities
+    assert "upload" in make_printer("cc1", "id", "1.2.3.4", "n").capabilities
     assert "upload" in make_printer("moonraker", "id", "1.2.3.4", "n").capabilities
     assert "upload" in make_printer("prusa", "id", "1.2.3.4", "n").capabilities
     assert "upload" in CC2Connection.capabilities  # follows Elegoo's SDK; unverified on hardware
@@ -295,12 +294,12 @@ async def test_cc2_upload_start_reports_why_the_start_was_refused(tmp_path, monk
         await p.upload_file(f, "a.gcode", start_after=True)
 
 
-def test_an_uploaded_file_leaves_its_metadata_for_the_planned_sensor(tmp_path):
+def test_an_uploaded_file_leaves_its_metadata_for_the_planned_sensor(tmp_path, cc1_plugin):
     """The planned-filament sensor reads the slicer's total back by filename
     once the print starts; a file forwarded straight to the printer is never
     parsed again, so the upload hook has to do it while the file is local."""
     import gcode
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
 
     path = tmp_path / "box.gcode"
     path.write_bytes(b"G28\n" + b"x" * 1000 + b"""
@@ -310,7 +309,7 @@ def test_an_uploaded_file_leaves_its_metadata_for_the_planned_sensor(tmp_path):
     uploads.on_file_uploaded("p1", path, "box.gcode")
 
     assert gcode.cached_meta("box.gcode")["filament_used_g"] == 12.3
-    pr = CC1Connection("p1", "192.0.2.5", "Workshop")
+    pr = make_printer("cc1", "p1", "192.0.2.5", "Workshop")
     pr.status = {"PrintInfo": {"Filename": "box.gcode"}}
     assert pr.to_dict()["filament_planned_g"] == 12.3
 
