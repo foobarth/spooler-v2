@@ -262,6 +262,8 @@ export interface paths {
   "/api/plugins/{plugin_id}": {
     /** Remove a plugin */
     delete: operations["plugin_uninstall_api_plugins__plugin_id__delete"];
+    /** Enable or disable a plugin */
+    patch: operations["plugin_enabled_patch_api_plugins__plugin_id__patch"];
   };
   "/api/plugins/{plugin_id}/actions/{action_key}": {
     /** Run a plugin settings or UI action */
@@ -7634,6 +7636,90 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Enable or disable a plugin */
+  plugin_enabled_patch_api_plugins__plugin_id__patch: {
+    parameters: {
+      path: {
+        plugin_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Enabled */
+          enabled: boolean;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["PluginView"];
         };
       };
       /** @description Bad request */

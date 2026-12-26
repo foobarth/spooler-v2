@@ -518,15 +518,18 @@ def test_driver_manifest_metadata_is_validated_and_kept_optional(tmp_path):
 
 # ── API catalog visibility ─────────────────────────────────────────────────
 
-async def _http_call(method, path, cookie=None):
+async def _http_call(method, path, cookie=None, body=None):
     import httpx
 
+    raw = json.dumps(body).encode() if body is not None else None
+    headers = {"Cookie": f"{auth.SESSION_COOKIE}={cookie}"} if cookie else {}
+    if raw is not None:
+        headers["Content-Type"] = "application/json"
     app = transport.create_app()
     async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
             base_url="http://test") as c:
-        headers = {"Cookie": f"{auth.SESSION_COOKIE}={cookie}"} if cookie else {}
-        r = await c.request(method, path, headers=headers)
+        r = await c.request(method, path, headers=headers, content=raw)
     try:
         data = r.json() if r.content else None
     except Exception:
@@ -614,3 +617,338 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
         assert active["plugin"] == "bundled-driver"
     finally:
         await h.disable_plugin("bundled-driver")
+
+
+# ── enable/disable API and bundled removal ─────────────────────────────────
+
+async def test_plugin_enable_disable_api_permissions_and_views(tmp_path, monkeypatch):
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled-feature", name="Bundled feature",
+                 entry="def setup(core):\n    pass\n")
+    write_plugin(bundled, "other-feature", name="Other feature",
+                 entry="def setup(core):\n    pass\n")
+    write_plugin(user, "user-feature", name="User feature",
+                 entry="def setup(core):\n    pass\n")
+    h = make_host(user, bundled)
+    assert await h.load_all() == ["user-feature"]
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret1", "admin")
+    users.create_user("kid", "secret1", "operator")
+    boss = auth._create_session("boss")
+    kid = auth._create_session("kid")
+    try:
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/bundled-feature", kid, {"enabled": True})
+        assert status == 403 and data["need"] == "plugins.install"
+
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/bundled-feature", boss, {"enabled": "yes"})
+        assert status == 400 and "enabled" in data["error"]
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/missing", boss, {"enabled": True})
+        assert status == 404
+
+        status, view = await _http_call(
+            "PATCH", "/api/plugins/bundled-feature", boss, {"enabled": True})
+        assert status == 200, view
+        assert view["id"] == "bundled-feature"
+        assert view["state"] == "started" and view["enabled"] is True
+        assert view["source"] == "bundled" and view["fields"] == []
+        assert "bundled-feature" in h.plugins
+        assert "other-feature" not in h.plugins
+
+        status, data = await _http_call("GET", "/api/plugins", boss)
+        assert status == 200
+        by_id = {p["id"]: p for p in data["plugins"]}
+        assert by_id["other-feature"]["enabled"] is False
+        assert by_id["other-feature"]["state"] == "disabled"
+        assert by_id["other-feature"]["source"] == "bundled"
+        assert by_id["other-feature"]["fields"] == []
+
+        status, view = await _http_call(
+            "PATCH", "/api/plugins/bundled-feature", boss, {"enabled": False})
+        assert status == 200, view
+        assert view["state"] == "disabled" and view["enabled"] is False
+        assert view["source"] == "bundled"
+        assert "bundled-feature" not in h.plugins
+        assert h.catalog_entry("bundled-feature")["enabled"] is False
+        # A disabled catalog entry still has a readable settings view.
+        status, view = await _http_call(
+            "GET", "/api/plugins/bundled-feature/settings", boss)
+        assert status == 200 and view["state"] == "disabled"
+        assert view["enabled"] is False
+
+        # A disabled user plugin can still be removed from Settings → Plugins.
+        status, view = await _http_call(
+            "PATCH", "/api/plugins/user-feature", boss, {"enabled": False})
+        assert status == 200 and view["state"] == "disabled"
+        status, data = await _http_call(
+            "DELETE", "/api/plugins/user-feature", boss)
+        assert status == 200 and data["ok"] is True
+        assert not (user / "user-feature").exists()
+        assert "user-feature" not in {p["id"] for p in h.list_settings_views()}
+
+        monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/other-feature", None, {"enabled": True})
+        assert status == 403 and "login" in data["error"].lower()
+        assert "other-feature" not in h.plugins
+    finally:
+        auth._sessions.clear()
+
+
+async def test_plugin_patch_refuses_in_use_and_required_cases(tmp_path, monkeypatch):
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled-driver", name="Bundled driver",
+                 driver=driver_block(), entry=DRIVER_CODE)
+    write_plugin(bundled, "bundled-dep", name="Bundled dep")
+    write_plugin(bundled, "blocked-app", name="Blocked app",
+                 requires=["plugin:bundled-dep"])
+    write_plugin(user, "base", name="Base")
+    write_plugin(user, "app", name="App", requires=["plugin:base"])
+    h = make_host(user, bundled)
+    assert set(await h.load_all()) == {"base", "app"}
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret1", "admin")
+    boss = auth._create_session("boss")
+    try:
+        status, view = await _http_call(
+            "PATCH", "/api/plugins/bundled-driver", boss, {"enabled": True})
+        assert status == 200, view
+        persistence.PRINTERS_FILE.write_text(json.dumps([{
+            "id": "p1", "ip": "192.0.2.5", "name": "Shop printer",
+            "printer_type": "example", "access_code": "", "auto_light": False}]))
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/bundled-driver", boss, {"enabled": False})
+        assert status == 409
+        assert "Shop printer" in data["error"] and "p1" in data["error"]
+        assert h.plugins["bundled-driver"].state == host_mod.STARTED
+        assert h.catalog_entry("bundled-driver")["enabled"] is True
+
+        persistence.PRINTERS_FILE.write_text("[]")
+        status, view = await _http_call(
+            "PATCH", "/api/plugins/bundled-driver", boss, {"enabled": False})
+        assert status == 200 and view["state"] == "disabled"
+
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/base", boss, {"enabled": False})
+        assert status == 409 and "app requires plugin 'base'" in data["error"]
+        assert "base" in h.plugins
+
+        status, data = await _http_call(
+            "PATCH", "/api/plugins/blocked-app", boss, {"enabled": True})
+        assert status == 400 and "enable 'bundled-dep' first" in data["error"]
+        assert "blocked-app" not in h.plugins
+    finally:
+        auth._sessions.clear()
+
+
+async def test_bundled_plugins_cannot_be_removed(tmp_path, monkeypatch):
+    from plugins import install as install_mod
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled", name="Bundled")
+    write_plugin(bundled, "bundled-driver", name="Bundled driver",
+                 driver=driver_block(), entry=DRIVER_CODE)
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret1", "admin")
+    boss = auth._create_session("boss")
+    try:
+        for plugin_id in ("bundled", "bundled-driver"):
+            status, data = await _http_call(
+                "DELETE", f"/api/plugins/{plugin_id}", boss)
+            assert status == 400
+            assert "Bundled plugins cannot be removed" in data["error"]
+            assert (bundled / plugin_id).is_dir()
+            assert h.catalog_entry(plugin_id) is not None
+            with pytest.raises(install_mod.PluginInstallError,
+                               match="Bundled plugins cannot be removed"):
+                await install_mod.uninstall(h, plugin_id)
+
+        # Even while running, a bundled plugin is not removable.
+        await h.enable("bundled-driver")
+        assert "bundled-driver" in h.plugins
+        status, data = await _http_call(
+            "DELETE", "/api/plugins/bundled-driver", boss)
+        assert status == 400
+        assert "Bundled plugins cannot be removed" in data["error"]
+        assert "bundled-driver" in h.plugins
+        assert (bundled / "bundled-driver").is_dir()
+        await h.disable_plugin("bundled-driver")
+    finally:
+        auth._sessions.clear()
+
+
+# ── Add printer enables the chosen driver plugin ───────────────────────────
+
+class _WS:
+    _spooler_user = ""
+
+    def __init__(self):
+        self.sent: list[dict] = []
+
+    async def send(self, data):
+        self.sent.append(json.loads(data))
+
+
+async def _add_printer(ws, printer_type, ip="192.0.2.5", name="Shop printer",
+                       access_code="secret"):
+    import ws_handler
+    await ws_handler.handle_browser_message(ws, json.dumps({
+        "action": "add_printer", "ip": ip, "name": name,
+        "printer_type": printer_type, "access_code": access_code}))
+
+
+async def _cleanup_printers():
+    for printer in list(state.printers.values()):
+        try:
+            await printer.aclose()
+        except Exception:
+            pass
+    state.printers.clear()
+
+
+async def test_add_printer_enables_the_chosen_disabled_driver_plugin(
+        tmp_path, monkeypatch):
+    import ws_handler
+    from printers import registry
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled-driver", name="Bundled driver",
+                 driver=driver_block(), entry=DRIVER_CODE)
+    write_plugin(bundled, "second-driver", name="Second driver",
+                 driver=driver_block("other"), entry=DRIVER_CODE)
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    assert registry.get("example") is None and registry.get("other") is None
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+    try:
+        ws = _WS()
+        await _add_printer(ws, "example")
+        assert not any(m["type"] == "error" for m in ws.sent), ws.sent
+        assert any(m["type"] == "info" and "Adding" in m["message"]
+                   for m in ws.sent)
+        assert h.catalog_entry("bundled-driver")["enabled"] is True
+        assert h.plugins["bundled-driver"].state == host_mod.STARTED
+        assert registry.get("example") is not None
+        # Only the chosen driver plugin was enabled.
+        assert h.catalog_entry("second-driver")["enabled"] is False
+        assert "second-driver" not in h.plugins
+        assert registry.get("other") is None
+        assert len(state.printers) == 1
+        printer = next(iter(state.printers.values()))
+        assert printer.printer_type == "example"
+        assert printer.ip == "192.0.2.5"
+        saved = persistence.load_printers()
+        assert len(saved) == 1
+        assert saved[0]["printer_type"] == "example"
+        assert saved[0]["name"] == "Shop printer"
+    finally:
+        await _cleanup_printers()
+        persistence.PRINTERS_FILE.write_text("[]")
+        await h.disable_plugin("bundled-driver")
+
+
+async def test_add_printer_enable_failure_leaves_no_printer_saved(
+        tmp_path, monkeypatch):
+    import ws_handler
+    from printers import registry
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "broken-driver", name="Broken driver",
+                 driver=driver_block("broken"), entry="""
+        def setup(core):
+            raise RuntimeError("setup exploded")
+    """)
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+    try:
+        ws = _WS()
+        await _add_printer(ws, "broken")
+        errors = [m["message"] for m in ws.sent if m["type"] == "error"]
+        assert errors and "setup exploded" in errors[0]
+        assert state.printers == {}
+        assert persistence.load_printers() == []
+        assert registry.get("broken") is None
+    finally:
+        await _cleanup_printers()
+
+
+async def test_add_printer_keeps_existing_manual_type_behavior(
+        tmp_path, monkeypatch):
+    import ws_handler
+    from printers import registry
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "unused", name="Unused",
+                 driver=driver_block("unused"), entry=DRIVER_CODE)
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+
+    class StubPrinter:
+        supports_light = True
+        auto_light = False
+
+        def __init__(self, ptype, pid, ip, name, access_code):
+            self.printer_type = ptype
+            self.id = pid
+            self.ip = ip
+            self.name = name
+            self.access_code = access_code
+            self.started = False
+            self._task = None
+
+        async def start(self):
+            self.started = True
+
+    created = []
+
+    def fake_make_printer(ptype, pid, ip, name, access_code=""):
+        printer = StubPrinter(ptype, pid, ip, name, access_code)
+        created.append(printer)
+        return printer
+
+    monkeypatch.setattr(ws_handler, "make_printer", fake_make_printer)
+    try:
+        ws = _WS()
+        await _add_printer(ws, "prusa", ip="192.0.2.9", name="Prusa",
+                           access_code="")
+        assert not any(m["type"] == "error" for m in ws.sent), ws.sent
+        assert len(created) == 1
+        assert created[0].printer_type == "prusa"
+        assert len(state.printers) == 1
+        saved = persistence.load_printers()
+        assert len(saved) == 1 and saved[0]["printer_type"] == "prusa"
+        assert "unused" not in h.plugins
+        assert registry.get("unused") is None
+
+        # An unknown type is still refused without saving or enabling anything.
+        state.printers.clear()
+        persistence.PRINTERS_FILE.write_text("[]")
+        ws = _WS()
+        await _add_printer(ws, "nope", ip="192.0.2.10")
+        assert any(m["type"] == "error" and "Unknown printer type" in m["message"]
+                   for m in ws.sent)
+        assert state.printers == {}
+        assert persistence.load_printers() == []
+    finally:
+        await _cleanup_printers()

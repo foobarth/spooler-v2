@@ -211,8 +211,12 @@ printer dialog's types, labels and access-code fields come from that list
 (refreshed when the dialog opens), so a plugin driver appears there as soon as
 it is running; bundled driver plugins that are still disabled are listed from
 their manifest metadata with `enabled: false` and `source: "bundled"` (no
-plugin code runs). `GET /api/plugins` likewise lists disabled/available
-catalog entries with `source`, `enabled` and `driver` metadata.
+plugin code runs), and the dialog notes that the driver plugin will be enabled
+when the printer is added. Adding a printer with a disabled driver type enables
+only that driver plugin, waits for it to load and register its type, then saves
+the printer; if enabling fails, no printer is created. `GET /api/plugins`
+likewise lists disabled/available catalog entries with `source`, `enabled` and
+`driver` metadata.
 
 `examples/plugins/example-driver/` is a working simulated driver. Copy it into
 `DATA_DIR/plugins/example-driver/` and add a printer of type `example`.
@@ -229,6 +233,16 @@ ids in that file are preserved. Disabling a plugin stops its tasks, UI,
 notifications and driver type while keeping its code and data; removing a
 dependent plugin or a driver type still used by configured printers is refused
 with a readable message.
+
+Settings → Plugins lists disabled and available catalog entries as well as
+running plugins. An admin with `plugins.install` can enable or disable a plugin
+there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
+over HTTP (login must be on, like install/remove) and returns the updated
+plugin view in the same shape as `GET /api/plugins`. Disabling asks for
+confirmation in Settings because the plugin's tasks, UI and driver stop, while
+its data stays. Bundled plugins cannot be removed — their code ships in the
+image — so `DELETE /api/plugins/<id>` and the host uninstall refuse them with a
+clear message; disable them instead.
 
 ## Uninstall
 
@@ -675,7 +689,8 @@ The web flow is:
 3. `DELETE /api/plugins/install/<token>` discards a staged upload.
 4. `DELETE /api/plugins/<id>` removes a plugin's code (`host.uninstall`); its
    `plugin-data/<id>/` is kept unless `?data=1` is given. A plugin another
-   installed plugin requires is refused until the dependent is removed.
+   installed plugin requires is refused until the dependent is removed, and a
+   bundled plugin is refused (disable it instead).
    The same route removes a refused folder from the "Not loaded" list.
 
 A plugin added while Spooler runs is loaded with the same loader and

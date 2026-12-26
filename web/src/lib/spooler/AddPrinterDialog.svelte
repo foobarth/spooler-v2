@@ -10,7 +10,7 @@
 	import { Search, Plus, LoaderCircle } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { live } from './live.svelte';
-	import { accessCodeHint, accessCodeLabel, typeShowsAccessCode } from './printer-types';
+	import { accessCodeHint, accessCodeLabel, typeEnabled, typeShowsAccessCode } from './printer-types';
 
 	let name = $state('');
 	let ip = $state('');
@@ -19,6 +19,7 @@
 	const needsKey = $derived(typeShowsAccessCode(live.printerTypes, type));
 	const keyLabel = $derived(accessCodeLabel(live.printerTypes, type));
 	const keyHint = $derived(accessCodeHint(live.printerTypes, type));
+	const driverDisabled = $derived(live.printerTypes.some((t) => t.type === type) && !typeEnabled(live.printerTypes, type));
 
 	let codeInput = $state<HTMLInputElement | null>(null);
 	$effect(() => {
@@ -72,6 +73,9 @@
 				<select id="ap-type" bind:value={type} class="border-input bg-background h-9 w-full rounded-md border px-3 text-sm">
 					{#each live.printerTypes as t (t.type)}<option value={t.type}>{t.name}</option>{/each}
 				</select>
+				{#if driverDisabled}
+					<p class="text-muted-foreground text-xs">This driver plugin will be enabled when you add the printer.</p>
+				{/if}
 			</div>
 			{#if needsKey}
 				<div class="space-y-1.5"><Label for="ap-code">{keyLabel}</Label><Input id="ap-code" type="password" maxlength={64} placeholder={keyHint} bind:value={code} bind:ref={codeInput} /></div>

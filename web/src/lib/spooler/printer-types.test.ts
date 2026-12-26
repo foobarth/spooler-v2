@@ -3,6 +3,7 @@ import {
 	accessCodeHint,
 	accessCodeLabel,
 	parsePrinterTypes,
+	typeEnabled,
 	typeHasCapability,
 	typeLabel,
 	typeNeedsAccessCode,
@@ -25,7 +26,8 @@ const types: PrinterTypeInfo[] = [
 	},
 	{
 		type: 'example', name: 'Example driver', capabilities: ['temp_nozzle'],
-		access_code_label: 'Access code', access_code_required: true, access_code_hint: 'From the printer', builtin: false, plugin: 'example-driver'
+		access_code_label: 'Access code', access_code_required: true, access_code_hint: 'From the printer', builtin: false, plugin: 'example-driver',
+		model_hints: ['example'], enabled: false, source: 'bundled'
 	}
 ];
 
@@ -44,6 +46,15 @@ describe('printer types', () => {
 		expect(parsePrinterTypes({})).toEqual([]);
 	});
 
+	it('preserves catalog enablement, source and model hints', () => {
+		const [active, disabled] = parsePrinterTypes([
+			{ type: 'cc1', name: 'CC1', capabilities: [], access_code_required: false, builtin: true },
+			{ type: 'example', name: 'Example', capabilities: [], access_code_required: false, enabled: false, source: 'bundled', model_hints: ['example', 3] }
+		]);
+		expect(active).toMatchObject({ enabled: true, source: null, model_hints: [] });
+		expect(disabled).toMatchObject({ enabled: false, source: 'bundled', model_hints: ['example'] });
+	});
+
 	it('reads labels, access-code fields and capabilities from the registry list', () => {
 		expect(typeLabel(types, 'cc1')).toBe('CC1 – Centauri Carbon 1 (WebSocket/SDCP)');
 		expect(typeLabel(types, 'unknown')).toBe('UNKNOWN');
@@ -60,5 +71,8 @@ describe('printer types', () => {
 		expect(typeHasCapability(types, 'example', 'light')).toBe(false);
 		expect(typeHasCapability(types, 'cc2', 'light')).toBe(true);
 		expect(typeHasCapability(types, 'unknown', 'light')).toBe(false);
+		expect(typeEnabled(types, 'cc1')).toBe(true);
+		expect(typeEnabled(types, 'example')).toBe(false);
+		expect(typeEnabled(types, 'unknown')).toBe(true);
 	});
 });

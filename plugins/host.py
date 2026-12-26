@@ -166,6 +166,10 @@ class PluginInUse(RuntimeError):
     """Configured or live printers use this driver plugin's type, so it stays enabled."""
 
 
+class PluginBundled(RuntimeError):
+    """Bundled plugin code ships in the image and cannot be removed."""
+
+
 class ActionNotFound(data_mod.PluginDataError):
     """No settings action or UI button with that key for the plugin."""
 
@@ -1405,11 +1409,47 @@ class PluginHost:
             return loaded
         return await self.enable(entry["id"])
 
+    def is_bundled(self, plugin_id: str) -> bool:
+        """Whether `plugin_id` belongs to the image's read-only bundled plugins."""
+        if (not isinstance(plugin_id, str) or not plugin_id
+                or "/" in plugin_id or "\\" in plugin_id
+                or plugin_id in (".", "..") or plugin_id.startswith(".")):
+            return False
+        entry = self._catalog.get(plugin_id)
+        if entry is not None:
+            return entry[1] == "bundled"
+        loaded = self.plugins.get(plugin_id)
+        if loaded is not None:
+            return self._source_of_directory(loaded.manifest.directory) == "bundled"
+        return (self.bundled_directory / plugin_id).is_dir()
+
     async def uninstall(self, plugin_id: str, remove_files: bool = False,
                         remove_data: bool = False) -> None:
         """Stop, tell the plugin, unload it. Code and data stay unless removal is explicit."""
+        if self.is_bundled(plugin_id):
+            raise PluginBundled(
+                "Bundled plugins cannot be removed; disable it instead.")
         loaded = self.plugins.get(plugin_id)
         if loaded is None:
+            entry = self._catalog.get(plugin_id)
+            if entry is None:
+                return
+            m, _source = entry
+            dependents = sorted(p.id for p in self.plugins.values()
+                                if p.id != plugin_id
+                                and plugin_id in p.manifest.plugin_requires)
+            if dependents:
+                raise PluginRequired(
+                    f"{', '.join(dependents)} requires plugin {plugin_id!r}; "
+                    "remove the dependent plugin first.")
+            self._catalog.pop(plugin_id, None)
+            notifications_mod.clear_consent(plugin_id)
+            self.errors = [(path, message) for path, message in self.errors
+                           if path != m.directory]
+            if remove_files:
+                await asyncio.to_thread(shutil.rmtree, m.directory)
+            if remove_data:
+                await asyncio.to_thread(data_mod.remove_plugin_data, plugin_id)
             return
         dependents = sorted(p.id for p in self.plugins.values()
                             if p.id != plugin_id and plugin_id in p.manifest.plugin_requires)
@@ -1585,11 +1625,35 @@ class PluginHost:
             raise PluginNotFound(plugin_id)
         return data_mod.PluginData(plugin_id, loaded.manifest.settings)
 
+    def _catalog_view(self, m: manifest_mod.Manifest, source: str,
+                      overrides: dict[str, bool] | None = None) -> dict:
+        entry = self._catalog_payload(m, source, overrides)
+        return {
+            "id": m.id,
+            "plugin_id": None,
+            "name": m.name,
+            "version": m.version,
+            "state": entry["state"],
+            "error": entry["error"],
+            "schema": m.settings.schema if m.settings is not None else None,
+            "groups": [],
+            "fields": [],
+            "actions": [],
+            "notify": None,
+            "source": entry["source"],
+            "enabled": entry["enabled"],
+            "driver": entry["driver"],
+        }
+
     def settings_view(self, plugin_id: str) -> dict:
         """Everything the settings page needs for one plugin (never a secret value)."""
         loaded = self.plugins.get(plugin_id)
         if loaded is None:
-            raise PluginNotFound(plugin_id)
+            item = self._catalog.get(plugin_id)
+            if item is None:
+                raise PluginNotFound(plugin_id)
+            m, source = item
+            return self._catalog_view(m, source)
         data = self.data_for(plugin_id)
         view = data.settings_view()
         entry = self.catalog_entry(plugin_id)
@@ -1886,34 +1950,13 @@ class PluginHost:
         Loaded plugins keep their full settings/actions view; disabled or
         available manifest-only entries are listed with their catalog state,
         source, enabled flag and driver metadata (no plugin code runs)."""
-        overrides = catalog_mod.load_overrides()
         views: list[dict] = []
         seen: set[str] = set()
         for plugin_id in sorted(
                 self._catalog,
                 key=lambda pid: (self._catalog[pid][0].name.casefold(), pid)):
             seen.add(plugin_id)
-            if plugin_id in self.plugins:
-                views.append(self.settings_view(plugin_id))
-                continue
-            m, source = self._catalog[plugin_id]
-            entry = self._catalog_payload(m, source, overrides)
-            views.append({
-                "id": m.id,
-                "plugin_id": None,
-                "name": m.name,
-                "version": m.version,
-                "state": entry["state"],
-                "error": entry["error"],
-                "schema": m.settings.schema if m.settings is not None else None,
-                "groups": [],
-                "fields": [],
-                "actions": [],
-                "notify": None,
-                "source": entry["source"],
-                "enabled": entry["enabled"],
-                "driver": entry["driver"],
-            })
+            views.append(self.settings_view(plugin_id))
         for loaded in sorted(self.plugins.values(),
                              key=lambda p: (p.manifest.name.casefold(), p.id)):
             if loaded.id not in seen:

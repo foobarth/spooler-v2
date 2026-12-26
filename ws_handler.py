@@ -472,7 +472,20 @@ async def handle_browser_message(ws, raw: str) -> None:
         )
 
         new_count = 0
-        for dev in cc1_found:
+        cc1_ready = "cc1" in PRINTER_TYPES
+        if not cc1_ready and any(
+                (dev.get("MainboardID") or dev.get("SerialNumber") or dev.get("_ip"))
+                not in state.printers for dev in cc1_found):
+            from plugins import host as plugin_host
+            try:
+                await plugin_host.host.enable_driver_type("cc1")
+            except Exception as e:
+                log.warning("[Plugins] could not enable the CC1 driver: %s", e)
+                await ws.send(json.dumps({
+                    "type": "error",
+                    "message": f"Could not enable the CC1 driver: {e}"}))
+            cc1_ready = "cc1" in PRINTER_TYPES
+        for dev in (cc1_found if cc1_ready else []):
             pid = dev.get("MainboardID") or dev.get("SerialNumber") or dev.get("_ip")
             if pid not in state.printers:
                 name = dev.get("Name") or dev.get("MachineName") or f"Printer {len(state.printers)+1}"
@@ -502,12 +515,26 @@ async def handle_browser_message(ws, raw: str) -> None:
         if not _valid_ip_or_host(ip):
             await ws.send(json.dumps({"type": "error", "message": "Invalid IP address or hostname"}))
             return
-        if printer_type not in PRINTER_TYPES:
-            await ws.send(json.dumps({"type": "error", "message": f"Unknown printer type: {printer_type}"}))
-            return
         if any(p.ip == ip for p in state.printers.values()):
             await ws.send(json.dumps({"type": "info", "message": "A printer with that IP is already added"}))
             return
+        if printer_type not in PRINTER_TYPES:
+            # A disabled bundled/user driver plugin is listed by the Add printer
+            # dialog from its manifest; choosing it enables only that plugin.
+            from plugins import host as plugin_host
+            try:
+                await plugin_host.host.enable_driver_type(printer_type)
+            except Exception as e:
+                log.warning("[Plugins] could not enable driver type %r: %s",
+                            printer_type, e)
+                await ws.send(json.dumps({
+                    "type": "error",
+                    "message": f"Could not enable the driver plugin for "
+                               f"{printer_type}: {e}"}))
+                return
+            if printer_type not in PRINTER_TYPES:
+                await ws.send(json.dumps({"type": "error", "message": f"Unknown printer type: {printer_type}"}))
+                return
         pid = uuid.uuid4().hex
         pc = make_printer(printer_type, pid, ip, name, access_code=access_code)
         pc.auto_light = bool(msg.get("auto_light")) and pc.supports_light

@@ -16,7 +16,7 @@
 	import { ask } from './confirm.svelte';
 	import { live as spoolerLive } from './live.svelte';
 
-	let { view = $bindable(), onremoved }: { view: PluginView; onremoved?: () => void } = $props();
+	let { view = $bindable(), onremoved, onchanged }: { view: PluginView; onremoved?: () => void; onchanged?: () => void } = $props();
 
 	const formOf = (v: PluginView) =>
 		Object.fromEntries(v.fields.map((f) => [f.key, f.type === 'password' ? '' : f.type === 'bool' ? (f.value ?? null) : (f.value ?? '')])) as Record<string, unknown>;
@@ -28,7 +28,11 @@
 	let open = $state(false);
 	let deleteData = $state(false);
 	let removing = $state(false);
-	const canRemove = $derived(spoolerLive.perms.includes('plugins.install') || !spoolerLive.user);
+	let toggling = $state(false);
+	const canManage = $derived(spoolerLive.perms.includes('plugins.install') || !spoolerLive.user);
+	const enabled = $derived(view.enabled !== false);
+	const isBundled = $derived(view.source === 'bundled');
+	const sourceLabel = $derived(isBundled ? 'Bundled' : view.source === 'user' ? 'User plugin' : '');
 	// An optional choice left empty: the select needs a value of its own for "none".
 	const NONE = '\u0000none';
 	$effect.pre(() => {
@@ -76,6 +80,25 @@
 		results[action.key] = { ok: res.ok, message: res.message };
 	}
 
+	async function toggleEnabled() {
+		const next = !enabled;
+		if (!next && !(await ask({
+			title: `Disable ${view.name}?`,
+			description: 'Its tasks, UI and driver stop. Its settings and stored data stay.',
+			action: 'Disable', destructive: true
+		}))) return;
+		toggling = true;
+		try {
+			const res = await pluginCall(base, 'PATCH', { enabled: next });
+			if (!res.ok || !res.data) return void toast.error(`Could not ${next ? 'enable' : 'disable'} ${view.name}: ${res.message}`);
+			view = res.data as unknown as PluginView;
+			toast.success(`${view.name} ${next ? 'enabled' : 'disabled'}`);
+			onchanged?.();
+		} finally {
+			toggling = false;
+		}
+	}
+
 	async function removePlugin() {
 		if (!(await ask({
 			title: `Remove ${view.name}?`,
@@ -101,12 +124,19 @@
 	<Collapsible.Trigger class="hover:bg-accent flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left">
 		<span class="min-w-0 flex-1">
 			<span class="font-medium break-words">{view.name}</span>
-			<span class="text-muted-foreground ml-1 text-xs">{view.version}</span>
+			<span class="text-muted-foreground ml-1 text-xs">{view.version}{sourceLabel ? ` · ${sourceLabel}` : ''}</span>
 		</span>
 		<Badge variant="secondary" class={TONE_BADGE[stateOf(view.state).tone]}>{stateOf(view.state).label}</Badge>
 		<ChevronRight class="text-muted-foreground size-4 shrink-0 transition-transform {open ? 'rotate-90' : ''}" aria-hidden="true" />
 	</Collapsible.Trigger>
 	<Collapsible.Content class="space-y-5 border-t px-4 py-4">
+		{#if canManage}
+			<div class="flex flex-wrap items-center justify-end gap-2">
+				<Button size="sm" variant={enabled ? 'secondary' : 'default'} disabled={toggling} onclick={toggleEnabled}>
+					{toggling ? 'Working…' : enabled ? 'Disable' : 'Enable'}
+				</Button>
+			</div>
+		{/if}
 		{#if view.error}<p class="text-danger text-sm break-words" role="alert">{view.error}</p>{/if}
 		{#if view.notify}
 			<p class="text-muted-foreground text-xs">
@@ -182,7 +212,7 @@
 			<div class="border-t pt-4"><PluginItem item={live} /></div>
 		{/if}
 
-		{#if canRemove}
+		{#if canManage && !isBundled}
 			<div class="space-y-2 border-t pt-4">
 				<div class="flex items-center justify-between gap-3">
 					<Label for={`pl-${view.id}-delete-data`} class="font-normal">Also delete its data and secrets</Label>

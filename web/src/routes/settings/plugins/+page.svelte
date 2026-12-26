@@ -60,7 +60,7 @@
 		{#if plugins.length}
 			<Card.Root class="gap-0 divide-y py-0">
 				{#each plugins as _, i (plugins[i].id)}
-					<PluginSettings bind:view={plugins[i]} onremoved={load} />
+					<PluginSettings bind:view={plugins[i]} onremoved={load} onchanged={load} />
 				{/each}
 			</Card.Root>
 		{/if}

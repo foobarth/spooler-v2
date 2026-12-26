@@ -1049,6 +1049,10 @@ class PluginNotifyPatchRequest(BaseModel):
     enabled: bool
 
 
+class PluginEnablePatchRequest(BaseModel):
+    enabled: bool
+
+
 class PluginNotifyPatchResponse(BaseModel):
     ok: bool
     plugin_id: str
