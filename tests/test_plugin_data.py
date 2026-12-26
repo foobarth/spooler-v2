@@ -106,7 +106,7 @@ def make_plugin(root, plugin_id="example", entry="def setup(core):\n    pass\n",
 def make_host(root, **over):
     values = {"failure_limit": 2, "long_timeout": 1.0, "short_timeout": 1.0}
     values.update(over)
-    return host_mod.PluginHost(root, **values)
+    return host_mod.PluginHost(root, bundled_directory=root / "bundled", **values)
 
 
 CAPTURE = """

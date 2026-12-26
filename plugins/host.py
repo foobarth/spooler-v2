@@ -289,6 +289,42 @@ class PluginHost:
         values = catalog_mod.load_overrides() if overrides is None else overrides
         return values.get(plugin_id, self._default_enabled(source))
 
+    async def _auto_enable_configured_drivers(
+            self, found: list[manifest_mod.Manifest],
+            overrides: dict[str, bool]) -> dict[str, bool]:
+        """Migration: enable bundled driver plugins whose type a saved printer uses.
+
+        Existing installs configured printers while protocols were built in;
+        after a protocol moves to a bundled plugin, a configured printer keeps
+        working only if that plugin is active. This enables exactly the matching
+        bundled driver plugin and only when the user has no explicit override
+        (so an explicit false is respected); other bundled plugins stay disabled.
+        """
+        saved = await asyncio.to_thread(persistence.load_printers)
+        used_types: set[str] = set()
+        if isinstance(saved, list):
+            for entry in saved:
+                if not isinstance(entry, dict):
+                    continue
+                ptype = entry.get("printer_type") or "cc1"
+                if isinstance(ptype, str) and ptype:
+                    used_types.add(ptype)
+        if not used_types:
+            return overrides
+        for m in found:
+            if m.driver is None or self._source_of_directory(m.directory) != "bundled":
+                continue
+            if m.id in overrides or m.driver.type not in used_types:
+                continue
+            try:
+                catalog_mod.set_override(m.id, True)
+            except OSError as e:
+                log.warning("[Plugins] could not persist enablement for %s: %s", m.id, e)
+            overrides[m.id] = True
+            log.info("[Plugins] enabled bundled driver plugin %s for configured printer type %r",
+                     m.id, m.driver.type)
+        return overrides
+
     def _set_catalog(self, manifests: list[manifest_mod.Manifest]) -> None:
         self._catalog = {
             m.id: (m, self._source_of_directory(m.directory)) for m in manifests
@@ -344,6 +380,7 @@ class PluginHost:
                 return []
             self._set_catalog(found)
             overrides = catalog_mod.load_overrides()
+            overrides = await self._auto_enable_configured_drivers(found, overrides)
             enabled = [m for m in found
                        if self._is_enabled(m.id, self._source_of_directory(m.directory),
                                            overrides)]

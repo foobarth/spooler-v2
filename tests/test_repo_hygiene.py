@@ -125,3 +125,28 @@ def test_backend_modules_live_in_packages_not_the_root():
     assert added == [] and stale == [], (
         f"new root modules belong in a package: {added}; "
         f"update the list for moved or removed modules: {stale}")
+
+
+def test_dockerfile_copies_every_backend_package():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    for package in ("printers", "plugins", "power", "notify", "onboarding", "spooler_plugin"):
+        assert f"COPY {package}/ {package}/" in dockerfile, package
+
+
+def test_the_public_plugin_sdk_imports_only_stdlib_and_itself():
+    """spooler_plugin is an SDK for plugins outside Spooler's core modules."""
+    import ast
+    import sys
+
+    allowed = set(sys.stdlib_module_names) | {"spooler_plugin"}
+    for path in sorted((ROOT / "spooler_plugin").glob("*.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                roots = [alias.name.split(".", 1)[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                roots = [node.module.split(".", 1)[0]]
+            else:
+                continue
+            for root in roots:
+                assert root in allowed, f"{path.name} imports {root!r}"

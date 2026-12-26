@@ -166,6 +166,8 @@ class CC2Driver(PrinterDriver):
               # Firmware refuses box_fan (error 1009) while printing
               "fan_chamber": {"idle_only": True}}
     silence_timeout_s = STATUS_SILENCE_S
+    # CC2 keeps its fixed 5 s reconnect cadence.
+    retry_backoff = False
     access_code_label = "MQTT password"
     access_code_required = True
     access_code_hint = "12345"

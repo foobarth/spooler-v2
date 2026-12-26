@@ -58,6 +58,8 @@ def make_plugin(root, plugin_id="example", body="", *, version="1.0.0", requires
 def make_host(root, **over):
     values = {"failure_limit": 2, "long_timeout": 1.0, "short_timeout": 1.0}
     values.update(over)
+    if root is not None:
+        values.setdefault("bundled_directory", root / "bundled")
     return host_mod.PluginHost(root, **values)
 
 

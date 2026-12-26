@@ -6,13 +6,16 @@ without knowing which printer it is.
 """
 
 import capabilities
-from printers import PRINTER_TYPES
+from printers import PRINTER_TYPES, make_printer
 from printers.base import PrinterConnection
 
 
-def test_every_capability_a_driver_declares_is_in_the_registry():
-    for printer_type, cls in PRINTER_TYPES.items():
-        for name in cls.capabilities:
+def test_every_capability_a_driver_declares_is_in_the_registry(prusa_plugin):
+    caps_by_type = {printer_type: cls.capabilities
+                    for printer_type, cls in PRINTER_TYPES.items()}
+    caps_by_type["prusa"] = make_printer("prusa", "p1", "192.0.2.5", "Bench").capabilities
+    for printer_type, caps in caps_by_type.items():
+        for name in caps:
             assert capabilities.get(f"printer.{name}") is not None, (
                 f"{printer_type} declares {name!r}, which the registry does not know")
 
@@ -67,26 +70,27 @@ def test_the_control_list_is_derived_from_the_registry():
     assert "layer" not in capabilities.CONTROL_CAPABILITIES
 
 
-def test_the_drivers_that_report_a_layer_declare_it():
+def test_the_drivers_that_report_a_layer_declare_it(prusa_plugin):
     assert "layer" in PRINTER_TYPES["cc1"].capabilities
     assert "layer" in PRINTER_TYPES["cc2"].capabilities
     assert "layer" in PRINTER_TYPES["moonraker"].capabilities
-    assert "layer" not in PRINTER_TYPES["prusa"].capabilities
+    prusa = make_printer("prusa", "p1", "192.0.2.5", "Bench")
+    assert "layer" not in prusa.capabilities
 
 
-def test_reporting_and_control_capabilities_are_declared_honestly():
+def test_reporting_and_control_capabilities_are_declared_honestly(prusa_plugin):
     for kind in ("cc1", "cc2"):
         caps = PRINTER_TYPES[kind].capabilities
         assert {"temp_nozzle", "temp_bed", "temp_chamber", "fan_part", "fan_aux", "fan_chamber"} <= caps
         assert {"set_temp_nozzle", "set_temp_bed", "set_fan_part", "set_fan_aux", "set_fan_chamber"} <= caps
         assert "set_temp_chamber" not in caps
-    for kind in ("moonraker", "prusa"):
-        caps = PRINTER_TYPES[kind].capabilities
+    prusa = make_printer("prusa", "p1", "192.0.2.5", "Bench")
+    for caps in (PRINTER_TYPES["moonraker"].capabilities, prusa.capabilities):
         assert {"temp_nozzle", "temp_bed"} <= caps
         assert not any(name.startswith("set_") for name in caps)
     assert "fan_part" in PRINTER_TYPES["cc1"].capabilities
     assert "fan_part" not in PRINTER_TYPES["moonraker"].capabilities
-    assert "fan_part" not in PRINTER_TYPES["prusa"].capabilities
+    assert "fan_part" not in prusa.capabilities
 
 
 def test_only_the_tested_canvas_declares_what_its_slot_records_mean():

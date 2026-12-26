@@ -24,6 +24,7 @@ RUN pip install --no-cache-dir websockets==17.1 aiomqtt bcrypt pywebpush cryptog
 COPY *.py ./
 COPY printers/ printers/
 COPY plugins/ plugins/
+COPY spooler_plugin/ spooler_plugin/
 COPY power/ power/
 COPY notify/ notify/
 COPY onboarding/ onboarding/

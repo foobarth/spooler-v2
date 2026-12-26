@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 
 import firmware
+from printers import make_printer
 from printers.cc1 import CC1Connection
 from printers.cc2 import CC2Connection
 from printers.moonraker import MoonrakerConnection
-from printers.prusa import PrusaConnection
 
 
 @pytest.fixture
@@ -79,8 +79,8 @@ def test_to_dict_flags_follow_the_list_removing_a_version_turns_the_notice_on(te
     assert d["firmware_tested"] is False and d["firmware_note"] is None
 
 
-def test_no_version_means_no_verdict_on_the_card(tested):
-    p = PrusaConnection("a", "10.0.0.1", "A")
+def test_no_version_means_no_verdict_on_the_card(tested, prusa_plugin):
+    p = make_printer("prusa", "a", "10.0.0.1", "A")
     d = p.to_dict()
     assert d["firmware_version"] is None and d["firmware_tested"] is None
 
@@ -111,22 +111,22 @@ async def test_moonraker_reads_klipper_version(tested):
 
 
 @pytest.mark.asyncio
-async def test_prusa_reads_firmware_and_survives_a_failure(tested):
-    p = PrusaConnection("p", "10.0.0.4", "P")
+async def test_prusa_reads_firmware_and_survives_a_failure(tested, prusa_plugin):
+    p = make_printer("prusa", "p", "10.0.0.4", "P")
 
     async def req(method, path, body=None):
         assert path == "/api/v1/info"
         return {"firmware": "6.1.0"}
-    p._req = req
-    await p._fetch_version()
+    p.driver._req = req
+    await p.driver._fetch_version()
     assert p.firmware_version == "6.1.0"
 
-    q = PrusaConnection("q", "10.0.0.5", "Q")
+    q = make_printer("prusa", "q", "10.0.0.5", "Q")
 
     async def boom(*a, **k):
         raise OSError("down")
-    q._req = boom
-    await q._fetch_version()                                  # no exception, version stays unknown
+    q.driver._req = boom
+    await q.driver._fetch_version()              # no exception, version stays unknown
     assert q.firmware_version is None
 
 

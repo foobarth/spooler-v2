@@ -6,7 +6,7 @@ import control
 import printer_actions as pa
 from printers.cc2 import CC2Connection
 from printers.moonraker import MoonrakerConnection
-from printers.prusa import PrusaConnection
+from printers import make_printer
 
 
 @pytest.fixture
@@ -321,12 +321,16 @@ def test_calibration_only_when_idle(cc2, action, params):
     assert "printing" in v(cc2, action, **params)
 
 
-@pytest.mark.parametrize("cls,name", [
-    (MoonrakerConnection, "Moonraker"),
-    (PrusaConnection, "Prusa"),
+@pytest.mark.parametrize("kind,name", [
+    ("moonraker", "Moonraker"),
+    ("prusa", "Prusa"),
 ])
-def test_reporting_only_printers_refuse_set_commands(cls, name):
-    p = cls("a", "192.0.2.1", name)
+def test_reporting_only_printers_refuse_set_commands(kind, name, request):
+    if kind == "prusa":
+        request.getfixturevalue("prusa_plugin")
+        p = make_printer(kind, "a", "192.0.2.1", name)
+    else:
+        p = MoonrakerConnection("a", "192.0.2.1", name)
     p.connected = True
     assert "temp_nozzle" in p.capabilities and "temp_bed" in p.capabilities
     assert p.to_dict()["control_available"] is False

@@ -1,17 +1,18 @@
-"""printers/prusa.py — status mapping presence checks (#190)."""
+"""Bundled PrusaLink driver plugin — status mapping presence checks (#190)."""
 
-from printers.prusa import PrusaConnection
+from printers import make_printer
 
 
-def _printer():
-    p = PrusaConnection("pid1", "192.0.2.5", "Test Prusa")
-    p.connected = True
+async def _printer(prusa_plugin):
+    p = make_printer("prusa", "pid1", "192.0.2.5", "Test Prusa")
+    p.host.connected()
     return p
 
 
-def test_apply_status_absent_source_values_are_null():
-    p = _printer()
-    p._apply_status({"printer": {"state": "PRINTING"}}, {})
+async def test_apply_status_absent_source_values_are_null(prusa_plugin):
+    p = await _printer(prusa_plugin)
+    p.driver._apply_status({"printer": {"state": "PRINTING"}}, {})
+    await p.host.update(p.driver.translate_status())
     pi = p.status["PrintInfo"]
     assert pi["CurrentLayer"] is None and pi["TotalLayer"] is None
     assert pi["PrintTime"] is None and pi["RemainTime"] is None
@@ -29,14 +30,15 @@ def test_apply_status_absent_source_values_are_null():
     assert d["control_available"] is False
 
 
-def test_apply_status_explicit_zero_stays_zero():
-    p = _printer()
-    p._apply_status({
+async def test_apply_status_explicit_zero_stays_zero(prusa_plugin):
+    p = await _printer(prusa_plugin)
+    p.driver._apply_status({
         "printer": {
             "state": "IDLE", "temp_nozzle": 0, "target_nozzle": 0,
             "temp_bed": 0, "target_bed": 0, "speed": 0,
         },
     }, {"time_printing": 0, "time_remaining": 0, "progress": 0})
+    await p.host.update(p.driver.translate_status())
     pi = p.status["PrintInfo"]
     assert pi["PrintTime"] == 0 and pi["RemainTime"] == 0
     assert p.status["TempOfNozzle"] == 0 and p.status["TempTargetNozzle"] == 0
@@ -49,8 +51,9 @@ def test_apply_status_explicit_zero_stays_zero():
     assert (d["layer"], d["total_layer"]) == (None, None)
 
 
-def test_prusa_reports_temperatures_without_layer_or_control():
-    caps = PrusaConnection.capabilities
+def test_prusa_reports_temperatures_without_layer_or_control(prusa_plugin):
+    p = make_printer("prusa", "pid1", "192.0.2.5", "Test Prusa")
+    caps = p.capabilities
     assert {"temp_nozzle", "temp_bed"} <= caps
     assert "layer" not in caps
     assert not any(name.startswith("set_") for name in caps)

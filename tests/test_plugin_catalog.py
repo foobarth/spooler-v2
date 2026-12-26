@@ -186,10 +186,25 @@ async def test_bundled_driver_is_listed_from_manifest_only_without_running_code(
     assert views["user-plugin"]["state"] == "started"
 
 
-def test_default_bundled_directory_exists_and_is_empty_of_plugins():
+async def test_default_bundled_directory_ships_the_disabled_prusalink_plugin(tmp_path):
     bundled = host_mod.bundled_plugins_dir()
     assert bundled.is_dir()
-    assert [p.name for p in bundled.iterdir() if p.is_dir()] == []
+    dirs = [p.name for p in bundled.iterdir() if p.is_dir()]
+    assert dirs == ["spooler.printer.prusa.prusalink"]
+    m = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
+    assert m.id == "spooler.printer.prusa.prusalink"
+    assert m.driver is not None and m.driver.type == "prusa"
+
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    h = host_mod.PluginHost(user, long_timeout=1.0, short_timeout=1.0)
+    assert await h.load_all() == []
+    entry = h.catalog_entry("spooler.printer.prusa.prusalink")
+    assert entry is not None and entry["source"] == "bundled"
+    assert entry["enabled"] is False and entry["state"] == "disabled"
+    assert entry["driver"]["type"] == "prusa"
+    from printers import registry
+    assert registry.get("prusa") is None
 
 
 async def test_reserved_spooler_namespace_is_bundled_only_and_dotted_ids_load(tmp_path):
@@ -233,6 +248,76 @@ def test_legacy_driver_types_are_reserved_for_bundled_plugins_only():
 
 
 # ── defaults, persistence and migration ───────────────────────────────────
+
+def _saved_printer(pid="p1", ptype="example", name="Saved printer"):
+    return {
+        "id": pid, "ip": "192.0.2.5", "name": name,
+        "printer_type": ptype, "access_code": "", "auto_light": False,
+    }
+
+
+async def test_saved_printer_auto_enables_only_its_bundled_driver_plugin(tmp_path):
+    from printers import registry
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled-driver", driver=driver_block("example", ("layer",)),
+                 entry=DRIVER_CODE)
+    write_plugin(bundled, "other-driver", driver=driver_block("other", ("layer",)),
+                 entry=DRIVER_CODE)
+    write_plugin(bundled, "bundled-feature")
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="example")]))
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == ["bundled-driver"]
+    assert h.plugins["bundled-driver"].state == host_mod.STARTED
+    assert registry.get("example").plugin == "bundled-driver"
+    assert h.catalog_entry("bundled-driver")["enabled"] is True
+    for other in ("other-driver", "bundled-feature"):
+        assert h.catalog_entry(other)["enabled"] is False
+        assert other not in h.plugins
+    assert registry.get("other") is None
+    state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+    assert json.loads(state_file.read_text())["overrides"] == {"bundled-driver": True}
+
+
+async def test_saved_printer_respects_explicitly_disabled_bundled_driver(tmp_path):
+    from printers import registry
+
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "bundled-driver", driver=driver_block("example", ("layer",)),
+                 entry=DRIVER_CODE)
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="example")]))
+    state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+    state_file.write_text(json.dumps({"version": 1,
+                                      "overrides": {"bundled-driver": False}}))
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    assert "bundled-driver" not in h.plugins
+    assert h.catalog_entry("bundled-driver")["enabled"] is False
+    assert registry.get("example") is None
+    assert json.loads(state_file.read_text())["overrides"] == {"bundled-driver": False}
+
+
+async def test_upgrade_auto_enables_bundled_prusalink_for_saved_prusa_printer(tmp_path):
+    import shutil
+
+    from printers import registry
+
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="prusa")]))
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == ["spooler.printer.prusa.prusalink"]
+    assert registry.get("prusa").plugin == "spooler.printer.prusa.prusalink"
+    assert registry.get("prusa").source == "bundled"
+    state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+    assert json.loads(state_file.read_text())["overrides"] == {
+        "spooler.printer.prusa.prusalink": True}
+
 
 async def test_defaults_are_bundled_disabled_user_enabled_without_state_file(tmp_path):
     bundled, user = make_roots(tmp_path)
@@ -934,6 +1019,65 @@ async def test_add_printer_enables_the_chosen_disabled_driver_plugin(
         await h.disable_plugin("bundled-driver")
 
 
+async def test_add_printer_enables_the_bundled_prusalink_plugin(tmp_path, monkeypatch):
+    import shutil
+
+    import ws_handler
+    from printers import registry
+
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    assert registry.get("prusa") is None
+    monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
+
+    class StubPrinter:
+        supports_light = False
+        auto_light = False
+
+        def __init__(self, ptype, pid, ip, name, access_code=""):
+            self.printer_type, self.id, self.ip, self.name = ptype, pid, ip, name
+            self.access_code = access_code
+            self._task = None
+
+        async def start(self):
+            pass
+
+        async def aclose(self):
+            pass
+
+        async def _broadcast_state(self):
+            pass
+
+    created = []
+    monkeypatch.setattr(
+        ws_handler, "make_printer",
+        lambda ptype, pid, ip, name, access_code="": created.append(
+            StubPrinter(ptype, pid, ip, name, access_code)) or created[-1])
+    plugin_id = "spooler.printer.prusa.prusalink"
+    try:
+        ws = _WS()
+        await _add_printer(ws, "prusa", ip="192.0.2.9", name="PrusaLink",
+                           access_code="secret")
+        assert not any(m["type"] == "error" for m in ws.sent), ws.sent
+        assert h.catalog_entry(plugin_id)["enabled"] is True
+        assert h.plugins[plugin_id].state == host_mod.STARTED
+        descriptor = registry.get("prusa")
+        assert descriptor is not None and descriptor.plugin == plugin_id
+        assert created and created[0].printer_type == "prusa"
+        saved = persistence.load_printers()
+        assert len(saved) == 1 and saved[0]["printer_type"] == "prusa"
+    finally:
+        await _cleanup_printers()
+        persistence.PRINTERS_FILE.write_text("[]")
+        await h.disable_plugin(plugin_id)
+
+
 async def test_add_printer_enable_failure_leaves_no_printer_saved(
         tmp_path, monkeypatch):
     import ws_handler
@@ -1002,14 +1146,14 @@ async def test_add_printer_keeps_existing_manual_type_behavior(
     monkeypatch.setattr(ws_handler, "make_printer", fake_make_printer)
     try:
         ws = _WS()
-        await _add_printer(ws, "prusa", ip="192.0.2.9", name="Prusa",
+        await _add_printer(ws, "cc1", ip="192.0.2.9", name="CC1",
                            access_code="")
         assert not any(m["type"] == "error" for m in ws.sent), ws.sent
         assert len(created) == 1
-        assert created[0].printer_type == "prusa"
+        assert created[0].printer_type == "cc1"
         assert len(state.printers) == 1
         saved = persistence.load_printers()
-        assert len(saved) == 1 and saved[0]["printer_type"] == "prusa"
+        assert len(saved) == 1 and saved[0]["printer_type"] == "cc1"
         assert "unused" not in h.plugins
         assert registry.get("unused") is None
 

@@ -1,7 +1,7 @@
 """The one driver registry/factory.
 
-Built-in protocols (CC1, CC2, PrusaLink, Moonraker) and future plugin drivers
-all register here on the driver contract.
+Built-in protocols (CC1, CC2, Moonraker) and plugin drivers (including the
+bundled PrusaLink driver plugin) all register here on the driver contract.
 """
 
 from __future__ import annotations
@@ -55,6 +55,10 @@ class DriverDescriptor:
     @property
     def silence_timeout_s(self):
         return self.metadata.silence_timeout_s
+
+    @property
+    def retry_backoff(self):
+        return self.metadata.retry_backoff
 
     @property
     def access_code_label(self):
@@ -269,10 +273,10 @@ def metadata_from_factory(factory: Any, capabilities: Iterable[str], *,
     def get(name: str, default: Any = None) -> Any:
         return getattr(factory, name, default)
 
-    def boolean(name: str) -> bool:
-        value = get(name, False)
+    def boolean(name: str, default: bool = False) -> bool:
+        value = get(name, default)
         if value is None:
-            return False
+            return default
         if not isinstance(value, bool):
             raise DriverRegistryError(f"driver metadata {name} must be true or false")
         return value
@@ -350,6 +354,7 @@ def metadata_from_factory(factory: Any, capabilities: Iterable[str], *,
         estimated_filament=boolean("estimated_filament"),
         tray_slots=tray_slots,
         silence_timeout_s=float(silence) if silence is not None else None,
+        retry_backoff=boolean("retry_backoff", True),
         access_code_label=text("access_code_label"),
         access_code_required=boolean("access_code_required"),
         access_code_hint=text("access_code_hint"),
@@ -365,7 +370,8 @@ def metadata_from_factory(factory: Any, capabilities: Iterable[str], *,
 
 REGISTRY = DriverRegistry()
 
-# Types owned by the built-in registry; plugins may not shadow them.
+# Legacy driver type names: reserved for bundled first-party driver plugins
+# (and the still-built-in CC1/CC2/Moonraker registrations).
 RESERVED_TYPES = frozenset({"cc1", "cc2", "prusa", "moonraker"})
 
 # Backwards-compatible names used by callers.
@@ -431,7 +437,6 @@ def _register_builtins() -> None:
     from printers.cc1 import CC1Connection, CC1Driver
     from printers.cc2 import CC2Connection, CC2Driver
     from printers.moonraker import MoonrakerConnection, MoonrakerDriver
-    from printers.prusa import PrusaConnection, PrusaDriver
 
     REGISTRY.register_descriptor(DriverDescriptor(
         type="cc1",
@@ -450,15 +455,6 @@ def _register_builtins() -> None:
         metadata=_builtin_metadata(
             "cc2", CC2Driver.metadata(),
             label="CC2 – Centauri Carbon 2 (MQTT)"),
-        builtin=True,
-    ))
-    REGISTRY.register_descriptor(DriverDescriptor(
-        type="prusa",
-        factory=PrusaConnection,
-        connection_cls=PrusaConnection,
-        metadata=_builtin_metadata(
-            "prusa", PrusaDriver.metadata(),
-            label="Prusa – PrusaLink HTTP API"),
         builtin=True,
     ))
     REGISTRY.register_descriptor(DriverDescriptor(

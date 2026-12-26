@@ -151,10 +151,12 @@ After the plugin starts, the factory's own descriptor metadata remains
 authoritative.
 
 - `type` is the persisted `printer_type` (and the value saved in
-  `printers.json`). It must be unique and cannot shadow a built-in type
-  (`cc1`, `cc2`, `prusa`, `moonraker`). The type is reserved and checked before
-  an install/upgrade replaces a plugin. A duplicate id or driver type declared
-  by both a bundled and a user plugin is refused for both copies.
+  `printers.json`). It must be unique. The legacy type names (`cc1`, `cc2`,
+  `prusa`, `moonraker`) are reserved for bundled first-party driver plugins
+  (CC1, CC2 and Moonraker are still built in; PrusaLink ships as the bundled
+  plugin `spooler.printer.prusa.prusalink`). The type is reserved and checked
+  before an install/upgrade replaces a plugin. A duplicate id or driver type
+  declared by both a bundled and a user plugin is refused for both copies.
 - `capabilities` are printer capability names from `capabilities.py` (the
   short names, without the `printer.` prefix). Unknown names refuse the
   manifest.
@@ -190,11 +192,76 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
 Optional descriptor metadata is read from attributes on the factory: `label`
 (the type-list display name),
 `limits`, `controls_verified`, `estimated_filament`, `tray_slots`,
-`silence_timeout_s`, `access_code_label`, `access_code_required`,
-`access_code_hint`, `model_hints`, `levelling_statuses`,
-`upload_unsupported_reason`, `firmware_tested`, `firmware_notes` and
-`error_codes`. Unknown metadata values are refused with the field named. If
-the factory declares `capabilities`, it must match the manifest.
+`silence_timeout_s`, `retry_backoff`, `access_code_label`,
+`access_code_required`, `access_code_hint`, `model_hints`,
+`levelling_statuses`, `upload_unsupported_reason`, `firmware_tested`,
+`firmware_notes` and `error_codes`. `retry_backoff` defaults to `true`; set it
+to `false` for a fixed 5-second reconnect delay (as the HTTP-polling PrusaLink
+driver does). Unknown metadata values are refused with the field named. If the
+factory declares `capabilities`, it must match the manifest.
+
+### The public driver SDK (`spooler_plugin`)
+
+Driver plugins may import the standard-library-only `spooler_plugin` package
+instead of Spooler's core modules (which remain forbidden). The bundled
+PrusaLink plugin in `plugins/bundled/spooler.printer.prusa.prusalink/` is the
+reference implementation.
+
+```python
+import asyncio
+from spooler_plugin import (
+    DriverError, PrinterDriver, UploadError, first_num, forward_timeout,
+    print_state_from_status_code, progress_percent, put_file,
+    state_from_status_code, empty_snapshot,
+)
+
+
+class ExampleDriver(PrinterDriver):
+    capabilities = frozenset({"upload", "temp_nozzle", "temp_bed"})
+    access_code_label = "API key"
+    access_code_required = True
+    retry_backoff = False
+
+    def __init__(self, config):
+        super().__init__(config)
+        self.status = {}
+
+    async def connect(self, host=None):
+        if host is not None:
+            self.host = host
+        self.host.connected()
+        await self.host.update({**empty_snapshot(), "state": "idle"})
+
+    async def upload_file(self, local_path, remote_name, start_after=False):
+        status, body = put_file(self.ip, 80, f"/api/v1/files/usb/{remote_name}",
+                                local_path, timeout=forward_timeout(local_path.stat().st_size))
+        if status not in (200, 201):
+            raise UploadError(f"Upload rejected (HTTP {status})")
+        return True
+
+
+def setup(core):
+    core.drivers.register(ExampleDriver)
+```
+
+What `spooler_plugin` exports:
+
+- **Driver contract** (`spooler_plugin.contract`): `PrinterDriver`/`Driver`,
+  `DriverMetadata`, `DriverError`, `DriverHost`, canonical state vocabularies
+  and helpers (`empty_snapshot`, `normalize_snapshot`, `first_num`,
+  `is_number`, `progress_percent`, `speed_factor`, `canonical_canvas`,
+  `state_from_status_code`, `print_state_from_status_code`,
+  `classify_state_transition`, `classify_offline_reason`).
+- **SDCP helpers** (`spooler_plugin.protocol`): `CMD_*` command codes,
+  `make_msg`, `decode_printinfo`, `deep_merge`.
+- **Upload helpers** (`spooler_plugin.uploads`): `UploadError`,
+  `max_upload_bytes`, `sanitize_filename`, `file_md5`, `forward_timeout`,
+  `CHUNK`, `CC1_UPLOAD_CHUNK`, `CC2_UPLOAD_CHUNK`, `post_multipart_file`,
+  `post_multipart_chunked`, `put_file`, `put_file_chunked` and
+  `get_file_from_cc2`.
+
+The package imports only the Python standard library and never Spooler core
+modules, so the same code works in any plugin.
 
 A driver's type is active only while its plugin is `STARTED`. Stopping,
 suspending, disabling or uninstalling the plugin removes the type and stops
@@ -240,6 +307,14 @@ ids in that file are preserved. Disabling a plugin stops its tasks, UI,
 notifications and driver type while keeping its code and data; removing a
 dependent plugin or a driver type still used by configured printers is refused
 with a readable message.
+
+**Upgrades preserve configured printers.** When Spooler starts and a bundled
+driver plugin is still disabled with no explicit enablement choice, it enables
+that plugin if a saved printer already uses its driver type — for example a
+Prusa printer configured before PrusaLink moved out of core. Only the matching
+plugin is enabled; an explicit `false` in `plugin-state.json` is respected, and
+no other bundled plugin is turned on. A fresh install keeps bundled plugins
+disabled until Add printer (or Settings → Plugins) enables one.
 
 Settings → Plugins lists disabled and available catalog entries as well as
 running plugins. An admin with `plugins.install` can enable or disable a plugin

@@ -186,13 +186,13 @@ def test_file_upload_feature_registered_and_gates_handler():
     assert err is not None and err.status_code == 403
 
 
-def test_supports_upload_flags():
+def test_supports_upload_flags(prusa_plugin):
+    from printers import make_printer
     from printers.cc1 import CC1Connection
     from printers.cc2 import CC2Connection
     from printers.moonraker import MoonrakerConnection
-    from printers.prusa import PrusaConnection
     assert "upload" in CC1Connection.capabilities and "upload" in MoonrakerConnection.capabilities
-    assert "upload" in PrusaConnection.capabilities
+    assert "upload" in make_printer("prusa", "id", "1.2.3.4", "n").capabilities
     assert "upload" in CC2Connection.capabilities  # follows Elegoo's SDK; unverified on hardware
     from printers.base import PrinterConnection
     assert "upload" not in PrinterConnection.capabilities

@@ -1,4 +1,4 @@
-"""PrusaLink as a first-party driver on the driver contract."""
+"""PrusaLink as a bundled first-party driver plugin on the driver contract."""
 
 import asyncio
 import urllib.error
@@ -7,10 +7,11 @@ import pytest
 
 import state
 from printers import make_printer, registry
+from printers.base import PluginDriverConnection
 from printers.contract import PrinterDriver, STATES
-from printers.prusa import PrusaConnection, PrusaDriver
-import printers.prusa as prusa_mod
 from uploads import UploadError
+
+PRUSA_PLUGIN_ID = "spooler.printer.prusa.prusalink"
 
 
 @pytest.fixture
@@ -37,8 +38,14 @@ def http_error(status: int) -> urllib.error.HTTPError:
     return urllib.error.HTTPError("http://prusa", status, "error", {}, None)
 
 
-def test_prusa_is_a_contract_driver_with_unchanged_metadata():
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench")
+def plugin_module(host):
+    return host.plugins[PRUSA_PLUGIN_ID].module
+
+
+def test_prusa_is_a_bundled_plugin_driver_with_unchanged_metadata(prusa_plugin):
+    PrusaDriver = plugin_module(prusa_plugin).PrusaDriver
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
+    assert isinstance(p, PluginDriverConnection)
     assert isinstance(p.driver, PrusaDriver)
     assert isinstance(p.driver, PrinterDriver)
     assert p.driver.type == "prusa"
@@ -50,23 +57,29 @@ def test_prusa_is_a_contract_driver_with_unchanged_metadata():
     assert p.host is p.driver.host
 
     d = registry.descriptor("prusa")
-    assert d.builtin is True
-    assert d.connection_cls is PrusaConnection
+    assert d.builtin is False
+    assert d.plugin == PRUSA_PLUGIN_ID and d.source == "bundled"
+    assert d.connection_cls is None
     assert d.capabilities == PrusaDriver.capabilities
+    assert d.label == "Prusa – PrusaLink HTTP API"
     assert d.model_hints == ("prusa",)
     assert d.access_code_label == "API key"
     assert d.access_code_required is True
     assert d.access_code_hint == "API key from PrusaLink settings"
-    # Hardware claims stay unchanged: no tested firmware is claimed.
-    assert d.firmware_tested == () and d.firmware_notes == {}
+    # Hardware claims stay unchanged: no tested firmware or error codes are claimed.
+    assert d.firmware_tested == () and d.firmware_notes == {} and d.error_codes == ()
+    # HTTP polling keeps the fixed 5 s retry cadence.
+    assert d.retry_backoff is False
+    assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
 
     made = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
-    assert isinstance(made, PrusaConnection)
+    assert isinstance(made, PluginDriverConnection)
     assert isinstance(made.driver, PrusaDriver)
+    assert made.retry_backoff is False
 
 
-def test_prusa_translation_produces_a_complete_canonical_snapshot():
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench")
+def test_prusa_translation_produces_a_complete_canonical_snapshot(prusa_plugin):
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
     p.connected = True
     p.driver.attrs = {"FirmwareVersion": "6.1.0"}
     p.driver._apply_status({
@@ -105,8 +118,8 @@ def test_prusa_translation_produces_a_complete_canonical_snapshot():
     assert snap["levelling"] is False
 
 
-def test_prusa_translation_keeps_unknown_as_null_and_reported_zero_as_zero():
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench")
+def test_prusa_translation_keeps_unknown_as_null_and_reported_zero_as_zero(prusa_plugin):
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
     p.connected = True
     p.driver._apply_status({
         "printer": {
@@ -134,8 +147,9 @@ def test_prusa_translation_keeps_unknown_as_null_and_reported_zero_as_zero():
 
 
 @pytest.mark.asyncio
-async def test_prusa_semantic_commands_go_through_the_driver(monkeypatch):
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench")
+async def test_prusa_semantic_commands_go_through_the_driver(
+        prusa_plugin, monkeypatch):
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
     calls = []
 
     async def req(method, path, body=None):
@@ -172,8 +186,8 @@ async def test_prusa_semantic_commands_go_through_the_driver(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prusa_start_and_delete_try_usb_then_local(monkeypatch):
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench")
+async def test_prusa_start_and_delete_try_usb_then_local(prusa_plugin, monkeypatch):
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
     calls = []
 
     async def req(method, path, body=None):
@@ -210,8 +224,9 @@ async def test_prusa_start_and_delete_try_usb_then_local(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_prusa_file_list_and_upload_operations(monkeypatch, tmp_path, broadcasts):
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench", access_code="secret")
+async def test_prusa_file_list_and_upload_operations(
+        prusa_plugin, monkeypatch, tmp_path, broadcasts):
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench", access_code="secret")
     raw = {"files": [
         {"name": "a.gcode", "path": "/usb/a.gcode", "size": 12},
         {"name": "folder", "type": "FOLDER", "children": [
@@ -254,6 +269,7 @@ async def test_prusa_file_list_and_upload_operations(monkeypatch, tmp_path, broa
                         headers=headers, timeout=timeout)
         return 201, b"{}"
 
+    prusa_mod = plugin_module(prusa_plugin)
     monkeypatch.setattr(prusa_mod, "put_file", fake_put)
     assert await p.upload_file(f, "a b.gcode", start_after=True) is True
     assert captured["host"] == "192.0.2.10" and captured["port"] == 80
@@ -277,8 +293,8 @@ async def test_prusa_file_list_and_upload_operations(monkeypatch, tmp_path, broa
 
 @pytest.mark.asyncio
 async def test_prusa_polling_and_reconnect_run_through_core_lifecycle(
-        monkeypatch, broadcasts):
-    p = PrusaConnection("pid1", "192.0.2.10", "Bench")
+        prusa_plugin, monkeypatch, broadcasts):
+    p = make_printer("prusa", "pid1", "192.0.2.10", "Bench")
     p._retry_delay = lambda attempt: 0.005
     mode = {"ok": True}
     requests = []
@@ -301,6 +317,7 @@ async def test_prusa_polling_and_reconnect_run_through_core_lifecycle(
             }
         return {}
 
+    prusa_mod = plugin_module(prusa_plugin)
     monkeypatch.setattr(prusa_mod, "POLL_INTERVAL", 0.01)
     monkeypatch.setattr(p.driver, "_req", req)
     task = asyncio.create_task(p.start())

@@ -1,5 +1,4 @@
-"""
-Prusa printer connection via PrusaLink HTTP API (v1).
+"""Prusa printer connection via PrusaLink HTTP API (v1).
 
 The driver owns the PrusaLink protocol: HTTP polling session, status
 translation, commands and file list/upload/delete. The core
@@ -8,6 +7,9 @@ machine and the canonical browser payload.
 
 Authenticates with X-Api-Key header (the API key set in PrusaLink settings).
 Polls /api/v1/status and /api/v1/job every 2 seconds — PrusaLink has no push.
+
+This is the bundled reference driver plugin: it imports only stdlib and the
+public ``spooler_plugin`` SDK.
 """
 
 import asyncio
@@ -18,13 +20,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from printers.base import PrinterConnection
-from printers.contract import (
-    PrinterDriver, canonical_canvas, first_num, print_state_from_status_code,
-    progress_percent, speed_factor, state_from_status_code,
+from spooler_plugin import (
+    PrinterDriver, UploadError, canonical_canvas, decode_printinfo, first_num,
+    forward_timeout, print_state_from_status_code, progress_percent, put_file,
+    speed_factor, state_from_status_code,
 )
-from printers.protocol import decode_printinfo
-from uploads import UploadError, forward_timeout, put_file
 
 log = logging.getLogger(__name__)
 
@@ -60,11 +60,14 @@ def _int(value):
 
 class PrusaDriver(PrinterDriver):
     type = "prusa"
+    label = "Prusa – PrusaLink HTTP API"
     capabilities = frozenset({"upload", "temp_nozzle", "temp_bed"})
     model_hints = ("prusa",)
     access_code_label = "API key"
     access_code_required = True
     access_code_hint = "API key from PrusaLink settings"
+    # HTTP polling keeps the old fixed retry cadence.
+    retry_backoff = False
 
     def __init__(self, config: dict, host=None) -> None:
         super().__init__(config, host)
@@ -426,53 +429,5 @@ class PrusaDriver(PrinterDriver):
         return all(results)
 
 
-class PrusaConnection(PrinterConnection):
-    """Core printer configured with the first-party Prusa driver.
-
-    Kept as the public class for existing callers and tests; the protocol lives
-    in PrusaDriver."""
-
-    driver_cls = PrusaDriver
-    capabilities = PrusaDriver.capabilities
-    limits = PrusaDriver.limits
-    controls_verified = PrusaDriver.controls_verified
-    estimated_filament = PrusaDriver.estimated_filament
-    tray_slots = PrusaDriver.tray_slots
-    silence_timeout_s = PrusaDriver.silence_timeout_s
-    # HTTP polling keeps the old fixed retry cadence.
-    retry_backoff = False
-
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="prusa", access_code=access_code)
-
-    def __getattr__(self, name: str):
-        driver = self.__dict__.get("driver")
-        if driver is not None and not name.startswith("__"):
-            return getattr(driver, name)
-        raise AttributeError(name)
-
-    def __setattr__(self, name: str, value) -> None:
-        driver = self.__dict__.get("driver")
-        if driver is not None and name in _PRUSA_DRIVER_ATTRS:
-            setattr(driver, name, value)
-            return
-        object.__setattr__(self, name, value)
-
-    def _apply_status(self, status_data: dict, job_data: dict) -> None:
-        self.driver._apply_status(status_data, job_data)
-        self.status = self.driver.status
-        self.attrs = self.driver.attrs
-        self._snapshot = None
-
-    async def _fetch_version(self) -> None:
-        await self.driver._fetch_version()
-        self.attrs = self.driver.attrs
-        self._snapshot = None
-        self._note_firmware()
-
-
-_PRUSA_DRIVER_ATTRS = frozenset({
-    "_req", "_expected_filament_g", "_last_filename",
-})
+def setup(core):
+    core.drivers.register(PrusaDriver)

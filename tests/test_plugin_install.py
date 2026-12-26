@@ -111,7 +111,8 @@ def login(monkeypatch):
 def host(login, monkeypatch):
     root = persistence.DATA_DIR / "plugins"
     root.mkdir()
-    h = host_mod.PluginHost(root, long_timeout=1, short_timeout=1)
+    h = host_mod.PluginHost(root, bundled_directory=root / "bundled",
+                            long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
     monkeypatch.setattr(host_mod, "host", h)
     yield h

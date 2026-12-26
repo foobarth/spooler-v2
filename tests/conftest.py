@@ -140,6 +140,31 @@ def fast_password_hashing(monkeypatch):
     yield
 
 
+PRUSA_PLUGIN_ID = "spooler.printer.prusa.prusalink"
+
+
+@pytest.fixture
+def prusa_plugin(tmp_path):
+    """Load the bundled PrusaLink driver plugin through the real plugin host."""
+    import asyncio
+    import shutil
+
+    from plugins import host as host_mod
+
+    bundled = tmp_path / "bundled-plugins"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    asyncio.run(h.enable(PRUSA_PLUGIN_ID))
+    yield h
+    try:
+        asyncio.run(h.discard(PRUSA_PLUGIN_ID))
+    except Exception:
+        pass
+
+
 @pytest.fixture(autouse=True)
 def logs_to_stdout():
     """Give every test the console logging a real run has: the suite captures

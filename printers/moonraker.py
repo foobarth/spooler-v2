@@ -85,6 +85,8 @@ class MoonrakerDriver(PrinterDriver):
     access_code_label = "API key"
     access_code_required = False
     access_code_hint = "API key (optional)"
+    # HTTP polling keeps the old fixed retry cadence.
+    retry_backoff = False
 
     def __init__(self, config: dict, host=None) -> None:
         super().__init__(config, host)

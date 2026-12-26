@@ -158,6 +158,8 @@ class CC1Driver(PrinterDriver):
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True}}
     silence_timeout_s = STATUS_SILENCE_S
     model_hints = ("centauri carbon",)
+    # Slice 1 keeps the old 5 s retry cadence for the CC1.
+    retry_backoff = False
 
     def __init__(self, config: dict, host) -> None:
         super().__init__(config, host)

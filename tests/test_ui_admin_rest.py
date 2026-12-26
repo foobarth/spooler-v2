@@ -555,7 +555,8 @@ async def plugin_env(monkeypatch):
         'id = "example"\nname = "Example"\nversion = "1.0.0"\napi_version = 1\n'
         'entry = "plugin.py"\n' + textwrap.dedent(PLUGIN_MANIFEST))
     (d / "plugin.py").write_text(textwrap.dedent(PLUGIN_ENTRY))
-    h = plugin_host.PluginHost(root, long_timeout=1, short_timeout=1)
+    h = plugin_host.PluginHost(root, bundled_directory=root / "bundled",
+                                   long_timeout=1, short_timeout=1)
     await h.load_all()
     monkeypatch.setattr(plugin_host, "host", h)
     return h

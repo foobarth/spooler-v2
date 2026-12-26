@@ -272,7 +272,8 @@ def _install_blocking_check(monkeypatch, reason):
         def setup(core):
             core.on("check:print_start", check)
     """))
-    h = host_mod.PluginHost(root, long_timeout=1, short_timeout=1)
+    h = host_mod.PluginHost(root, bundled_directory=root / "bundled",
+                            long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
     monkeypatch.setattr(host_mod, "host", h)
     return h

@@ -82,29 +82,45 @@ async def test_cc2_counts_printer_topics_but_not_our_own_echoes():
 
 
 @pytest.mark.asyncio
-async def test_moonraker_and_prusa_mark_seen_on_a_successful_poll(monkeypatch):
+async def test_moonraker_marks_seen_on_a_successful_poll(monkeypatch):
     from printers.moonraker import MoonrakerConnection
-    from printers.prusa import PrusaConnection
     import printers.moonraker as mr
-    import printers.prusa as pr
 
     async def stop(*a):
         raise asyncio.CancelledError
 
-    for cls, mod in ((MoonrakerConnection, mr), (PrusaConnection, pr)):
-        p = cls("a", "10.0.0.1", "A")
+    p = MoonrakerConnection("a", "10.0.0.1", "A")
 
-        async def req(*a, **k):
-            return {"result": {"status": {}}}
-        p._req = req
-        monkeypatch.setattr(mod.asyncio, "sleep", stop)
-        monkeypatch.setattr(p, "_apply_status", lambda *a, **k: None)
-        async def noop(*a, **k):
-            pass
-        monkeypatch.setattr(p, "_check_print_transition", noop)
-        with pytest.raises(asyncio.CancelledError):
-            await p.connect()
-        assert p.last_seen is not None, cls.__name__
+    async def req(*a, **k):
+        return {"result": {"status": {}}}
+    p._req = req
+    monkeypatch.setattr(mr.asyncio, "sleep", stop)
+    monkeypatch.setattr(p, "_apply_status", lambda *a, **k: None)
+    async def noop(*a, **k):
+        pass
+    monkeypatch.setattr(p, "_check_print_transition", noop)
+    with pytest.raises(asyncio.CancelledError):
+        await p.connect()
+    assert p.last_seen is not None
+
+
+@pytest.mark.asyncio
+async def test_prusa_marks_seen_on_a_successful_poll(monkeypatch, prusa_plugin):
+    from printers import make_printer
+
+    async def stop(*a):
+        raise asyncio.CancelledError
+
+    p = make_printer("prusa", "a", "10.0.0.1", "A")
+
+    async def req(*a, **k):
+        return {"result": {"status": {}}}
+    monkeypatch.setattr(p.driver, "_req", req)
+    prusa_mod = prusa_plugin.plugins["spooler.printer.prusa.prusalink"].module
+    monkeypatch.setattr(prusa_mod.asyncio, "sleep", stop)
+    with pytest.raises(asyncio.CancelledError):
+        await p.connect()
+    assert p.last_seen is not None
 
 
 # ── history migration ───────────────────────────────────────────────────────

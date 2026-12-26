@@ -627,7 +627,7 @@ def test_admin_diagnostics_include_the_plugin_status(two_printers, monkeypatch, 
     root = tmp_path / "plugins"
     (root / "half").mkdir(parents=True)
     (root / "half" / "plugin.toml").write_text('id = "half"\n')
-    host = plugin_host.PluginHost(root)
+    host = plugin_host.PluginHost(root, bundled_directory=root / "bundled")
     asyncio.run(host.load_all())
     monkeypatch.setattr(plugin_host, "host", host)
     users.create_user("boss", "secret1", "admin")

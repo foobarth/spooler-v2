@@ -56,7 +56,8 @@ def _make_plugin(tmp_path, entry=None):
             c = core
             core.on("action:test", handler)
     """))
-    h = host_mod.PluginHost(root, long_timeout=1, short_timeout=1)
+    h = host_mod.PluginHost(root, bundled_directory=root / "bundled",
+                            long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
     return h
 
@@ -282,7 +283,8 @@ def _make_ui_plugin(tmp_path, entry=None, with_refused=False):
                 "components": [{"component": "button", "data": {
                     "label": "Open", "action": "print_action"}}]})
     """))
-    h = host_mod.PluginHost(root, long_timeout=1, short_timeout=1)
+    h = host_mod.PluginHost(root, bundled_directory=root / "bundled",
+                            long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
     return h
 

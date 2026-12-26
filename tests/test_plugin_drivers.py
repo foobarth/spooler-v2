@@ -477,6 +477,7 @@ def test_printer_types_api_requires_the_view_permission(monkeypatch):
     ({"error_codes": {}}, "error_codes"),
     ({"label": 3}, "label"),
     ({"access_code_required": "yes"}, "true or false"),
+    ({"retry_backoff": "yes"}, "true or false"),
 ])
 def test_driver_metadata_rejects_bad_values(attrs, message):
     class Factory:
@@ -501,6 +502,33 @@ def test_driver_metadata_checks_capabilities_and_label_default():
     class Plain:
         pass
     assert registry.metadata_from_factory(Plain, ["layer"], label="Plugin name").label == "Plugin name"
+    assert registry.metadata_from_factory(Plain, ["layer"]).retry_backoff is True
+
+    class FixedRetry:
+        retry_backoff = False
+    assert registry.metadata_from_factory(FixedRetry, ["layer"]).retry_backoff is False
+
+
+@pytest.mark.asyncio
+async def test_plugin_driver_retry_backoff_metadata_reaches_the_connection(plugins_root):
+    from printers import runtime
+    code = DRIVER_CODE.replace(
+        '    controls_verified = True\n',
+        '    controls_verified = True\n    retry_backoff = False\n')
+    make_driver_plugin(plugins_root, entry=code)
+    saved_printers([printer_entry()])
+    h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
+    try:
+        await h.load_all()
+        assert registry.get("example").metadata.retry_backoff is False
+        await runtime.load_saved_printers()
+        p = state.printers["ex1"]
+        await until(lambda: p.connected and p.driver.ready.is_set())
+        assert p.retry_backoff is False
+        assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
+    finally:
+        await _cleanup_printers()
+        await h.uninstall("example-driver", remove_files=True)
 
 
 @pytest.mark.asyncio

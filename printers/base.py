@@ -434,6 +434,7 @@ class PrinterConnection:
             self.tray_slots = meta.tray_slots
             self.LEVELLING_STATUSES = meta.levelling_statuses or self.LEVELLING_STATUSES
             self.silence_timeout_s = meta.silence_timeout_s
+            self.retry_backoff = bool(getattr(meta, "retry_backoff", self.retry_backoff))
             if meta.upload_unsupported_reason:
                 self.upload_unsupported_reason = meta.upload_unsupported_reason
             config_dict = {

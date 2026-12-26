@@ -1,0 +1,15 @@
+# Bundled reference driver plugin: PrusaLink HTTP API (v1).
+id = "spooler.printer.prusa.prusalink"
+name = "PrusaLink"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[driver]
+type = "prusa"
+capabilities = ["upload", "temp_nozzle", "temp_bed"]
+label = "Prusa – PrusaLink HTTP API"
+access_code_label = "API key"
+access_code_required = true
+access_code_hint = "API key from PrusaLink settings"
+model_hints = ["prusa"]

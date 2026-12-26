@@ -10,11 +10,10 @@ from printers.cc1 import CC1Connection, CC1Driver
 from printers.cc2 import CC2Connection, CC2Driver
 from printers.contract import DriverMetadata, PrinterDriver
 from printers.moonraker import MoonrakerConnection, MoonrakerDriver
-from printers.prusa import PrusaConnection, PrusaDriver
 
 
 def test_builtin_types_are_registered_descriptors():
-    assert set(PRINTER_TYPES) == {"cc1", "cc2", "prusa", "moonraker"}
+    assert set(PRINTER_TYPES) == {"cc1", "cc2", "moonraker"}
     assert set(registry.types()) == set(PRINTER_TYPES)
     for driver_type in PRINTER_TYPES:
         d = registry.get(driver_type)
@@ -22,8 +21,9 @@ def test_builtin_types_are_registered_descriptors():
         assert d.capabilities
     assert PRINTER_TYPES["cc1"] is CC1Connection
     assert registry.get("cc2").connection_cls is CC2Connection
-    assert registry.get("prusa").connection_cls is PrusaConnection
     assert registry.get("moonraker").connection_cls is MoonrakerConnection
+    # PrusaLink is a bundled plugin driver, not a built-in type.
+    assert registry.get("prusa") is None
 
 
 def test_builtin_drivers_on_the_contract():
@@ -44,14 +44,11 @@ def test_builtin_drivers_on_the_contract():
     assert isinstance(obj2, CC2Connection)
     assert isinstance(obj2.driver, CC2Driver)
 
-    for kind, cls, driver_cls in (
-            ("prusa", PrusaConnection, PrusaDriver),
-            ("moonraker", MoonrakerConnection, MoonrakerDriver)):
-        entry = registry.descriptor(kind)
-        assert entry.capabilities == frozenset(cls.capabilities)
-        obj = make_printer(kind, "p1", "192.0.2.1", "Bench")
-        assert isinstance(obj, cls)
-        assert isinstance(obj.driver, driver_cls)
+    entry = registry.descriptor("moonraker")
+    assert entry.capabilities == frozenset(MoonrakerConnection.capabilities)
+    obj = make_printer("moonraker", "p1", "192.0.2.1", "Bench")
+    assert isinstance(obj, MoonrakerConnection)
+    assert isinstance(obj.driver, MoonrakerDriver)
 
 
 def test_unknown_type_raises_readable_error():
@@ -146,8 +143,9 @@ async def test_connection_without_a_driver_does_not_fall_back_to_send_cmd():
 
 
 @pytest.mark.asyncio
-async def test_prusa_and_moonraker_delete_through_their_drivers(monkeypatch):
-    pr = PrusaConnection("p1", "192.0.2.1", "Prusa")
+async def test_prusa_and_moonraker_delete_through_their_drivers(
+        prusa_plugin, monkeypatch):
+    pr = make_printer("prusa", "p1", "192.0.2.1", "Prusa")
     mr = MoonrakerConnection("p2", "192.0.2.2", "Moonraker")
     called = []
 

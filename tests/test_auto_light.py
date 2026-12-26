@@ -115,23 +115,24 @@ async def test_print_start_and_end_drive_the_light(printer, monkeypatch):
     assert printer.calls == [True, False]
 
 
-def test_only_the_centauri_carbons_support_it():
+def test_only_the_centauri_carbons_support_it(prusa_plugin):
+    from printers import make_printer
     assert "light" in CC1Connection.capabilities and "light" in CC2Connection.capabilities
     assert "light" not in PrinterConnection.capabilities
     from printers.moonraker import MoonrakerConnection
-    from printers.prusa import PrusaConnection
-    assert "light" not in MoonrakerConnection.capabilities and "light" not in PrusaConnection.capabilities
+    assert "light" not in MoonrakerConnection.capabilities
+    assert "light" not in make_printer("prusa", "pid2", "10.0.0.6", "Prusa").capabilities
 
 
-def test_exposed_and_persisted():
+def test_exposed_and_persisted(prusa_plugin):
+    from printers import make_printer
     p = CC1Connection("pid1", "10.0.0.5", "Bench")
     assert p.to_dict()["supports_light"] is True and p.to_dict()["auto_light"] is False
     p.auto_light = True
     assert p.to_dict()["auto_light"] is True
     persistence.save_printers({"pid1": p})
     assert persistence.load_printers()[0]["auto_light"] is True
-    from printers.prusa import PrusaConnection
-    q = PrusaConnection("pid2", "10.0.0.6", "Prusa")
+    q = make_printer("prusa", "pid2", "10.0.0.6", "Prusa")
     q.auto_light = True          # can't be honoured, so it isn't reported as on
     assert q.to_dict()["auto_light"] is False
 
