@@ -18,13 +18,20 @@ require and calls `setup(core)`. A plugin reads state and reacts to occurrences;
 it never imports Spooler modules and never owns delivery or lifecycle.
 
 ```toml
-id = "print-log"                 # lowercase letters, digits, '_' and '-'
+id = "org.example.print-log"     # dot-separated lowercase segments; unique namespace
 name = "Print log"
 version = "1.0.0"
 api_version = 1
 entry = "plugin.py"
 requires = ["printer.layer"]     # capabilities, and `plugin:<id>` for another plugin
 ```
+
+Plugin ids are stable, dot-separated lowercase namespaces: each segment uses
+letters, digits, `_` and `-`, starts and ends with a letter or digit and is
+1-32 characters; the whole id is 2-64 characters. Third-party plugins should
+use their own reverse-DNS-style namespace (for example `org.example.print-log`).
+The `spooler.` namespace is reserved for bundled Spooler plugins such as
+`spooler.printer.elegoo.cc2`; a user-installed plugin declaring it is refused.
 
 `requires` is not a load gate: a capability exists per printer, so a printer
 that lacks one is reported in the activation report and the plugin degrades.

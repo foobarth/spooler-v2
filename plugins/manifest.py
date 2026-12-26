@@ -27,8 +27,11 @@ SUPPORTED_API_VERSIONS = frozenset({1})
 
 MANIFEST_NAME = "plugin.toml"
 DEFAULT_ENTRY = "plugin.py"
-MAX_ID_LEN = 40
-ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,38}[a-z0-9]")
+MAX_ID_LEN = 64
+#: One dot-separated namespace segment (1-32 lowercase letters/digits/_-).
+_ID_SEGMENT = r"[a-z0-9](?:[a-z0-9_-]{0,30}[a-z0-9])?"
+ID_RE = re.compile(rf"{_ID_SEGMENT}(?:\.{_ID_SEGMENT})*")
+RESERVED_PLUGIN_PREFIX = "spooler."
 MAX_NAME_LEN = 80
 
 REQUIRED_KEYS = ("id", "name", "version", "api_version")
@@ -262,10 +265,12 @@ def parse(raw: bytes, directory: Path, *, notify_ceiling: int | None = None) -> 
     if not isinstance(plugin_id, str):
         raise PluginError("id must be a string")
     plugin_id = plugin_id.strip()
-    if not ID_RE.fullmatch(plugin_id):
+    if (not 2 <= len(plugin_id) <= MAX_ID_LEN
+            or not ID_RE.fullmatch(plugin_id)):
         raise PluginError(
-            f"invalid plugin id {plugin_id!r}: lowercase letters, digits, '_' and '-', "
-            f"2-{MAX_ID_LEN} characters, starting and ending with a letter or digit")
+            f"invalid plugin id {plugin_id!r}: dot-separated lowercase segments of "
+            f"letters, digits, '_' and '-' (each 1-32 characters, starting and ending "
+            f"with a letter or digit), 2-{MAX_ID_LEN} characters overall")
 
     name = _text(data["name"], "name", MAX_NAME_LEN)
     version = _text(data["version"], "version", 40)
@@ -296,6 +301,13 @@ def parse(raw: bytes, directory: Path, *, notify_ceiling: int | None = None) -> 
     return Manifest(id=plugin_id, name=name, version=version, api_version=api_version,
                     entry=entry, requires=requires, directory=directory, settings=settings,
                     ui=ui, checks=checks, notify=notify, driver=driver)
+
+
+def in_reserved_namespace(plugin_id: str) -> bool:
+    """Whether an id claims the first-party `spooler.` namespace.
+
+    Bundled plugins may use it; user-installed plugins are refused by the host."""
+    return plugin_id == "spooler" or plugin_id.startswith(RESERVED_PLUGIN_PREFIX)
 
 
 def _refuse_unknown_keys(data: dict, directory: Path) -> None:

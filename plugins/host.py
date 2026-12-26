@@ -17,6 +17,7 @@ import copy
 import importlib.util
 import json
 import logging
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -503,6 +504,12 @@ class PluginHost:
                     self._record_failure(path, str(e))
                     log.warning("[Plugins] %s", e)
                     continue
+                if source != "bundled" and manifest_mod.in_reserved_namespace(m.id):
+                    message = (f"{m.id}: the 'spooler.' plugin id namespace is reserved "
+                               "for bundled Spooler plugins")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    continue
                 candidates.append((source, path, m))
 
         # Duplicate plugin ids: within one source the first folder wins (the
@@ -542,7 +549,8 @@ class PluginHost:
             if m.driver is not None:
                 from printers import registry as driver_registry
                 try:
-                    self.check_driver_type_available(m.driver.type, plugin_id=m.id)
+                    self.check_driver_type_available(
+                        m.driver.type, plugin_id=m.id, bundled=(source == "bundled"))
                 except driver_registry.DriverRegistryError as e:
                     message = f"{m.id}: {e}"
                     self._record_failure(path, message)
@@ -718,6 +726,10 @@ class PluginHost:
         m = manifest_mod.load(directory, notify_ceiling=notifications_mod.notify_ceiling())
         _refuse_forbidden_imports(m)
         source = self._source_of_directory(directory)
+        if source != "bundled" and manifest_mod.in_reserved_namespace(m.id):
+            raise manifest_mod.PluginError(
+                f"{m.id}: the 'spooler.' plugin id namespace is reserved for "
+                "bundled Spooler plugins")
         existing = self._catalog.get(m.id)
         if existing is not None and existing[1] != source:
             raise manifest_mod.PluginError(
@@ -726,7 +738,8 @@ class PluginHost:
         if m.driver is not None:
             from printers import registry as driver_registry
             try:
-                self.check_driver_type_available(m.driver.type, plugin_id=m.id)
+                self.check_driver_type_available(
+                    m.driver.type, plugin_id=m.id, bundled=(source == "bundled"))
             except driver_registry.DriverRegistryError as e:
                 raise manifest_mod.PluginError(f"{m.id}: {e}") from e
             for pid, (other, _other_source) in self._catalog.items():
@@ -1493,10 +1506,12 @@ class PluginHost:
     # ── plugin drivers (#183 slice 2) ────────────────────────────────────────
 
     def check_driver_type_available(self, driver_type: str,
-                                    plugin_id: str | None = None) -> None:
+                                    plugin_id: str | None = None, *,
+                                    bundled: bool = False) -> None:
         """Check a driver type against built-ins, active drivers and loaded plugins."""
         from printers import registry as driver_registry
-        driver_registry.REGISTRY.check_plugin_driver_type(driver_type, plugin_id=plugin_id)
+        driver_registry.REGISTRY.check_plugin_driver_type(
+            driver_type, plugin_id=plugin_id, bundled=bundled)
         for other in self.plugins.values():
             if other.id == plugin_id:
                 continue
@@ -1524,12 +1539,13 @@ class PluginHost:
         from printers import registry as driver_registry
         spec = loaded.manifest.driver
         try:
-            self.check_driver_type_available(spec.type, plugin_id=loaded.id)
-            metadata = driver_registry.metadata_from_factory(
-                factory, spec.capabilities, label=loaded.manifest.name)
             catalog_item = self._catalog.get(loaded.id)
             source = (catalog_item[1] if catalog_item is not None
                       else self._source_of_directory(loaded.manifest.directory))
+            self.check_driver_type_available(
+                spec.type, plugin_id=loaded.id, bundled=(source == "bundled"))
+            metadata = driver_registry.metadata_from_factory(
+                factory, spec.capabilities, label=loaded.manifest.name)
             descriptor = driver_registry.DriverDescriptor(
                 type=spec.type, factory=factory, connection_cls=None,
                 metadata=metadata, builtin=False, plugin=loaded.id, source=source)
@@ -2587,7 +2603,10 @@ def _refuse_forbidden_imports(m: manifest_mod.Manifest) -> None:
 
 
 def _import_plugin(m: manifest_mod.Manifest) -> ModuleType:
-    module_name = f"spooler_plugin_{m.id}"
+    # Plugin ids are dot-separated namespaced ids; keep them a valid single
+    # Python module name when executing the entry file.
+    safe = re.sub(r"[^a-zA-Z0-9_]", "_", m.id)
+    module_name = f"spooler_plugin_{safe}"
     spec = importlib.util.spec_from_file_location(module_name, m.entry_path)
     if spec is None or spec.loader is None:
         raise PluginLoadError(f"{m.id}: cannot import {m.entry}")

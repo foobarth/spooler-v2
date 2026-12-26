@@ -192,6 +192,46 @@ def test_default_bundled_directory_exists_and_is_empty_of_plugins():
     assert [p.name for p in bundled.iterdir() if p.is_dir()] == []
 
 
+async def test_reserved_spooler_namespace_is_bundled_only_and_dotted_ids_load(tmp_path):
+    bundled, user = make_roots(tmp_path)
+    write_plugin(bundled, "spooler.printer.example", name="Example printer",
+                 entry="def setup(core):\n    core.seen = True\n")
+    write_plugin(user, "spooler.printer.fake", name="Fake printer")
+    write_plugin(user, "org.example.plugin", name="User plugin",
+                 entry="def setup(core):\n    core.seen = True\n")
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == ["org.example.plugin"]
+    assert "org.example.plugin" in h.plugins
+    assert h.catalog_entry("spooler.printer.example")["source"] == "bundled"
+    assert h.catalog_entry("spooler.printer.example")["enabled"] is False
+    assert h.catalog_entry("spooler.printer.fake") is None
+    assert any("reserved" in error for _, error in h.errors)
+
+    # Enabling the bundled dotted id works and persists across a restart.
+    assert await h.enable("spooler.printer.example") is h.plugins["spooler.printer.example"]
+    h2 = make_host(user, bundled)
+    started = await h2.load_all()
+    assert set(started) == {"org.example.plugin", "spooler.printer.example"}
+
+
+def test_legacy_driver_types_are_reserved_for_bundled_plugins_only():
+    from printers import registry as driver_registry
+    reg = driver_registry.DriverRegistry()
+    meta = driver_registry.DriverMetadata(capabilities=frozenset({"temp_nozzle"}))
+    with pytest.raises(driver_registry.DriverRegistryError, match="reserved"):
+        reg.check_plugin_driver_type("cc1", "org.example.driver", bundled=False)
+    with pytest.raises(driver_registry.DriverRegistryError, match="reserved"):
+        reg.register_descriptor(driver_registry.DriverDescriptor(
+            type="cc1", factory=lambda *a, **k: None, metadata=meta,
+            plugin="org.example.driver", source="user"))
+    reg.check_plugin_driver_type("cc1", "spooler.printer.elegoo.cc1", bundled=True)
+    descriptor = reg.register_descriptor(driver_registry.DriverDescriptor(
+        type="cc1", factory=lambda *a, **k: None, metadata=meta,
+        plugin="spooler.printer.elegoo.cc1", source="bundled"))
+    assert descriptor.source == "bundled"
+
+
 # ── defaults, persistence and migration ───────────────────────────────────
 
 async def test_defaults_are_bundled_disabled_user_enabled_without_state_file(tmp_path):

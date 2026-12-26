@@ -68,10 +68,34 @@ def test_api_version_must_be_a_whole_number(tmp_path):
         manifest.parse(_toml(api_version="one"), _dir(tmp_path))
 
 
-@pytest.mark.parametrize("bad", ["Example", "with space", "-leading", "trailing-", "a" * 41])
+@pytest.mark.parametrize("bad", [
+    "Example", "with space", "-leading", "trailing-", "a" * 41,
+    ".leading.dot", "trailing.dot.", "double..dot", "seg.-bad", "seg.bad-",
+])
 def test_the_id_has_a_shape(tmp_path, bad):
     with pytest.raises(manifest.PluginError, match="invalid plugin id"):
         manifest.parse(_toml(id=bad), _dir(tmp_path))
+
+
+@pytest.mark.parametrize("good", [
+    "spooler.printer.elegoo.cc2",
+    "spooler.printer.prusa.prusalink",
+    "org.example.printer.foo-bar",
+    "org.example.plugin_2",
+])
+def test_namespaced_dotted_ids_are_valid(tmp_path, good):
+    m = manifest.parse(_toml(id=good), _dir(tmp_path))
+    assert m.id == good
+    assert manifest.in_reserved_namespace(good) is good.startswith("spooler.")
+
+
+def test_the_id_total_length_is_limited(tmp_path):
+    at_limit = "a" * 32 + "." + "b" * 31
+    assert len(at_limit) == 64
+    assert manifest.parse(_toml(id=at_limit), _dir(tmp_path)).id == at_limit
+    too_long = "a" * 32 + "." + "b" * 32
+    with pytest.raises(manifest.PluginError, match="invalid plugin id"):
+        manifest.parse(_toml(id=too_long), _dir(tmp_path))
 
 
 def test_a_settings_manifest_is_parsed_with_groups_fields_and_actions(tmp_path):
