@@ -39,11 +39,11 @@ def test_a_recorded_message_is_redacted_before_it_is_kept():
     assert "abcdefghijklmnopqrstuvwxyz0123" not in message and "<token>" in message
 
 
-def test_a_record_never_carries_a_known_printer_secret(monkeypatch):
-    from printers.cc2 import CC2Connection
+def test_a_record_never_carries_a_known_printer_secret(monkeypatch, cc2_plugin):
+    from printers import make_printer
 
-    p = CC2Connection("p1", "192.0.2.10", "My Secret Printer",
-                      mainboard_id="F013B3B8WZZ9K11", access_code="hunter2code")
+    p = make_printer("cc2", "p1", "192.0.2.10", "My Secret Printer",
+                     mainboard_id="F013B3B8WZZ9K11", access_code="hunter2code")
     monkeypatch.setattr(state, "printers", {"p1": p})
     diagnostics.clear_records()
 

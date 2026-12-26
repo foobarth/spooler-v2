@@ -255,6 +255,7 @@ def test_accounting_round_trips_through_the_state_file():
 @pytest.fixture
 def make_printer(monkeypatch):
     sent = []
+    created = []
 
     async def broadcast(msg):
         sent.append(msg)
@@ -280,9 +281,21 @@ def make_printer(monkeypatch):
         async def nopic(entry_id):
             pass
         p._save_print_picture = nopic
+        created.append(p)
         return p
     make.sent = sent
-    return make
+    yield make
+    # Do not let a print's queued accounting save outlive its test: the next
+    # test has fresh persistence paths and must not inherit this running row.
+    for p in created:
+        p._acct_pending_snapshot = None
+        tasks = [p._acct_save_task, p._task, p._offline_task, *list(p._book_tasks)]
+        for task in tasks:
+            if task is not None and not task.done():
+                try:
+                    task.cancel()
+                except RuntimeError:
+                    pass               # the test's event loop has already closed
 
 
 def status(p, code, extrusion=0, tray=None, **extra):

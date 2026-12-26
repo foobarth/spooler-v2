@@ -1,7 +1,8 @@
-"""scripts/mock/cc2.py -- the made-up CC2 answers the real CC2Connection.
+"""scripts/mock/cc2.py -- the made-up CC2 answers the bundled CC2 driver.
 
 The driver talks MQTT to the printer's own broker; here that is the mock's
-broker on a free port on 127.0.0.1, and the driver is printers/cc2.py as is.
+broker on a free port on 127.0.0.1, and the driver is the bundled
+spooler.printer.elegoo.cc2 plugin as is.
 """
 
 import asyncio
@@ -11,12 +12,12 @@ import aiomqtt
 import pytest
 
 import state
-from printers import cc2 as cc2_mod
-from printers.cc2 import CC2Connection
+from printers import make_printer
 from scripts.mock.cc1 import MockFile
 from scripts.mock.cc2 import MockCC2
 from scripts.mock.mqtt import matches
 
+CC2_PLUGIN_ID = "spooler.printer.elegoo.cc2"
 FILES = [
     MockFile("dragon_0.2mm_PLA_6h12m.gcode", size=14_100_000, layers=412, filament_mm=49_000),
     MockFile("bike-hook_x6.gcode", size=3_200_000, layers=120, filament_mm=9_000),
@@ -47,7 +48,8 @@ def test_topic_filters(pattern, topic, expected):
     assert matches(pattern, topic) is expected
 
 
-async def _rig(monkeypatch, access_code=None, password=""):
+async def _rig(monkeypatch, cc2_plugin, access_code=None, password=""):
+    cc2_mod = cc2_plugin.plugins[CC2_PLUGIN_ID].module
     sent = []
 
     async def browsers(msg):
@@ -64,7 +66,7 @@ async def _rig(monkeypatch, access_code=None, password=""):
     mock = MockCC2(files=list(FILES), access_code=access_code, print_seconds=0.6, tick=0.05,
                    push_interval=0.05)
     server = await mock.serve("127.0.0.1", port)
-    p = CC2Connection("mock-cc2", "127.0.0.1", "Mock CC2", access_code=password)
+    p = make_printer("cc2", "mock-cc2", "127.0.0.1", "Mock CC2", access_code=password)
     return mock, server, p, sent
 
 
@@ -78,10 +80,10 @@ async def _teardown(mock, server):
 
 
 @pytest.fixture
-async def rig(monkeypatch):
-    mock, server, p, sent = await _rig(monkeypatch)
+async def rig(monkeypatch, cc2_plugin):
+    mock, server, p, sent = await _rig(monkeypatch, cc2_plugin)
     task = asyncio.create_task(p.connect())
-    await _until(lambda: p._mqtt_registered and p.attrs.get("FirmwareVersion"))
+    await _until(lambda: p.driver._mqtt_registered and p.attrs.get("FirmwareVersion"))
     yield mock, p, sent
     task.cancel()
     await _teardown(mock, server)
@@ -120,8 +122,9 @@ async def test_a_started_print_heats_prints_and_completes(rig):
     assert {"preparing", "printing", "complete"} <= seen
 
 
-async def test_pause_resume_and_stop(rig):
+async def test_pause_resume_and_stop(rig, cc2_plugin):
     mock, p, _ = rig
+    cc2_mod = cc2_plugin.plugins[CC2_PLUGIN_ID].module
     mock.print_seconds = 3
     await p.start_print_file("dragon_0.2mm_PLA_6h12m.gcode",
                              {"slot_map": [{"t": 0, "canvas_id": 0, "tray_id": 0}]})
@@ -142,9 +145,10 @@ async def test_the_light_and_deleting_a_file(rig):
     await _until(lambda: [f.name for f in mock.files] == ["dragon_0.2mm_PLA_6h12m.gcode"])
 
 
-async def test_a_wrong_access_code_is_refused_as_a_real_cc2_does(monkeypatch):
+async def test_a_wrong_access_code_is_refused_as_a_real_cc2_does(monkeypatch, cc2_plugin):
     """CONNACK 5 (not authorised), as the printer's own broker answers a wrong code."""
-    mock, server, p, _ = await _rig(monkeypatch, access_code="right", password="wrong")
+    mock, server, p, _ = await _rig(
+        monkeypatch, cc2_plugin, access_code="right", password="wrong")
     try:
         with pytest.raises(aiomqtt.MqttCodeError) as caught:
             async with aiomqtt.Client("127.0.0.1", username="elegoo", password="wrong"):

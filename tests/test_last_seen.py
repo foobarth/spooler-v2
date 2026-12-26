@@ -12,7 +12,6 @@ import state
 import ws_handler
 from printers.base import PrinterConnection
 from printers import make_printer
-from printers.cc2 import CC2Connection
 
 
 @pytest.fixture(autouse=True)
@@ -71,13 +70,14 @@ class _Msg:
 
 
 @pytest.mark.asyncio
-async def test_cc2_counts_printer_topics_but_not_our_own_echoes():
-    p = CC2Connection("a", "10.0.0.1", "A")
-    p._mqtt_serial = "SN1"
-    await p._handle_mqtt_message(_Msg("elegoo/SN1/c1/api_request", {"method": 1002}))
-    await p._handle_mqtt_message(_Msg("elegoo/SN1/api_register", {"client_id": "c1"}))
+async def test_cc2_counts_printer_topics_but_not_our_own_echoes(cc2_plugin):
+    from printers import make_printer
+    p = make_printer("cc2", "a", "10.0.0.1", "A")
+    p.driver._mqtt_serial = "SN1"
+    await p.driver._handle_mqtt_message(_Msg("elegoo/SN1/c1/api_request", {"method": 1002}))
+    await p.driver._handle_mqtt_message(_Msg("elegoo/SN1/api_register", {"client_id": "c1"}))
     assert p.last_seen is None
-    await p._handle_mqtt_message(_Msg("elegoo/SN1/api_status", {"result": {"machine_status": {"status": 1}}}))
+    await p.driver._handle_mqtt_message(_Msg("elegoo/SN1/api_status", {"result": {"machine_status": {"status": 1}}}))
     assert p.last_seen is not None
 
 
@@ -141,5 +141,5 @@ def test_migration_is_a_noop_when_every_entry_has_an_id():
 
 
 @pytest.fixture(autouse=True)
-def _load_cc1_plugin(cc1_plugin):
-    return cc1_plugin
+def _load_plugins(cc1_plugin, cc2_plugin):
+    return cc1_plugin, cc2_plugin

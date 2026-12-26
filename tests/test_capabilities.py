@@ -11,13 +11,9 @@ from printers.base import PrinterConnection
 
 
 def test_every_capability_a_driver_declares_is_in_the_registry(
-        cc1_plugin, prusa_plugin, moonraker_plugin):
-    caps_by_type = {printer_type: cls.capabilities
-                    for printer_type, cls in PRINTER_TYPES.items()}
-    caps_by_type["cc1"] = make_printer("cc1", "p1", "192.0.2.5", "Bench").capabilities
-    caps_by_type["prusa"] = make_printer("prusa", "p1", "192.0.2.5", "Bench").capabilities
-    caps_by_type["moonraker"] = make_printer(
-        "moonraker", "p1", "192.0.2.5", "Bench").capabilities
+        cc1_plugin, cc2_plugin, prusa_plugin, moonraker_plugin):
+    caps_by_type = {printer_type: make_printer(printer_type, "p1", "192.0.2.5", "Bench").capabilities
+                    for printer_type in PRINTER_TYPES}
     for printer_type, caps in caps_by_type.items():
         for name in caps:
             assert capabilities.get(f"printer.{name}") is not None, (
@@ -75,9 +71,9 @@ def test_the_control_list_is_derived_from_the_registry():
 
 
 def test_the_drivers_that_report_a_layer_declare_it(
-        cc1_plugin, prusa_plugin, moonraker_plugin):
+        cc1_plugin, cc2_plugin, prusa_plugin, moonraker_plugin):
     assert "layer" in make_printer("cc1", "p1", "192.0.2.5", "Bench").capabilities
-    assert "layer" in PRINTER_TYPES["cc2"].capabilities
+    assert "layer" in make_printer("cc2", "p1", "192.0.2.5", "Bench").capabilities
     moonraker = make_printer("moonraker", "p1", "192.0.2.5", "Bench")
     assert "layer" in moonraker.capabilities
     prusa = make_printer("prusa", "p1", "192.0.2.5", "Bench")
@@ -85,9 +81,10 @@ def test_the_drivers_that_report_a_layer_declare_it(
 
 
 def test_reporting_and_control_capabilities_are_declared_honestly(
-        cc1_plugin, prusa_plugin, moonraker_plugin):
+        cc1_plugin, cc2_plugin, prusa_plugin, moonraker_plugin):
     cc1 = make_printer("cc1", "p1", "192.0.2.5", "Bench")
-    for caps in (cc1.capabilities, PRINTER_TYPES["cc2"].capabilities):
+    cc2 = make_printer("cc2", "p1", "192.0.2.5", "Bench")
+    for caps in (cc1.capabilities, cc2.capabilities):
         assert {"temp_nozzle", "temp_bed", "temp_chamber", "fan_part", "fan_aux", "fan_chamber"} <= caps
         assert {"set_temp_nozzle", "set_temp_bed", "set_fan_part", "set_fan_aux", "set_fan_chamber"} <= caps
         assert "set_temp_chamber" not in caps
@@ -101,9 +98,9 @@ def test_reporting_and_control_capabilities_are_declared_honestly(
     assert "fan_part" not in prusa.capabilities
 
 
-def test_only_the_tested_canvas_declares_what_its_slot_records_mean(cc1_plugin):
+def test_only_the_tested_canvas_declares_what_its_slot_records_mean(cc1_plugin, cc2_plugin):
     """Canvas auto-link trusts a changed slot record; that was tested on a CC2 only."""
-    assert "canvas_records" in PRINTER_TYPES["cc2"].capabilities
+    assert "canvas_records" in make_printer("cc2", "p1", "192.0.2.5", "Bench").capabilities
     assert "canvas_records" not in make_printer("cc1", "p1", "192.0.2.5", "Bench").capabilities
 
 
@@ -142,6 +139,6 @@ async def test_a_printer_that_declares_them_reads_the_file():
     assert await _file_info(_Reader({"file_info", "read_back"})) == ["info", "learn"]
 
 
-def test_the_cc2_declares_reading_files_back():
-    from printers.cc2 import CC2Connection
-    assert {"file_info", "read_back"} <= CC2Connection.capabilities
+def test_the_cc2_declares_reading_files_back(cc2_plugin):
+    assert {"file_info", "read_back"} <= make_printer(
+        "cc2", "p1", "192.0.2.5", "Bench").capabilities

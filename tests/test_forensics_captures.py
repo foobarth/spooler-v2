@@ -144,11 +144,11 @@ def test_contribution_bundle_has_issue_probe_metadata_and_no_identifiers():
     assert "p1" not in text and "raw" not in text and "filename" not in text
 
 
-def test_eta_jump_probe_captures_context_without_filename(monkeypatch):
-    from printers.cc2 import CC2Connection
+def test_eta_jump_probe_captures_context_without_filename(monkeypatch, cc2_plugin):
+    from printers import make_printer
 
     forensics.set_captures_enabled(True)
-    p = CC2Connection("p1", "192.0.2.10", "Printer", access_code="hunter2code")
+    p = make_printer("cc2", "p1", "192.0.2.10", "Printer", access_code="hunter2code")
     p.status = {"PrintInfo": {"PrintTime": 100, "CurrentLayer": 4, "Filename": "secret.gcode"}}
     p._note_remaining_estimate(100, 3)
     p._note_remaining_estimate(700, 4)
@@ -162,12 +162,12 @@ def test_eta_jump_probe_captures_context_without_filename(monkeypatch):
     assert "filename" not in json.dumps(rec) and "secret.gcode" not in json.dumps(rec)
 
 
-def test_unknown_pause_probe_records_cc2_context_and_recent_status():
-    from printers.cc2 import CC2Connection
+def test_unknown_pause_probe_records_cc2_context_and_recent_status(cc2_plugin):
+    from printers import make_printer
 
     forensics.set_captures_enabled(True)
-    p = CC2Connection("p1", "192.0.2.10", "Printer", access_code="hunter2code")
-    p._cc2_state = {"print_status": {"state": "paused"}, "machine_status": {"status": 2, "sub_status": 1234}}
+    p = make_printer("cc2", "p1", "192.0.2.10", "Printer", access_code="hunter2code")
+    p.driver._cc2_state = {"print_status": {"state": "paused"}, "machine_status": {"status": 2, "sub_status": 1234}}
     p.status = {}
     forensics.note_status("p1", {"state": "printing", "progress": 40})
     p._update_state_reason("paused")
@@ -193,8 +193,8 @@ def test_capture_rate_limit_is_one_per_probe_printer_print():
     assert len(forensics.list_captures()) == 4
 
 
-async def test_probe_capture_write_and_prune_run_off_the_event_loop(monkeypatch):
-    from printers.cc2 import CC2Connection
+async def test_probe_capture_write_and_prune_run_off_the_event_loop(monkeypatch, cc2_plugin):
+    from printers import make_printer
 
     forensics.set_captures_enabled(True)
     loop_thread = threading.get_ident()
@@ -210,7 +210,7 @@ async def test_probe_capture_write_and_prune_run_off_the_event_loop(monkeypatch)
 
     monkeypatch.setattr(forensics, "_atomic_write", record_write)
     monkeypatch.setattr(forensics, "_prune_captures", record_prune)
-    p = CC2Connection("p1", "192.0.2.10", "Printer", access_code="hunter2code")
+    p = make_printer("cc2", "p1", "192.0.2.10", "Printer", access_code="hunter2code")
     p.status = {"PrintInfo": {"PrintTime": 100, "CurrentLayer": 4, "Filename": "secret.gcode"}}
     p._note_remaining_estimate(100, 3)
     p._note_remaining_estimate(700, 4)

@@ -9,7 +9,6 @@ import printers.base as base
 import state
 from printers.base import PrinterConnection
 from printers import make_printer
-from printers.cc2 import CC2Connection
 
 
 @pytest.fixture
@@ -115,10 +114,11 @@ async def test_print_start_and_end_drive_the_light(printer, monkeypatch):
     assert printer.calls == [True, False]
 
 
-def test_only_the_centauri_carbons_support_it(cc1_plugin, prusa_plugin, moonraker_plugin):
+def test_only_the_centauri_carbons_support_it(
+        cc1_plugin, cc2_plugin, prusa_plugin, moonraker_plugin):
     from printers import make_printer
     assert "light" in make_printer("cc1", "pid1", "10.0.0.5", "Bench").capabilities
-    assert "light" in CC2Connection.capabilities
+    assert "light" in make_printer("cc2", "pid1", "10.0.0.5", "Bench").capabilities
     assert "light" not in PrinterConnection.capabilities
     assert "light" not in make_printer("moonraker", "pid3", "10.0.0.7", "Moonraker").capabilities
     assert "light" not in make_printer("prusa", "pid2", "10.0.0.6", "Prusa").capabilities
@@ -138,15 +138,15 @@ def test_exposed_and_persisted(prusa_plugin):
 
 
 @pytest.mark.asyncio
-async def test_cc1_and_cc2_light_commands(monkeypatch):
+async def test_cc1_and_cc2_light_commands(monkeypatch, cc2_plugin):
     sent = []
     p1 = make_printer("cc1", "a", "10.0.0.5", "A")
     async def send1(cmd, data): sent.append(("cc1", cmd, data)); return True
     p1.driver.send_cmd = send1
     await p1.set_light(True)
-    p2 = CC2Connection("b", "10.0.0.6", "B")
+    p2 = make_printer("cc2", "b", "10.0.0.6", "B")
     async def send2(cmd, data=None): sent.append(("cc2", cmd, data)); return True
-    p2.send_cmd = send2
+    p2.driver.send_cmd = send2
     await p2.set_light(False)
     assert sent[0][2]["LightStatus"]["SecondLight"] is True
     assert sent[1][2] == {"LightStatus": {"SecondLight": False}}

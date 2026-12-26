@@ -6,7 +6,9 @@ once, in to_dict(). Every consumer of printer state — browser UI, MQTT
 bridge, future channels — reads these keys and owns no protocol logic.
 """
 
-from printers.cc2 import CC2Connection
+import pytest
+
+from printers import make_printer
 
 
 # Real CC1 SDCP shape: no top-level SpeedFactor exists — the CC1 reports its
@@ -18,6 +20,11 @@ CC1_STATUS = {"TempOfNozzle": 210, "TempTargetNozzle": 215, "TempOfHotbed": 60,
                             "PrintSpeedPct": 95}}
 
 
+@pytest.fixture(autouse=True)
+def _load_cc2_plugin(cc2_plugin):
+    return cc2_plugin
+
+
 REPORTING_CAPS = frozenset({
     "temp_nozzle", "temp_bed", "temp_chamber",
     "fan_part", "fan_aux", "fan_chamber", "layer",
@@ -25,7 +32,7 @@ REPORTING_CAPS = frozenset({
 
 
 def _p(status, caps=REPORTING_CAPS, **attrs):
-    p = CC2Connection("p1", "192.0.2.5", "Workshop")
+    p = make_printer("cc2", "p1", "192.0.2.5", "Workshop")
     p.tray_slots = 0
     p.connected = True
     p.capabilities = frozenset(caps)
@@ -71,7 +78,7 @@ def test_canonical_fan_keys_absent_read_null():
 def test_canonical_fan_keys_of_an_offline_printer_read_null():
     """An offline printer's last readings are history, not a measurement —
     same rule as the canonical temps."""
-    p = CC2Connection("p1", "192.0.2.5", "Workshop")
+    p = make_printer("cc2", "p1", "192.0.2.5", "Workshop")
     p.tray_slots = 0
     p.connected = False
     p.capabilities = REPORTING_CAPS
@@ -118,11 +125,9 @@ def test_the_card_carries_the_slots_waiting_for_a_spool_pick(monkeypatch):
 
 def test_canonical_tray_slots_report_the_hardware_count(cc1_plugin):
     """Consumers gate tray entities on this, so they need no brand check."""
-    from printers import make_printer
-    from printers.cc2 import CC2Connection
     assert _p({}).to_dict()["tray_slots"] == 0
     assert make_printer("cc1", "p1", "192.0.2.5", "Bench").tray_slots == 4
-    assert CC2Connection.tray_slots == 4
+    assert make_printer("cc2", "p1", "192.0.2.5", "Bench").tray_slots == 4
 
 
 # ── planned filament: the slicer's total for the file on the bed ────────────

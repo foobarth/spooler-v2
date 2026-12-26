@@ -34,11 +34,11 @@ def test_the_always_on_ring_is_bounded_and_keeps_the_newest_records():
     assert kept[-1]["seq"] > kept[0]["seq"]
 
 
-def test_known_secrets_and_sensitive_keys_are_redacted_before_storage(monkeypatch):
-    from printers.cc2 import CC2Connection
+def test_known_secrets_and_sensitive_keys_are_redacted_before_storage(monkeypatch, cc2_plugin):
+    from printers import make_printer
 
-    p = CC2Connection("p1", "192.0.2.10", "Secret Printer",
-                      mainboard_id="F013B3B8WZZ9K11", access_code="hunter2code")
+    p = make_printer("cc2", "p1", "192.0.2.10", "Secret Printer",
+                     mainboard_id="F013B3B8WZZ9K11", access_code="hunter2code")
     monkeypatch.setattr(state, "printers", {"p1": p})
     forensics.reset()
 
@@ -263,12 +263,12 @@ def test_forensics_http_session_cycle_and_bundle(monkeypatch):
     assert status == 200 and forensics.list_sessions() == []
 
 
-async def test_cc2_start_records_the_config_and_wire_frames(monkeypatch):
-    from printers.cc2 import CC2Connection
+async def test_cc2_start_records_the_config_and_wire_frames(monkeypatch, cc2_plugin):
+    from printers import make_printer
 
     forensics.reset()
-    p = CC2Connection("p1", "192.0.2.10", "Printer", access_code="hunter2code")
-    p._cc2_state = {"canvas_info": {
+    p = make_printer("cc2", "p1", "192.0.2.10", "Printer", access_code="hunter2code")
+    p.driver._cc2_state = {"canvas_info": {
         "active_tray_id": 0,
         "canvas_list": [{"canvas_id": 0, "connected": 1, "tray_list": [
             {"tray_id": 0, "filament_type": "PLA", "filament_color": "#F6F6F6", "status": 1},
@@ -283,7 +283,7 @@ async def test_cc2_start_records_the_config_and_wire_frames(monkeypatch):
         return True
 
     monkeypatch.setattr(p, "send_cmd", fake_send)
-    ok = await p._start_print_file("two_colour.gcode", {
+    ok = await p.driver._start_print_file("two_colour.gcode", {
         "slot_map": [{"t": 0, "canvas_id": 0, "tray_id": 1}, {"t": 1, "canvas_id": 0, "tray_id": 0}],
         "leveling": True,
     })
@@ -298,22 +298,22 @@ async def test_cc2_start_records_the_config_and_wire_frames(monkeypatch):
     assert result["payload"]["sent"] is True and "filename" in result["payload"]
 
 
-async def test_cc2_send_and_receive_hooks_feed_a_raw_session(monkeypatch):
-    from printers.cc2 import CC2Connection
+async def test_cc2_send_and_receive_hooks_feed_a_raw_session(monkeypatch, cc2_plugin):
+    from printers import make_printer
 
     forensics.reset()
     session = forensics.start_session(printer_id="p1", raw=True)
-    p = CC2Connection("p1", "192.0.2.10", "Printer", access_code="hunter2code")
+    p = make_printer("cc2", "p1", "192.0.2.10", "Printer", access_code="hunter2code")
     published = []
 
     class Client:
         async def publish(self, topic, text):
             published.append((topic, text))
 
-    p._mqtt_client = Client()
-    p._mqtt_serial = "SN123"
-    p._mqtt_client_id = "cid"
-    p._mqtt_registered = True
+    p.driver._mqtt_client = Client()
+    p.driver._mqtt_serial = "SN123"
+    p.driver._mqtt_client_id = "cid"
+    p.driver._mqtt_registered = True
 
     assert await p.send_cmd(1020, {"filename": "x.gcode", "config": {"slot_map": [
         {"t": 0, "canvas_id": 0, "tray_id": 1}]}}) is True
@@ -323,7 +323,7 @@ async def test_cc2_send_and_receive_hooks_feed_a_raw_session(monkeypatch):
         topic = "elegoo/SN123/cid/api_response"
         payload = json.dumps({"method": 1020, "id": 7, "result": {"error_code": 0}}).encode()
 
-    await p._handle_mqtt_message(Msg())
+    await p.driver._handle_mqtt_message(Msg())
     bundle = _bundle(forensics.export_bundle(session["id"], include_raw=True))
     timeline = [json.loads(line) for line in bundle["timeline.ndjson"].decode().splitlines()]
     wires = [r for r in timeline if r["kind"] in ("tx", "rx")]

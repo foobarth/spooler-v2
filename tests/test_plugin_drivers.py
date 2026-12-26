@@ -311,7 +311,7 @@ def _http_call(method, path, cookie=None):
     return r.status_code, data
 
 
-def test_printer_types_api_lists_builtins_and_plugin_drivers(plugins_root, monkeypatch):
+def test_printer_types_api_lists_bundled_and_plugin_drivers(plugins_root, monkeypatch):
     make_driver_plugin(plugins_root)
     h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
@@ -328,9 +328,13 @@ def test_printer_types_api_lists_builtins_and_plugin_drivers(plugins_root, monke
         assert cc1["plugin"] == "spooler.printer.elegoo.cc1"
         assert cc1["enabled"] is False and cc1["source"] == "bundled"
         cc2 = by_type["cc2"]
-        assert cc2["builtin"] is True and cc2["enabled"] is True
+        assert cc2["builtin"] is False and cc2["enabled"] is False
+        assert cc2["plugin"] == "spooler.printer.elegoo.cc2"
+        assert cc2["source"] == "bundled"
         assert cc2["access_code_label"] == "MQTT password"
         assert cc2["access_code_required"] is True
+        assert cc2["access_code_hint"] == "12345"
+        assert cc2["model_hints"] == ["centauri carbon 2"]
         plugin = by_type["example"]
         assert plugin["name"] == "Example - simulated printer"
         assert plugin["plugin"] == "example-driver" and plugin["builtin"] is False

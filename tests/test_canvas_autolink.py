@@ -749,18 +749,20 @@ PUSHES = json.loads((Path(__file__).parent / "fixtures" / "cc2_canvas_6000.json"
 
 
 @pytest.fixture
-def cc2(env):
-    """Feeds the captured pushes, by name, through the CC2 driver and the wired
-    channel. The spools are the ones in slot 4 at the time."""
-    from printers.cc2 import CC2Connection
+def cc2(env, cc2_plugin):
+    """Feeds the captured pushes, by name, through the CC2 driver plugin and
+    the wired channel. The spools are the ones in slot 4 at the time."""
+    from printers import make_printer
 
     class _Msg:
         def __init__(self, data):
             self.topic = "elegoo/SN123/api_status"
             self.payload = json.dumps(data).encode()
 
-    p = CC2Connection("cc2", "10.0.0.5", "Test CC2")
-    p.connected, p._mqtt_serial, p._mqtt_client_id, p._mqtt_registered = True, "SN123", "cli1", True
+    p = make_printer("cc2", "cc2", "10.0.0.5", "Test CC2")
+    p.connected = True
+    p.driver._mqtt_serial, p.driver._mqtt_client_id, p.driver._mqtt_registered = (
+        "SN123", "cli1", True)
     p._update_filament_density = lambda: None
     channels.wire()
     env["index"].update({30: {"material": "PLA+", "color_hex": "000000", "archived": False},
@@ -769,7 +771,7 @@ def cc2(env):
     async def feed(*names):
         for name in names:
             push = next(x for x in PUSHES if x["what"].startswith(name + ":"))
-            await p._handle_mqtt_message(_Msg(push["message"]))
+            await p.driver._handle_mqtt_message(_Msg(push["message"]))
             await _drain()
     return feed
 

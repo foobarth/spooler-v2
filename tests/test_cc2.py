@@ -8,7 +8,7 @@ import pytest
 
 import features
 from notify import push
-from printers.cc2 import CC2Connection
+from printers import make_printer
 
 
 class _FakePayload:
@@ -25,14 +25,41 @@ class _FakeMessage:
         self.payload = _FakePayload(data)
 
 
+CC2_PLUGIN_ID = "spooler.printer.elegoo.cc2"
+
+
+def plugin_module(host):
+    return host.plugins[CC2_PLUGIN_ID].module
+
+
+def _apply(printer):
+    d = printer.driver
+    d._apply_cc2_status()
+    printer.status = d.status
+    printer.attrs = d.attrs
+    printer.phase = d.phase
+    printer.camera_url = d.camera_url
+    printer.camera_connected = d.camera_connected
+    printer._snapshot = None
+    pi = d.decoded_printinfo(printer.status)
+    if pi.get("RemainTime") is not None:
+        printer._note_remaining_estimate(pi.get("RemainTime"), pi.get("CurrentLayer"))
+
+
 @pytest.fixture
-def printer():
-    p = CC2Connection("pid1", "10.0.0.5", "Test CC2")
+def printer(cc2_plugin):
+    p = make_printer("cc2", "pid1", "10.0.0.5", "Test CC2")
     p.connected = True
-    p._mqtt_serial = "SN123"
-    p._mqtt_client_id = "cli1"
-    p._mqtt_registered = True
+    d = p.driver
+    d._mqtt_serial = "SN123"
+    d._mqtt_client_id = "cli1"
+    d._mqtt_registered = True
     return p
+
+
+@pytest.fixture
+def cc2_mod(cc2_plugin):
+    return plugin_module(cc2_plugin)
 
 
 async def _wait_until(condition, timeout: float = 2.0) -> None:
@@ -46,10 +73,10 @@ async def _wait_until(condition, timeout: float = 2.0) -> None:
 
 async def _await_read_back(printer) -> None:
     """Await the tracked read-back task instead of sleeping a fixed time."""
-    tasks = list(printer._read_tasks)
+    tasks = list(printer.driver._read_tasks)
     if tasks:
         await asyncio.gather(*tasks)
-    assert printer._read_tasks == set()
+    assert printer.driver._read_tasks == set()
 
 
 def test_protocol_reason_hint_none_without_error_code(printer):
@@ -57,13 +84,13 @@ def test_protocol_reason_hint_none_without_error_code(printer):
 
 
 def test_protocol_reason_hint_none_when_error_code_is_zero(printer):
-    printer._cc2_state["error_code"] = 0
+    printer.driver._cc2_state["error_code"] = 0
     assert printer._protocol_reason_hint() is None
 
 
 def test_protocol_reason_hint_surfaces_raw_code_only(printer):
-    printer._cc2_state["error_code"] = 42
-    printer._cc2_state["machine_status"] = {"sub_status": 2501}
+    printer.driver._cc2_state["error_code"] = 42
+    printer.driver._cc2_state["machine_status"] = {"sub_status": 2501}
     hint = printer._protocol_reason_hint()
     assert hint["code"] == 42
     assert hint["category"] == "unknown"  # never guessed -- not in error_codes.py
@@ -72,7 +99,7 @@ def test_protocol_reason_hint_surfaces_raw_code_only(printer):
 
 
 def test_protocol_reason_hint_resolves_known_error_code(printer):
-    printer._cc2_state["error_code"] = 704
+    printer.driver._cc2_state["error_code"] = 704
     hint = printer._protocol_reason_hint()
     assert hint["code"] == 704
     assert hint["category"] == "leveling"
@@ -82,8 +109,8 @@ def test_protocol_reason_hint_resolves_known_error_code(printer):
 def test_apply_cc2_status_maps_bed_preheating_sub_status_1906(printer):
     # Verified against Elegoo's own elegoo-link SDK -- 1906 was missing from
     # our sub_status table even though 1405/1096 (also preheating) were there.
-    printer._cc2_state["machine_status"] = {"sub_status": 1906}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"sub_status": 1906}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 15
 
 
@@ -94,28 +121,28 @@ def test_apply_cc2_status_maps_bed_preheating_sub_status_1906(printer):
     (2902, 20),  # auto-leveling
 ])
 def test_apply_cc2_status_maps_homing_and_leveling_sub_statuses(printer, sub_status, expected_code):
-    printer._cc2_state["machine_status"] = {"sub_status": sub_status}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"sub_status": sub_status}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == expected_code
 
 
 @pytest.mark.parametrize("mode,pct", [(0, 50), (1, 100), (2, 130), (3, 160)])
 def test_apply_cc2_status_reads_speed_from_speed_mode(printer, mode, pct):
-    printer._cc2_state["gcode_move"] = {"speed_mode": mode}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["gcode_move"] = {"speed_mode": mode}
+    _apply(printer)
     assert printer.status["SpeedFactor"] == pct
 
 
 def test_apply_cc2_status_reads_the_move_speed_in_mm_s(printer):
     # The firmware reports mm/min: 4800 is 80 mm/s, what the printer's display shows.
-    printer._cc2_state["gcode_move"] = {"speed_mode": 1, "speed": 4800}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["gcode_move"] = {"speed_mode": 1, "speed": 4800}
+    _apply(printer)
     assert printer.status["PrintSpeed"] == 80
 
 
 def test_apply_cc2_status_has_no_move_speed_when_the_frame_omits_it(printer):
-    printer._cc2_state["gcode_move"] = {"speed_mode": 1}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["gcode_move"] = {"speed_mode": 1}
+    _apply(printer)
     assert printer.status["PrintSpeed"] is None
 
 
@@ -123,14 +150,14 @@ def test_apply_cc2_status_has_no_move_speed_when_the_frame_omits_it(printer):
 def test_leftover_homing_or_leveling_sub_status_is_idle_when_printer_says_idle(printer, sub_status):
     # Seen live 2026-11-12 after a failed leveling (704): status 1 (idle) with
     # sub_status 2902 left behind kept the card stuck on "Leveling".
-    printer._cc2_state["machine_status"] = {"status": 1, "sub_status": sub_status}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 1, "sub_status": sub_status}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 0
 
 
 def test_leveling_on_its_own_still_shows_while_running(printer):
-    printer._cc2_state["machine_status"] = {"status": 5, "sub_status": 2901}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 5, "sub_status": 2901}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 20
 
 
@@ -139,11 +166,11 @@ def test_the_canonical_state_says_the_cc2_levels_during_auto_levelling(printer, 
     # #315/#325: warm-up timing reads "levelling" from the canonical state; the CC2's
     # own auto-levelling sub_status is what makes it true.
     printer.connected = True
-    printer._cc2_state["machine_status"] = {"status": 5, "sub_status": sub_status}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 5, "sub_status": sub_status}
+    _apply(printer)
     assert printer.to_dict()["levelling"] is True
-    printer._cc2_state["machine_status"] = {"sub_status": 1045}      # preheating
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"sub_status": 1045}      # preheating
+    _apply(printer)
     assert printer.to_dict()["levelling"] is False
 
 
@@ -156,8 +183,8 @@ async def test_error_code_captured_from_api_response_poll_path(printer):
         "elegoo/SN123/cli1/api_response",
         {"method": 1003, "result": {"machine_status": {"sub_status": 0}, "error_code": 7}},
     )
-    await printer._handle_mqtt_message(msg)
-    assert printer._cc2_state.get("error_code") == 7
+    await printer.driver._handle_mqtt_message(msg)
+    assert printer.driver._cc2_state.get("error_code") == 7
 
 
 @pytest.mark.asyncio
@@ -166,8 +193,8 @@ async def test_error_code_captured_from_api_status_push_path(printer):
         "elegoo/SN123/api_status",
         {"result": {"print_status": {"state": "printing"}, "error_code": 13}},
     )
-    await printer._handle_mqtt_message(msg)
-    assert printer._cc2_state.get("error_code") == 13
+    await printer.driver._handle_mqtt_message(msg)
+    assert printer.driver._cc2_state.get("error_code") == 13
 
 
 # ── external_device.camera ───────────────────────────────────────────────────
@@ -177,19 +204,19 @@ def test_camera_connected_defaults_to_unknown(printer):
 
 
 def test_camera_connected_true_when_reported(printer):
-    printer._cc2_state["external_device"] = {"camera": True}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["external_device"] = {"camera": True}
+    _apply(printer)
     assert printer.camera_connected is True
 
 
 def test_camera_connected_false_when_reported(printer):
-    printer._cc2_state["external_device"] = {"camera": False}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["external_device"] = {"camera": False}
+    _apply(printer)
     assert printer.camera_connected is False
 
 
 def test_camera_connected_stays_unknown_without_external_device(printer):
-    printer._apply_cc2_status()
+    _apply(printer)
     assert printer.camera_connected is None
 
 
@@ -206,7 +233,7 @@ async def test_device_attributes_captured_from_api_response(printer):
             "hostname": "CC_2",
         }},
     )
-    await printer._handle_mqtt_message(msg)
+    await printer.driver._handle_mqtt_message(msg)
     assert printer.attrs == {
         "Model":           "Centauri Carbon 2",
         "FirmwareVersion": "02.01.00.00",
@@ -216,8 +243,8 @@ async def test_device_attributes_captured_from_api_response(printer):
 
 
 def test_attrs_untouched_without_device_attribute_fields(printer):
-    printer._cc2_state["machine_status"] = {"sub_status": 0}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"sub_status": 0}
+    _apply(printer)
     assert printer.attrs == {}
 
 
@@ -226,8 +253,8 @@ def test_attrs_untouched_without_device_attribute_fields(printer):
 # spooler-cc2-research.md); they are NOT captured from the user's printer.
 
 def test_reason_hint_reads_exception_status_list(printer):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2502, "exception_status": [1260]}
-    printer._cc2_state["exception"] = {"exception_code": {"1260": {"time": 1760000000}}}
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2502, "exception_status": [1260]}
+    printer.driver._cc2_state["exception"] = {"exception_code": {"1260": {"time": 1760000000}}}
     hint = printer._protocol_reason_hint()
     assert hint["code"] == 1260
     assert hint["category"] == "filament_runout"
@@ -236,27 +263,27 @@ def test_reason_hint_reads_exception_status_list(printer):
 
 
 def test_reason_hint_prefers_known_code_and_keeps_action(printer):
-    printer._cc2_state["machine_status"] = {"exception_status": [9999999, 1241]}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": [9999999, 1241]}
     hint = printer._protocol_reason_hint()
     assert hint["code"] == 1241
     assert "PTFE" in hint["action"]
 
 
 def test_reason_hint_unknown_exception_code_stays_raw(printer):
-    printer._cc2_state["machine_status"] = {"exception_status": [4242]}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": [4242]}
     hint = printer._protocol_reason_hint()
     assert hint["code"] == 4242 and hint["category"] == "unknown" and hint["message"] == ""
 
 
 def test_stale_exception_dict_without_active_code_gives_no_hint(printer):
     # exception_code dict deep-merges and keeps old keys; only exception_status is current
-    printer._cc2_state["machine_status"] = {"exception_status": []}
-    printer._cc2_state["exception"] = {"exception_code": {"1260": {"time": 1}}}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": []}
+    printer.driver._cc2_state["exception"] = {"exception_code": {"1260": {"time": 1}}}
     assert printer._protocol_reason_hint() is None
 
 
 def test_command_result_error_code_is_not_a_printer_fault(printer):
-    printer._cc2_state["error_code"] = 1009  # "printer busy", a reply to a command
+    printer.driver._cc2_state["error_code"] = 1009  # "printer busy", a reply to a command
     assert printer._protocol_reason_hint() is None
 
 
@@ -266,8 +293,8 @@ async def test_exception_block_is_stored_from_status_push(printer):
         "elegoo/SN123/api_status",
         {"result": {"exception": {"exception_code": {"803": {"time": 5}}}}},
     )
-    await printer._handle_mqtt_message(msg)
-    assert printer._cc2_state["exception"]["exception_code"]["803"]["time"] == 5
+    await printer.driver._handle_mqtt_message(msg)
+    assert printer.driver._cc2_state["exception"]["exception_code"]["803"]["time"] == 5
 
 
 @pytest.mark.parametrize("ms_status,expected", [
@@ -279,15 +306,15 @@ async def test_exception_block_is_stored_from_status_push(printer):
     (1, 0),    # idle stays idle
 ])
 def test_machine_status_maps_to_display_codes(printer, ms_status, expected):
-    printer._cc2_state["machine_status"] = {"status": ms_status, "sub_status": 0}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": ms_status, "sub_status": 0}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == expected
 
 
 def test_machine_status_does_not_override_active_print(printer):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 10, "remaining_time_sec": 100}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 10, "remaining_time_sec": 100}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 3
 
 
@@ -296,10 +323,10 @@ def test_total_layer_falls_back_to_the_sliced_layer_count(printer):
     # (only the full 1002 frame does — CC2_INTEGRATION.md §4b), so HA showed a
     # flat 0. The sliced layer count from the file metadata (method 1046)
     # fills the gap; verified live: 357 layers at 56 % ≈ the 666-layer file.
-    printer._expected_total_layer = 666
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 10,
+    printer.driver._expected_total_layer = 666
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 10,
                                           "remaining_time_sec": 100, "current_layer": 357}
-    printer._apply_cc2_status()
+    _apply(printer)
     assert printer.status["PrintInfo"]["CurrentLayer"] == 357
     assert printer.status["PrintInfo"]["TotalLayer"] == 666
     assert printer.to_dict()["total_layer"] == 666
@@ -320,15 +347,15 @@ def test_total_layer_falls_back_to_the_sliced_layer_count(printer):
     (1, 0, ""),
 ])
 def test_phase_label_for_busy_states(printer, ms, sub, expected_phase):
-    printer._cc2_state["machine_status"] = {"status": ms, "sub_status": sub}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": ms, "sub_status": sub}
+    _apply(printer)
     assert printer.phase == expected_phase
 
 
 def test_phase_empty_while_printing_and_in_to_dict(printer):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 10, "remaining_time_sec": 100}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 10, "remaining_time_sec": 100}
+    _apply(printer)
     assert printer.phase == ""
     assert printer.to_dict()["phase"] is None
 
@@ -342,42 +369,42 @@ def test_phase_empty_while_printing_and_in_to_dict(printer):
     (2901, 20, "Leveling"),
 ])
 def test_pre_print_phases_win_over_printing_state_while_duration_is_zero(printer, sub, expected_code, expected_phase):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": sub}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 2989}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": sub}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 2989}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == expected_code
     assert printer.phase == expected_phase
     assert printer.to_dict()["state"] == "preparing"
 
 
 def test_actual_printing_stays_printing_once_extruding(printer):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 120, "remaining_time_sec": 2800}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 120, "remaining_time_sec": 2800}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 3 and printer.to_dict()["state"] == "printing"
 
 
 def test_midprint_reheat_keeps_printing_state_but_shows_phase(printer):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 1045}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 900, "remaining_time_sec": 2000}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 1045}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 900, "remaining_time_sec": 2000}
+    _apply(printer)
     assert printer.to_dict()["state"] == "printing" and printer.phase == "Heating nozzle"
 
 
 def test_unknown_sub_status_before_extrusion_is_preparing_not_printing(printer, capsys):
     # sub_status 1066 was observed with print_duration 0 during bed leveling.
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 1066}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 2989}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 1066}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 2989}
+    _apply(printer)
     assert printer.to_dict()["state"] == "preparing"
-    printer._apply_cc2_status()   # logged only once
+    _apply(printer)   # logged only once
     assert capsys.readouterr().out.count("1066") == 1
 
 
 def test_known_extruding_sub_status_with_zero_duration_still_printing(printer):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 100}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 100}
+    _apply(printer)
     assert printer.to_dict()["state"] == "printing"
 
 
@@ -393,35 +420,34 @@ def _run(coro):
 
 
 def test_another_clients_registration_does_not_count_as_ours(printer):
-    printer._mqtt_registered = False
-    _run(printer._handle_mqtt_message(_reg("1_PC_4242")))
-    assert printer._mqtt_registered is False
+    printer.driver._mqtt_registered = False
+    _run(printer.driver._handle_mqtt_message(_reg("1_PC_4242")))
+    assert printer.driver._mqtt_registered is False
 
 
 def test_our_own_registration_counts(printer, monkeypatch):
-    printer._mqtt_registered = False
+    printer.driver._mqtt_registered = False
     sent = []
 
     async def fake_send(cmd, data=None):
         sent.append(cmd)
         return True
     monkeypatch.setattr(printer, "send_cmd", fake_send)
-    _run(printer._handle_mqtt_message(_reg("cli1")))
-    assert printer._mqtt_registered is True and 1002 in sent
+    _run(printer.driver._handle_mqtt_message(_reg("cli1")))
+    assert printer.driver._mqtt_registered is True and 1002 in sent
 
 
 def test_answer_resets_the_unanswered_counter(printer):
-    printer._unanswered = 5
-    _run(printer._handle_mqtt_message(_FakeMessage("elegoo/SN123/cli1/api_response", {"method": 1029, "result": {"error_code": 0}})))
-    assert printer._unanswered == 0
+    printer.driver._unanswered = 5
+    _run(printer.driver._handle_mqtt_message(_FakeMessage("elegoo/SN123/cli1/api_response", {"method": 1029, "result": {"error_code": 0}})))
+    assert printer.driver._unanswered == 0
 
 
 # ── liveness: a powered-off printer leaves the TCP socket open (#20) ──────────
 
-async def test_the_mqtt_client_uses_a_keepalive_short_enough_for_a_power_cut(monkeypatch):
+async def test_the_mqtt_client_uses_a_keepalive_short_enough_for_a_power_cut(cc2_mod, monkeypatch):
     """paho closes a dead socket only after two full keepalives, so the default
     60 s means ~2 min of a stale "connected" (#20)."""
-    import printers.cc2 as cc2_mod
     captured = {}
 
     class _Client:
@@ -448,7 +474,7 @@ async def test_the_mqtt_client_uses_a_keepalive_short_enough_for_a_power_cut(mon
             return empty()
 
     monkeypatch.setattr(cc2_mod.aiomqtt, "Client", _Client)
-    p = CC2Connection("p1", "127.0.0.1", "Bench")
+    p = make_printer("cc2", "p1", "127.0.0.1", "Bench")
 
     async def no_broadcast():
         pass
@@ -466,13 +492,13 @@ def test_reregister_publishes_a_new_request(printer):
     class _Client:
         async def publish(self, topic, payload):
             published.append((topic, json.loads(payload)))
-    printer._mqtt_client = _Client()
-    old = printer._mqtt_request_id
-    _run(printer._reregister())
+    printer.driver._mqtt_client = _Client()
+    old = printer.driver._mqtt_request_id
+    _run(printer.driver._reregister())
     topic, body = published[0]
     assert topic == "elegoo/SN123/api_register"
     assert body["client_id"] == "cli1" and body["request_id"] != old
-    assert printer._mqtt_registered is False and printer._unanswered == 0
+    assert printer.driver._mqtt_registered is False and printer.driver._unanswered == 0
 
 
 def test_cc1_status_20_is_leveling_not_heating(cc1_plugin):
@@ -487,41 +513,41 @@ def test_cc1_status_20_is_leveling_not_heating(cc1_plugin):
 def test_zero_duration_at_the_end_of_a_print_does_not_hide_the_end(printer):
     """Regression: the TPU print on a real CC2 never reached history because, as it wrapped up,
     state stayed 'printing' with duration 0, which showed as 'preparing' and so the end wasn't seen."""
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 800, "remaining_time_sec": 10}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 800, "remaining_time_sec": 10}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 3
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2999}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 0}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2999}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 0}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 3          # still the same print, not "preparing"
-    printer._cc2_state["print_status"] = {"state": "", "print_duration": 0, "remaining_time_sec": 0}
-    printer._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["print_status"] = {"state": "", "print_duration": 0, "remaining_time_sec": 0}
+    printer.driver._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 0
     # and the next print's heating is "preparing" again
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 1045}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 900}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 1045}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 0, "remaining_time_sec": 900}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 15
 
 def test_phase_is_blank_when_the_printer_is_offline(printer):
-    printer._cc2_state["machine_status"] = {"status": 5, "sub_status": 2901}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 5, "sub_status": 2901}
+    _apply(printer)
     assert printer.to_dict()["phase"] == "Leveling"
     printer.connected = False
     assert printer.to_dict()["phase"] is None and printer.to_dict()["state"] == "offline"
 
 
 def _progress_state(printer, ms_progress, state="printing", sub_status=0):
-    printer._cc2_state["print_status"] = {
+    printer.driver._cc2_state["print_status"] = {
         "state": state, "print_duration": 126, "remaining_time_sec": 300,
     }
     ms = {"sub_status": sub_status}
     if ms_progress is not None:
         ms["progress"] = ms_progress
-    printer._cc2_state["machine_status"] = ms
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = ms
+    _apply(printer)
     return printer.status["PrintInfo"]["CurrentTicks"]
 
 
@@ -559,7 +585,7 @@ def quiet_emit(monkeypatch):
 
 
 def test_standalone_fault_noticed_while_idle(printer, quiet_emit):
-    printer._cc2_state["machine_status"] = {"exception_status": [704]}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": [704]}
     printer._check_standalone_fault("idle")
     assert printer.standalone_fault["code"] == "704"
     assert printer.standalone_fault["message"] == "Leveling failed. Please try again."
@@ -571,16 +597,16 @@ def test_standalone_fault_noticed_while_idle(printer, quiet_emit):
 
 
 def test_standalone_fault_does_not_renotify_the_same_code(printer, quiet_emit):
-    printer._cc2_state["machine_status"] = {"exception_status": [704]}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": [704]}
     printer._check_standalone_fault("idle")
     printer._check_standalone_fault("idle")
     assert len(quiet_emit) == 1
 
 
 def test_standalone_fault_clears_once_resolved(printer, quiet_emit):
-    printer._cc2_state["machine_status"] = {"exception_status": [704]}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": [704]}
     printer._check_standalone_fault("idle")
-    printer._cc2_state["machine_status"] = {"exception_status": []}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": []}
     printer._check_standalone_fault("idle")
     assert printer.standalone_fault is None
 
@@ -588,7 +614,7 @@ def test_standalone_fault_clears_once_resolved(printer, quiet_emit):
 def test_standalone_fault_ignored_during_print_flow_states(printer, quiet_emit):
     # Already covered by the normal print-flow reason (_update_state_reason);
     # this channel must stay out of the way.
-    printer._cc2_state["machine_status"] = {"exception_status": [704]}
+    printer.driver._cc2_state["machine_status"] = {"exception_status": [704]}
     for display_state in ("printing", "pausing", "paused", "stopping", "cancelled", "error"):
         printer._check_standalone_fault(display_state)
     assert printer.standalone_fault is None
@@ -635,7 +661,7 @@ def _start_with(printer, monkeypatch, slot_map):
         sent.append((cmd, data))
         return True
     monkeypatch.setattr(printer, "send_cmd", fake_send)
-    printer._cc2_state["canvas_info"] = {"canvas_list": [
+    printer.driver._cc2_state["canvas_info"] = {"canvas_list": [
         {"canvas_id": 0, "connected": 1, "tray_list": [{"tray_id": 0}, {"tray_id": 1}, {"tray_id": 2}, {"tray_id": 3}]}]}
     _run(printer.start_print_file("a.gcode", print_opts={"slot_map": slot_map}))
     return sent[0][1]["config"]
@@ -672,7 +698,7 @@ def _auto_start(printer, monkeypatch, meta, trays, filename="plate.gcode", opts=
         return True
     monkeypatch.setattr(printer, "send_cmd", fake_send)
     monkeypatch.setattr(gcode, "cached_meta", lambda name: meta if name == filename else {})
-    printer._cc2_state["canvas_info"] = _canvas(*trays)
+    printer.driver._cc2_state["canvas_info"] = _canvas(*trays)
     ok = _run(printer.start_print_file(filename, print_opts=opts))
     return ok, sent
 
@@ -684,7 +710,7 @@ def test_start_print_maps_a_single_loaded_canvas_slot_when_no_map_is_sent(printe
         (2, 1, "PETG", "#D3EFFF"), (3, 0, "PLA", "#FFFFFF")])
     assert ok is True
     assert sent[0][1]["config"]["slot_map"] == [{"t": 0, "canvas_id": 0, "tray_id": 2}]
-    assert printer.start_error == ""
+    assert printer.driver.start_error == ""
 
 
 def test_start_print_maps_each_tool_to_its_unique_loaded_slot(printer, monkeypatch):
@@ -702,7 +728,7 @@ def test_start_print_refuses_an_ambiguous_canvas_mapping_instead_of_using_no_map
     ok, sent = _auto_start(printer, monkeypatch, meta, [
         (0, 1, "PLA", "#000000"), (1, 1, "PLA", "#101010")])
     assert ok is False and sent == []
-    assert "Canvas slot" in printer.start_error and "Print dialog" in printer.start_error
+    assert "Canvas slot" in printer.driver.start_error and "Print dialog" in printer.driver.start_error
 
 
 def test_start_print_refuses_when_no_loaded_slot_matches_the_file(printer, monkeypatch):
@@ -710,7 +736,7 @@ def test_start_print_refuses_when_no_loaded_slot_matches_the_file(printer, monke
     ok, sent = _auto_start(printer, monkeypatch, meta, [
         (0, 1, "PLA", "#F6F6F6"), (1, 1, "PLA", "#000000")])
     assert ok is False and sent == []
-    assert "Canvas slot" in printer.start_error
+    assert "Canvas slot" in printer.driver.start_error
 
 
 def test_start_print_maps_a_file_without_metadata_to_the_only_loaded_slot(printer, monkeypatch):
@@ -752,8 +778,8 @@ def test_start_print_leveling_sets_both_firmware_flags(printer, monkeypatch, lev
     assert cfg["printer_check"] is leveling
 
 
-def test_fan_speeds_are_reported_as_percent():
-    from printers.cc2 import _fan_percents
+def test_fan_speeds_are_reported_as_percent(cc2_mod):
+    _fan_percents = cc2_mod._fan_percents
     assert _fan_percents({"fan": {"speed": 255}, "aux_fan": {"speed": 0.5}, "box_fan": {"speed": 0}}) == \
         {"part": 100, "aux": 50, "chamber": 0}
     assert _fan_percents({"fan": {"speed": 128}, "box_fan": {}}) == {"part": 50}
@@ -764,14 +790,14 @@ def test_filament_estimate_never_goes_back_when_time_left_is_raised(printer):
     # time done. When the printer raised its time-left estimate the figure fell
     # (71503 -> 59153 mm) and was read as a counter reset, nearly doubling the
     # deduction.
-    printer._expected_filament_g = 100.0
-    printer._prev_state_str = "printing"
-    printer._cc2_state["machine_status"] = {"sub_status": 0}
+    printer.driver._expected_filament_g = 100.0
+    printer.driver._prev_state_str = "printing"
+    printer.driver._cc2_state["machine_status"] = {"sub_status": 0}
 
     def at(duration, remaining):
-        printer._cc2_state["print_status"] = {"state": "printing", "print_duration": duration,
+        printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": duration,
                                               "remaining_time_sec": remaining}
-        printer._apply_cc2_status()
+        _apply(printer)
         return printer.status["PrintInfo"]["TotalExtrusion"]
 
     before = at(6000, 4000)                         # 60 % of the time
@@ -784,10 +810,10 @@ def _merge_frame(printer, ps=None, ms=None):
     frame's dicts into the accumulated state, then apply. Tests must not
     replace the dicts — a partial frame leaves the other keys in place."""
     if ps is not None:
-        printer._cc2_state.setdefault("print_status", {}).update(ps)
+        printer.driver._cc2_state.setdefault("print_status", {}).update(ps)
     if ms is not None:
-        printer._cc2_state.setdefault("machine_status", {}).update(ms)
-    printer._apply_cc2_status()
+        printer.driver._cc2_state.setdefault("machine_status", {}).update(ms)
+    _apply(printer)
     return printer.status["PrintInfo"]["Status"]
 
 
@@ -798,7 +824,7 @@ def test_terminal_state_wins_over_a_transient_sub_status(printer):
     assert _merge_frame(printer, ps={"state": "printing", "print_duration": 1700,
                                      "remaining_time_sec": 180},
                         ms={"status": 2, "sub_status": 2075}) == 3
-    printer._cc2_state["machine_status"]["sub_status"] = 2501   # a pausing transient lingers
+    printer.driver._cc2_state["machine_status"]["sub_status"] = 2501   # a pausing transient lingers
     assert _merge_frame(printer, ps={"state": "complete", "print_duration": 1784,
                                      "remaining_time_sec": 0,
                                      "total_duration": 1859},
@@ -849,21 +875,21 @@ async def test_preheat_aborted_start_does_not_debit_the_previous_print(printer, 
     monkeypatch.setattr(base_mod, "get_spool_density", lambda printer_id: 1.24)
 
     def frame(ps, ms):
-        printer._cc2_state["print_status"] = ps
-        printer._cc2_state["machine_status"] = ms
-        printer._apply_cc2_status()
+        printer.driver._cc2_state["print_status"] = ps
+        printer.driver._cc2_state["machine_status"] = ms
+        _apply(printer)
 
     # Print A: a real print, method-1046 metadata arrives so the time-share
     # estimate is live, and it accumulates a figure.
-    printer._current_filename = "a.gcode"
+    printer.driver._current_filename = "a.gcode"
     frame({"state": "printing", "print_duration": 600, "remaining_time_sec": 400},
           {"status": 2, "sub_status": 0})
     await printer._check_print_transition()          # start: fresh accounting
-    printer._expected_filament_g = 100.0             # metadata arrives mid-print
+    printer.driver._expected_filament_g = 100.0             # metadata arrives mid-print
     frame({"state": "printing", "print_duration": 900, "remaining_time_sec": 100},
           {"status": 2, "sub_status": 0})
     await printer._check_print_transition()          # 90 %: the snapshot fills
-    assert printer._last_active_filament_mm > 0
+    assert printer.driver._last_active_filament_mm > 0
 
     # Print A is cancelled before finishing.
     frame({"state": "", "print_duration": 0, "remaining_time_sec": 0},
@@ -875,7 +901,7 @@ async def test_preheat_aborted_start_does_not_debit_the_previous_print(printer, 
     # Print B: pre-heat only. print_status.state stays "" the whole time —
     # no state:"printing" transition, so no counter reset happens — and the
     # pre-heat is cancelled before anything is extruded.
-    printer._current_filename = "b.gcode"
+    printer.driver._current_filename = "b.gcode"
     frame({"state": "", "print_duration": 0, "remaining_time_sec": 900},
           {"status": 2, "sub_status": 1045})         # heating nozzle
     await printer._check_print_transition()          # classified as a print start
@@ -893,11 +919,10 @@ async def test_preheat_aborted_start_does_not_debit_the_previous_print(printer, 
     assert phantom[0]["end_state"] == "cancelled"
 
 
-async def test_cc2_outage_lines_log_once_while_the_printer_is_off(monkeypatch, capsys):
+async def test_cc2_outage_lines_log_once_while_the_printer_is_off(cc2_mod, monkeypatch, capsys):
     """Two failed connect() calls must log the outage lines once, not per
     attempt — the socket layer is stubbed (a refused loopback is not
     guaranteed on this host), the connect path's logging is real."""
-    import printers.cc2 as cc2_mod
 
     class _Refusing:
         def __init__(self, **kwargs):
@@ -910,7 +935,7 @@ async def test_cc2_outage_lines_log_once_while_the_printer_is_off(monkeypatch, c
             return False
 
     monkeypatch.setattr(cc2_mod.aiomqtt, "Client", _Refusing)
-    p = CC2Connection("p1", "127.0.0.1", "Bench")
+    p = make_printer("cc2", "p1", "127.0.0.1", "Bench")
     p.connected = False
     await p.connect()
     await p.connect()
@@ -926,14 +951,14 @@ def test_a_large_time_left_revision_is_logged_with_its_layer(printer, caplog):
     import logging
 
     caplog.set_level(logging.INFO)
-    printer._cc2_state["print_status"] = {"state": "printing", "remaining_time_sec": 60,
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "remaining_time_sec": 60,
                                           "current_layer": 301, "print_duration": 9000}
-    printer._apply_cc2_status()
+    _apply(printer)
     assert "jumped" not in caplog.text
 
-    printer._cc2_state["print_status"] = {"state": "printing", "remaining_time_sec": 1320,
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "remaining_time_sec": 1320,
                                           "current_layer": 306, "print_duration": 9500}
-    printer._apply_cc2_status()
+    _apply(printer)
     assert "time-left estimate jumped 60 s -> 1320 s" in caplog.text
     assert "at layer 306" in caplog.text
 
@@ -954,20 +979,19 @@ GCODE = (b"; HEADER_BLOCK_START\n; estimated printing time (normal mode) = 10m 0
 
 
 @pytest.fixture
-def fetches(monkeypatch):
-    import uploads
+def fetches(cc2_mod, monkeypatch):
     calls = []
 
     def fake(host, port, filename, token, dest, **kw):
         calls.append((host, port, filename, token))
         dest.write_bytes(GCODE)
         return len(GCODE)
-    monkeypatch.setattr(uploads, "get_file_from_cc2", fake)
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", fake)
     return calls
 
 
 def idle(p):
-    p._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
+    p.driver._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
 
 
 @pytest.mark.asyncio
@@ -975,6 +999,7 @@ async def test_a_file_spooler_never_saw_is_read_back_and_its_pauses_learned(prin
     import gcode
     idle(printer)
     printer.access_code = "9999"
+    printer.sync_driver_config()
     assert gcode.cached_meta("plate.gcode") == {}
     assert await printer.learn_file("plate.gcode")
     assert fetches == [("10.0.0.5", 80, "plate.gcode", "9999")]
@@ -983,7 +1008,7 @@ async def test_a_file_spooler_never_saw_is_read_back_and_its_pauses_learned(prin
 
 @pytest.mark.asyncio
 async def test_a_busy_printer_or_a_known_file_is_left_alone(printer, fetches):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}
     assert not await printer.learn_file("plate.gcode")
     idle(printer)
     assert await printer.learn_file("plate.gcode")
@@ -992,14 +1017,14 @@ async def test_a_busy_printer_or_a_known_file_is_left_alone(printer, fetches):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_read_is_not_retried_at_once(printer, monkeypatch):
+async def test_a_failed_read_is_not_retried_at_once(printer, cc2_mod, monkeypatch):
     import uploads
     calls = []
 
     def silent(*a, **kw):
         calls.append(1)
         raise uploads.UploadError("The printer did not answer")
-    monkeypatch.setattr(uploads, "get_file_from_cc2", silent)
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", silent)
     idle(printer)
     assert not await printer.learn_file("plate.gcode")
     assert not await printer.learn_file("plate.gcode")
@@ -1007,9 +1032,8 @@ async def test_a_failed_read_is_not_retried_at_once(printer, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_start_waits_for_a_read_in_progress(printer, monkeypatch):
+async def test_a_start_waits_for_a_read_in_progress(printer, cc2_mod, monkeypatch):
     import threading
-    import uploads
     release, entered, order = threading.Event(), threading.Event(), []
 
     def slow(host, port, filename, token, dest, **kw):
@@ -1018,7 +1042,7 @@ async def test_a_start_waits_for_a_read_in_progress(printer, monkeypatch):
         order.append("read done")
         dest.write_bytes(GCODE)
         return len(GCODE)
-    monkeypatch.setattr(uploads, "get_file_from_cc2", slow)
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", slow)
 
     async def send(cmd, data=None):
         order.append(f"cmd {cmd}")
@@ -1039,23 +1063,23 @@ async def test_a_start_waits_for_a_read_in_progress(printer, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_file_printed_straight_from_the_slicer_is_read_back_once_the_printer_is_idle(printer, fetches):
     import gcode
-    printer._cc2_state["print_status"] = {"state": "printing", "filename": "plate.gcode"}
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "filename": "plate.gcode"}
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}
+    _apply(printer)
     await _await_read_back(printer)
     assert fetches == []                                   # busy: not now
 
-    printer._cc2_state["print_status"] = {"state": "complete", "filename": "plate.gcode"}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["print_status"] = {"state": "complete", "filename": "plate.gcode"}
+    _apply(printer)
     await _await_read_back(printer)
     assert fetches == []                                   # still not idle
 
     idle(printer)
-    printer._apply_cc2_status()
+    _apply(printer)
     await _await_read_back(printer)
     assert [f[2] for f in fetches] == ["plate.gcode"]
     assert gcode.cached_meta("plate.gcode")["pauses"]
-    printer._apply_cc2_status()
+    _apply(printer)
     await _await_read_back(printer)
     assert len(fetches) == 1                               # once
 
@@ -1086,16 +1110,16 @@ async def test_a_read_that_waited_behind_a_start_does_not_ask_a_busy_printer(pri
     idle(printer)
 
     async def send(cmd, data=None):
-        printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}   # printing now
+        printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}   # printing now
         return True
     printer.send_cmd = send
-    async with printer._read_lock:                       # a start holds the printer
+    async with printer.driver._read_lock:                       # a start holds the printer
         learning = asyncio.create_task(printer.learn_file("other.gcode"))
         await asyncio.sleep(0)
-        await printer._start_print_file("plate.gcode")
+        await printer.driver._start_print_file("plate.gcode")
     assert not await learning
     assert fetches == []
-    assert "other.gcode" not in printer._read_failed      # not a failure: tried again later
+    assert "other.gcode" not in printer.driver._read_failed      # not a failure: tried again later
 
 
 @pytest.mark.asyncio
@@ -1154,14 +1178,13 @@ async def test_a_start_of_a_file_spooler_never_saw_reads_it_first(printer, fetch
 
 
 @pytest.mark.asyncio
-async def test_an_upload_waits_for_a_read_in_progress(printer, monkeypatch, tmp_path):
+async def test_an_upload_waits_for_a_read_in_progress(printer, cc2_mod, monkeypatch, tmp_path):
     import asyncio
-    import uploads
     order = []
-    monkeypatch.setattr(uploads, "put_file_chunked", lambda *a, **kw: order.append("upload") or {})
+    monkeypatch.setattr(cc2_mod, "put_file_chunked", lambda *a, **kw: order.append("upload") or {})
     src = tmp_path / "a.gcode"
     src.write_bytes(GCODE)
-    async with printer._read_lock:
+    async with printer.driver._read_lock:
         up = asyncio.create_task(printer.upload_file(src, "a.gcode"))
         await asyncio.sleep(0)
         order.append("read done")
@@ -1175,14 +1198,14 @@ TIMED = (b"; HEADER_BLOCK_START\n; estimated printing time (normal mode) = 3m 0s
 
 
 @pytest.mark.asyncio
-async def test_a_file_read_back_is_known_exactly_as_its_uploaded_copy(printer, monkeypatch, tmp_path):
+async def test_a_file_read_back_is_known_exactly_as_its_uploaded_copy(printer, cc2_mod, monkeypatch, tmp_path):
     import gcode
     import uploads
 
     def fake(host, port, filename, token, dest, **kw):
         dest.write_bytes(TIMED)
         return len(TIMED)
-    monkeypatch.setattr(uploads, "get_file_from_cc2", fake)
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", fake)
     idle(printer)
     assert await printer.learn_file("fetched.gcode")
     copy = tmp_path / "uploaded.gcode"
@@ -1197,9 +1220,9 @@ async def test_a_file_read_back_is_known_exactly_as_its_uploaded_copy(printer, m
 # ── missing vs zero readings at the driver layer (#190) ─────────────────────
 
 def test_apply_cc2_status_absent_source_values_are_null(printer):
-    printer._cc2_state["print_status"] = {"state": "printing"}
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["print_status"] = {"state": "printing"}
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    _apply(printer)
     pi = printer.status["PrintInfo"]
     assert pi["CurrentLayer"] is None and pi["TotalLayer"] is None
     assert pi["RemainTime"] is None
@@ -1224,7 +1247,7 @@ def test_apply_cc2_status_absent_source_values_are_null(printer):
 
 
 def test_apply_cc2_status_explicit_zero_stays_zero(printer):
-    printer._cc2_state = {
+    printer.driver._cc2_state = {
         "print_status": {"state": "complete", "print_duration": 0, "remaining_time_sec": 0,
                          "current_layer": 0, "total_layer": 0},
         "machine_status": {"status": 2, "sub_status": 0},
@@ -1234,7 +1257,7 @@ def test_apply_cc2_status_explicit_zero_stays_zero(printer):
         "fans": {"fan": {"speed": 0}, "aux_fan": {"speed": 0}, "box_fan": {"speed": 0}},
         "gcode_move": {"speed_factor": 0},
     }
-    printer._apply_cc2_status()
+    _apply(printer)
     pi = printer.status["PrintInfo"]
     assert pi["CurrentLayer"] == 0 and pi["TotalLayer"] == 0
     assert pi["PrintTime"] == 0 and pi["RemainTime"] == 0
@@ -1253,14 +1276,14 @@ def test_apply_cc2_status_explicit_zero_stays_zero(printer):
 
 
 def test_missing_remaining_time_falls_back_to_the_slicers_duration(printer):
-    printer._prev_state_str = "printing"
-    printer._expected_print_time_s = 100
-    printer._expected_filament_g = 100.0
-    printer._cc2_state["print_status"] = {
+    printer.driver._prev_state_str = "printing"
+    printer.driver._expected_print_time_s = 100
+    printer.driver._expected_filament_g = 100.0
+    printer.driver._cc2_state["print_status"] = {
         "state": "printing", "print_duration": 50, "current_layer": 5,
     }
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    _apply(printer)
     pi = printer.status["PrintInfo"]
     assert pi["RemainTime"] == 50
     assert pi["TotalExtrusion"] == pytest.approx(
@@ -1268,43 +1291,43 @@ def test_missing_remaining_time_falls_back_to_the_slicers_duration(printer):
 
 
 def test_zero_remaining_time_while_printing_uses_the_slicer_estimate(printer):
-    printer._prev_state_str = "printing"
-    printer._expected_print_time_s = 100
-    printer._cc2_state["print_status"] = {
+    printer.driver._prev_state_str = "printing"
+    printer.driver._expected_print_time_s = 100
+    printer.driver._cc2_state["print_status"] = {
         "state": "printing", "print_duration": 50, "remaining_time_sec": 0,
     }
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    _apply(printer)
     assert printer.status["PrintInfo"]["RemainTime"] == 50
 
 
 def test_zero_remaining_time_while_printing_is_null_without_an_estimate(printer):
-    printer._prev_state_str = "printing"
-    printer._cc2_state["print_status"] = {
+    printer.driver._prev_state_str = "printing"
+    printer.driver._cc2_state["print_status"] = {
         "state": "printing", "print_duration": 50, "remaining_time_sec": 0,
     }
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    _apply(printer)
     assert printer.status["PrintInfo"]["RemainTime"] is None
 
 
 def test_idle_frame_clears_the_last_print_time(printer):
-    printer._cc2_state["print_status"] = {
+    printer.driver._cc2_state["print_status"] = {
         "state": "complete", "print_duration": 1784, "remaining_time_sec": 0,
     }
-    printer._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": 1, "sub_status": 0}
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 9
-    printer._cc2_state["print_status"]["state"] = ""
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["print_status"]["state"] = ""
+    _apply(printer)
     assert printer.status["PrintInfo"]["Status"] == 0
     assert printer.status["PrintInfo"]["PrintTime"] == 0
 
 
 def test_total_layer_explicit_zero_is_not_replaced_by_the_expected_count(printer):
-    printer._expected_total_layer = 666
-    printer._cc2_state["print_status"] = {"state": "printing", "current_layer": 0, "total_layer": 0}
-    printer._apply_cc2_status()
+    printer.driver._expected_total_layer = 666
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "current_layer": 0, "total_layer": 0}
+    _apply(printer)
     assert printer.status["PrintInfo"]["TotalLayer"] == 0
 # ── Startup frames must not finish a print that is still running ─────────────
 
@@ -1321,7 +1344,7 @@ async def test_partial_startup_response_does_not_orphan_the_saved_running_print(
     printaccount.save_active("pid1", saved)
 
     # Method 1001 (device attributes) arrives first and carries no print_status.
-    await printer._handle_mqtt_message(_FakeMessage(
+    await printer.driver._handle_mqtt_message(_FakeMessage(
         "elegoo/SN123/cli1/api_response",
         {"method": 1001, "result": {
             "machine_model": "Centauri Carbon 2",
@@ -1333,7 +1356,7 @@ async def test_partial_startup_response_does_not_orphan_the_saved_running_print(
     assert printer._acct is None
 
     # The full state arrives: the same print is still printing and must resume.
-    await printer._handle_mqtt_message(_FakeMessage(
+    await printer.driver._handle_mqtt_message(_FakeMessage(
         "elegoo/SN123/cli1/api_response",
         {"method": 1002, "result": {
             "print_status": {"state": "printing", "print_duration": 100,
@@ -1346,25 +1369,25 @@ async def test_partial_startup_response_does_not_orphan_the_saved_running_print(
 
 
 @pytest.mark.asyncio
-async def test_file_estimate_uses_the_slicer_density_when_spoolman_is_down(tmp_path, monkeypatch):
+async def test_file_estimate_uses_the_slicer_density_when_spoolman_is_down(tmp_path, monkeypatch, cc2_plugin):
     """The expected grams from method 1046 must convert to mm at the same
     density the print once pinned, not the printer's stale 1.24 default."""
     import gcode
     f = tmp_path / "g.gcode"
     f.write_text("; filament_density = 1.3\n")
     gcode.meta_for_file(f, "g.gcode")
-    p = CC2Connection("pid1", "10.0.0.5", "Test CC2")
+    p = make_printer("cc2", "pid1", "10.0.0.5", "Test CC2")
     p.connected = True
     p.filament_density = 1.24
-    p._current_filename = "g.gcode"
-    p._prev_state_str = "printing"
-    p._expected_filament_g = 77.46
-    p._cc2_state["print_status"] = {
+    p.driver._current_filename = "g.gcode"
+    p.driver._prev_state_str = "printing"
+    p.driver._expected_filament_g = 77.46
+    p.driver._cc2_state["print_status"] = {
         "state": "printing", "print_duration": 50, "remaining_time_sec": 50,
         "filename": "g.gcode",
     }
-    p._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    p._apply_cc2_status()
+    p.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    _apply(p)
     import math
     expected_mm = 77.46 * 10.0 / (math.pi * 0.0875 ** 2 * 1.3)
     assert p.status["PrintInfo"]["TotalExtrusion"] == pytest.approx(expected_mm / 2)
@@ -1376,21 +1399,21 @@ async def test_file_estimate_uses_the_slicer_density_when_spoolman_is_down(tmp_p
 # unknown then (#190), not the slicer's leftover.
 
 def _frame(printer, duration, remaining):
-    printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
-    printer._cc2_state["print_status"] = {"state": "printing", "print_duration": duration,
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 2075}
+    printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": duration,
                                           "remaining_time_sec": remaining}
-    printer._apply_cc2_status()
+    _apply(printer)
     return printer.to_dict()["time_remaining"]
 
 
 @pytest.mark.parametrize("duration", [3100, 0])
 def test_the_end_burst_does_not_make_the_time_left_jump_back_up(printer, duration):
     assert _frame(printer, 10, 3500) == 3500          # print start: the printer's own figure
-    printer._expected_print_time_s = 3600             # the slicer planned an hour
+    printer.driver._expected_print_time_s = 3600             # the slicer planned an hour
     assert _frame(printer, 3000, 90) == 90            # it ran faster: 90 s left
     assert _frame(printer, duration, 0) is None       # the burst: unknown, not 500 s or the whole hour again
 
 
 def test_the_slicer_estimate_still_fills_in_before_the_printer_reports_a_time(printer):
-    printer._expected_print_time_s = 3600
+    printer.driver._expected_print_time_s = 3600
     assert _frame(printer, 60, 0) == 3540

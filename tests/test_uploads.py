@@ -186,16 +186,15 @@ def test_file_upload_feature_registered_and_gates_handler():
     assert err is not None and err.status_code == 403
 
 
-def test_supports_upload_flags(cc1_plugin, prusa_plugin, moonraker_plugin):
+def test_supports_upload_flags(cc1_plugin, cc2_plugin, prusa_plugin, moonraker_plugin):
     from printers import make_printer
-    from printers.cc2 import CC2Connection
     assert "upload" in make_printer("cc1", "id", "1.2.3.4", "n").capabilities
     assert "upload" in make_printer("moonraker", "id", "1.2.3.4", "n").capabilities
     assert "upload" in make_printer("prusa", "id", "1.2.3.4", "n").capabilities
-    assert "upload" in CC2Connection.capabilities  # follows Elegoo's SDK; unverified on hardware
+    assert "upload" in make_printer("cc2", "id", "1.2.3.4", "n").capabilities
     from printers.base import PrinterConnection
     assert "upload" not in PrinterConnection.capabilities
-    assert CC2Connection("id", "1.2.3.4", "n").to_dict()["supports_upload"] is True
+    assert make_printer("cc2", "id", "1.2.3.4", "n").to_dict()["supports_upload"] is True
 
 
 def test_unsupported_printer_upload_raises_readable_error():
@@ -261,19 +260,21 @@ def test_put_file_chunked_raises_on_http_error(tmp_path, cc2_server):
         uploads.put_file_chunked("127.0.0.1", cc2_server, "/upload", f, "a.gcode", "123456")
 
 
-async def test_cc2_upload_uses_port_80_and_default_token_without_access_code(tmp_path, monkeypatch):
-    from printers.cc2 import CC2Connection
+async def test_cc2_upload_uses_port_80_and_default_token_without_access_code(
+        tmp_path, monkeypatch, cc2_plugin):
+    from printers import make_printer
+    cc2_mod = cc2_plugin.plugins["spooler.printer.elegoo.cc2"].module
     seen = {}
 
     def fake(host, port, path, lp, name, token, **kw):
         seen.update(host=host, port=port, path=path, name=name, token=token)
         return {"error_code": 0}
-    monkeypatch.setattr(uploads, "put_file_chunked", fake)
+    monkeypatch.setattr(cc2_mod, "put_file_chunked", fake)
     f = tmp_path / "a.gcode"; f.write_bytes(b"G28\n")
-    assert await CC2Connection("pid", "192.0.2.9", "CC2").upload_file(f, "a.gcode") is True
+    assert await make_printer("cc2", "pid", "192.0.2.9", "CC2").upload_file(f, "a.gcode") is True
     assert seen == {"host": "192.0.2.9", "port": 80, "path": "/upload", "name": "a.gcode", "token": "123456"}
     seen.clear()
-    p = CC2Connection("pid", "192.0.2.9", "CC2", access_code="98765")
+    p = make_printer("cc2", "pid", "192.0.2.9", "CC2", access_code="98765")
     await p.upload_file(f, "a.gcode")
     assert seen["token"] == "98765"
 
@@ -295,28 +296,32 @@ def test_put_file_chunked_sends_whole_file_in_one_put(tmp_path, cc2_server):
     assert reqs[0]["headers"]["X-File-MD5"] == uploads.file_md5(f)
 
 
-async def test_cc2_driver_requests_a_single_whole_file_put(tmp_path, monkeypatch):
+async def test_cc2_driver_requests_a_single_whole_file_put(
+        tmp_path, monkeypatch, cc2_plugin):
     """The driver pins put_file_chunked's contract: it passes chunk_size equal to
     the file size (one PUT) and a positive timeout, both as keyword args. The
     explicit signature makes a wrong driver call raise TypeError, not pass."""
-    from printers.cc2 import CC2Connection
+    from printers import make_printer
+    cc2_mod = cc2_plugin.plugins["spooler.printer.elegoo.cc2"].module
     seen = {}
 
     def fake(host, port, path, lp, name, token, *, chunk_size, timeout):
         seen.update(chunk_size=chunk_size, timeout=timeout)
         return {"error_code": 0}
-    monkeypatch.setattr(uploads, "put_file_chunked", fake)
+    monkeypatch.setattr(cc2_mod, "put_file_chunked", fake)
     body = b"G1 X1 Y1\n" * 4096
     f = tmp_path / "big.gcode"; f.write_bytes(body)
-    assert await CC2Connection("pid", "192.0.2.9", "CC2").upload_file(f, "big.gcode") is True
+    assert await make_printer("cc2", "pid", "192.0.2.9", "CC2").upload_file(f, "big.gcode") is True
     assert seen["chunk_size"] == len(body)
     assert seen["timeout"] > 0
 
 
-async def test_cc2_upload_start_reports_why_the_start_was_refused(tmp_path, monkeypatch):
-    from printers.cc2 import CC2Connection
-    monkeypatch.setattr(uploads, "put_file_chunked", lambda *a, **kw: {"error_code": 0})
-    p = CC2Connection("pid", "192.0.2.9", "CC2")
+async def test_cc2_upload_start_reports_why_the_start_was_refused(
+        tmp_path, monkeypatch, cc2_plugin):
+    from printers import make_printer
+    cc2_mod = cc2_plugin.plugins["spooler.printer.elegoo.cc2"].module
+    monkeypatch.setattr(cc2_mod, "put_file_chunked", lambda *a, **kw: {"error_code": 0})
+    p = make_printer("cc2", "pid", "192.0.2.9", "CC2")
 
     async def refuse(name, print_opts=None):
         p.start_error = "Choose a Canvas slot for each filament in the Print dialog before starting."

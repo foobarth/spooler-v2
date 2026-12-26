@@ -172,7 +172,7 @@ async def test_printers_payload_matches_the_model(client, monkeypatch):
 
 # ── printer types ───────────────────────────────────────────────────────────
 
-async def test_printer_types_requires_view_and_matches_the_model(client):
+async def test_printer_types_requires_view_and_matches_the_model(client, cc2_plugin):
     r = await client.get("/api/printer-types")
     assert r.status_code == 401 and r.json() == {"error": "Unauthorized"}
     empty = _role_user("empty", [])
