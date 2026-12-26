@@ -33,7 +33,8 @@ from api_models import (
     MyChannelTestResponse, MyChannelUpdateRequest, MyChannelUpdateResponse,
     MyChannelsResponse, MyNotifications, MyNotificationsUpdate, NotificationSettings,
     OkResponse, OnboardingStatus, OnboardingUpdateRequest, PluginActionRequest,
-    PluginActionResult, PluginInstallPreview, PluginInstallResult, PluginListResponse,
+    PluginActionResult, PluginEnablePatchRequest, PluginInstallPreview,
+    PluginInstallResult, PluginListResponse,
     PluginNotifyPatchRequest, PluginNotifyPatchResponse, PluginSettingsPatchRequest,
     PluginSettingsPatchResponse, PluginUISnapshot, PluginView, PushResponse,
     PushSubscribeRequest, PushUnsubscribeRequest, RestoreResponse, RoleCreateRequest,
@@ -606,6 +607,9 @@ def _plugin_error(exc: Exception) -> Response:
     if isinstance(exc, (plugin_data.PluginDataError, plugin_manifest.PluginError,
                         plugin_notifications.NotifyError)):
         return _json({"error": str(exc)}, 400)
+    if isinstance(exc, (plugin_host.PluginInUse, plugin_host.PluginRequired,
+                        plugin_host.PluginBundled)):
+        return _json({"error": str(exc)}, 409)
     log.error("[Plugins] request failed: %s", diagnostics.redact(str(exc)),
               exc_info=(type(exc), exc, exc.__traceback__))
     return _json(
@@ -1565,6 +1569,48 @@ async def plugin_install_discard(request: Request, token: str) -> Response:
     return _json({"error": "No such upload"}, 404)
 
 
+@router.patch("/api/plugins/{plugin_id:path}", response_model=PluginView,
+              tags=["plugins"], summary="Enable or disable a plugin",
+              openapi_extra=_request_body(PluginEnablePatchRequest),
+              responses=ERROR_RESPONSES)
+async def plugin_enabled_patch(request: Request, plugin_id: str) -> Response:
+    err = await _require(request, "plugins.install")
+    if err is not None:
+        return err
+    if not plugin_id or "/" in plugin_id:
+        return _json({"error": "Not found"}, 404)
+    if not auth.AUTH_ENABLED:
+        return _json({"error": "Turn login on to install or remove plugins."}, 403)
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    if (not isinstance(body, dict) or set(body) != {"enabled"}
+            or not isinstance(body.get("enabled"), bool)):
+        return _json({"error": 'Expected {"enabled": true or false}'}, 400)
+    enabled = body["enabled"]
+    try:
+        await asyncio.wait_for(
+            plugin_host.host.set_enabled(
+                plugin_id, enabled,
+                reason="disabled in Settings" if not enabled else None),
+            timeout=PLUGIN_OP_TIMEOUT_S)
+        view = await asyncio.to_thread(plugin_host.host.settings_view, plugin_id)
+    except plugin_host.PluginNotFound:
+        return _json({"error": "Plugin not found"}, 404)
+    except (plugin_host.PluginInUse, plugin_host.PluginRequired) as e:
+        return _json({"error": str(e)}, 409)
+    except plugin_host.PluginLoadError as e:
+        return _json({"error": str(e)}, 400)
+    except TimeoutError:
+        return _json({"error": "The plugin did not finish starting in time"}, 504)
+    except Exception as e:
+        log.error("[Plugins] enable/disable failed: %s", diagnostics.redact(str(e)),
+                  exc_info=(type(e), e, e.__traceback__))
+        return _json(
+            {"error": f"Could not update the plugin: {diagnostics.redact(str(e))}"}, 500)
+    return _json(view)
+
+
 @router.delete("/api/plugins/{plugin_id:path}", response_model=OkResponse,
                tags=["plugins"], summary="Remove a plugin",
                responses=ERROR_RESPONSES)
@@ -1586,7 +1632,8 @@ async def plugin_uninstall(request: Request, plugin_id: str) -> Response:
             timeout=PLUGIN_OP_TIMEOUT_S)
     except plugin_host.PluginNotFound:
         return _json({"error": "Plugin not found"}, 404)
-    except (plugin_host.PluginRequired, plugin_install.PluginInstallError) as e:
+    except (plugin_host.PluginRequired, plugin_host.PluginBundled,
+            plugin_install.PluginInstallError) as e:
         return _json({"error": str(e)}, 400)
     except Exception as e:
         log.error("[Plugins] uninstall failed: %s", diagnostics.redact(str(e)),

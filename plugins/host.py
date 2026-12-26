@@ -17,6 +17,7 @@ import copy
 import importlib.util
 import json
 import logging
+import re
 import shutil
 import time
 from collections.abc import Callable
@@ -33,6 +34,7 @@ import prints
 import state
 import users
 
+from . import catalog as catalog_mod
 from . import checks
 from . import data as data_mod
 from . import manifest as manifest_mod
@@ -161,6 +163,14 @@ class PluginRequired(RuntimeError):
     """Another installed plugin requires this one, so it cannot be removed."""
 
 
+class PluginInUse(RuntimeError):
+    """Configured or live printers use this driver plugin's type, so it stays enabled."""
+
+
+class PluginBundled(RuntimeError):
+    """Bundled plugin code ships in the image and cannot be removed."""
+
+
 class ActionNotFound(data_mod.PluginDataError):
     """No settings action or UI button with that key for the plugin."""
 
@@ -213,14 +223,23 @@ def plugins_dir() -> Path:
     return persistence.DATA_DIR / "plugins"
 
 
+def bundled_plugins_dir() -> Path:
+    """Where bundled plugins ship in the image/repository (read-only source)."""
+    return Path(__file__).resolve().parent / "bundled"
+
+
 class PluginHost:
     """One host per process. `load_all` once at startup, `wire` from channels."""
 
-    def __init__(self, directory: Path | None = None, *, failure_limit: int = FAILURE_LIMIT,
+    def __init__(self, directory: Path | None = None, *,
+                 bundled_directory: Path | None = None,
+                 failure_limit: int = FAILURE_LIMIT,
                  long_timeout: float = LONG_TIMEOUT_S, short_timeout: float = SHORT_TIMEOUT_S,
                  action_timeout: float = ACTION_TIMEOUT_S,
                  printer_change_every: float = PRINTER_CHANGE_EVERY_S):
         self._directory = directory
+        self._bundled_directory = (Path(bundled_directory)
+                                   if bundled_directory is not None else None)
         self.failure_limit = failure_limit
         self.long_timeout = long_timeout
         self.short_timeout = short_timeout
@@ -235,6 +254,10 @@ class PluginHost:
         self._ui_card_signatures: dict[str, tuple] = {}
         self.notifications = notifications_mod.PluginNotifications(self)
         self._loading_all = False
+        #: Manifest-only catalog: id -> (manifest, source). Disabled plugins
+        #: live here (never in `plugins`) and are never imported.
+        self._catalog: dict[str, tuple[manifest_mod.Manifest, str]] = {}
+        self._catalog_ready = False
 
     # ── loading ──────────────────────────────────────────────────────────────
 
@@ -242,11 +265,58 @@ class PluginHost:
     def directory(self) -> Path:
         return self._directory if self._directory is not None else plugins_dir()
 
-    async def load_all(self) -> list[str]:
-        """Load every plugin in the directory. Returns the ids that started.
+    @property
+    def bundled_directory(self) -> Path:
+        return (self._bundled_directory if self._bundled_directory is not None
+                else bundled_plugins_dir())
 
-        A broken plugin is recorded in `errors` (and shows as failed); it never
-        stops the others from loading.
+    def _source_of_directory(self, directory: Path) -> str:
+        try:
+            parent = Path(directory).resolve().parent
+            if parent == self.bundled_directory.resolve():
+                return "bundled"
+        except OSError:
+            pass
+        return "user"
+
+    def _default_enabled(self, source: str) -> bool:
+        # Bundled plugins ship disabled; user-installed plugins are explicitly
+        # installed and stay enabled unless the user disables them.
+        return source == "user"
+
+    def _is_enabled(self, plugin_id: str, source: str,
+                    overrides: dict[str, bool] | None = None) -> bool:
+        values = catalog_mod.load_overrides() if overrides is None else overrides
+        return values.get(plugin_id, self._default_enabled(source))
+
+    def _set_catalog(self, manifests: list[manifest_mod.Manifest]) -> None:
+        self._catalog = {
+            m.id: (m, self._source_of_directory(m.directory)) for m in manifests
+        }
+        self._catalog_ready = True
+
+    async def _ensure_catalog(self) -> None:
+        if self._catalog_ready:
+            return
+        try:
+            found = await asyncio.to_thread(self._discover)
+        except OSError as e:
+            self._record_failure(
+                self.directory,
+                f"cannot read the plugins directory: {_without_path(str(e), self.directory)}",
+                "discovery_failed")
+            log.exception("[Plugins] cannot read %s", self.directory)
+            self._catalog = {}
+            self._catalog_ready = True
+            return
+        self._set_catalog(found)
+
+    async def load_all(self) -> list[str]:
+        """Discover every manifest, then load only enabled plugins.
+
+        Bundled plugins are disabled unless explicitly enabled; user plugins
+        stay enabled unless explicitly disabled. Disabled plugins are never
+        imported and never enter `plugins`.
         """
         for old in list(self.plugins.values()):
             await self._deactivate_driver(old)
@@ -254,6 +324,8 @@ class PluginHost:
             self.notifications.forget(plugin_id)
         self.plugins.clear()
         self.errors.clear()
+        self._catalog = {}
+        self._catalog_ready = False
         self.ui.clear_all()
         self._ui_card_signatures.clear()
         self._loop = asyncio.get_running_loop()
@@ -270,7 +342,13 @@ class PluginHost:
                     "discovery_failed")
                 log.exception("[Plugins] cannot read %s", self.directory)
                 return []
-            for m in self._ordered(found):
+            self._set_catalog(found)
+            overrides = catalog_mod.load_overrides()
+            enabled = [m for m in found
+                       if self._is_enabled(m.id, self._source_of_directory(m.directory),
+                                           overrides)]
+            disabled = {m.id for m in found} - {m.id for m in enabled}
+            for m in self._ordered(enabled, disabled=disabled):
                 await self._load_one(m)
         finally:
             self._loading_all = False
@@ -285,81 +363,238 @@ class PluginHost:
         self.errors.append((path, message))
         diagnostics.record("plugin", code, _without_path(message, path))
 
+    def _driver_info(self, m: manifest_mod.Manifest) -> dict | None:
+        spec = m.driver
+        if spec is None:
+            return None
+        return {
+            "type": spec.type,
+            "capabilities": sorted(spec.capabilities),
+            "label": spec.label or m.name,
+            "access_code_label": spec.access_code_label,
+            "access_code_required": bool(spec.access_code_required),
+            "access_code_hint": spec.access_code_hint,
+            "model_hints": list(spec.model_hints),
+        }
+
+    def _catalog_payload(self, m: manifest_mod.Manifest, source: str,
+                         overrides: dict[str, bool] | None = None) -> dict:
+        loaded = self.plugins.get(m.id)
+        enabled = self._is_enabled(m.id, source, overrides)
+        error: str | None = None
+        refused = False
+        if loaded is not None:
+            state = str(loaded.state)
+            if loaded.error:
+                error = _without_path(loaded.error, loaded.manifest.directory)
+        else:
+            matching = next((message for path, message in self.errors
+                             if path == m.directory), None)
+            if matching is not None:
+                error = _without_path(matching, m.directory)
+                refused = True
+            state = "disabled" if not enabled or refused else "available"
+        return {
+            "id": m.id,
+            "directory": m.directory.name,
+            "name": m.name,
+            "version": m.version,
+            "api_version": m.api_version,
+            "source": source,
+            "enabled": enabled,
+            "state": state,
+            "error": error,
+            "refused": refused,
+            "driver": self._driver_info(m),
+        }
+
+    def catalog(self) -> list[dict]:
+        """Every discovered manifest, loaded or not, with lifecycle and driver info."""
+        overrides = catalog_mod.load_overrides()
+        entries = [self._catalog_payload(m, source, overrides)
+                   for m, source in self._catalog.values()]
+        known = {entry["id"] for entry in entries}
+        for p in self.plugins.values():
+            if p.id in known:
+                continue
+            source = self._source_of_directory(p.manifest.directory)
+            entry = self._catalog_payload(p.manifest, source, overrides)
+            entry["state"] = str(p.state)
+            entries.append(entry)
+        entries.sort(key=lambda entry: (entry["name"].casefold(), entry["id"]))
+        return entries
+
+    def catalog_entry(self, plugin_id: str) -> dict | None:
+        """One catalog entry by id, or None when no manifest declares it."""
+        overrides = catalog_mod.load_overrides()
+        entry = self._catalog.get(plugin_id)
+        if entry is not None:
+            m, source = entry
+            return self._catalog_payload(m, source, overrides)
+        loaded = self.plugins.get(plugin_id)
+        if loaded is None:
+            return None
+        source = self._source_of_directory(loaded.manifest.directory)
+        return self._catalog_payload(loaded.manifest, source, overrides)
+
     def status(self) -> dict:
         """What the host knows, for the diagnostics report.
 
-        `plugins` is every plugin that got as far as a load attempt, whatever
-        its state (a disabled or failed one carries the reason in `error`).
-        `refused` is a directory that never became a plugin (a bad manifest, a
-        duplicate id, a broken requirement), so it has no `LoadedPlugin`.
-        A `started` plugin's `error` is None: a failure that the next call
-        cleared is not its state."""
-        plugins = list(self.plugins.values())
-        errors = list(self.errors)
-        known = {p.manifest.directory for p in plugins}
+        `plugins` includes the manifest-only catalog (disabled/available
+        plugins) as well as every plugin that got as far as a load attempt. A
+        disabled or failed one carries the reason in `error`. `refused` is a
+        directory that never became a plugin (a bad manifest, a duplicate id, a
+        broken requirement), so it has no `LoadedPlugin`. A `started` plugin's
+        `error` is None: a failure that the next call cleared is not its state.
+        """
+        overrides = catalog_mod.load_overrides()
+        plugins: list[dict] = []
+        seen: set[str] = set()
+        for p in self.plugins.values():
+            source = self._source_of_directory(p.manifest.directory)
+            catalog_item = self._catalog.get(p.id)
+            if catalog_item is not None:
+                source = catalog_item[1]
+            plugins.append({
+                "id": p.id,
+                "directory": p.manifest.directory.name,
+                "name": p.manifest.name,
+                "version": p.manifest.version,
+                "api_version": p.manifest.api_version,
+                "source": source,
+                "enabled": self._is_enabled(p.id, source, overrides),
+                "state": str(p.state),
+                "error": _without_path(p.error, p.manifest.directory) if p.error else None,
+                "suspended_reason": p.suspended_reason,
+                "refused": False,
+                "driver": self._driver_info(p.manifest),
+            })
+            seen.add(p.id)
+        for plugin_id in sorted(self._catalog):
+            if plugin_id in seen:
+                continue
+            m, source = self._catalog[plugin_id]
+            plugins.append(self._catalog_payload(m, source, overrides))
+        known = {p.manifest.directory for p in self.plugins.values()}
         refused = [
             {"id": None, "directory": path.name, "state": "refused",
              "error": _without_path(message, path)}
-            for path, message in errors if path not in known
+            for path, message in self.errors if path not in known
         ]
         return {
-            "plugins": [
-                {
-                    "id": p.id,
-                    "directory": p.manifest.directory.name,
-                    "name": p.manifest.name,
-                    "version": p.manifest.version,
-                    "api_version": p.manifest.api_version,
-                    "state": str(p.state),
-                    "error": _without_path(p.error, p.manifest.directory) if p.error else None,
-                    "suspended_reason": p.suspended_reason,
-                }
-                for p in plugins
-            ],
+            "plugins": plugins,
+            "catalog": self.catalog(),
             "refused": refused,
         }
 
     def _discover(self) -> list[manifest_mod.Manifest]:
-        """Read every manifest (blocking; `load_all` runs this in a thread)."""
-        found: list[manifest_mod.Manifest] = []
-        seen: dict[str, Path] = {}
-        driver_types: dict[str, str] = {}
-        for path in sorted(self.directory.iterdir() if self.directory.is_dir() else []):
-            if not path.is_dir() or path.name.startswith("."):
+        """Read every bundled and user manifest (blocking; no code runs)."""
+        candidates: list[tuple[str, Path, manifest_mod.Manifest]] = []
+        roots = (("bundled", self.bundled_directory), ("user", self.directory))
+        for source, root in roots:
+            if not root.is_dir():
                 continue
-            try:
-                m = manifest_mod.load(path, notify_ceiling=notifications_mod.notify_ceiling())
-            except manifest_mod.PluginError as e:
-                self._record_failure(path, str(e))
-                log.warning("[Plugins] %s", e)
+            for path in sorted(root.iterdir()):
+                if not path.is_dir() or path.name.startswith("."):
+                    continue
+                try:
+                    m = manifest_mod.load(
+                        path, notify_ceiling=notifications_mod.notify_ceiling())
+                except manifest_mod.PluginError as e:
+                    self._record_failure(path, str(e))
+                    log.warning("[Plugins] %s", e)
+                    continue
+                if source != "bundled" and manifest_mod.in_reserved_namespace(m.id):
+                    message = (f"{m.id}: the 'spooler.' plugin id namespace is reserved "
+                               "for bundled Spooler plugins")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    continue
+                candidates.append((source, path, m))
+
+        # Duplicate plugin ids: within one source the first folder wins (the
+        # long-standing rule); across bundled/user both copies are refused so
+        # neither copy can execute by accident.
+        by_id: dict[str, list[tuple[str, Path, manifest_mod.Manifest]]] = {}
+        for item in candidates:
+            by_id.setdefault(item[2].id, []).append(item)
+        unique: list[tuple[str, Path, manifest_mod.Manifest]] = []
+        for pid, group in by_id.items():
+            if len(group) == 1:
+                unique.append(group[0])
                 continue
-            if m.id in seen:
+            sources = {source for source, _, _ in group}
+            if len(sources) > 1:
+                parts = []
+                for source, path, _ in group:
+                    parts.append((source, path.name))
+                where = " and ".join(f"{source} {name!r}" for source, name in parts)
+                for _, path, _ in group:
+                    message = (f"duplicate plugin id {pid!r}: declared by {where}; "
+                               "neither copy is loaded")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                continue
+            unique.append(group[0])
+            first_path = group[0][1]
+            for _, path, m in group[1:]:
                 message = (f"plugin id {m.id!r} is also declared by directory "
-                           f"{seen[m.id].name!r}, so directory {path.name!r} is ignored")
+                           f"{first_path.name!r}, so directory {path.name!r} is ignored")
                 self._record_failure(path, message)
                 log.warning("[Plugins] %s", message)
-                continue
-            seen[m.id] = path
+
+        # Reserved/built-in conflicts are per-manifest failures.
+        valid: list[tuple[str, Path, manifest_mod.Manifest]] = []
+        for source, path, m in unique:
             if m.driver is not None:
                 from printers import registry as driver_registry
                 try:
-                    self.check_driver_type_available(m.driver.type, plugin_id=m.id)
+                    self.check_driver_type_available(
+                        m.driver.type, plugin_id=m.id, bundled=(source == "bundled"))
                 except driver_registry.DriverRegistryError as e:
                     message = f"{m.id}: {e}"
                     self._record_failure(path, message)
                     log.warning("[Plugins] %s", message)
                     continue
-                if m.driver.type in driver_types:
-                    message = (f"{m.id}: driver type {m.driver.type!r} is also declared by "
-                               f"plugin {driver_types[m.driver.type]!r}")
+            valid.append((source, path, m))
+
+        # Duplicate driver types follow the same rule: first wins within a
+        # source; a bundled/user collision refuses both copies.
+        by_type: dict[str, list[tuple[str, Path, manifest_mod.Manifest]]] = {}
+        for item in valid:
+            m = item[2]
+            if m.driver is not None:
+                by_type.setdefault(m.driver.type, []).append(item)
+        refused_paths: set[Path] = set()
+        driver_types: dict[str, str] = {}
+        for dtype, group in by_type.items():
+            if len(group) == 1:
+                driver_types[dtype] = group[0][2].id
+                continue
+            sources = {source for source, _, _ in group}
+            if len(sources) > 1:
+                where = " and ".join(
+                    f"{source} {path.name!r}" for source, path, _ in group)
+                for _, path, m in group:
+                    message = (f"{m.id}: duplicate driver type {dtype!r}: declared by "
+                               f"{where}; neither copy is loaded")
                     self._record_failure(path, message)
                     log.warning("[Plugins] %s", message)
-                    continue
-                driver_types[m.driver.type] = m.id
-            found.append(m)
-        return found
+                    refused_paths.add(path)
+                continue
+            driver_types[dtype] = group[0][2].id
+            for _, path, m in group[1:]:
+                message = (f"{m.id}: driver type {dtype!r} is also declared by "
+                           f"plugin {group[0][2].id!r}")
+                self._record_failure(path, message)
+                log.warning("[Plugins] %s", message)
+                refused_paths.add(path)
 
-    def _ordered(self, manifests: list[manifest_mod.Manifest]) -> list[manifest_mod.Manifest]:
+        return [m for _, path, m in valid if path not in refused_paths]
+
+    def _ordered(self, manifests: list[manifest_mod.Manifest],
+                 *, disabled: set[str] | frozenset[str] = frozenset()
+                 ) -> list[manifest_mod.Manifest]:
         """Order by `plugin:<id>` requirements; a missing one or a cycle is refused."""
         by_id = {m.id: m for m in manifests}
         ordered: list[manifest_mod.Manifest] = []
@@ -375,8 +610,15 @@ class PluginHost:
             for dep in m.plugin_requires:
                 other = by_id.get(dep)
                 if other is None:
-                    self._record_failure(
-                        m.directory, f"{m.id!r} requires plugin {dep!r}, which is not installed")
+                    if dep in disabled:
+                        self._record_failure(
+                            m.directory,
+                            f"{m.id!r} requires plugin {dep!r}, which is disabled; "
+                            f"enable {dep!r} first")
+                    else:
+                        self._record_failure(
+                            m.directory,
+                            f"{m.id!r} requires plugin {dep!r}, which is not installed")
                     ok = False
                     continue
                 if dep in visiting:
@@ -483,17 +725,52 @@ class PluginHost:
         """The startup loader's manifest and import checks, without loading."""
         m = manifest_mod.load(directory, notify_ceiling=notifications_mod.notify_ceiling())
         _refuse_forbidden_imports(m)
+        source = self._source_of_directory(directory)
+        if source != "bundled" and manifest_mod.in_reserved_namespace(m.id):
+            raise manifest_mod.PluginError(
+                f"{m.id}: the 'spooler.' plugin id namespace is reserved for "
+                "bundled Spooler plugins")
+        existing = self._catalog.get(m.id)
+        if existing is not None and existing[1] != source:
+            raise manifest_mod.PluginError(
+                f"duplicate plugin id {m.id!r}: declared as {existing[1]} and {source}; "
+                "neither copy is loaded")
         if m.driver is not None:
             from printers import registry as driver_registry
             try:
-                self.check_driver_type_available(m.driver.type, plugin_id=m.id)
+                self.check_driver_type_available(
+                    m.driver.type, plugin_id=m.id, bundled=(source == "bundled"))
             except driver_registry.DriverRegistryError as e:
                 raise manifest_mod.PluginError(f"{m.id}: {e}") from e
+            for pid, (other, _other_source) in self._catalog.items():
+                if pid == m.id or other.driver is None:
+                    continue
+                if other.driver.type == m.driver.type:
+                    raise manifest_mod.PluginError(
+                        f"{m.id}: driver type {m.driver.type!r} is already declared "
+                        f"by plugin {pid!r}")
         return m
 
     def missing_plugin_requires(self, m: manifest_mod.Manifest) -> list[str]:
         """Declared `plugin:<id>` dependencies that are not installed/loaded."""
         return [dep for dep in m.plugin_requires if dep not in self.plugins]
+
+    def plugin_requires_error(self, m: manifest_mod.Manifest) -> str | None:
+        """The first `plugin:<id>` requirement that prevents loading `m`."""
+        overrides = catalog_mod.load_overrides()
+        for dep in m.plugin_requires:
+            loaded = self.plugins.get(dep)
+            if loaded is not None and loaded.state not in (DISABLED, FAILED, STOPPED):
+                continue
+            entry = self._catalog.get(dep)
+            if entry is None:
+                return f"{m.id}: requires plugin {dep!r}, which is not installed"
+            _, dep_source = entry
+            if not self._is_enabled(dep, dep_source, overrides):
+                return (f"{m.id}: requires plugin {dep!r}, which is disabled; "
+                        f"enable {dep!r} first")
+            return f"{m.id}: requires plugin {dep!r}, which is not loaded; enable it first"
+        return None
 
     async def load_one(self, directory: Path) -> LoadedPlugin:
         """Load one plugin directory without clearing the others (install path).
@@ -508,10 +785,13 @@ class PluginHost:
             raise PluginLoadError(str(e)) from e
         if m.id in self.plugins:
             raise PluginLoadError(f"{m.id}: plugin id is already installed")
-        missing = self.missing_plugin_requires(m)
-        if missing:
-            raise PluginLoadError(
-                f"{m.id}: requires plugin {missing[0]!r}, which is not installed")
+        dep_error = self.plugin_requires_error(m)
+        if dep_error:
+            raise PluginLoadError(dep_error)
+        # Installed user plugins enter the catalog immediately so the catalog
+        # and later enable/disable calls can see them without another discovery.
+        self._catalog[m.id] = (m, self._source_of_directory(directory))
+        self._catalog_ready = True
         return await self._load_one(m)
 
     async def reload(self, plugin_id: str) -> LoadedPlugin:
@@ -534,10 +814,11 @@ class PluginHost:
         if m.id != plugin_id:
             raise PluginLoadError(
                 f"{plugin_id}: the directory now declares plugin {m.id!r}")
-        missing = [dep for dep in m.plugin_requires if dep not in self.plugins]
-        if missing:
-            raise PluginLoadError(
-                f"{m.id}: requires plugin {missing[0]!r}, which is not installed")
+        dep_error = self.plugin_requires_error(m)
+        if dep_error:
+            raise PluginLoadError(dep_error)
+        self._catalog[m.id] = (m, self._source_of_directory(directory))
+        self._catalog_ready = True
         self._loop = asyncio.get_running_loop()
         return await self._load_one(m, previous_version=previous)
 
@@ -578,6 +859,7 @@ class PluginHost:
         self._drop_plugin_ui(loaded)
         self.errors = [(path, message) for path, message in self.errors
                        if path != loaded.manifest.directory]
+        self._catalog.pop(plugin_id, None)
 
     async def _run_control(self, loaded: LoadedPlugin, name: str, payload: dict,
                            timeout: float, *, required: bool = False) -> bool:
@@ -916,16 +1198,281 @@ class PluginHost:
             self._schedule_ui_broadcast()
 
     async def disable(self, plugin_id: str, reason: str | None = None) -> None:
-        """Disable a plugin: the draft's "disable = stop", with tasks cancelled."""
+        """Disable a loaded plugin immediately (the breaker's path).
+
+        This keeps the LoadedPlugin entry visible for existing callers/tests;
+        the persisted public API is `set_enabled(plugin_id, False)` /
+        `disable_plugin(plugin_id)`."""
+        loaded = self.plugins.get(plugin_id)
+        if loaded is None:
+            return
+        if loaded.manifest.driver is not None:
+            self._check_driver_not_in_use(plugin_id, loaded.manifest.driver.type)
+        await self._disable(loaded, reason or "disabled")
+
+    def _check_driver_not_in_use(self, plugin_id: str, driver_type: str) -> None:
+        """Refuse to disable a driver type while configured/live printers use it."""
+        names: list[str] = []
+        seen: set[str] = set()
+
+        def add(printer_id: str, name: str) -> None:
+            label = f"{name} ({printer_id})" if name and printer_id else (
+                name or printer_id or "configured printer")
+            if label not in seen:
+                seen.add(label)
+                names.append(label)
+
+        for entry in persistence.load_printers():
+            if not isinstance(entry, dict):
+                continue
+            ptype = entry.get("printer_type") or "cc1"
+            if ptype != driver_type:
+                continue
+            add(str(entry.get("id") or ""), str(entry.get("name") or ""))
+        for printer in state.printers.values():
+            ptype = getattr(printer, "printer_type", None)
+            if ptype != driver_type:
+                continue
+            pid = str(getattr(printer, "id", "") or "")
+            name = str(getattr(printer, "name", "") or "")
+            live_label = f"{name} ({pid})" if name and pid else (name or pid)
+            if live_label and live_label not in seen:
+                seen.add(live_label)
+                names.append(live_label)
+        if names:
+            raise PluginInUse(
+                f"Cannot disable driver plugin {plugin_id!r}: its printer type "
+                f"{driver_type!r} is used by {', '.join(names)}. Change or remove "
+                "those printers first.")
+
+    async def enable(self, plugin_id: str) -> LoadedPlugin:
+        """Persist enabled and load one plugin (and its enabled dependencies).
+
+        Manifest/import validation happens before code runs; a failure cleans
+        up any partial load and raises a readable PluginLoadError."""
+        await self._ensure_catalog()
+        loaded = self.plugins.get(plugin_id)
+        entry = self._catalog.get(plugin_id)
+        if loaded is None and entry is None:
+            raise PluginNotFound(plugin_id)
+        if loaded is not None and loaded.state in (STARTED, LOADED, SUSPENDED):
+            catalog_mod.set_override(plugin_id, True)
+            return loaded
+        m: manifest_mod.Manifest | None = (
+            entry[0] if entry is not None
+            else (loaded.manifest if loaded is not None else None))
+        if m is None:
+            raise PluginNotFound(plugin_id)
+        overrides = catalog_mod.load_overrides()
+        result = await self._enable_manifest(m, overrides, stack=set())
+        try:
+            catalog_mod.set_override(plugin_id, True)
+        except Exception:
+            # Never leave a plugin running whose enablement was not saved.
+            try:
+                await self._shutdown_disabled(result, "could not save plugin state")
+            finally:
+                self.plugins.pop(plugin_id, None)
+            raise
+        return result
+
+    async def _enable_manifest(self, m: manifest_mod.Manifest,
+                               overrides: dict[str, bool],
+                               *, stack: set[str]) -> LoadedPlugin:
+        plugin_id = m.id
+        if plugin_id in stack:
+            raise PluginLoadError(
+                f"{plugin_id}: plugin requirement cycle involving {plugin_id!r}")
+        stack.add(plugin_id)
+        try:
+            for dep in m.plugin_requires:
+                dep_loaded = self.plugins.get(dep)
+                if dep_loaded is not None and dep_loaded.state not in (
+                        DISABLED, FAILED, STOPPED):
+                    continue
+                dep_entry = self._catalog.get(dep)
+                if dep_entry is None:
+                    message = (f"{plugin_id}: requires plugin {dep!r}, "
+                               "which is not installed")
+                    self._record_failure(m.directory, message, "refused")
+                    raise PluginLoadError(message)
+                dep_m, dep_source = dep_entry
+                if not self._is_enabled(dep, dep_source, overrides):
+                    message = (f"{plugin_id}: requires plugin {dep!r}, which is disabled; "
+                               f"enable {dep!r} first")
+                    self._record_failure(m.directory, message, "refused")
+                    raise PluginLoadError(message)
+                await self._enable_manifest(dep_m, overrides, stack=stack)
+            try:
+                fresh = await asyncio.to_thread(self.validate_manifest, m.directory)
+                await asyncio.to_thread(_refuse_forbidden_imports, fresh)
+            except (manifest_mod.PluginError, PluginLoadError) as e:
+                message = f"{plugin_id}: {e}"
+                self._record_failure(m.directory, message, "refused")
+                raise PluginLoadError(message) from e
+            if fresh.id != plugin_id:
+                message = f"{plugin_id}: directory now declares plugin {fresh.id!r}"
+                self._record_failure(m.directory, message, "refused")
+                raise PluginLoadError(message)
+            self._catalog[plugin_id] = (
+                fresh, self._source_of_directory(fresh.directory))
+            existing = self.plugins.get(plugin_id)
+            if existing is not None:
+                # A breaker-disabled or failed entry cannot be hot-loaded over
+                # itself; clean its resources and replace it.
+                existing.stopping = True
+                self.notifications.forget(plugin_id)
+                await self._deactivate_driver(existing)
+                await self._cancel_and_wait_calls(existing)
+                await self._drain_tasks(existing)
+                self._drop_plugin_ui(existing)
+                existing.state = DISABLED
+                self.plugins.pop(plugin_id, None)
+            self._loop = asyncio.get_running_loop()
+            loaded = await self._load_one(fresh)
+            if loaded.state != STARTED:
+                raise PluginLoadError(
+                    f"{plugin_id}: {loaded.error or f'plugin is {loaded.state}'}")
+            return loaded
+        finally:
+            stack.discard(plugin_id)
+
+    async def disable_plugin(self, plugin_id: str, *,
+                             reason: str | None = None) -> None:
+        """Persist disabled, stop/deactivate cleanly and remove from `plugins`.
+
+        Idempotent, including for catalog-only (never loaded) plugins. A driver
+        plugin whose type is used by a configured or live printer is refused
+        with `PluginInUse` until those printers change or are removed."""
+        await self._ensure_catalog()
+        loaded = self.plugins.get(plugin_id)
+        entry = self._catalog.get(plugin_id)
+        if loaded is None and entry is None:
+            raise PluginNotFound(plugin_id)
+        if entry is not None:
+            m, source = entry
+        else:
+            m = loaded.manifest  # type: ignore[union-attr]
+            source = self._source_of_directory(m.directory)
+        overrides = catalog_mod.load_overrides()
+        already_disabled = (loaded is None
+                            and not self._is_enabled(plugin_id, source, overrides))
+        if already_disabled:
+            catalog_mod.set_override(plugin_id, False)
+            self.errors = [(path, message) for path, message in self.errors
+                           if path != m.directory]
+            return
+        if m.driver is not None:
+            self._check_driver_not_in_use(plugin_id, m.driver.type)
+        dependents = sorted(
+            p.id for p in self.plugins.values()
+            if p.id != plugin_id and plugin_id in p.manifest.plugin_requires
+            and p.state not in (DISABLED, FAILED, STOPPED))
+        if dependents:
+            raise PluginRequired(
+                f"{', '.join(dependents)} requires plugin {plugin_id!r}; "
+                "disable or remove the dependent plugin first.")
+        catalog_mod.set_override(plugin_id, False)
+        if loaded is not None:
+            await self._shutdown_disabled(loaded, reason or "disabled")
+            self.plugins.pop(plugin_id, None)
+        self.errors = [(path, message) for path, message in self.errors
+                       if path != m.directory]
+
+    async def _shutdown_disabled(self, loaded: LoadedPlugin, reason: str) -> None:
+        loaded.stopping = True
+        try:
+            await self._deactivate_driver(loaded)
+            if loaded.state not in (STOPPED, DISABLED, FAILED):
+                await self._run_control(loaded, "lifecycle:stop", {"reason": reason},
+                                        timeout=self.short_timeout)
+            self.notifications.drop_pending(loaded.id)
+            self.notifications.forget(loaded.id)
+            self._cancel_tasks(loaded)
+            await self._cancel_and_wait_calls(loaded)
+            await self._drain_tasks(loaded)
+            self._drop_plugin_ui(loaded)
+            loaded.state = DISABLED
+            if loaded.core is not None:
+                loaded.core._suspended = True
+        finally:
+            loaded.stopping = False
+
+    async def set_enabled(self, plugin_id: str, enabled: bool, *,
+                          reason: str | None = None) -> LoadedPlugin | None:
+        """Persisted public enable/disable switch for Settings → Plugins."""
+        if not isinstance(enabled, bool):
+            raise ValueError("enabled must be true or false")
+        if enabled:
+            return await self.enable(plugin_id)
+        await self.disable_plugin(plugin_id, reason=reason)
+        return None
+
+    def driver_plugin_entry(self, driver_type: str) -> dict | None:
+        """The catalog entry declaring `driver_type`, loaded or manifest-only."""
+        if not self._catalog_ready:
+            return None
+        for entry in self.catalog():
+            driver = entry.get("driver")
+            if driver and driver["type"] == driver_type:
+                return entry
+        return None
+
+    async def enable_driver_type(self, driver_type: str) -> LoadedPlugin | None:
+        """Enable the plugin that provides `driver_type` (Add printer will use this).
+
+        Returns the loaded plugin, or None when no plugin declares that type
+        (for example a built-in driver, which is always active)."""
+        await self._ensure_catalog()
+        entry = self.driver_plugin_entry(driver_type)
+        if entry is None:
+            return None
+        loaded = self.plugins.get(entry["id"])
+        if loaded is not None and loaded.state in (STARTED, LOADED, SUSPENDED):
+            return loaded
+        return await self.enable(entry["id"])
+
+    def is_bundled(self, plugin_id: str) -> bool:
+        """Whether `plugin_id` belongs to the image's read-only bundled plugins."""
+        if (not isinstance(plugin_id, str) or not plugin_id
+                or "/" in plugin_id or "\\" in plugin_id
+                or plugin_id in (".", "..") or plugin_id.startswith(".")):
+            return False
+        entry = self._catalog.get(plugin_id)
+        if entry is not None:
+            return entry[1] == "bundled"
         loaded = self.plugins.get(plugin_id)
         if loaded is not None:
-            await self._disable(loaded, reason or "disabled")
+            return self._source_of_directory(loaded.manifest.directory) == "bundled"
+        return (self.bundled_directory / plugin_id).is_dir()
 
     async def uninstall(self, plugin_id: str, remove_files: bool = False,
                         remove_data: bool = False) -> None:
         """Stop, tell the plugin, unload it. Code and data stay unless removal is explicit."""
+        if self.is_bundled(plugin_id):
+            raise PluginBundled(
+                "Bundled plugins cannot be removed; disable it instead.")
         loaded = self.plugins.get(plugin_id)
         if loaded is None:
+            entry = self._catalog.get(plugin_id)
+            if entry is None:
+                return
+            m, _source = entry
+            dependents = sorted(p.id for p in self.plugins.values()
+                                if p.id != plugin_id
+                                and plugin_id in p.manifest.plugin_requires)
+            if dependents:
+                raise PluginRequired(
+                    f"{', '.join(dependents)} requires plugin {plugin_id!r}; "
+                    "remove the dependent plugin first.")
+            self._catalog.pop(plugin_id, None)
+            notifications_mod.clear_consent(plugin_id)
+            self.errors = [(path, message) for path, message in self.errors
+                           if path != m.directory]
+            if remove_files:
+                await asyncio.to_thread(shutil.rmtree, m.directory)
+            if remove_data:
+                await asyncio.to_thread(data_mod.remove_plugin_data, plugin_id)
             return
         dependents = sorted(p.id for p in self.plugins.values()
                             if p.id != plugin_id and plugin_id in p.manifest.plugin_requires)
@@ -941,6 +1488,7 @@ class PluginHost:
         self.notifications.forget(plugin_id)
         notifications_mod.clear_consent(plugin_id)
         self.plugins.pop(plugin_id, None)
+        self._catalog.pop(plugin_id, None)
         # A removed plugin is not a refusal; leave no stale status behind.
         self.errors = [(path, message) for path, message in self.errors
                        if path != loaded.manifest.directory]
@@ -968,10 +1516,12 @@ class PluginHost:
     # ── plugin drivers (#183 slice 2) ────────────────────────────────────────
 
     def check_driver_type_available(self, driver_type: str,
-                                    plugin_id: str | None = None) -> None:
+                                    plugin_id: str | None = None, *,
+                                    bundled: bool = False) -> None:
         """Check a driver type against built-ins, active drivers and loaded plugins."""
         from printers import registry as driver_registry
-        driver_registry.REGISTRY.check_plugin_driver_type(driver_type, plugin_id=plugin_id)
+        driver_registry.REGISTRY.check_plugin_driver_type(
+            driver_type, plugin_id=plugin_id, bundled=bundled)
         for other in self.plugins.values():
             if other.id == plugin_id:
                 continue
@@ -999,12 +1549,16 @@ class PluginHost:
         from printers import registry as driver_registry
         spec = loaded.manifest.driver
         try:
-            self.check_driver_type_available(spec.type, plugin_id=loaded.id)
+            catalog_item = self._catalog.get(loaded.id)
+            source = (catalog_item[1] if catalog_item is not None
+                      else self._source_of_directory(loaded.manifest.directory))
+            self.check_driver_type_available(
+                spec.type, plugin_id=loaded.id, bundled=(source == "bundled"))
             metadata = driver_registry.metadata_from_factory(
                 factory, spec.capabilities, label=loaded.manifest.name)
             descriptor = driver_registry.DriverDescriptor(
                 type=spec.type, factory=factory, connection_cls=None,
-                metadata=metadata, builtin=False, plugin=loaded.id)
+                metadata=metadata, builtin=False, plugin=loaded.id, source=source)
         except driver_registry.DriverRegistryError as e:
             raise PluginLoadError(f"{loaded.id}: {e}") from e
         loaded.driver_descriptor = descriptor
@@ -1097,13 +1651,42 @@ class PluginHost:
             raise PluginNotFound(plugin_id)
         return data_mod.PluginData(plugin_id, loaded.manifest.settings)
 
+    def _catalog_view(self, m: manifest_mod.Manifest, source: str,
+                      overrides: dict[str, bool] | None = None) -> dict:
+        entry = self._catalog_payload(m, source, overrides)
+        return {
+            "id": m.id,
+            "plugin_id": None,
+            "name": m.name,
+            "version": m.version,
+            "state": entry["state"],
+            "error": entry["error"],
+            "schema": m.settings.schema if m.settings is not None else None,
+            "groups": [],
+            "fields": [],
+            "actions": [],
+            "notify": None,
+            "source": entry["source"],
+            "enabled": entry["enabled"],
+            "driver": entry["driver"],
+        }
+
     def settings_view(self, plugin_id: str) -> dict:
         """Everything the settings page needs for one plugin (never a secret value)."""
         loaded = self.plugins.get(plugin_id)
         if loaded is None:
-            raise PluginNotFound(plugin_id)
+            item = self._catalog.get(plugin_id)
+            if item is None:
+                raise PluginNotFound(plugin_id)
+            m, source = item
+            return self._catalog_view(m, source)
         data = self.data_for(plugin_id)
         view = data.settings_view()
+        entry = self.catalog_entry(plugin_id)
+        source = entry["source"] if entry else self._source_of_directory(
+            loaded.manifest.directory)
+        enabled = entry["enabled"] if entry else self._is_enabled(plugin_id, source)
+        driver = entry["driver"] if entry else self._driver_info(loaded.manifest)
         view.update({
             "id": loaded.id,
             "name": loaded.manifest.name,
@@ -1112,6 +1695,9 @@ class PluginHost:
             "error": _without_path(loaded.error, loaded.manifest.directory)
             if loaded.error else None,
             "notify": self.notify_view(loaded),
+            "source": source,
+            "enabled": enabled,
+            "driver": driver,
         })
         return view
 
@@ -1385,10 +1971,24 @@ class PluginHost:
         return await self._run_action_handlers(loaded, resolved.action_key, context)
 
     def list_settings_views(self) -> list[dict]:
-        """Every loaded plugin's settings view, for the Settings → Plugins list."""
-        return [self.settings_view(loaded.id)
-                for loaded in sorted(self.plugins.values(),
-                                     key=lambda p: (p.manifest.name.casefold(), p.id))]
+        """Every catalog entry's settings view for Settings → Plugins.
+
+        Loaded plugins keep their full settings/actions view; disabled or
+        available manifest-only entries are listed with their catalog state,
+        source, enabled flag and driver metadata (no plugin code runs)."""
+        views: list[dict] = []
+        seen: set[str] = set()
+        for plugin_id in sorted(
+                self._catalog,
+                key=lambda pid: (self._catalog[pid][0].name.casefold(), pid)):
+            seen.add(plugin_id)
+            views.append(self.settings_view(plugin_id))
+        for loaded in sorted(self.plugins.values(),
+                             key=lambda p: (p.manifest.name.casefold(), p.id)):
+            if loaded.id not in seen:
+                views.append(self.settings_view(loaded.id))
+        views.sort(key=lambda view: (view["name"].casefold(), view["id"]))
+        return views
 
     def refused_plugins(self) -> list[dict]:
         """Manifest directories that never became a loadable plugin."""
@@ -2013,7 +2613,10 @@ def _refuse_forbidden_imports(m: manifest_mod.Manifest) -> None:
 
 
 def _import_plugin(m: manifest_mod.Manifest) -> ModuleType:
-    module_name = f"spooler_plugin_{m.id}"
+    # Plugin ids are dot-separated namespaced ids; keep them a valid single
+    # Python module name when executing the entry file.
+    safe = re.sub(r"[^a-zA-Z0-9_]", "_", m.id)
+    module_name = f"spooler_plugin_{safe}"
     spec = importlib.util.spec_from_file_location(module_name, m.entry_path)
     if spec is None or spec.loader is None:
         raise PluginLoadError(f"{m.id}: cannot import {m.entry}")

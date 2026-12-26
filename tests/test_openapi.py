@@ -262,6 +262,7 @@ def test_openapi_schema_names_the_ui_admin_settings_and_forensics_contract():
         ("/api/plugins/{plugin_id}/notify", "patch", "plugins"),
         ("/api/plugins/install", "post", "plugins"),
         ("/api/plugins/install/{token}", "post", "plugins"),
+        ("/api/plugins/{plugin_id}", "patch", "plugins"),
         ("/api/plugins/{plugin_id}", "delete", "plugins"),
         ("/api/plugins/{plugin_id}/actions/{action_key}", "post", "plugins"),
         ("/api/integrations", "get", "settings"),

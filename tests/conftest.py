@@ -27,6 +27,7 @@ import spoolman
 import state
 import store
 import transport
+from plugins import catalog as plugin_catalog
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +64,9 @@ def isolated_data_dir(tmp_path, monkeypatch):
     # force-disable set via monkeypatch) in one test would leak into the next.
     monkeypatch.setattr(features, "_FORCE_DISABLED", set())
     monkeypatch.setattr(features, "_on_change_callbacks", {})
+    # Plugin enablement state resolves under the patched DATA_DIR per call;
+    # keep the optional override clear so DATA_DIR monkeypatches are honoured.
+    monkeypatch.setattr(plugin_catalog, "STATE_PATH", None)
     monkeypatch.setattr(service, "SERVICE_FILE", tmp_path / "service_log.json")
     monkeypatch.setattr(transport, "CERT_FILE", tmp_path / "cert.pem")
     monkeypatch.setattr(transport, "KEY_FILE", tmp_path / "key.pem")

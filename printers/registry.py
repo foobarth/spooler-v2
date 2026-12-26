@@ -30,6 +30,7 @@ class DriverDescriptor:
     metadata: DriverMetadata = field(default_factory=DriverMetadata)
     builtin: bool = False
     plugin: str | None = None
+    source: str | None = None
 
     @property
     def capabilities(self):
@@ -117,9 +118,10 @@ class DriverRegistry:
                 raise DriverRegistryError(
                     f"driver type {descriptor.type!r} is reserved by a built-in driver")
             raise DriverRegistryError(f"driver type {descriptor.type!r} is already registered")
-        if descriptor.plugin is not None and descriptor.type in RESERVED_TYPES:
+        if (descriptor.plugin is not None and descriptor.type in RESERVED_TYPES
+                and descriptor.source != "bundled"):
             raise DriverRegistryError(
-                f"driver type {descriptor.type!r} is reserved by a built-in driver")
+                f"driver type {descriptor.type!r} is reserved for a bundled driver plugin")
         meta = descriptor.metadata
         caps = _validate_capabilities(meta.capabilities)
         if caps != meta.capabilities:
@@ -128,6 +130,7 @@ class DriverRegistry:
                 type=descriptor.type, factory=descriptor.factory,
                 connection_cls=descriptor.connection_cls, metadata=meta,
                 builtin=descriptor.builtin, plugin=descriptor.plugin,
+                source=descriptor.source,
             )
         self._entries[descriptor.type] = descriptor
         return descriptor
@@ -144,17 +147,19 @@ class DriverRegistry:
         ))
 
     def check_plugin_driver_type(self, driver_type: str,
-                                 plugin_id: str | None = None) -> None:
+                                 plugin_id: str | None = None, *,
+                                 bundled: bool = False) -> None:
         """Validate a plugin's `[driver].type` before install/load.
 
         The plugin's own currently active entry is allowed (an upgrade preview
-        validates its new manifest before the old copy is stopped)."""
+        validates its new manifest before the old copy is stopped). Legacy
+        driver type names are reserved for bundled first-party drivers."""
         if not isinstance(driver_type, str) or not _TYPE_RE.fullmatch(driver_type):
             raise DriverRegistryError(
                 f"invalid driver type {driver_type!r}: expected [a-z][a-z0-9_-]{{0,31}}")
-        if driver_type in RESERVED_TYPES:
+        if driver_type in RESERVED_TYPES and not bundled:
             raise DriverRegistryError(
-                f"driver type {driver_type!r} is reserved by a built-in driver")
+                f"driver type {driver_type!r} is reserved for a bundled driver plugin")
         entry = self._entries.get(driver_type)
         if entry is not None and entry.plugin != plugin_id:
             if entry.builtin:

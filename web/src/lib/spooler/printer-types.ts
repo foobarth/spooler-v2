@@ -22,7 +22,10 @@ export function parsePrinterTypes(raw: unknown): PrinterTypeInfo[] {
 			access_code_required: item.access_code_required === true,
 			access_code_hint: typeof item.access_code_hint === 'string' ? item.access_code_hint : null,
 			builtin: item.builtin === true,
-			plugin: typeof item.plugin === 'string' ? item.plugin : null
+			plugin: typeof item.plugin === 'string' ? item.plugin : null,
+			model_hints: strings(item.model_hints),
+			enabled: item.enabled !== false,
+			source: typeof item.source === 'string' ? item.source : null
 		});
 	}
 	return out;
@@ -54,4 +57,10 @@ export function accessCodeHint(types: PrinterTypeInfo[], type: string): string {
 
 export function typeHasCapability(types: PrinterTypeInfo[], type: string, capability: string): boolean {
 	return findType(types, type)?.capabilities.includes(capability) ?? false;
+}
+
+/** False for a catalog driver plugin that is not enabled yet (Add printer
+ *  enables it when the printer is added); true for active types. */
+export function typeEnabled(types: PrinterTypeInfo[], type: string): boolean {
+	return findType(types, type)?.enabled !== false;
 }

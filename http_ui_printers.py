@@ -29,6 +29,7 @@ import api_tokens
 import camera_hub
 import config
 import control
+import diagnostics
 import features
 import http_common
 import idle_guard
@@ -196,8 +197,24 @@ async def _handle_printer_types(request: Request) -> Response:
 
     def build() -> list[dict]:
         from printers import registry as driver_registry
-        return [
-            {
+        from plugins import host as plugin_host
+        descriptors = driver_registry.REGISTRY.descriptors()
+        active_types = {d.type for d in descriptors}
+        try:
+            catalog = plugin_host.host.catalog()
+        except (OSError, ValueError, RuntimeError) as e:
+            log.warning("[Plugins] could not read the printer catalog: %s",
+                        diagnostics.redact(str(e)))
+            diagnostics.record(
+                "plugin", "catalog_failed",
+                f"printer-type catalog unavailable: {type(e).__name__}: {e}")
+            catalog = []
+        catalog_by_id = {e["id"]: e for e in catalog}
+        out: list[dict] = []
+        for d in descriptors:
+            entry = catalog_by_id.get(d.plugin) if d.plugin else None
+            source = entry["source"] if entry else getattr(d, "source", None)
+            out.append({
                 "type": d.type,
                 "name": d.metadata.label or d.type,
                 "capabilities": sorted(d.capabilities),
@@ -206,9 +223,33 @@ async def _handle_printer_types(request: Request) -> Response:
                 "access_code_hint": d.metadata.access_code_hint,
                 "builtin": bool(d.builtin),
                 "plugin": d.plugin,
-            }
-            for d in driver_registry.REGISTRY.descriptors()
-        ]
+                "model_hints": list(d.metadata.model_hints),
+                "enabled": True,
+                "source": source,
+            })
+        # Disabled (or otherwise not active) driver manifests from the catalog
+        # are listed from metadata alone, without loading their code.
+        for entry in catalog:
+            driver = entry.get("driver")
+            if not driver or driver["type"] in active_types:
+                continue
+            if entry["enabled"] and entry["state"] not in ("disabled", "available"):
+                continue
+            active_types.add(driver["type"])
+            out.append({
+                "type": driver["type"],
+                "name": driver["label"],
+                "capabilities": sorted(driver["capabilities"]),
+                "access_code_label": driver.get("access_code_label"),
+                "access_code_required": bool(driver.get("access_code_required")),
+                "access_code_hint": driver.get("access_code_hint"),
+                "builtin": False,
+                "plugin": entry["id"],
+                "model_hints": list(driver.get("model_hints") or ()),
+                "enabled": bool(entry["enabled"]),
+                "source": entry["source"],
+            })
+        return out
 
     return _json(await asyncio.to_thread(build))
 

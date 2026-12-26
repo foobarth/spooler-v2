@@ -30,7 +30,10 @@ from typing import Any
 import diagnostics
 
 from . import manifest as manifest_mod
-from .host import PluginHost, PluginLoadError, PluginNotFound, PluginRequired, STARTED, is_downgrade
+from .host import (
+    PluginBundled, PluginHost, PluginLoadError, PluginNotFound, PluginRequired,
+    STARTED, is_downgrade,
+)
 
 log = logging.getLogger(__name__)
 
@@ -343,9 +346,9 @@ def _checked_manifest(host: PluginHost, directory: Path) -> manifest_mod.Manifes
         m = host.validate_manifest(directory)
     except (manifest_mod.PluginError, PluginLoadError) as e:
         raise _bad(str(e)) from e
-    missing = host.missing_plugin_requires(m)
-    if missing:
-        raise _bad(f"{m.id!r} requires plugin {missing[0]!r}, which is not installed.")
+    dep_error = host.plugin_requires_error(m)
+    if dep_error:
+        raise _bad(dep_error)
     return m
 
 
@@ -506,8 +509,25 @@ async def uninstall(host: PluginHost, plugin_id: str, *, remove_data: bool = Fal
 
 async def _uninstall(host: PluginHost, plugin_id: str, *, remove_data: bool = False,
                      user: str = "") -> dict:
+    await host._ensure_catalog()
+    if host.is_bundled(plugin_id):
+        raise PluginInstallError(
+            "Bundled plugins cannot be removed; disable it instead.")
     loaded = host.plugins.get(plugin_id)
     if loaded is None:
+        entry = host.catalog_entry(plugin_id)
+        if entry is not None and entry["source"] == "user":
+            version = entry["version"]
+            try:
+                await host.uninstall(
+                    plugin_id, remove_files=True, remove_data=remove_data)
+            except (PluginRequired, PluginBundled) as e:
+                raise PluginInstallError(str(e)) from e
+            diagnostics.record(
+                "plugin", "removed",
+                f"{plugin_id} {version} removed by {user or '?'}"
+                + (" (data deleted)" if remove_data else ""))
+            return {"ok": True}
         if await host.remove_refused(plugin_id):
             diagnostics.record(
                 "plugin", "removed",
@@ -517,7 +537,7 @@ async def _uninstall(host: PluginHost, plugin_id: str, *, remove_data: bool = Fa
     version = loaded.manifest.version
     try:
         await host.uninstall(plugin_id, remove_files=True, remove_data=remove_data)
-    except PluginRequired as e:
+    except (PluginRequired, PluginBundled) as e:
         raise PluginInstallError(str(e)) from e
     diagnostics.record(
         "plugin", "removed",
