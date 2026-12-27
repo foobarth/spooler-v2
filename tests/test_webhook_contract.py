@@ -10,19 +10,20 @@ from datetime import datetime, UTC
 import pytest
 
 from notify import channels
-import config
-from notify import notifiers
+from notify import channel_settings, notifiers
 from notify import push
 import state
 from notify import Notification, reset_spam_guard
 
 
 @pytest.fixture
-def sent(monkeypatch):
+def sent(bundled_channel_host, monkeypatch):
     calls = []
-    monkeypatch.setattr(notifiers, "_request", lambda url, data=None, headers=None, method=None:
+    module = bundled_channel_host.plugins["spooler.notify.webhook"].module
+    monkeypatch.setattr(module, "_request",
+                        lambda url, data=None, headers=None, method=None:
                         calls.append(json.loads(data)) or b"{}")
-    config.set("webhook.url", "https://example.org/hook")
+    channel_settings.update_shared_channel("webhook", {"url": "https://example.org/hook"})
     return calls
 
 

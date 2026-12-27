@@ -84,101 +84,9 @@ def test_image_only_when_event_supports_and_asks():
 
 # ── channels ─────────────────────────────────────────────────────────────────
 
-@pytest.fixture
-def sent(monkeypatch):
-    calls = []
-    monkeypatch.setattr(notifiers, "_request", lambda url, data=None, headers=None, method=None:
-                        calls.append({"url": url, "data": data, "headers": headers or {}, "method": method}) or b"{}")
-    return calls
-
-
-def _decode_header(value):
-    from email.header import decode_header, make_header
-    return str(make_header(decode_header(value)))
-
-
-def test_ntfy_text_message(sent):
-    config.set("ntfy.topic", "my printers")
-    config.set("ntfy.token", "tk_secret")
-    notifiers.send("ntfy", Notification("print_error", "p1", "Bench — Print error", "Hotend fault", priority="urgent"))
-    c = sent[0]
-    assert c["url"] == "https://ntfy.sh/my%20printers" and c["method"] == "POST"
-    assert c["data"] == b"Hotend fault"
-    assert _decode_header(c["headers"]["Title"]) == "Bench — Print error" and c["headers"]["Priority"] == "5"
-    assert c["headers"]["Authorization"] == "Bearer tk_secret"
-
-
-def test_ntfy_picture_goes_as_attachment(sent):
-    config.set("ntfy.topic", "t")
-    notifiers.send("ntfy", Notification("print_complete", "p1", "Done", "x.gcode", image=b"\xff\xd8JPEG\xff\xd9"))
-    c = sent[0]
-    assert c["method"] == "PUT" and c["data"].startswith(b"\xff\xd8")
-    assert c["headers"]["Filename"] == "snapshot.jpg" and c["headers"]["Message"] == "x.gcode"
-    assert _decode_header(c["headers"]["Title"]) == "Done"
-
-
-def test_ntfy_non_latin_title_is_header_safe(sent):
-    config.set("ntfy.topic", "t")
-    notifiers.send("ntfy", Notification("x", "p", "Skriver ✓ klar — æøå", "b"))
-    sent[0]["headers"]["Title"].encode("latin-1")   # must not raise
-    assert _decode_header(sent[0]["headers"]["Title"]) == "Skriver ✓ klar — æøå"
-
-
-def test_telegram_message_and_photo(sent):
-    config.set("telegram.token", "123:ABC")
-    config.set("telegram.chat_id", "42")
-    notifiers.send("telegram", Notification("x", "p", "Title", "Body"))
-    assert sent[0]["url"] == "https://api.telegram.org/bot123:ABC/sendMessage"
-    assert json.loads(sent[0]["data"]) == {"chat_id": "42", "text": "Title\nBody"}
-    notifiers.send("telegram", Notification("x", "p", "Title", "Body", image=b"\xff\xd8x\xff\xd9"))
-    assert sent[1]["url"].endswith("/sendPhoto")
-    assert b'name="photo"' in sent[1]["data"] and b'name="caption"' in sent[1]["data"]
-    assert sent[1]["headers"]["Content-Type"].startswith("multipart/form-data")
-
-
-def test_telegram_topic_number(sent):
-    config.set("telegram.token", "123:ABC")
-    config.set("telegram.chat_id", "-100123")
-    config.set("telegram.thread_id", "7")
-    notifiers.send("telegram", Notification("x", "p", "Title", "Body"))
-    assert json.loads(sent[0]["data"]) == {"chat_id": "-100123", "text": "Title\nBody", "message_thread_id": 7}
-    notifiers.send("telegram", Notification("x", "p", "Title", "Body", image=b"\xff\xd8x\xff\xd9"))
-    assert b'name="message_thread_id"' in sent[1]["data"]
-    config.set("telegram.thread_id", "abc")
-    with pytest.raises(notifiers.NotifierError):
-        notifiers.send("telegram", Notification("x", "p", "Title", "Body"))
-
-
-def test_discord_json_and_picture(sent):
-    config.set("discord.webhook", "https://discord.com/api/webhooks/1/abc")
-    notifiers.send("discord", Notification("x", "p", "T", "B"))
-    assert json.loads(sent[0]["data"])["content"] == "**T**\nB"
-    notifiers.send("discord", Notification("x", "p", "T", "B", image=b"\xff\xd8x\xff\xd9"))
-    assert b'name="payload_json"' in sent[1]["data"] and b'name="files[0]"' in sent[1]["data"]
-
-
-def test_webhook_payload(sent):
-    config.set("webhook.url", "https://example.org/hook")
-    notifiers.send("webhook", Notification("print_paused", "p1", "T", "B", printer_name="Bench",
-                                           extra={"code": 704}, priority="high"))
-    body = json.loads(sent[0]["data"])
-    assert body["event"] == "print_paused" and body["printer"] == "Bench" and body["details"] == {"code": 704}
-    assert body["has_image"] is False
-
-
-@pytest.mark.parametrize("channel,keys", [
-    ("ntfy", {}), ("telegram", {"telegram.token": "x"}), ("discord", {}), ("webhook", {}),
-    ("mqtt", {"mqtt.url": "mqtt://192.168.1.60:1883"}),
-])
-def test_missing_settings_give_readable_error(sent, channel, keys):
-    for k, v in keys.items():
-        config.set(k, v)
-    with pytest.raises(notifiers.NotifierError):
-        notifiers.send(channel, Notification("x", "p", "T"))
-    assert not sent
-
-
-# ── MQTT channel: rides the MQTT integration's broker connection ────────────
+# Built-in channels (web push, MQTT) stay core.  The provider channels
+# (ntfy, Telegram, Discord, webhook) are bundled plugins and are tested in
+# tests/test_notify_channels.py; here we pin the core channel plumbing.
 
 def test_mqtt_channel_registered_and_configured_by_the_broker_url():
     feat, keys, _ = notifiers.CHANNELS["mqtt"]
@@ -191,7 +99,8 @@ def test_mqtt_channel_registered_and_configured_by_the_broker_url():
 def test_mqtt_channel_is_not_a_user_channel():
     """One broker is shared: a per-user MQTT channel would fan the same
     notification out repeatedly to the same topic."""
-    assert "mqtt" not in notifiers.USER_CHANNELS
+    from notify import channel_settings
+    assert channel_settings.channel_meta("mqtt")["user_configuration"] is False
 
 
 def test_notify_mqtt_requires_the_mqtt_integration():
@@ -205,45 +114,19 @@ def test_notify_mqtt_requires_the_mqtt_integration():
     assert features.is_enabled("notify_mqtt") is True
 
 
-def test_bad_urls_rejected(sent):
-    config.set("webhook.url", "file:///etc/passwd")
-    with pytest.raises(notifiers.NotifierError, match="http"):
-        notifiers.send("webhook", Notification("x", "p", "T"))
-    config.set("discord.webhook", "ftp://x")
-    with pytest.raises(notifiers.NotifierError):
-        notifiers.send("discord", Notification("x", "p", "T"))
-
-
-def test_request_errors_never_contain_the_secret_url(monkeypatch):
-    import urllib.error
-    def boom(*a, **k):
-        raise urllib.error.URLError("connection refused")
-    monkeypatch.setattr(notifiers.urllib.request, "urlopen", boom)
-    with pytest.raises(notifiers.NotifierError) as e:
-        notifiers._request("https://api.telegram.org/botSECRETTOKEN/sendMessage", b"{}")
-    assert "SECRETTOKEN" not in str(e.value) and "refused" in str(e.value)
-
-
-def test_active_channels_need_config_and_feature(monkeypatch):
+def test_active_channels_need_config_and_feature():
     assert notifiers.active_channels() == ["webpush"]
-    config.set("ntfy.topic", "t")
-    assert notifiers.active_channels() == ["webpush", "ntfy"]
-    features.set_enabled("notify_ntfy", False)
+    config.set("mqtt.url", "mqtt://192.168.1.60:1883")
+    assert notifiers.active_channels() == ["webpush", "mqtt"]
+    features.set_enabled("notify_mqtt", False)
     assert notifiers.active_channels() == ["webpush"]
     features.set_enabled("notifications", False)
     assert notifiers.active_channels() == []
 
 
-def test_feature_missing_flag_reflects_config():
-    byk = {f["key"]: f for f in features.describe_all()}
-    assert byk["notify_ntfy"]["missing"] is True and byk["notify_webpush"]["missing"] is False
-    config.set("ntfy.topic", "t")
-    assert {f["key"]: f for f in features.describe_all()}["notify_ntfy"]["missing"] is False
-
-
 def test_failing_channel_does_not_stop_the_others(monkeypatch):
     got = []
-    def fake_send(ch, n):
+    def fake_send(ch, n, user=None, get=None):
         if ch == "ntfy":
             raise notifiers.NotifierError("down")
         got.append(ch)
@@ -253,10 +136,9 @@ def test_failing_channel_does_not_stop_the_others(monkeypatch):
 
 
 def test_secrets_are_masked_in_integrations_listing():
-    config.set("telegram.token", "123:ABC")
-    config.set("discord.webhook", "https://discord.com/api/webhooks/1/abc")
+    config.set("mqtt.password", "supersecret")
     dump = json.dumps(config.describe_all())
-    assert "123:ABC" not in dump and "api/webhooks" not in dump
+    assert "supersecret" not in dump
 
 
 # ── snapshot ─────────────────────────────────────────────────────────────────
@@ -450,7 +332,7 @@ async def test_quick_reconnect_cancels_offline_notice(printer, monkeypatch):
     assert printer.captured == [] and printer._offline_task is None
 
 
-# ── a real HTTP round trip (nothing mocked) ──────────────────────────────────
+# ── a real HTTP round trip through the bundled webhook channel ──────────────
 
 class _Hook(BaseHTTPRequestHandler):
     seen = []
@@ -477,22 +359,25 @@ def hook():
     srv.shutdown()
 
 
-def test_webhook_round_trip_and_test_message(hook):
-    config.set("webhook.url", hook)
+def test_webhook_round_trip_and_test_message(hook, bundled_channel_host):
+    from notify import channel_settings
+    channel_settings.update_shared_channel("webhook", {"url": hook})
     notify.send_test("webhook")
     body = json.loads(_Hook.seen[0]["body"])
     assert body["event"] == "test" and _Hook.seen[0]["headers"]["Content-Type"] == "application/json"
 
 
-def test_webhook_http_error_is_readable(hook):
-    config.set("webhook.url", hook)
+def test_webhook_http_error_is_readable(hook, bundled_channel_host):
+    from notify import channel_settings
+    channel_settings.update_shared_channel("webhook", {"url": hook})
     _Hook.code = 500
     with pytest.raises(notifiers.NotifierError, match="HTTP 500"):
         notify.send_test("webhook")
 
 
-def test_notify_hands_off_to_worker_and_filters(hook, monkeypatch):
-    config.set("webhook.url", hook)
+def test_notify_hands_off_to_worker_and_filters(hook, bundled_channel_host, monkeypatch):
+    from notify import channel_settings
+    channel_settings.update_shared_channel("webhook", {"url": hook})
     _settings(paused={"enabled": True})
     done = threading.Event()
     real = notify._deliver
@@ -1073,27 +958,6 @@ def test_print_complete_and_layer_notices_work_for_the_cc1_printing_status():
     assert p.emitted == ["layer_reached", "print_complete"]
 
 
-def test_outgoing_requests_do_not_use_the_default_python_user_agent(monkeypatch):
-    """Discord sits behind Cloudflare, which answers 403 to "Python-urllib"."""
-    from notify import notifiers
-    seen = []
-
-    class _Resp:
-        def __enter__(self): return self
-        def __exit__(self, *a): return False
-        def read(self): return b""
-
-    def fake_urlopen(req, timeout=None):
-        seen.append(req)
-        return _Resp()
-
-    monkeypatch.setattr(notifiers.urllib.request, "urlopen", fake_urlopen)
-    notifiers._request("https://example.com/hook", data=b"{}")
-    notifiers._request("https://example.com/hook", headers={"user-agent": "Mine"})
-    assert seen[0].get_header("User-agent") == "Spooler"
-    assert seen[1].get_header("User-agent") == "Mine"
-
-
 # ── message registry: every event renders the exact prose that used to be
 # built inline in printers/base.py (verbatim parity — the prose migration
 # must not change behavior). ──────────────────────────────────────────────────
@@ -1309,57 +1173,49 @@ def test_check_notifications_is_silent_when_the_master_switch_is_off():
 
 # ── _deliver: one channel's failure never hides the others ───────────────────
 
-@pytest.fixture
-def broken_channel():
-    from notify import notifiers
-    def broken(n, get=None):
-        raise RuntimeError("channel bug")
-    notifiers.CHANNELS["broken"] = ("notify_test", (), broken)
-    yield "broken"
-    notifiers.CHANNELS.pop("broken", None)
-
-
-def test_a_notifier_error_is_logged_not_raised(capsys):
+def test_a_notifier_error_is_logged_not_raised(capsys, monkeypatch):
     from notify import notifiers
     import notify
-    try:
-        notifiers.CHANNELS["failing"] = ("notify_test", (),
-                                         lambda n, get=None: (_ for _ in ()).throw(notifiers.NotifierError("The service answered HTTP 503.")))
-        notify._deliver(notify.Notification("test", "p", "T"), ["failing"])   # must not raise
-    finally:
-        notifiers.CHANNELS.pop("failing", None)
+    def failing(ch, n, user=None, get=None):
+        raise notifiers.NotifierError("The service answered HTTP 503.")
+    monkeypatch.setattr(notifiers, "send", failing)
+    notify._deliver(notify.Notification("test", "p", "T"), ["failing"])
     assert "failed: The service answered HTTP 503." in capsys.readouterr().out
 
 
-def test_a_channel_bug_is_isolated_and_logged(broken_channel, capsys):
+def test_a_channel_bug_is_isolated_and_logged(capsys, monkeypatch):
+    from notify import notifiers
     import notify
-    notify._deliver(notify.Notification("test", "p", "T"), [broken_channel])   # must not raise
+    def broken(ch, n, user=None, get=None):
+        raise RuntimeError("channel bug")
+    monkeypatch.setattr(notifiers, "send", broken)
+    notify._deliver(notify.Notification("test", "p", "T"), ["broken"])
     assert "error: RuntimeError" in capsys.readouterr().out
 
 
-def test_one_failing_channel_does_not_stop_the_next(broken_channel, capsys):
+def test_one_failing_channel_does_not_stop_the_next(capsys, monkeypatch):
     from notify import notifiers
     import notify
     got = []
-    notifiers.CHANNELS["good"] = ("notify_test", (), lambda n, get=None: got.append(n.id) or b"")
-    try:
-        notify._deliver(notify.Notification("test", "p", "T"), ["broken", "good"])
-    finally:
-        notifiers.CHANNELS.pop("good", None)
+    def fake_send(ch, n, user=None, get=None):
+        if ch == "broken":
+            raise RuntimeError("channel bug")
+        got.append(n.id)
+    monkeypatch.setattr(notifiers, "send", fake_send)
+    notify._deliver(notify.Notification("test", "p", "T"), ["broken", "good"])
     assert len(got) == 1, "the second channel still received the notification"
 
 
-def test_a_users_own_channel_gets_their_settings_lookup():
+def test_a_users_own_channel_gets_their_target(monkeypatch):
     from notify import notifiers
     import notify
     got = []
-    notifiers.CHANNELS["good"] = ("notify_test", (), lambda n, get: got.append(get("ntfy.topic")) or b"")
-    try:
-        notify._deliver(notify.Notification("test", "p", "T"),
-                        [("anna/good", "good", lambda key: "anna-topic" if key == "ntfy.topic" else None)])
-    finally:
-        notifiers.CHANNELS.pop("good", None)
-    assert got == ["anna-topic"], "the user's own settings lookup rides to the sender"
+    def fake_send(ch, n, user=None, get=None):
+        got.append((ch, user))
+    monkeypatch.setattr(notifiers, "send", fake_send)
+    notify._deliver(notify.Notification("test", "p", "T"),
+                    [("anna/good", "good", "anna")])
+    assert got == [("good", "anna")]
 
 
 def test_a_second_pause_in_the_same_print_is_not_suppressed():

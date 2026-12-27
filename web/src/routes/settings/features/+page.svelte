@@ -14,7 +14,7 @@
 	const GROUPS = [
 		{ title: 'Monitoring', keys: ['camera', 'print_snapshot', 'spaghetti_detection', 'dataset_collection'] },
 		{ title: 'Notifications', keys: ['notifications'] },
-		{ title: 'Integrations', keys: ['mqtt_integration', 'telegram_commands'] },
+		{ title: 'Integrations', keys: ['mqtt_integration'] },
 		{ title: 'Data', keys: ['backup', 'statistics', 'service_log'] },
 		{ title: 'Printing', keys: ['job_queue', 'slicer_upload', 'print_requests', 'webhook_buttons', 'advanced_control'] },
 		{ title: 'Services', keys: ['spoolman', 'canvas_autolink', 'update_check'] }

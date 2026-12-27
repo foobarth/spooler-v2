@@ -143,6 +143,11 @@
 				Notifications: {view.notify.enabled ? 'enabled' : 'off'} — up to {view.notify.burst} at once, {view.notify.per_hour} per hour. Change consent under Settings → Notifications.
 			</p>
 		{/if}
+		{#if view.channel}
+			<p class="text-muted-foreground text-xs">
+				Notification channel: {view.channel.label}{view.channel.enabled === false ? ' (disabled)' : ''} — its fields and test button are under Settings → Notifications.
+			</p>
+		{/if}
 
 		{#each groups as g (g.key)}
 			<section class="space-y-4">

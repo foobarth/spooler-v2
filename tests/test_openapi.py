@@ -57,7 +57,8 @@ def test_openapi_documents_the_ported_surfaces_with_tags():
         "/api/lookup-ean", "/api/filament-meta", "/api/import-filaments",
         "/api/me", "/api/me/devices/{device_id}", "/api/me/sign-out-others",
         "/api/features", "/api/onboarding", "/api/security-status",
-        "/api/notification-settings", "/api/my-notifications", "/api/my-channels",
+        "/api/notification-settings", "/api/notification-settings/channels/{channel}",
+        "/api/my-notifications", "/api/my-channels",
         "/api/my-channels/{channel}/test", "/api/push-subscribe",
         "/api/push-unsubscribe", "/api/push-test",
         "/api/users", "/api/users/{username}", "/api/roles", "/api/roles/{name}",
@@ -218,6 +219,8 @@ def test_openapi_schema_names_the_ui_admin_settings_and_forensics_contract():
     schemas = spec["components"]["schemas"]
     assert {"MeProfile", "MeStats", "FeatureInfo", "FeatureUpdateResponse",
             "OnboardingStatus", "SecurityStatusResponse", "NotificationSettings",
+            "NotificationChannelInfo", "NotificationChannelField",
+            "NotificationChannelUpdateResponse",
             "PluginNotify", "PluginNotifyTemplate", "MyNotifications",
             "MyChannelsResponse", "UserChannelView", "UsersListResponse",
             "RolesListResponse", "ApiTokensListResponse", "ApiTokenRotateResponse",

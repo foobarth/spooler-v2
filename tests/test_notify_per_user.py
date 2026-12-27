@@ -15,7 +15,7 @@ from test_rbac_http import _call, _session
 
 
 @pytest.fixture(autouse=True)
-def setup(monkeypatch):
+def setup(monkeypatch, bundled_channel_host):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._sessions.clear()
     users.ensure_initialised()
@@ -163,19 +163,22 @@ def _capture(monkeypatch):
 
 
 def test_users_own_channel_gets_their_events(monkeypatch):
+    from notify import channel_settings
     users.update_role("operator", permissions=["view", "notify.channels"])
-    user_channels.update("kid", "ntfy", True, {"ntfy.topic": "kid-topic"})
+    user_channels.update("kid", "ntfy", True, {"topic": "kid-topic"})
     push.save_user_event_choices("kid", {"started": True})
     got = _capture(monkeypatch)
     assert notify.notify(Notification("print_started", "p1", "T"))
     (chans,) = got
     assert [(label, name) for label, name, _ in chans] == [("kid/ntfy", "ntfy")]
-    assert chans[0][2]("ntfy.topic") == "kid-topic"
+    assert chans[0][2] == "kid"
+    active = dict(channel_settings.user_channels_active("kid"))
+    assert active["ntfy"]["topic"] == "kid-topic"
 
 
 def test_own_channel_respects_visibility_choice_and_permission(monkeypatch):
     users.update_role("operator", permissions=["view", "notify.channels"])
-    user_channels.update("kid", "ntfy", True, {"ntfy.topic": "kid-topic"})
+    user_channels.update("kid", "ntfy", True, {"topic": "kid-topic"})
     push.save_notif_settings({"started": {"enabled": True}, "finished": {"enabled": True}})
     push.save_user_event_choices("kid", {"started": True})
     users.set_user_printers("kid", ["p2"])
@@ -188,35 +191,41 @@ def test_own_channel_respects_visibility_choice_and_permission(monkeypatch):
 
 
 def test_switched_off_or_unconfigured_channel_is_skipped():
-    user_channels.update("kid", "ntfy", False, {"ntfy.topic": "t"})
+    user_channels.update("kid", "ntfy", False, {"topic": "t"})
     user_channels.update("kid", "discord", True, {})
     assert user_channels.active("kid") == []
 
 
 def test_telegram_uses_shared_bot_unless_own_token(monkeypatch):
-    import config
-    config.set("telegram.token", "111:shared")
-    user_channels.update("kid", "telegram", True, {"telegram.chat_id": "42"})
-    (_, get), = user_channels.active("kid")
-    assert get("telegram.token") == "111:shared" and get("telegram.chat_id") == "42"
-    user_channels.update("kid", "telegram", values={"telegram.token": "222:own"})
-    (_, get), = user_channels.active("kid")
-    assert get("telegram.token") == "222:own"
+    from notify import channel_settings
+    channel_settings.update_shared_channel("telegram", {
+        "token": "111:shared", "chat_id": "shared-chat"})
+    user_channels.update("kid", "telegram", True, {"chat_id": "42"})
+    (_, settings), = user_channels.active("kid")
+    assert settings["token"] == "111:shared" and settings["chat_id"] == "42"
+    user_channels.update("kid", "telegram", values={"token": "222:own"})
+    (_, settings), = user_channels.active("kid")
+    assert settings["token"] == "222:own"
 
 
 def test_blank_secret_keeps_old_value_and_clear_removes_it():
-    user_channels.update("kid", "webhook", True, {"webhook.url": "https://example.com/h"})
-    user_channels.update("kid", "webhook", values={"webhook.url": ""})
-    assert user_channels.channels_of("kid")["webhook"]["values"]["webhook.url"] == "https://example.com/h"
-    user_channels.update("kid", "webhook", clear=["webhook.url"])
-    assert "webhook.url" not in user_channels.channels_of("kid")["webhook"]["values"]
+    from notify import channel_settings
+    user_channels.update("kid", "webhook", True, {"url": "https://example.com/h"})
+    user_channels.update("kid", "webhook", values={"url": ""})
+    entry = channel_settings.find_channel("webhook")
+    data = channel_settings.user_channel(entry, "kid")
+    assert data.user_effective("kid")["url"] == "https://example.com/h"
+    assert "url" in data.user_record("kid")["secrets"]
+    user_channels.update("kid", "webhook", clear=["url"])
+    assert data.user_effective("kid")["url"] is None
+    assert "url" not in data.user_record("kid")["secrets"]
 
 
 def test_unknown_channel_or_field_is_rejected():
     with pytest.raises(ValueError):
         user_channels.update("kid", "webpush", True)
     with pytest.raises(ValueError):
-        user_channels.update("kid", "ntfy", values={"telegram.chat_id": "1"})
+        user_channels.update("kid", "ntfy", values={"telegram_chat_id": "1"})
 
 
 def test_my_channels_api_hides_secrets_and_needs_permission():
@@ -225,7 +234,7 @@ def test_my_channels_api_hides_secrets_and_needs_permission():
     assert st == 403
     users.update_role("operator", permissions=["view", "notify.channels"])
     st, d = _call("PATCH", "/api/my-channels", kid,
-                  {"channel": "discord", "enabled": True, "values": {"discord.webhook": "https://discord.com/api/webhooks/1/hush-xyz"}})
+                  {"channel": "discord", "enabled": True, "values": {"webhook": "https://discord.com/api/webhooks/1/hush-xyz"}})
     assert st == 200 and d["channels"]["discord"]["configured"] is True
     st, d = _call("GET", "/api/my-channels", kid)
     assert st == 200 and "hush-xyz" not in json.dumps(d)
@@ -233,6 +242,10 @@ def test_my_channels_api_hides_secrets_and_needs_permission():
 
 
 def test_deleting_user_forgets_their_channels():
-    user_channels.update("kid", "ntfy", True, {"ntfy.topic": "t"})
+    import persistence
+    user_channels.update("kid", "ntfy", True, {"topic": "t"})
     _call("DELETE", "/api/users/kid", _session("boss"))
-    assert user_channels.channels_of("kid") == {}
+    assert user_channels.active("kid") == []
+    path = persistence.DATA_DIR / "plugin-data" / "spooler.notify.ntfy" / "channels.json"
+    if path.exists():
+        assert "kid" not in json.loads(path.read_text()).get("users", {})

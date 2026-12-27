@@ -76,6 +76,7 @@ BACKUP_FILES = [
     "notification_prefs.json",
     "notification_channels.json",
     "notification_plugins.json",  # plugin notification consent (#144 §8)
+    "channel-migration.json",     # one-time legacy notification channel import marker
     "vapid_keys.json",
     "auth.json",
     "api_tokens.json",
@@ -148,7 +149,9 @@ def _optional_present() -> list:
     return found
 
 
-_PLUGIN_ID_RE = re.compile(r"[a-z0-9](?:[a-z0-9_-]{0,38}[a-z0-9])")
+_PLUGIN_ID_RE = re.compile(
+    r"[a-z0-9](?:[a-z0-9_-]{0,30}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9_-]{0,30}[a-z0-9])?)*")
 
 
 def _plugin_data_name(name) -> bool:
@@ -159,7 +162,7 @@ def _plugin_data_name(name) -> bool:
     if len(parts) < 3 or parts[0] != "plugin-data" or not _PLUGIN_ID_RE.fullmatch(parts[1]):
         return False
     if len(parts) == 3:
-        return parts[2] in ("settings.json", "secrets.json", "storage.json")
+        return parts[2] in ("settings.json", "secrets.json", "storage.json", "channels.json")
     if parts[2] != "files" or len(parts) < 4:
         return False
     return all(part not in ("", ".", "..") for part in parts[3:])
@@ -616,8 +619,8 @@ def restore_from_zip(zip_path: Path) -> dict:
                 # encrypted secrets.json but not instance.key. Leave no current
                 # key behind to decrypt them: every secret must be set again.
                 if (PLUGIN_INSTANCE_KEY not in names
-                        and any(_plugin_data_name(n) and n.endswith("/secrets.json")
-                                for n in names)):
+                        and any(_plugin_data_name(n) and n.split("/")[2:3] in (
+                            ["secrets.json"], ["channels.json"]) for n in names)):
                     key = DATA_DIR / PLUGIN_INSTANCE_KEY
                     if key.exists():
                         moved = rollback_dir / PLUGIN_INSTANCE_KEY

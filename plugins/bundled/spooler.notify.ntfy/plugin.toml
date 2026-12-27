@@ -1,0 +1,48 @@
+# Bundled notification channel plugin: ntfy.
+id = "spooler.notify.ntfy"
+name = "ntfy"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[channel]
+key = "ntfy"
+label = "ntfy"
+help = "ntfy.sh or your own ntfy server. Install the ntfy app and subscribe to the topic."
+user_help = "ntfy.sh or your own ntfy server. Install the ntfy app and subscribe to your topic."
+supports_image = true
+user_configuration = true
+
+[[channel.shared_fields]]
+key = "url"
+type = "url"
+label = "ntfy server"
+help = "Leave the default for ntfy.sh, or enter your own server."
+default = "https://ntfy.sh"
+
+[[channel.shared_fields]]
+key = "topic"
+type = "string"
+label = "ntfy topic"
+required = true
+
+[[channel.shared_fields]]
+key = "token"
+type = "password"
+label = "ntfy access token (optional)"
+
+[[channel.user_fields]]
+key = "url"
+type = "url"
+label = "ntfy server (blank = ntfy.sh)"
+
+[[channel.user_fields]]
+key = "topic"
+type = "string"
+label = "Your ntfy topic"
+required = true
+
+[[channel.user_fields]]
+key = "token"
+type = "password"
+label = "Your ntfy access token (optional)"

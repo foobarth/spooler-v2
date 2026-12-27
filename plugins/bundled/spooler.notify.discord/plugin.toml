@@ -1,0 +1,26 @@
+# Bundled notification channel plugin: Discord webhook.
+id = "spooler.notify.discord"
+name = "Discord"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[channel]
+key = "discord"
+label = "Discord"
+help = "Channel settings → Integrations → Webhooks → copy the webhook address."
+user_help = "Channel settings → Integrations → Webhooks → copy the webhook address."
+supports_image = true
+user_configuration = true
+
+[[channel.shared_fields]]
+key = "webhook"
+type = "password"
+label = "Discord webhook address"
+required = true
+
+[[channel.user_fields]]
+key = "webhook"
+type = "password"
+label = "Discord webhook address"
+required = true

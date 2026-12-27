@@ -80,6 +80,10 @@ def setup(core):
   Every canonical key is always present; a value that is not known yet (or
   cannot exist on this printer) is `null`, while a reported zero stays `0`.
 - `core.tasks.spawn(coro)` — cancelled at stop or suspend.
+- `core.cameras.picture(printer_id)` — an async read-only camera snapshot
+  (`bytes | None`) for a printer when the camera feature is on; a generic
+  capability used by channel/lifecycle plugins such as the bundled Telegram
+  command bot.
 - Lifecycle: `install`, `upgrade`, `start`, `stop`, `suspend`, `resume`,
   `settings_changed`, `printers_changed`, `capabilities_changed`, `uninstall`.
   Installation and upgrade are tracked by the host, not by the plugin. A
@@ -261,9 +265,14 @@ What `spooler_plugin` exports:
   `CHUNK`, `CC1_UPLOAD_CHUNK`, `CC2_UPLOAD_CHUNK`, `post_multipart_file`,
   `post_multipart_chunked`, `put_file`, `put_file_chunked` and
   `get_file_from_cc2`.
+- **Channel notification contract** (`spooler_plugin.channel`):
+  `ChannelNotification`, `ChannelError`, `notification_payload` and
+  `WEBHOOK_SCHEMA_VERSION`.
 
 The package imports only the Python standard library and never Spooler core
-modules, so the same code works in any plugin.
+modules, so the same code works in any plugin. It also exports the notification
+channel contract (`ChannelNotification`, `ChannelError`, `notification_payload`)
+described below.
 
 A driver's type is active only while its plugin is `STARTED`. Stopping,
 suspending, disabling or uninstalling the plugin removes the type and stops
@@ -598,6 +607,140 @@ under the action timeout with `{"printer_id": ...}` / `{"print_id": ...}` / `{}`
 as the payload, and returns `{ok, message}` for a toast. A card action whose
 `when` no longer matches returns `{"ok": false, "message": "..."}` without
 running; settings actions are unchanged.
+
+## Notification channel plugins
+
+A plugin can provide one external notification channel. Core keeps the
+notification machinery — event choices, shared vs. per-user settings,
+permissions, consent, rate limits, duplicate guard, templates, image capture,
+delivery scheduling, diagnostics and the generic settings UI/API. The plugin
+owns only delivery to its service. Browser push and MQTT notifications stay
+core built-in channels in 3.0.
+
+Declare the channel in `plugin.toml` under `[channel]` (at most one per plugin;
+the plugin API version stays `1`):
+
+```toml
+[channel]
+key = "org.example.chat"          # global channel key; unique and reserved rules below
+label = "Example chat"
+help = "Shown on the shared channel settings page."
+user_help = "Shown on My channels."
+supports_image = true             # default true; false skips image delivery
+user_configuration = true         # default true; whether users may set their own
+
+[[channel.shared_fields]]         # admin shared settings (settings.manage)
+key = "url"
+type = "url"
+label = "Server"
+default = "https://chat.example.org"
+
+[[channel.shared_fields]]
+key = "token"
+type = "password"                 # always a secret: write-only, encrypted
+label = "Bot token"
+required = true
+
+[[channel.user_fields]]           # per-user overrides (notify.channels)
+key = "room"
+type = "string"
+label = "Your room"
+required = true
+
+[[channel.user_fields]]
+key = "token"
+type = "password"
+label = "Own token (blank uses the shared bot)"
+required = true
+fallback_shared = true
+```
+
+- Fields use the same schema as `[settings]` (`string`, `url`, `int`, `float`,
+  `bool`, `choice`, `password`, `label`, `help`, `placeholder`, `required`,
+  `default`, `choices`, `min`, `max`, `visible_if`). Limits: at most 16 shared
+  and 16 user fields; labels 60 characters, help 300; a password field cannot
+  declare a default. `fallback_shared = true` is only valid on a user field and
+  needs a shared field with the same key: when the user field is empty, the
+  shared value is used.
+- Required fields define "configured": a shared channel is configured when
+  every required shared field has a value (after defaults); a user channel is
+  configured when every required user field has a value after user override,
+  `fallback_shared` and defaults.
+- `key` is unique across declared channel plugins; a duplicate refuses both
+  copies. The legacy keys `webpush`, `ntfy`, `telegram`, `discord`, `webhook`
+  and `mqtt` and the `spooler.` prefix are reserved for core/bundled channel
+  plugins. A user-installed channel plugin's key must be namespaced (for
+  example `org.example.chat`).
+- Metadata (key, label, help, fields, capabilities, enabled/state) is read from
+  the manifest without running the plugin, so a disabled bundled channel plugin
+  still appears in Settings → Plugins and the catalog. Enable/disable it in
+  Settings → Plugins; its data stays when disabled or uninstalled unless
+  explicit data removal is requested.
+
+During `setup(core)` register one send function:
+
+```python
+from spooler_plugin import ChannelError, ChannelNotification, notification_payload
+
+def send(n: ChannelNotification, settings: dict) -> None:
+    # settings: effective values for this target (shared, or user merged with
+    # shared fallback), including decrypted secrets for this channel's fields.
+    # Raise ChannelError("readable message") for an expected delivery failure.
+    # Return None on success.
+    if not settings.get("url"):
+        raise ChannelError("No server is set.")
+    ...
+
+def setup(core):
+    core.channels.register(send)
+    # Optional background work can use core.channels.shared_settings() (the
+    # effective shared values for this plugin's channel, e.g. a bot token) and
+    # core.cameras.picture(printer_id) for a generic camera snapshot.
+```
+
+- `core.channels.register(send)` is called during `setup`; the channel is active
+  only while the plugin is `STARTED`. Stopping, suspending, disabling, removing
+  or failing the plugin removes it from the active set.
+- `ChannelNotification` is an immutable record: `id`, `timestamp`, `time`,
+  `event`, `printer_id`, `printer_name`, `title`, `body`, `priority` (`low |
+  default | high | urgent`), `image` (`bytes | None`), `audience`, `only_user`,
+  `plugin_id`, `template`, `details` (schema-versioned dict) and `is_test`
+  (`event == "test"`).
+- `settings` contains effective values for only this channel's declared fields.
+  Core resolves defaults, `fallback_shared` and decrypted secrets; the plugin
+  never reads storage or another plugin's data.
+- `send` may be sync or async. Core calls it in the plugin execution pool with
+  a fixed 10 s deadline. `ChannelError` is an expected, user-readable delivery
+  failure: core logs/records its redacted message without counting the plugin
+  failure breaker or retrying. Any other exception or timeout is an unexpected
+  plugin failure: it is recorded and counts toward the failure breaker like
+  other handlers; other channels still run.
+- A test action calls the same `send` with a test notification
+  (`event="test"`, `is_test=True`) using the saved shared or user settings.
+- `spooler_plugin.notification_payload(n)` returns the schema-version-1 JSON
+  payload shared by the generic webhook channel and MQTT notification channel
+  (fields may be added within the version, never removed or renamed).
+- `supports_image = false` makes core pass no image to that provider; core
+  still renders and filters the notification normally.
+- Settings and secrets are core-managed under
+  `DATA_DIR/plugin-data/<plugin_id>/channels.json` (mode `0600`), using the same
+  per-plugin encrypted secret envelope as plugin settings/secrets (write-only in
+  the API/UI, redacted in diagnostics, included in backups according to
+  Include plugin secrets). Per-user records are keyed by user in the same file;
+  deleting a user clears their records.
+- Generic routes: `GET /api/notification-settings` returns channel metadata
+  (`channels`), `PATCH /api/notification-settings/channels/<channel>` saves
+  shared fields (`{"values": {...}, "clear": [...]}`),
+  `POST /api/integrations/<channel>/test` tests a shared channel,
+  `GET/PATCH /api/my-channels` and `POST /api/my-channels/<channel>/test`
+  handle a user's own channels (permission `notify.channels`). Secret values
+  are never returned; a blank password field means "leave unchanged".
+
+The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
+(notification send plus the read-only Telegram command bot),
+`spooler.notify.discord` and `spooler.notify.webhook`. Existing shared/per-user
+channel settings and feature flags are migrated once into these plugins on
+upgrade; an install that was not using a channel keeps its plugin disabled.
 
 ## Print-start checks (contract 1, #182)
 

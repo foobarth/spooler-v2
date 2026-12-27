@@ -145,33 +145,6 @@ FEATURES: dict = {
         description="Browser push notifications.",
         requires=("notifications",),
     ),
-    "notify_ntfy": Feature(
-        key="notify_ntfy", name="ntfy notifications", default=True,
-        description="Send notifications to an ntfy topic (ntfy.sh or your own server).",
-        requires=("notifications",), requires_config=("ntfy.topic",),
-    ),
-    "notify_telegram": Feature(
-        key="notify_telegram", name="Telegram notifications", default=True,
-        description="Send notifications to a Telegram chat through your own bot.",
-        requires=("notifications",), requires_config=("telegram.token", "telegram.chat_id"),
-    ),
-    "telegram_commands": Feature(
-        key="telegram_commands", name="Telegram commands", default=False,
-        description="Ask the Telegram bot for /status or a /picture of a printer from the chat set up under "
-                    "Notifications → Telegram. Only that chat is answered, and the commands only read: "
-                    "nothing can control a printer from Telegram.",
-        requires_config=("telegram.token", "telegram.chat_id"),
-    ),
-    "notify_discord": Feature(
-        key="notify_discord", name="Discord notifications", default=True,
-        description="Send notifications to a Discord channel through a webhook.",
-        requires=("notifications",), requires_config=("discord.webhook",),
-    ),
-    "notify_webhook": Feature(
-        key="notify_webhook", name="Webhook notifications", default=True,
-        description="POST every notification as JSON to an address you choose.",
-        requires=("notifications",), requires_config=("webhook.url",),
-    ),
     "notify_mqtt": Feature(
         key="notify_mqtt", name="MQTT notifications", default=True,
         description="Publish every notification as JSON to a topic on your MQTT broker "

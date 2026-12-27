@@ -233,6 +233,10 @@ export interface paths {
     /** Save shared notification settings */
     post: operations["notification_settings_post_api_notification_settings_post"];
   };
+  "/api/notification-settings/channels/{channel}": {
+    /** Change a shared channel's settings */
+    patch: operations["notification_channel_patch_api_notification_settings_channels__channel__patch"];
+  };
   "/api/onboarding": {
     /** First-run setup checklist */
     get: operations["onboarding_get_api_onboarding_get"];
@@ -1861,8 +1865,187 @@ export interface components {
       /** User */
       user: string;
     };
+    /** NotificationChannelField */
+    NotificationChannelField: {
+      /** Choices */
+      choices?: string[] | null;
+      /** Default */
+      default?: string | number | boolean | null;
+      /** Error */
+      error?: string | null;
+      /** Fallback Set */
+      fallback_set?: boolean | null;
+      /**
+       * Fallback Shared
+       * @default false
+       */
+      fallback_shared?: boolean;
+      /**
+       * Help
+       * @default
+       */
+      help?: string;
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /** Max */
+      max?: number | null;
+      /** Max Length */
+      max_length?: number | null;
+      /** Min */
+      min?: number | null;
+      /** Min Length */
+      min_length?: number | null;
+      /**
+       * Placeholder
+       * @default
+       */
+      placeholder?: string;
+      /**
+       * Required
+       * @default false
+       */
+      required?: boolean;
+      /**
+       * Secret
+       * @default false
+       */
+      secret?: boolean;
+      /** Set */
+      set?: boolean | null;
+      /** Shared Value */
+      shared_value?: string | number | boolean | null;
+      /** Type */
+      type: string;
+      /** Value */
+      value?: string | number | boolean | null;
+      /** Visible If */
+      visible_if?: {
+          [key: string]: unknown;
+        }[];
+      [key: string]: unknown;
+    };
+    /** NotificationChannelInfo */
+    NotificationChannelInfo: {
+      /**
+       * Active
+       * @default false
+       */
+      active?: boolean;
+      /**
+       * Configured
+       * @default false
+       */
+      configured?: boolean;
+      /**
+       * Core
+       * @default false
+       */
+      core?: boolean;
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled?: boolean;
+      /** Error */
+      error?: string | null;
+      /** Fields */
+      fields?: components["schemas"]["NotificationChannelField"][];
+      /**
+       * Help
+       * @default
+       */
+      help?: string;
+      /**
+       * Id
+       * @default
+       */
+      id?: string;
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /**
+       * Plugin
+       * @default
+       */
+      plugin?: string;
+      /**
+       * Plugin Id
+       * @default
+       */
+      plugin_id?: string;
+      /**
+       * Plugin Name
+       * @default
+       */
+      plugin_name?: string;
+      /** Shared Fields */
+      shared_fields?: components["schemas"]["NotificationChannelField"][];
+      /**
+       * Source
+       * @default
+       */
+      source?: string;
+      /**
+       * State
+       * @default
+       */
+      state?: string;
+      /**
+       * Supports Image
+       * @default true
+       */
+      supports_image?: boolean;
+      /**
+       * User Configuration
+       * @default true
+       */
+      user_configuration?: boolean;
+      /** User Fields */
+      user_fields?: components["schemas"]["NotificationChannelField"][];
+      /**
+       * User Help
+       * @default
+       */
+      user_help?: string;
+      [key: string]: unknown;
+    };
+    /** NotificationChannelUpdateResponse */
+    NotificationChannelUpdateResponse: {
+      /** Changed */
+      changed: string[];
+      channel?: components["schemas"]["NotificationChannelInfo"] | null;
+      /** Ok */
+      ok: boolean;
+    };
+    /** NotificationCoreField */
+    NotificationCoreField: {
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /**
+       * Locked
+       * @default false
+       */
+      locked?: boolean;
+      /**
+       * Source
+       * @default default
+       */
+      source?: string;
+      /** Type */
+      type: string;
+      [key: string]: unknown;
+    };
     /** NotificationSettings */
     NotificationSettings: {
+      /** Channels */
+      channels?: components["schemas"]["NotificationChannelInfo"][];
+      /** Fields */
+      fields?: components["schemas"]["NotificationCoreField"][];
       /** Plugin Notifications */
       plugin_notifications: components["schemas"]["PluginNotify"][];
       [key: string]: unknown;
@@ -2240,6 +2423,7 @@ export interface components {
     PluginView: {
       /** Actions */
       actions: components["schemas"]["PluginSettingsAction"][];
+      channel?: components["schemas"]["NotificationChannelInfo"] | null;
       driver?: components["schemas"]["PluginDriverInfo"] | null;
       /** Enabled */
       enabled?: boolean | null;
@@ -3168,17 +3352,70 @@ export interface components {
     };
     /** UserChannelField */
     UserChannelField: {
+      /** Choices */
+      choices?: string[] | null;
+      /** Default */
+      default?: string | number | boolean | null;
+      /** Error */
+      error?: string | null;
+      /** Fallback Set */
+      fallback_set?: boolean | null;
+      /**
+       * Fallback Shared
+       * @default false
+       */
+      fallback_shared?: boolean;
+      /**
+       * Help
+       * @default
+       */
+      help?: string;
       /** Key */
       key: string;
-      /** Secret */
-      secret: boolean;
-      /** Set */
-      set: boolean;
+      /** Label */
+      label: string;
+      /** Max */
+      max?: number | null;
+      /** Max Length */
+      max_length?: number | null;
+      /** Min */
+      min?: number | null;
+      /** Min Length */
+      min_length?: number | null;
+      /**
+       * Placeholder
+       * @default
+       */
+      placeholder?: string;
+      /**
+       * Required
+       * @default false
+       */
+      required?: boolean;
+      /**
+       * Secret
+       * @default false
+       */
+      secret?: boolean;
+      /**
+       * Set
+       * @default false
+       */
+      set?: boolean;
+      /** Shared Value */
+      shared_value?: string | number | boolean | null;
+      /** Type */
+      type: string;
       /**
        * Value
        * @default
        */
-      value?: string;
+      value?: string | number | boolean | null;
+      /** Visible If */
+      visible_if?: {
+          [key: string]: unknown;
+        }[];
+      [key: string]: unknown;
     };
     /** UserChannelView */
     UserChannelView: {
@@ -3188,6 +3425,26 @@ export interface components {
       enabled: boolean;
       /** Fields */
       fields: components["schemas"]["UserChannelField"][];
+      /**
+       * Help
+       * @default
+       */
+      help?: string;
+      /**
+       * Label
+       * @default
+       */
+      label?: string;
+      /**
+       * Supports Image
+       * @default true
+       */
+      supports_image?: boolean;
+      /**
+       * User Help
+       * @default
+       */
+      user_help?: string;
     };
     /** UserInfo */
     UserInfo: {
@@ -6583,7 +6840,7 @@ export interface operations {
           enabled?: boolean | null;
           /** Values */
           values?: {
-            [key: string]: string;
+            [key: string]: unknown;
           };
         };
       };
@@ -6968,6 +7225,94 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Change a shared channel's settings */
+  notification_channel_patch_api_notification_settings_channels__channel__patch: {
+    parameters: {
+      path: {
+        channel: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Clear */
+          clear?: string[];
+          /** Values */
+          values?: {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationChannelUpdateResponse"];
         };
       };
       /** @description Bad request */

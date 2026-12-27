@@ -67,9 +67,10 @@ def test_spoolmans_built_in_default_address_does_not_count(monkeypatch):
     assert onboarding.status()["steps"]["spoolman"] is True
 
 
-def test_a_configured_shared_channel_counts_as_notifications():
-    config.set("telegram.token", "123:abc")
-    config.set("telegram.chat_id", "42")
+def test_a_configured_shared_channel_counts_as_notifications(bundled_channel_host):
+    from notify import channel_settings
+    channel_settings.update_shared_channel("telegram", {
+        "token": "123:abc", "chat_id": "42"})
     assert onboarding.status()["steps"]["notifications"] is True
 
 
@@ -89,9 +90,10 @@ def test_a_personal_channel_counts(monkeypatch):
     assert onboarding.status()["steps"]["notifications"] is True
 
 
-def test_notifications_switched_off_do_not_count():
-    config.set("telegram.token", "123:abc")
-    config.set("telegram.chat_id", "42")
+def test_notifications_switched_off_do_not_count(bundled_channel_host):
+    from notify import channel_settings
+    channel_settings.update_shared_channel("telegram", {
+        "token": "123:abc", "chat_id": "42"})
     features.set_enabled("notifications", False)
     assert onboarding.status()["steps"]["notifications"] is False
 

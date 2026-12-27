@@ -1,16 +1,38 @@
 """Telegram commands: parsing, who is answered, printer matching, the status
-text, and what gets sent back — all without touching Telegram."""
+text, and what gets sent back — exercised on the bundled Telegram channel
+plugin without touching Telegram."""
 
 import asyncio
+import importlib.util
 import time
 from pathlib import Path
 
 import pytest
 
-import config
-import features
-import state
-from notify import telegram_commands as tc
+from plugins import manifest as manifest_mod
+from plugins import testing as fake_testing
+
+PLUGIN_DIR = (Path(__file__).resolve().parent.parent / "plugins" / "bundled"
+              / "spooler.notify.telegram")
+
+
+def _load_module():
+    spec = importlib.util.spec_from_file_location(
+        "bundled_telegram_plugin_test", PLUGIN_DIR / "plugin.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+tc = _load_module()
+
+
+def _host(printers=None, *, token="123:abc", chat="42", thread="", enabled=True):
+    host = fake_testing.FakeHost(printers=printers or [])
+    host.channels.shared = {"token": token, "chat_id": chat, "thread_id": thread}
+    host.settings.set("commands_enabled", enabled)
+    return host
 
 
 # ── parsing ──────────────────────────────────────────────────────────────────
@@ -123,85 +145,84 @@ def test_status_does_not_show_a_null_temperature_as_zero():
     assert "Layer: — of 200" in text
 
 
+def test_status_reads_the_canonical_filename_key():
+    text = tc.format_status({"id": "a", "name": "CC1", "state": "complete",
+                             "filename": "canonical.gcode"})
+    assert "CC1: Finished" in text and "File: canonical.gcode" in text
+
+
 # ── answering ────────────────────────────────────────────────────────────────
-
-class _Printer:
-    def __init__(self, pid, name, st="idle", jpeg=b"JPEG"):
-        self.id, self.name, self._state, self._jpeg = pid, name, st, jpeg
-        self.pictures = 0
-
-    def to_dict(self):
-        return _printing(id=self.id, name=self.name, state=self._state)
-
-    async def picture_with_light(self):
-        self.pictures += 1
-        return self._jpeg
-
 
 @pytest.fixture
 def sent(monkeypatch):
     out = []
-    monkeypatch.setattr(tc, "_send_text", lambda chat, thread, text: out.append(("text", chat, thread, text)))
-    monkeypatch.setattr(tc, "_send_photo", lambda chat, thread, jpeg, cap: out.append(("photo", chat, thread, cap)))
+    monkeypatch.setattr(tc, "_send_text",
+                        lambda token, chat, thread, text: out.append(
+                            ("text", token, chat, thread, text)))
+    monkeypatch.setattr(tc, "_send_photo",
+                        lambda token, chat, thread, jpeg, cap: out.append(
+                            ("photo", token, chat, thread, cap)))
     return out
 
 
 @pytest.fixture
-def printers(monkeypatch):
-    prs = {"a": _Printer("a", "CC1", "printing"), "b": _Printer("b", "CC2", "offline", jpeg=None)}
-    monkeypatch.setattr(state, "printers", prs)
-    return prs
+def printers():
+    data = [_printing(),
+            _printing(id="b", name="CC2", state="offline")]
+    host = _host(data)
+    host.cameras.pictures = {"a": b"JPEG", "b": None}
+    return host
 
 
-def _run(msg):
-    asyncio.run(tc.handle(msg))
+def _run(host, msg):
+    asyncio.run(tc.handle(host, msg, "123:abc"))
 
 
 def test_status_sends_every_printer_with_a_picture_where_there_is_one(sent, printers):
-    _run(_msg(text="/status", thread=7))
+    _run(printers, _msg(text="/status", thread=7))
     assert [s[0] for s in sent] == ["photo", "text"]
-    assert sent[0][1] == "42" and sent[0][2] == 7                         # back to the same chat and topic
-    assert sent[0][3].startswith("CC1: Printing")
-    assert sent[1][3] == "CC2: Offline"
-    assert printers["b"].pictures == 0                                    # an offline printer isn't asked
+    assert sent[0][1] == "123:abc" and sent[0][2] == "42" and sent[0][3] == 7
+    assert sent[0][4].startswith("CC1: Printing")
+    assert sent[1][4] == "CC2: Offline"
+    assert printers.cameras.calls == ["a"]                               # offline isn't asked
 
 
 def test_status_for_one_printer(sent, printers):
-    _run(_msg(text="/status cc2"))
-    assert sent == [("text", "42", None, "CC2: Offline")]
+    _run(printers, _msg(text="/status cc2"))
+    assert sent == [("text", "123:abc", "42", None, "CC2: Offline")]
 
 
-def test_no_picture_when_the_camera_feature_is_off(sent, printers):
-    features.set_enabled("camera", False)
-    _run(_msg(text="/status cc1"))
-    assert sent[0][0] == "text" and printers["a"].pictures == 0
+def test_no_picture_means_text_answer(sent, printers):
+    printers.cameras.pictures = {"a": None}
+    _run(printers, _msg(text="/status cc1"))
+    assert sent[0][0] == "text"
 
 
 def test_picture_needs_a_name_when_there_are_several(sent, printers):
-    _run(_msg(text="/picture"))
-    assert "Which printer?" in sent[0][3] and printers["a"].pictures == 0
+    _run(printers, _msg(text="/picture"))
+    assert "Which printer?" in sent[0][4]
+    assert printers.cameras.calls == []
     sent.clear()
-    _run(_msg(text="/picture cc1"))
-    assert sent == [("photo", "42", None, "CC1")]
+    _run(printers, _msg(text="/picture cc1"))
+    assert sent == [("photo", "123:abc", "42", None, "CC1")]
     sent.clear()
-    _run(_msg(text="/picture cc2"))
-    assert sent[0][0] == "text" and "offline" in sent[0][3]
+    _run(printers, _msg(text="/picture cc2"))
+    assert sent[0][0] == "text" and "offline" in sent[0][4]
 
 
 def test_unknown_printer_and_command_and_help(sent, printers):
-    _run(_msg(text="/status nope"))
-    assert 'No printer called "nope"' in sent[-1][3] and "CC1, CC2" in sent[-1][3]
-    _run(_msg(text="/pause cc1"))
-    assert sent[-1][3].startswith("Unknown command /pause.")
-    _run(_msg(text="/help"))
-    assert sent[-1][3] == tc.HELP_TEXT
-    _run(_msg(text="hello"))                                              # not a command: no answer
+    _run(printers, _msg(text="/status nope"))
+    assert 'No printer called "nope"' in sent[-1][4] and "CC1, CC2" in sent[-1][4]
+    _run(printers, _msg(text="/pause cc1"))
+    assert sent[-1][4].startswith("Unknown command /pause.")
+    _run(printers, _msg(text="/help"))
+    assert sent[-1][4] == tc.HELP_TEXT
+    _run(printers, _msg(text="hello"))                                    # not a command: no answer
     assert len(sent) == 3
 
 
 def test_nothing_in_the_commands_can_reach_printer_control():
-    # Read only: the module must not import the control paths.
-    source = Path(tc.__file__).read_text()
+    source = (PLUGIN_DIR / "plugin.py").read_text()
     for name in ("import control", "printer_actions", "send_command", "ws_handler"):
         assert name not in source
 
@@ -209,13 +230,17 @@ def test_nothing_in_the_commands_can_reach_printer_control():
 # ── the poll loop ────────────────────────────────────────────────────────────
 
 def test_off_by_default_and_needs_the_bot_settings():
-    assert features.FEATURES["telegram_commands"].default is False
-    assert not tc._ready()
-    config.set("telegram.token", "123:abc")
-    config.set("telegram.chat_id", "42")
-    assert not tc._ready()                                                # still off
-    features.set_enabled("telegram_commands", True)
-    assert tc._ready()
+    m = manifest_mod.load(PLUGIN_DIR)
+    assert m.settings is not None
+    commands = next(f for f in m.settings.fields if f.key == "commands_enabled")
+    assert commands.default is False
+    host = _host(enabled=False)
+    assert not tc._ready(host)
+    host.settings.set("commands_enabled", True)
+    host.channels.shared = {"token": "", "chat_id": ""}
+    assert not tc._ready(host)
+    host.channels.shared = {"token": "123:abc", "chat_id": "42"}
+    assert tc._ready(host)
 
 
 class _Stop(Exception):
@@ -223,34 +248,35 @@ class _Stop(Exception):
 
 
 def test_loop_answers_only_the_configured_chat_and_moves_the_offset(monkeypatch, sent, printers):
-    config.set("telegram.token", "123:abc")
-    config.set("telegram.chat_id", "42")
-    features.set_enabled("telegram_commands", True)
     offsets, batches = [], [[
         {"update_id": 10, "message": _msg(chat=99, text="/status")},      # a stranger
         {"update_id": 11, "message": _msg(text="/status cc2")},
         {"update_id": 12, "edited_message": {}},
     ]]
 
-    def fake_updates(offset):
+    def fake_updates(token, offset):
         offsets.append(offset)
         if batches:
             return batches.pop(0)
         raise _Stop                                                       # end the test loop
     monkeypatch.setattr(tc, "_get_updates", fake_updates)
-    monkeypatch.setattr(tc, "_set_commands", lambda: None)
+    monkeypatch.setattr(tc, "_set_commands", lambda token: None)
     with pytest.raises(_Stop):
-        asyncio.run(tc.poll_loop())
+        asyncio.run(tc.poll_loop(printers))
     assert offsets == [None, 13]
-    assert sent == [("text", "42", None, "CC2: Offline")]
+    assert sent == [("text", "123:abc", "42", None, "CC2: Offline")]
 
 
 def test_api_errors_never_contain_the_token(monkeypatch):
-    config.set("telegram.token", "123:secret")
-
     def boom(req, timeout=0):
         raise OSError(f"cannot open {req.full_url}")
     monkeypatch.setattr(tc.urllib.request, "urlopen", boom)
     with pytest.raises(tc.TelegramError) as e:
-        tc._api("getMe")
+        tc._api("123:secret", "getMe")
     assert "secret" not in str(e.value)
+
+
+def test_plugin_setup_registers_the_channel_and_lifecycle_handlers():
+    host = fake_testing.FakeHost()
+    host.load(PLUGIN_DIR / "plugin.py")
+    assert callable(host.channels.send)

@@ -289,7 +289,8 @@ async def test_notification_settings_and_my_notifications_native(client, monkeyp
         "error": "feature_disabled", "feature": "notifications"}
 
 
-async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch):
+async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch,
+                                                          bundled_channel_host):
     admin = _admin()
     kid = _role_user("kid", ["view"])
     r = await client.get("/api/my-channels", headers=_headers(kid))
@@ -299,7 +300,7 @@ async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch)
     users.update_role("role-kid", permissions=["view", "notify.channels"])
     r = await client.patch("/api/my-channels", headers=_headers(kid), json={
         "channel": "discord", "enabled": True,
-        "values": {"discord.webhook": "https://discord.com/api/webhooks/1/hush-xyz"},
+        "values": {"webhook": "https://discord.com/api/webhooks/1/hush-xyz"},
     })
     assert r.status_code == 200
     data = r.json()
@@ -321,14 +322,17 @@ async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch)
                               headers=_headers(kid))).status_code == 404
 
     r = await client.patch("/api/my-channels", headers=_headers(kid), json={
-        "channel": "ntfy", "enabled": True, "values": {"ntfy.topic": "kid-topic"}})
+        "channel": "ntfy", "enabled": True, "values": {"topic": "kid-topic"}})
     assert r.status_code == 200
     sent = []
     monkeypatch.setattr(http_ui_admin.notify, "send_test",
-                        lambda channel, get=None: sent.append((channel, get("ntfy.topic"))))
+                        lambda channel, user=None: sent.append((channel, user)))
     r = await client.post("/api/my-channels/ntfy/test", headers=_headers(kid))
     assert r.status_code == 200 and r.json()["ok"] is True
-    assert sent == [("ntfy", "kid-topic")]
+    assert sent == [("ntfy", "kid")]
+    from notify import channel_settings
+    active = dict(channel_settings.user_channels_active("kid"))
+    assert active["ntfy"]["topic"] == "kid-topic"
     api_models.MyChannelTestResponse.model_validate(r.json())
     monkeypatch.setattr(http_ui_admin.notify, "send_test",
                         lambda *a, **k: (_ for _ in ()).throw(

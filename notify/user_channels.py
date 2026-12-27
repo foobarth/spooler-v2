@@ -1,124 +1,68 @@
+"""Per-user notification channels, backed by core-managed plugin channel storage.
+
+The provider declarations come from each channel plugin's ``[channel]``
+manifest; this module keeps the old public helper shape (permission,
+describe/update/active/remove) for core code such as Me/onboarding while the
+real storage lives under ``plugin-data/<plugin_id>/channels.json``.
 """
-Each user's own notification channels (ntfy, Telegram, Discord, webhook).
 
-Stored per user in notification_channels.json (0600: it holds tokens and
-webhook addresses). A user's channels get the events that user picked
-(push.user_wants) for printers they can see, on top of the shared channels
-set up under Settings -> Notifications by an admin.
-"""
+from __future__ import annotations
 
-import json
-import threading
-
-from . import notifiers
-import persistence
-from persistence import _atomic_write
+from . import channel_settings
 
 PERMISSION = "notify.channels"
-# Fields that are never sent back to the browser, only whether they are set.
-SECRET_KEYS = {"ntfy.token", "telegram.token", "discord.webhook", "webhook.url"}
-MAX_VALUE_LEN = 500
-
-_lock = threading.RLock()
 
 
-def _file():
-    return persistence.DATA_DIR / "notification_channels.json"
+def describe(user: str) -> dict:
+    """What the browser may see for one user's own channels."""
+    return channel_settings.describe_my_channels(user)
 
 
-def _load() -> dict:
-    try:
-        f = _file()
-        d = json.loads(f.read_text()) if f.exists() else {}
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
-def _save(data: dict) -> None:
-    _atomic_write(_file(), json.dumps(data), mode=0o600)
-
-
-def channels_of(user: str) -> dict:
-    """{channel: {"enabled": bool, "values": {key: value}}} for one user."""
-    with _lock:
-        own = _load().get(user)
-    return own if isinstance(own, dict) else {}
-
-
-def is_configured(channel: str, values: dict) -> bool:
-    get = notifiers.user_getter(values, channel)
-    _, keys, _ = notifiers.CHANNELS[channel]
-    return all(bool(get(k)) for k in keys)
+def is_configured(channel: str, values: dict | None = None, *, user: str | None = None) -> bool:
+    """Whether a user's own channel is configured (manifest required fields)."""
+    del values
+    if user is None:
+        return False
+    entry = channel_settings.find_channel(channel)
+    if entry is None or not entry.get("active"):
+        return False
+    data = channel_settings.user_channel(entry, user)
+    return data.user_configured(user)
 
 
 def update(user: str, channel: str, enabled: bool | None = None,
            values: dict | None = None, clear=()) -> None:
-    """Change one of `user`'s channels. In `values`, a blank secret means
-    "unchanged" (the browser never sees the old one); `clear` removes keys."""
-    if channel not in notifiers.USER_CHANNELS:
-        raise ValueError("Unknown channel.")
-    allowed = notifiers.USER_CHANNELS[channel]
-    with _lock:
-        data = _load()
-        ch = data.setdefault(user, {}).setdefault(channel, {"enabled": False, "values": {}})
-        vals = ch.setdefault("values", {})
-        for k, v in (values or {}).items():
-            if k not in allowed:
-                raise ValueError(f"{k} is not a setting of {channel}.")
-            v = str(v or "").strip()
-            if len(v) > MAX_VALUE_LEN:
-                raise ValueError("That value is too long.")
-            if not v and k in SECRET_KEYS:
-                continue
-            if v:
-                vals[k] = v
-            else:
-                vals.pop(k, None)
-        for k in clear:
-            if k in allowed:
-                vals.pop(k, None)
-        if enabled is not None:
-            ch["enabled"] = bool(enabled)
-        _save(data)
+    """Change one of `user`'s channels using manifest field keys."""
+    channel_settings.update_my_channel(user, channel, enabled=enabled,
+                                       values=values, clear=clear)
 
 
-def describe(user: str) -> dict:
-    """What the browser may see: plain values, and only whether secrets are set."""
-    own = channels_of(user)
-    out = {}
-    for channel, keys in notifiers.USER_CHANNELS.items():
-        ch = own.get(channel) or {}
-        vals = ch.get("values") or {}
-        out[channel] = {
-            "enabled": bool(ch.get("enabled")),
-            "configured": is_configured(channel, vals),
-            "fields": [{"key": k, "secret": k in SECRET_KEYS,
-                        "set": bool(vals.get(k)),
-                        "value": "" if k in SECRET_KEYS else vals.get(k, "")} for k in keys],
-        }
-    return out
-
-
-def active(user: str) -> list[tuple[str, object]]:
-    """[(channel, settings lookup)] for the user's switched-on, set-up channels."""
-    out = []
-    for channel, ch in channels_of(user).items():
-        if channel in notifiers.USER_CHANNELS and isinstance(ch, dict) and ch.get("enabled"):
-            vals = ch.get("values") or {}
-            if is_configured(channel, vals):
-                out.append((channel, notifiers.user_getter(vals, channel)))
-    return out
+def active(user: str) -> list[tuple[str, dict]]:
+    """[(channel, effective settings)] for the user's switched-on, set-up channels."""
+    return channel_settings.user_channels_active(user)
 
 
 def users_with_channels() -> list[str]:
-    with _lock:
-        return [u for u, chans in _load().items() if isinstance(chans, dict)
-                and any(isinstance(c, dict) and c.get("enabled") for c in chans.values())]
+    return channel_settings.users_with_channels()
 
 
 def remove_user(user: str) -> None:
-    with _lock:
-        data = _load()
-        if data.pop(user, None) is not None:
-            _save(data)
+    channel_settings.remove_user(user)
+    # Keep the legacy pre-3.0 file clean during the compatibility window too.
+    _remove_legacy(user)
+
+
+def _remove_legacy(user: str) -> None:
+    import json
+    import persistence
+    path = persistence.DATA_DIR / "notification_channels.json"
+    try:
+        data = json.loads(path.read_text()) if path.exists() else {}
+    except Exception:
+        return
+    if isinstance(data, dict) and data.pop(user, None) is not None:
+        try:
+            from persistence import _atomic_write
+            _atomic_write(path, json.dumps(data), mode=0o600)
+        except Exception:
+            pass

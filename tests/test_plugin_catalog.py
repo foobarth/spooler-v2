@@ -191,6 +191,10 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert bundled.is_dir()
     dirs = sorted(p.name for p in bundled.iterdir() if p.is_dir())
     assert dirs == [
+        "spooler.notify.discord",
+        "spooler.notify.ntfy",
+        "spooler.notify.telegram",
+        "spooler.notify.webhook",
         "spooler.printer.klipper.moonraker",
         "spooler.printer.prusa.prusalink",
     ]
@@ -209,6 +213,12 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert moonraker.driver.access_code_required is False
     assert moonraker.driver.access_code_hint == "API key (optional)"
     assert moonraker.driver.model_hints == ("klipper", "voron", "ratrig")
+    for key, plugin_id in (("ntfy", "spooler.notify.ntfy"),
+                           ("telegram", "spooler.notify.telegram"),
+                           ("discord", "spooler.notify.discord"),
+                           ("webhook", "spooler.notify.webhook")):
+        cm = manifest_mod.load(bundled / plugin_id)
+        assert cm.channel is not None and cm.channel.key == key
 
     user = tmp_path / "user-plugins"
     user.mkdir()

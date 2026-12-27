@@ -242,8 +242,8 @@ def event_settings(event: str) -> dict:
 
 
 def shared_on(event: str) -> bool:
-    """Switched on in the shared settings, which drive the shared channels
-    (ntfy, Telegram, Discord, webhook, MQTT) and devices of users without own choices."""
+    """Switched on in the shared settings, which drive the shared channels and
+    devices of users without own choices."""
     return bool(event_settings(event).get("enabled"))
 
 
@@ -317,15 +317,15 @@ def should_send(n: Notification) -> bool:
 
 
 def _deliver(n: Notification, channels: list) -> None:
-    """`channels`: shared channel names, or (label, channel, settings lookup)
-    for a user's own channel."""
+    """`channels`: shared channel names, or (label, channel, user) for a
+    user's own channel."""
     for ch in channels:
-        label, name, get = ch if isinstance(ch, tuple) else (ch, ch, None)
+        label, name, user = ch if isinstance(ch, tuple) else (ch, ch, None)
         try:
-            if get is None:
+            if user is None:
                 notifiers.send(name, n)
             else:
-                notifiers.send(name, n, get)
+                notifiers.send(name, n, user=user)
         except notifiers.NotifierError as e:
             log.warning(f"[Notify] {label} failed: {e}")
         except Exception as e:  # a bug in one channel must not hide the others
@@ -347,7 +347,7 @@ def _user_channels(n: Notification) -> list:
             continue
         if not push._may_receive(user, key, n.printer_id, shared):
             continue
-        out += [(f"{user}/{name}", name, get) for name, get in user_channels.active(user)]
+        out += [(f"{user}/{name}", name, user) for name, _settings in user_channels.active(user)]
     return out
 
 
@@ -376,7 +376,8 @@ def notify_user(user: str, n: Notification) -> bool:
     n.only_user = user
     channels: list = ["webpush"] if "webpush" in notifiers.active_channels() else []
     if users.has_permission(user, user_channels.PERMISSION):
-        channels += [(f"{user}/{name}", name, get) for name, get in user_channels.active(user)]
+        channels += [(f"{user}/{name}", name, user)
+                     for name, _settings in user_channels.active(user)]
     if not channels:
         return False
     log.info(f"[Notify] {n.event} -> {user}")
@@ -384,12 +385,12 @@ def notify_user(user: str, n: Notification) -> bool:
     return True
 
 
-def send_test(channel: str, get=None) -> None:
+def send_test(channel: str, user: str | None = None) -> None:
     """Send a test message through one channel right now (not queued), so the
     caller can report success or the readable failure. Ignores event settings."""
     n = Notification(event="test", printer_id="", title="Spooler — test notification",
                      body="If you can read this, this channel works.")
-    notifiers.send(channel, n, get)
+    notifiers.send(channel, n, user=user)
 
 
 def reset_spam_guard() -> None:

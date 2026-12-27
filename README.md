@@ -320,19 +320,20 @@ A camera picture is saved with each finished, cancelled or failed print (about 5
 
 ## Notifications
 
-Settings → **Notifications**. Under **Notification channels** switch on the places to send to and fill in their details; each has a **Send test** button:
+Settings → **Notifications**. Browser push and MQTT are built in; ntfy, Telegram, Discord and webhook ship as bundled channel plugins and stay disabled until you enable them under Settings → **Plugins** (an upgrade enables only those already in use). Under **Shared channels** fill in the enabled channels; each has a **Send test** button:
 
 - **Browser push** – on this device, also when the app is closed
+- **MQTT** – publishes each notification as JSON on `spooler/notification` through the MQTT integration
 - **ntfy** – ntfy.sh or your own server (topic, optional access token)
 - **Telegram** – your own bot (bot token and chat ID, optionally a topic number for groups with topics)
 - **Discord** – a channel webhook
 - **Webhook** – every notification as JSON (`POST`) to an address you choose
 
-Then choose which events to be told about; started, paused, error, filament runout and complete can include a camera picture. The same event is sent at most once per printer every 10 minutes (finished and failed prints always are). Tokens and webhook addresses are stored in `DATA_DIR/integrations.json` and never shown again in the UI.
+Then choose which events to be told about; started, paused, error, filament runout and complete can include a camera picture. The same event is sent at most once per printer every 10 minutes (finished and failed prints always are). Channel settings and tokens are stored encrypted in each channel plugin's data folder and never shown again in the UI.
 
-**Telegram commands.** Switch on *Telegram commands* under Settings → Features (off by default) to ask the same bot about the printers from the chat set up above: `/status` gives every printer's state, file, progress, layer, time left and temperatures, with a camera picture; `/status CC1` gives one printer (the name or its beginning); `/picture CC1` sends a fresh camera picture (if the light is off, it is switched on for the picture and off again afterwards); `/help` lists the commands, which also show up in Telegram's command menu. Spooler fetches the messages from Telegram itself (no port has to be opened), answers only that chat (and topic, if one is set), and skips commands sent while it was off. The commands only read: nothing can control a printer from Telegram. Only one program can read a bot's messages, so don't use a bot that something else already reads from.
+**Telegram commands.** Enable the Telegram channel plugin under Settings → Plugins and switch on *Telegram commands* in its settings there (off by default) to ask the same bot about the printers from the chat set up above: `/status` gives every printer's state, file, progress, layer, time left and temperatures, with a camera picture; `/status CC1` gives one printer (the name or its beginning); `/picture CC1` sends a fresh camera picture (if the light is off, it is switched on for the picture and off again afterwards); `/help` lists the commands, which also show up in Telegram's command menu. Spooler fetches the messages from Telegram itself (no port has to be opened), answers only that chat (and topic, if one is set), and skips commands sent while it was off. The commands only read: nothing can control a printer from Telegram. Only one program can read a bot's messages, so don't use a bot that something else already reads from.
 
-**Per user.** With several users, each one chooses their own events under Settings → Notifications. Browser push goes only to that user's own devices, and only about printers they can see. The shared channels above (ntfy, Telegram, Discord, webhook) are set up by someone allowed to change settings and send the events chosen there. Users with permission to set up their own channels also get **My channels**: their own ntfy topic, Telegram chat (the shared bot can be used, so only a chat ID is needed), Discord or webhook, stored in `DATA_DIR/notification_channels.json` and, like the shared ones, never shown again in the UI.
+**Per user.** With several users, each one chooses their own events under Settings → Notifications. Browser push goes only to that user's own devices, and only about printers they can see. The shared channels are set up by someone allowed to change settings and send the events chosen there. Users with permission to set up their own channels also get **My channels**: their own destination for each enabled channel plugin (for Telegram the shared bot token can be used, so only a chat ID is needed), stored encrypted in the plugin's data folder and never shown again in the UI.
 
 ## Automatic light
 

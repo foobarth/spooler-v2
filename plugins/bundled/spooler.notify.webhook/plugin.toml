@@ -1,0 +1,26 @@
+# Bundled notification channel plugin: generic JSON webhook.
+id = "spooler.notify.webhook"
+name = "Webhook"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[channel]
+key = "webhook"
+label = "Webhook"
+help = "Spooler sends each notification as JSON (POST) to this address."
+user_help = "Spooler sends each of your notifications as JSON (POST) to this address."
+supports_image = true
+user_configuration = true
+
+[[channel.shared_fields]]
+key = "url"
+type = "password"
+label = "Webhook address"
+required = true
+
+[[channel.user_fields]]
+key = "url"
+type = "password"
+label = "Webhook address"
+required = true

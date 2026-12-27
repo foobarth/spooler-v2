@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -52,6 +53,8 @@ SHORT_TIMEOUT_S = 5.0
 #: Settings test actions (e.g. Test connection) get a longer deadline; their
 #: failures never count toward the plugin breaker.
 ACTION_TIMEOUT_S = 15.0
+#: A notification channel provider call gets a fixed 10 s deadline.
+CHANNEL_TIMEOUT_S = 10.0
 #: Consecutive failures before a plugin is disabled (the breaker).
 FAILURE_LIMIT = 5
 #: `printers.on_change` is coalesced to at most one call per printer per second.
@@ -208,6 +211,9 @@ class LoadedPlugin:
     #: whether its type is currently active in the core driver registry.
     driver_descriptor: Any | None = None
     driver_active: bool = False
+    #: A channel provider's send function (registered during setup).  It is
+    #: active only while this plugin is STARTED (`loaded.running`).
+    channel_send: Callable | None = None
 
     @property
     def id(self) -> str:
@@ -236,6 +242,7 @@ class PluginHost:
                  failure_limit: int = FAILURE_LIMIT,
                  long_timeout: float = LONG_TIMEOUT_S, short_timeout: float = SHORT_TIMEOUT_S,
                  action_timeout: float = ACTION_TIMEOUT_S,
+                 channel_timeout: float = CHANNEL_TIMEOUT_S,
                  printer_change_every: float = PRINTER_CHANGE_EVERY_S):
         self._directory = directory
         self._bundled_directory = (Path(bundled_directory)
@@ -244,6 +251,7 @@ class PluginHost:
         self.long_timeout = long_timeout
         self.short_timeout = short_timeout
         self.action_timeout = action_timeout
+        self.channel_timeout = channel_timeout
         self.printer_change_every = printer_change_every
         self.plugins: dict[str, LoadedPlugin] = {}
         self.errors: list[tuple[Path, str]] = []
@@ -381,6 +389,9 @@ class PluginHost:
             self._set_catalog(found)
             overrides = catalog_mod.load_overrides()
             overrides = await self._auto_enable_configured_drivers(found, overrides)
+            from . import channel_migration
+            overrides = await asyncio.to_thread(
+                channel_migration.migrate, found, self._source_of_directory, overrides)
             enabled = [m for m in found
                        if self._is_enabled(m.id, self._source_of_directory(m.directory),
                                            overrides)]
@@ -414,6 +425,43 @@ class PluginHost:
             "model_hints": list(spec.model_hints),
         }
 
+    def _channel_field_info(self, field: manifest_mod.SettingField) -> dict:
+        out: dict = {
+            "key": field.key,
+            "type": field.type,
+            "label": field.label,
+            "help": field.help,
+            "placeholder": field.placeholder,
+            "required": field.required,
+            "secret": field.is_secret,
+            "fallback_shared": field.fallback_shared,
+            "visible_if": [c.to_dict() for c in field.visible_if],
+        }
+        if field.choices:
+            out["choices"] = list(field.choices)
+        if field.min is not None:
+            out["min"] = field.min
+        if field.max is not None:
+            out["max"] = field.max
+        if field.has_default:
+            out["default"] = field.default
+        return out
+
+    def _channel_info(self, m: manifest_mod.Manifest) -> dict | None:
+        spec = m.channel
+        if spec is None:
+            return None
+        return {
+            "key": spec.key,
+            "label": spec.label,
+            "help": spec.help,
+            "user_help": spec.user_help,
+            "supports_image": bool(spec.supports_image),
+            "user_configuration": bool(spec.user_configuration),
+            "shared_fields": [self._channel_field_info(f) for f in spec.shared_fields],
+            "user_fields": [self._channel_field_info(f) for f in spec.user_fields],
+        }
+
     def _catalog_payload(self, m: manifest_mod.Manifest, source: str,
                          overrides: dict[str, bool] | None = None) -> dict:
         loaded = self.plugins.get(m.id)
@@ -443,6 +491,7 @@ class PluginHost:
             "error": error,
             "refused": refused,
             "driver": self._driver_info(m),
+            "channel": self._channel_info(m),
         }
 
     def catalog(self) -> list[dict]:
@@ -505,6 +554,7 @@ class PluginHost:
                 "suspended_reason": p.suspended_reason,
                 "refused": False,
                 "driver": self._driver_info(p.manifest),
+                "channel": self._channel_info(p.manifest),
             })
             seen.add(p.id)
         for plugin_id in sorted(self._catalog):
@@ -593,6 +643,19 @@ class PluginHost:
                     self._record_failure(path, message)
                     log.warning("[Plugins] %s", message)
                     continue
+            if m.channel is not None and source != "bundled":
+                if manifest_mod.in_reserved_channel_namespace(m.channel.key):
+                    message = (f"{m.id}: channel key {m.channel.key!r} is reserved for "
+                               "bundled Spooler channel plugins")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    continue
+                if "." not in m.channel.key:
+                    message = (f"{m.id}: channel key {m.channel.key!r} must be namespaced "
+                               "for a third-party plugin (for example org.example.matrix)")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    continue
             valid.append((source, path, m))
 
         # Duplicate driver types follow the same rule: first wins within a
@@ -622,6 +685,33 @@ class PluginHost:
             driver_types[dtype] = group[0][2].id
             for _, path, m in group[1:]:
                 message = (f"{m.id}: driver type {dtype!r} is also declared by "
+                           f"plugin {group[0][2].id!r}")
+                self._record_failure(path, message)
+                log.warning("[Plugins] %s", message)
+                refused_paths.add(path)
+
+        # Duplicate channel keys follow the same rule as driver types.
+        by_channel: dict[str, list[tuple[str, Path, manifest_mod.Manifest]]] = {}
+        for item in valid:
+            m = item[2]
+            if m.channel is not None:
+                by_channel.setdefault(m.channel.key, []).append(item)
+        for ckey, group in by_channel.items():
+            if len(group) == 1:
+                continue
+            sources = {source for source, _, _ in group}
+            if len(sources) > 1:
+                where = " and ".join(
+                    f"{source} {path.name!r}" for source, path, _ in group)
+                for _, path, m in group:
+                    message = (f"{m.id}: duplicate channel key {ckey!r}: declared by "
+                               f"{where}; neither copy is loaded")
+                    self._record_failure(path, message)
+                    log.warning("[Plugins] %s", message)
+                    refused_paths.add(path)
+                continue
+            for _, path, m in group[1:]:
+                message = (f"{m.id}: channel key {ckey!r} is also declared by "
                            f"plugin {group[0][2].id!r}")
                 self._record_failure(path, message)
                 log.warning("[Plugins] %s", message)
@@ -704,6 +794,10 @@ class PluginHost:
                 raise PluginLoadError(
                     f"{m.id}: manifest declares [driver] {m.driver.type!r}, but setup(core) "
                     "did not call core.drivers.register(factory)")
+            if m.channel is not None and loaded.channel_send is None:
+                raise PluginLoadError(
+                    f"{m.id}: manifest declares [channel] {m.channel.key!r}, but setup(core) "
+                    "did not call core.channels.register(send)")
             loaded.state = LOADED
             self.plugins[m.id] = loaded
             steps: list[tuple[str, dict]] = []
@@ -785,6 +879,23 @@ class PluginHost:
                 if other.driver.type == m.driver.type:
                     raise manifest_mod.PluginError(
                         f"{m.id}: driver type {m.driver.type!r} is already declared "
+                        f"by plugin {pid!r}")
+        if m.channel is not None:
+            if source != "bundled":
+                if manifest_mod.in_reserved_channel_namespace(m.channel.key):
+                    raise manifest_mod.PluginError(
+                        f"{m.id}: channel key {m.channel.key!r} is reserved for "
+                        "bundled Spooler channel plugins")
+                if "." not in m.channel.key:
+                    raise manifest_mod.PluginError(
+                        f"{m.id}: channel key {m.channel.key!r} must be namespaced "
+                        "for a third-party plugin (for example org.example.matrix)")
+            for pid, (other, _other_source) in self._catalog.items():
+                if pid == m.id or other.channel is None:
+                    continue
+                if other.channel.key == m.channel.key:
+                    raise manifest_mod.PluginError(
+                        f"{m.id}: channel key {m.channel.key!r} is already declared "
                         f"by plugin {pid!r}")
         return m
 
@@ -1550,6 +1661,172 @@ class PluginHost:
         if self._ui_affected_by_printers():
             self._schedule_ui_broadcast()
 
+    # ── plugin notification channels ─────────────────────────────────────────
+
+    def channel_catalog(self) -> list[dict]:
+        """Metadata for every declared channel plugin (manifest-only included)."""
+        overrides = catalog_mod.load_overrides()
+        out: list[dict] = []
+        seen: set[str] = set()
+        entries = list(self._catalog.items())
+        for plugin_id, loaded in self.plugins.items():
+            if plugin_id not in self._catalog:
+                entries.append((plugin_id, (loaded.manifest,
+                                            self._source_of_directory(
+                                                loaded.manifest.directory))))
+        for plugin_id, (m, source) in entries:
+            if m.channel is None:
+                continue
+            seen.add(plugin_id)
+            entry = self._catalog_payload(m, source, overrides)
+            current = self.plugins.get(plugin_id)
+            active = bool(current is not None and current.running
+                          and current.channel_send is not None)
+            info = self._channel_info(m) or {}
+            out.append({
+                **info,
+                "plugin_id": plugin_id,
+                "plugin_name": m.name,
+                "version": m.version,
+                "source": source,
+                "enabled": entry["enabled"],
+                "state": entry["state"],
+                "error": entry["error"],
+                "active": active,
+            })
+        out.sort(key=lambda item: (str(item.get("label") or "").casefold(),
+                                   str(item.get("plugin_id") or "")))
+        return out
+
+    def active_channel_plugins(self) -> dict[str, LoadedPlugin]:
+        """Channel key -> running plugin with a registered send function."""
+        return {loaded.manifest.channel.key: loaded
+                for loaded in self.plugins.values()
+                if loaded.manifest.channel is not None and loaded.running
+                and loaded.channel_send is not None}
+
+    def active_channel(self, channel_key: str) -> LoadedPlugin | None:
+        return self.active_channel_plugins().get(channel_key)
+
+    def channel_manifest(self, plugin_id: str) -> manifest_mod.Manifest | None:
+        entry = self._catalog.get(plugin_id)
+        if entry is not None:
+            return entry[0]
+        loaded = self.plugins.get(plugin_id)
+        return loaded.manifest if loaded is not None else None
+
+    def register_plugin_channel(self, loaded: LoadedPlugin, send):
+        """Stage a channel provider's send function during setup(core)."""
+        if loaded.manifest.channel is None:
+            raise PluginLoadError(
+                f"{loaded.id}: core.channels.register() needs a [channel] block in plugin.toml")
+        if loaded.state != INSTALLED:
+            raise PluginLoadError(
+                f"{loaded.id}: core.channels.register() must be called from setup(core)")
+        if loaded.channel_send is not None:
+            raise PluginLoadError(
+                f"{loaded.id}: the channel send function was already registered")
+        if not callable(send):
+            raise PluginLoadError(f"{loaded.id}: channel send handler must be callable")
+        loaded.channel_send = send
+        return send
+
+    async def _invoke_channel_send(self, handler, record, settings, timeout: float):
+        if asyncio.iscoroutinefunction(handler):
+            return await asyncio.wait_for(handler(record, settings), timeout)
+        loop = asyncio.get_running_loop()
+        result = await asyncio.wait_for(
+            loop.run_in_executor(PLUGIN_EXECUTOR, handler, record, settings), timeout)
+        if asyncio.iscoroutine(result):
+            result = await asyncio.wait_for(result, timeout)
+        return result
+
+    async def send_channel(self, plugin_id: str, channel_key: str, record,
+                           settings: dict) -> None:
+        """Run one channel provider under the fixed deadline and breaker rules."""
+        from spooler_plugin import ChannelError
+        loaded = self.plugins.get(plugin_id)
+        if loaded is None or not loaded.running or loaded.channel_send is None:
+            raise ChannelError("The channel plugin is not running.")
+        handler = loaded.channel_send
+        deadline = self.channel_timeout
+        key: object = ("channel", channel_key)
+        task = asyncio.create_task(
+            self._invoke_channel_send(handler, record, settings, deadline))
+        loaded.in_flight.add(task)
+        try:
+            await task
+        except ChannelError as e:
+            message = diagnostics.redact(str(e))
+            diagnostics.record("plugin", "channel_error",
+                               f"{loaded.id}: channel {channel_key}: {message}")
+            log.warning("[Plugins] %s channel %s: %s", loaded.id, channel_key, message)
+            raise ChannelError(message) from None
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+            raise
+        except TimeoutError:
+            message = f"channel {channel_key} timed out after {deadline:g}s"
+            diagnostics.record("plugin", "channel_failed",
+                               f"{loaded.id}: {message}", printer_id=None)
+            if self._failed(loaded, message, key):
+                await self._disable(loaded, "repeated channel failures")
+            raise
+        except Exception as e:
+            detail = diagnostics.redact(f"{type(e).__name__}: {e}")
+            message = f"channel {channel_key} failed: {detail}"
+            diagnostics.record("plugin", "channel_failed", f"{loaded.id}: {message}")
+            if self._failed(loaded, message, key):
+                await self._disable(loaded, "repeated channel failures")
+            raise
+        else:
+            loaded.failures.pop(key, None)
+            if loaded.state in (STARTED, LOADED) and loaded.error_key == key:
+                loaded.error = None
+                loaded.error_key = None
+        finally:
+            loaded.in_flight.discard(task)
+
+    def send_channel_sync(self, plugin_id: str, channel_key: str, record,
+                          settings: dict) -> None:
+        """Synchronous bridge for the notification worker threads."""
+        from spooler_plugin import ChannelError
+        loaded = self.plugins.get(plugin_id)
+        if loaded is None or not loaded.running or loaded.channel_send is None:
+            raise ChannelError("The channel plugin is not running.")
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        loop = self._loop
+        if loop is None or loop.is_closed() or not loop.is_running():
+            loop = state.main_loop()
+        if loop is not None and loop.is_running() and loop is not current:
+            future = asyncio.run_coroutine_threadsafe(
+                self.send_channel(plugin_id, channel_key, record, settings), loop)
+            return future.result(timeout=self.channel_timeout + 5.0)
+        if current is None:
+            asyncio.run(self.send_channel(plugin_id, channel_key, record, settings))
+            return
+        # Called on its own event loop thread: run the delivery in a helper
+        # thread so the caller can wait for a sync result (tests/tools only).
+        result: dict[str, BaseException | None] = {"error": None}
+
+        def runner() -> None:
+            try:
+                asyncio.run(self.send_channel(plugin_id, channel_key, record, settings))
+            except BaseException as e:  # handed back to the caller
+                result["error"] = e
+
+        thread = threading.Thread(target=runner, name="spooler-channel-send", daemon=True)
+        thread.start()
+        thread.join(self.channel_timeout + 5.0)
+        if thread.is_alive():
+            raise ChannelError("The channel plugin timed out.")
+        if result["error"] is not None:
+            raise result["error"]
+
     # ── plugin drivers (#183 slice 2) ────────────────────────────────────────
 
     def check_driver_type_available(self, driver_type: str,
@@ -1706,6 +1983,7 @@ class PluginHost:
             "source": entry["source"],
             "enabled": entry["enabled"],
             "driver": entry["driver"],
+            "channel": m.channel and self._channel_info(m),
         }
 
     def settings_view(self, plugin_id: str) -> dict:
@@ -1735,6 +2013,7 @@ class PluginHost:
             "source": source,
             "enabled": enabled,
             "driver": driver,
+            "channel": self._channel_info(loaded.manifest),
         })
         return view
 
@@ -2342,6 +2621,8 @@ class Core:
         self.ui = UIAPI(self)
         self.notify = NotifyAPI(self)
         self.drivers = DriversAPI(self)
+        self.channels = ChannelsAPI(self)
+        self.cameras = CamerasAPI(self)
 
     def on(self, name: str, handler):
         """Register a handler for one signal. The only core→plugin path."""
@@ -2377,6 +2658,49 @@ class DriversAPI:
     def register(self, factory):
         self._core._check()
         return self._core._host.register_plugin_driver(self._core._loaded, factory)
+
+
+class ChannelsAPI:
+    """Register the plugin's notification channel send function during setup."""
+
+    def __init__(self, core: Core):
+        self._core = core
+
+    def register(self, send):
+        self._core._check()
+        return self._core._host.register_plugin_channel(self._core._loaded, send)
+
+    def shared_settings(self) -> dict:
+        """Effective shared values (including decrypted secrets) for this
+        plugin's channel, for lifecycle work such as a command bot."""
+        self._core._check()
+        spec = self._core._loaded.manifest.channel
+        if spec is None:
+            raise PluginLoadError(
+                f"{self._core.plugin_id}: core.channels.shared_settings() needs "
+                "a [channel] block in plugin.toml")
+        data = data_mod.ChannelData(self._core.plugin_id, spec)
+        return data.shared_effective()
+
+
+class CamerasAPI:
+    """Read-only camera snapshots for a visible printer (generic capability)."""
+
+    def __init__(self, core: Core):
+        self._core = core
+
+    async def picture(self, printer_id: str) -> bytes | None:
+        self._core._check()
+        import features
+        printer = state.printers.get(printer_id)
+        if printer is None or not features.is_enabled("camera"):
+            return None
+        try:
+            return await asyncio.wait_for(printer.picture_with_light(), timeout=10.0)
+        except Exception as e:
+            log.info("[Plugins] %s: camera snapshot for %s failed: %s: %s",
+                     self._core.plugin_id, printer_id, type(e).__name__, e)
+            return None
 
 
 class PrintsAPI:

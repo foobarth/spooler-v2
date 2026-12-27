@@ -120,3 +120,5 @@ export type ForensicsCapture = Schemas['ForensicsCapture'];
 export type ForensicsTimelineRecord = Schemas['ForensicsTimelineRecord'];
 export type UserChannelField = Schemas['UserChannelField'];
 export type UserChannelView = Schemas['UserChannelView'];
+export type NotificationChannelInfo = Schemas['NotificationChannelInfo'];
+export type NotificationChannelField = Schemas['NotificationChannelField'];

@@ -36,7 +36,7 @@ MAX_NAME_LEN = 80
 
 REQUIRED_KEYS = ("id", "name", "version", "api_version")
 KNOWN_KEYS = frozenset({*REQUIRED_KEYS, "entry", "requires", "settings", "ui", "check",
-                        "notify", "driver"})
+                        "notify", "driver", "channel"})
 DRIVER_TYPE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 SETTINGS_KEY_RE = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -74,6 +74,11 @@ MAX_NOTIFY_BODY = 500
 MAX_NOTIFY_VARIABLES = 20
 MAX_NOTIFY_VARIABLE_STR = 200
 MAX_NOTIFY_IMAGE_BYTES = 2 * 1024 * 1024
+#: [channel]: notification channel providers (at most one per plugin).
+MAX_CHANNEL_FIELDS = 16
+MAX_CHANNEL_HELP = 300
+RESERVED_CHANNEL_KEYS = frozenset({"webpush", "ntfy", "telegram", "discord", "webhook", "mqtt"})
+RESERVED_CHANNEL_PREFIX = "spooler."
 _UNSAFE_LINK_RE = re.compile(r"(?i)\b(?:javascript|data)\s*:")
 _URL_SCHEME_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=\S)")
 _PROTOCOL_RELATIVE_RE = re.compile(r"(?<![:/])//[^\s]+")
@@ -118,6 +123,8 @@ class SettingField:
     max: int | float | None = None
     group: str | None = None
     visible_if: tuple[VisibilityCondition, ...] = ()
+    #: [channel] user fields only: use the shared field's value when empty.
+    fallback_shared: bool = False
 
     @property
     def is_secret(self) -> bool:
@@ -156,6 +163,29 @@ class DriverSpec:
     access_code_required: bool = False
     access_code_hint: str | None = None
     model_hints: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ChannelSpec:
+    """The `[channel]` block: one notification channel provider a plugin
+    registers.  The manifest carries the generic field schema so core can
+    validate, store, encrypt and render the settings form without running
+    plugin code."""
+
+    key: str
+    label: str
+    help: str = ""
+    user_help: str = ""
+    supports_image: bool = True
+    user_configuration: bool = True
+    shared_fields: tuple[SettingField, ...] = ()
+    user_fields: tuple[SettingField, ...] = ()
+
+    def shared_field(self, key: str) -> SettingField | None:
+        return next((f for f in self.shared_fields if f.key == key), None)
+
+    def user_field(self, key: str) -> SettingField | None:
+        return next((f for f in self.user_fields if f.key == key), None)
 
 
 @dataclass(frozen=True)
@@ -215,6 +245,7 @@ class Manifest:
     checks: tuple[CheckSpec, ...] = ()
     notify: NotifySpec | None = None
     driver: DriverSpec | None = None
+    channel: ChannelSpec | None = None
 
     @property
     def entry_path(self) -> Path:
@@ -297,10 +328,11 @@ def parse(raw: bytes, directory: Path, *, notify_ceiling: int | None = None) -> 
     notify = (_notify(data["notify"], directory, notify_ceiling)
               if "notify" in data else None)
     driver = _driver(data["driver"], directory) if "driver" in data else None
+    channel = _channel(data["channel"], directory) if "channel" in data else None
 
     return Manifest(id=plugin_id, name=name, version=version, api_version=api_version,
                     entry=entry, requires=requires, directory=directory, settings=settings,
-                    ui=ui, checks=checks, notify=notify, driver=driver)
+                    ui=ui, checks=checks, notify=notify, driver=driver, channel=channel)
 
 
 def in_reserved_namespace(plugin_id: str) -> bool:
@@ -443,6 +475,150 @@ def _driver(raw, directory: Path) -> DriverSpec:
         access_code_label=access_code_label,
         access_code_required=access_code_required,
         access_code_hint=access_code_hint, model_hints=tuple(model_hints))
+
+
+# ── [channel] ───────────────────────────────────────────────────────────────
+
+def in_reserved_channel_namespace(key: str) -> bool:
+    """Legacy short keys are reserved for bundled/core channel providers."""
+    return key in RESERVED_CHANNEL_KEYS or key.startswith(RESERVED_CHANNEL_PREFIX)
+
+
+def _channel(raw, directory: Path) -> ChannelSpec:
+    where = f"{directory / MANIFEST_NAME} [channel]"
+    if not isinstance(raw, dict):
+        raise PluginError(f"{where} must be a table")
+    _only_keys(raw, {"key", "label", "help", "user_help", "supports_image",
+                     "user_configuration", "shared_fields", "user_fields"}, where)
+    if "key" not in raw:
+        raise PluginError(f"{where} needs key")
+    key = raw["key"]
+    if (not isinstance(key, str) or not 1 <= len(key) <= MAX_ID_LEN
+            or not ID_RE.fullmatch(key)):
+        raise PluginError(
+            f"{where}: invalid channel key {key!r}: dot-separated lowercase segments "
+            f"of letters, digits, '_' and '-' (each 1-32 characters, starting and "
+            f"ending with a letter or digit), 1-{MAX_ID_LEN} characters overall")
+    if "label" not in raw:
+        raise PluginError(f"{where} needs label")
+    label = _bounded_text(raw["label"], f"{where}.label", MAX_LABEL)
+    help_text = _optional_text(raw.get("help", ""), f"{where}.help", MAX_CHANNEL_HELP)
+    user_help = _optional_text(raw.get("user_help", ""), f"{where}.user_help", MAX_CHANNEL_HELP)
+    for name in ("supports_image", "user_configuration"):
+        value = raw.get(name, True)
+        if not isinstance(value, bool):
+            raise PluginError(f"{where}.{name} must be true or false")
+    shared_fields = _channel_fields(raw.get("shared_fields", []), f"{where}.shared_fields",
+                                    allow_fallback_shared=False)
+    user_fields = _channel_fields(raw.get("user_fields", []), f"{where}.user_fields",
+                                  allow_fallback_shared=True)
+    shared_keys = {f.key for f in shared_fields}
+    for user_field in user_fields:
+        if user_field.fallback_shared and user_field.key not in shared_keys:
+            raise PluginError(
+                f"{where}.user_fields.{user_field.key}: fallback_shared needs a shared "
+                f"field with the same key")
+    return ChannelSpec(
+        key=key, label=label, help=help_text, user_help=user_help,
+        supports_image=bool(raw.get("supports_image", True)),
+        user_configuration=bool(raw.get("user_configuration", True)),
+        shared_fields=shared_fields, user_fields=user_fields)
+
+
+def _channel_fields(raw, where: str, *, allow_fallback_shared: bool) -> tuple[SettingField, ...]:
+    if not isinstance(raw, list):
+        raise PluginError(f"{where} must be a list of tables")
+    if len(raw) > MAX_CHANNEL_FIELDS:
+        raise PluginError(f"{where}: at most {MAX_CHANNEL_FIELDS} fields")
+    fields: list[SettingField] = []
+    keys: set[str] = set()
+    secret_count = 0
+    for item in raw:
+        if not isinstance(item, dict):
+            raise PluginError(f"{where} must contain tables")
+        allowed = {"key", "type", "label", "help", "placeholder", "required", "default",
+                   "choices", "min", "max", "visible_if"}
+        if allow_fallback_shared:
+            allowed.add("fallback_shared")
+        _only_keys(item, allowed, where)
+        key = _settings_key(item.get("key"), f"{where}.key")
+        if key in keys:
+            raise PluginError(f"{where}: duplicate field key {key!r}")
+        keys.add(key)
+        fwhere = f"{where}.{key}"
+
+        ftype = item.get("type")
+        if ftype not in SETTINGS_TYPES:
+            raise PluginError(
+                f"{fwhere}: type must be one of {', '.join(sorted(SETTINGS_TYPES))}")
+        label = _bounded_text(item.get("label"), f"{fwhere}.label", MAX_LABEL)
+        help_text = _optional_text(item.get("help"), f"{fwhere}.help", MAX_HELP)
+        placeholder = _optional_text(item.get("placeholder"), f"{fwhere}.placeholder", 300)
+        required = item.get("required", False)
+        if not isinstance(required, bool):
+            raise PluginError(f"{fwhere}.required must be true or false")
+        fallback_shared = item.get("fallback_shared", False)
+        if not isinstance(fallback_shared, bool):
+            raise PluginError(f"{fwhere}.fallback_shared must be true or false")
+
+        choices: tuple[str, ...] = ()
+        if ftype == "choice":
+            raw_choices = item.get("choices")
+            if not isinstance(raw_choices, list) or not 1 <= len(raw_choices) <= MAX_CHOICES:
+                raise PluginError(
+                    f"{fwhere}.choices must be a list of 1-{MAX_CHOICES} strings")
+            if any(not isinstance(c, str) or not c for c in raw_choices):
+                raise PluginError(f"{fwhere}.choices must contain non-empty strings")
+            if len(set(raw_choices)) != len(raw_choices):
+                raise PluginError(f"{fwhere}.choices must be unique")
+            choices = tuple(raw_choices)
+        elif "choices" in item:
+            raise PluginError(f"{fwhere}: choices is only valid on a choice field")
+
+        minimum = maximum = None
+        if "min" in item or "max" in item:
+            if ftype not in ("int", "float"):
+                raise PluginError(f"{fwhere}: min/max are only valid on int and float fields")
+            minimum = _number(item.get("min"), f"{fwhere}.min", ftype) if "min" in item else None
+            maximum = _number(item.get("max"), f"{fwhere}.max", ftype) if "max" in item else None
+            if minimum is not None and maximum is not None and minimum > maximum:
+                raise PluginError(f"{fwhere}: min must not be greater than max")
+
+        if ftype == "password":
+            secret_count += 1
+            if "default" in item:
+                raise PluginError(f"{fwhere}: a password field cannot declare a default")
+        if secret_count > MAX_SECRET_FIELDS:
+            raise PluginError(f"{where}: at most {MAX_SECRET_FIELDS} password fields")
+
+        conditions = _visible_if(item.get("visible_if", []), fwhere)
+        parsed = SettingField(
+            key=key, type=ftype, label=label, help=help_text, placeholder=placeholder,
+            required=required, choices=choices, min=minimum, max=maximum,
+            visible_if=conditions, fallback_shared=fallback_shared)
+        if "default" in item:
+            parsed = replace(parsed, default=validate_value(parsed, item["default"]))
+        fields.append(parsed)
+
+    by_key = {f.key: f for f in fields}
+    for parsed_field in fields:
+        for condition in parsed_field.visible_if:
+            target = by_key.get(condition.field)
+            if target is None:
+                raise PluginError(
+                    f"{where}.{parsed_field.key}: visible_if names unknown field "
+                    f"{condition.field!r}")
+            if target.is_secret:
+                raise PluginError(
+                    f"{where}.{parsed_field.key}: visible_if cannot read a secret field")
+            values = condition.in_values if condition.in_values is not None else (condition.equals,)
+            for value in values:
+                try:
+                    validate_value(target, value)
+                except PluginError as e:
+                    raise PluginError(
+                        f"{where}.{parsed_field.key}: visible_if {e}") from e
+    return tuple(fields)
 
 
 def _optional_driver_text(value, where: str, limit: int) -> str | None:

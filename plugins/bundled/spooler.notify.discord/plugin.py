@@ -1,0 +1,64 @@
+"""Discord webhook notification channel provider (bundled)."""
+
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+from spooler_plugin import ChannelError, ChannelNotification
+
+TIMEOUT = 10.0
+
+
+def _request(url: str, data: bytes | None = None, headers: dict | None = None,
+             method: str | None = None) -> bytes:
+    headers = dict(headers or {})
+    if not any(k.lower() == "user-agent" for k in headers):
+        headers["User-Agent"] = "Spooler"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise ChannelError(f"The service answered HTTP {e.code}.") from None
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise ChannelError(f"Could not reach the service: {reason}") from None
+
+
+def _multipart(fields: dict, file_field: str, filename: str, content: bytes,
+               content_type: str = "image/jpeg") -> tuple[bytes, str]:
+    boundary = uuid.uuid4().hex
+    body = b""
+    for k, v in fields.items():
+        body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n').encode()
+    body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
+             f'filename="{filename}"\r\nContent-Type: {content_type}\r\n\r\n').encode()
+    body += content + f"\r\n--{boundary}--\r\n".encode()
+    return body, f"multipart/form-data; boundary={boundary}"
+
+
+def _check_http_url(value: str, what: str) -> str:
+    parsed = urllib.parse.urlparse(value or "")
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ChannelError(f"{what} must be a full http(s):// address.")
+    return value
+
+
+def send(n: ChannelNotification, settings: dict) -> None:
+    hook = str(settings.get("webhook") or "")
+    if not hook:
+        raise ChannelError("No Discord webhook address is set.")
+    _check_http_url(hook, "The Discord webhook address")
+    payload = {"content": (f"**{n.title}**\n{n.body}" if n.body else f"**{n.title}**")[:1900]}
+    if n.image:
+        body, ctype = _multipart({"payload_json": json.dumps(payload)}, "files[0]",
+                                 "snapshot.jpg", n.image)
+        _request(hook, body, {"Content-Type": ctype}, "POST")
+    else:
+        _request(hook, json.dumps(payload).encode(), {"Content-Type": "application/json"}, "POST")
+
+
+def setup(core):
+    core.channels.register(send)

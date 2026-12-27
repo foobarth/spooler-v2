@@ -771,10 +771,86 @@ class PluginNotifyView(BaseModel):
     templates: list[PluginNotifyTemplateInfo]
 
 
+ChannelSettingValue = str | int | float | bool | None
+
+
+class NotificationChannelField(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    key: str
+    type: str
+    label: str
+    help: str = ""
+    placeholder: str = ""
+    required: bool = False
+    secret: bool = False
+    fallback_shared: bool = False
+    visible_if: list[dict[str, Any]] = Field(default_factory=list)
+    choices: list[str] | None = None
+    min: int | float | None = None
+    max: int | float | None = None
+    default: ChannelSettingValue = None
+    value: ChannelSettingValue = None
+    set: bool | None = None
+    error: str | None = None
+    min_length: int | None = None
+    max_length: int | None = None
+    fallback_set: bool | None = None
+    shared_value: ChannelSettingValue = None
+
+
+class NotificationChannelInfo(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str = ""
+    key: str
+    plugin: str = ""
+    plugin_id: str = ""
+    plugin_name: str = ""
+    label: str
+    help: str = ""
+    user_help: str = ""
+    supports_image: bool = True
+    user_configuration: bool = True
+    source: str = ""
+    enabled: bool = True
+    state: str = ""
+    error: str | None = None
+    configured: bool = False
+    active: bool = False
+    core: bool = False
+    shared_fields: list[NotificationChannelField] = Field(default_factory=list)
+    user_fields: list[NotificationChannelField] = Field(default_factory=list)
+    fields: list[NotificationChannelField] = Field(default_factory=list)
+
+
+class NotificationCoreField(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    key: str
+    label: str
+    type: str
+    source: str = "default"
+    locked: bool = False
+
+
+class NotificationChannelUpdateRequest(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+
+
+class NotificationChannelUpdateResponse(BaseModel):
+    ok: bool
+    changed: list[str]
+    channel: NotificationChannelInfo | None = None
+
+
 class NotificationSettings(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     plugin_notifications: list[PluginNotify]
+    channels: list[NotificationChannelInfo] = Field(default_factory=list)
+    fields: list[NotificationCoreField] = Field(default_factory=list)
 
 
 class MyNotifications(BaseModel):
@@ -788,17 +864,19 @@ class MyNotificationsUpdate(BaseModel):
     events: dict[str, bool] | None = None
 
 
-class UserChannelField(BaseModel):
-    key: str
-    secret: bool
-    set: bool
-    value: str = ""
+class UserChannelField(NotificationChannelField):
+    set: bool = False
+    value: ChannelSettingValue = ""
 
 
 class UserChannelView(BaseModel):
     enabled: bool
     configured: bool
     fields: list[UserChannelField]
+    label: str = ""
+    help: str = ""
+    user_help: str = ""
+    supports_image: bool = True
 
 
 class MyChannelsResponse(BaseModel):
@@ -808,7 +886,7 @@ class MyChannelsResponse(BaseModel):
 class MyChannelUpdateRequest(BaseModel):
     channel: str
     enabled: bool | None = None
-    values: dict[str, str] = Field(default_factory=dict)
+    values: dict[str, Any] = Field(default_factory=dict)
     clear: list[str] = Field(default_factory=list)
 
 
@@ -1020,6 +1098,7 @@ class PluginView(BaseModel):
     source: str | None = None
     enabled: bool | None = None
     driver: PluginDriverInfo | None = None
+    channel: NotificationChannelInfo | None = None
 
 
 class RefusedPlugin(BaseModel):

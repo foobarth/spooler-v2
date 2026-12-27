@@ -10,18 +10,20 @@ Everything is under **Settings → Notifications**.
 
 ## Channels
 
-Under **Notification channels**, switch on the places to send to and fill in their details. Each has a **Send test** button.
+Notifications go to **browser push**, **MQTT** and to the enabled notification channel plugins. Browser push and MQTT are built in; ntfy, Telegram, Discord, webhook and third-party channels are bundled/installed plugins that are **disabled until you enable them** under **Settings → Plugins**. An upgrade enables only the channel plugins that were already configured and in use.
 
-| Channel | What you need |
-|---|---|
-| **Browser push** | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). |
-| **ntfy** | A topic on ntfy.sh or your own ntfy server, and an access token if the topic needs one. |
-| **Telegram** | Your own bot: its token and the chat ID. For a group with topics, also the topic number. |
-| **Discord** | A channel webhook. |
-| **Webhook** | An address. Every notification is sent there as JSON (`POST`). The [API page](api.md#webhook-payload) describes the payload. |
-| **MQTT** | The [MQTT integration](integrations.md#mqtt-and-home-assistant). Every notification is published as JSON on `spooler/notification`, so automations on your broker can act on it. |
+Under **Settings → Notifications → Shared channels** fill in the enabled channels' details. Each has a **Send test** button.
 
-Tokens and webhook addresses are stored on Spooler's disk and never shown again in the interface. Each channel can also be switched off for everyone under **Settings → Features**.
+| Channel | How it is provided | What you need |
+|---|---|---|
+| **Browser push** | Built in | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). |
+| **MQTT** | Built in | The [MQTT integration](integrations.md#mqtt-and-home-assistant). Every notification is published as JSON on `spooler/notification`, so automations on your broker can act on it. |
+| **ntfy** | Plugin `spooler.notify.ntfy` | A topic on ntfy.sh or your own ntfy server, and an access token if the topic needs one. |
+| **Telegram** | Plugin `spooler.notify.telegram` | Your own bot: its token and the chat ID. For a group with topics, also the topic number. |
+| **Discord** | Plugin `spooler.notify.discord` | A channel webhook. |
+| **Webhook** | Plugin `spooler.notify.webhook` | An address. Every notification is sent there as JSON (`POST`). The [API page](api.md#webhook-payload) describes the payload. |
+
+Tokens and webhook addresses are stored encrypted in the channel plugin's data folder and never shown again in the interface. Channel plugins are switched on/off under **Settings → Plugins**; **Settings → Features** keeps the master **Notifications** switch and browser push / MQTT notification switches. The old per-channel feature switches (ntfy, Telegram, Discord, webhook, MQTT notification) are retired and migrated automatically.
 
 ## Events
 
@@ -56,8 +58,8 @@ A planned start that's called off is always announced (see [Planned starts](prin
 With several users, each person chooses their own events under **Settings → Notifications**.
 
 - **Browser push** goes only to that person's own devices, and only about printers they may see.
-- The **shared channels** (ntfy, Telegram, Discord, webhook) are set up by someone allowed to change settings. They send the events chosen there.
-- People with the permission to set up their own channels also get **My channels**: their own ntfy topic, Telegram chat, Discord or webhook. The shared Telegram bot can be used, so for Telegram they only need their chat ID.
+- The **shared channels** are set up by someone allowed to change settings. They send the events chosen there.
+- People with the permission to set up their own channels also get **My channels**: their own destinations for each enabled channel plugin. A field marked as falling back to the shared setting (for example the Telegram bot token) only needs a personal value to override the shared one.
 
 Your **Me** page lists the devices that get push notifications for you.
 
@@ -69,7 +71,7 @@ Each template is an ordinary event: people can choose it for their own devices a
 
 ## Telegram commands *(off)* {#telegram-commands}
 
-Ask the Telegram bot about your printers. Switch on **Telegram commands** under **Settings → Features**. It uses the bot and chat from the Telegram channel above.
+Ask the Telegram bot about your printers. Enable the **Telegram** channel plugin under **Settings → Plugins** and switch on **Telegram commands** in its settings there. It uses the bot token, chat and topic from the Telegram channel above.
 
 | Command | Answer |
 |---|---|

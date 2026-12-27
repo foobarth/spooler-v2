@@ -20,11 +20,9 @@ _SETTINGS = Path(__file__).parent.parent / "web" / "src" / "routes" / "settings"
 _NOT_ON_FEATURES_PAGE = {"external_api", "file_upload", "report_problem"}
 
 # Config-field prefixes managed on their own pages, not the Integrations page:
-# the notification channels on Notifications, the backup interval on Backup,
-# the advanced-control log on the printer controls, the plugin notification
-# ceiling on Notifications.
-_NOT_INTEGRATIONS_PREFIXES = {"ntfy.", "telegram.", "discord.", "webhook.", "backup.", "control.",
-                              "notify."}
+# the backup interval on Backup, the advanced-control log on the printer
+# controls, the plugin notification ceiling on Notifications.
+_NOT_INTEGRATIONS_PREFIXES = {"backup.", "control.", "notify."}
 
 
 def _page(name: str) -> str:
@@ -47,20 +45,20 @@ def test_every_feature_is_listed_on_the_features_page():
 
 
 def test_every_notification_feature_is_a_channel_on_the_notifications_page():
-    channels = set(re.findall(r"feature: '([a-z_0-9]+)'", _block(_page("notifications"), "CHANNELS")))
-    missing = [k for k in features.FEATURES if k.startswith("notify_") and k not in channels]
+    source = _page("notifications")
+    core = set(re.findall(r"feature: '([a-z_0-9]+)'", source))
+    missing = [k for k in features.FEATURES if k.startswith("notify_") and k not in core]
     assert not missing, (
-        f"notification features with no channel row on the Notifications page: {missing}. "
-        f"Add them to CHANNELS in web/src/routes/settings/notifications/+page.svelte")
+        f"core notification features with no card on the Notifications page: {missing}. "
+        f"Plugin channels come generically from their [channel] manifests, not a hardcoded UI list")
 
 
 def test_every_config_field_has_an_integrations_group():
     claimed = set(re.findall(r"prefix: '([a-z_0-9]+\.)'", _block(_page("integrations"), "GROUPS")))
-    claimed |= set(re.findall(r"prefix: '([a-z_0-9]+\.)'", _block(_page("notifications"), "CHANNELS")))
     unclaimed = sorted({k.split(".", 1)[0] + "." for k in config.FIELDS} - claimed - _NOT_INTEGRATIONS_PREFIXES)
     assert not unclaimed, (
         f"config field prefixes belonging to no settings page: {unclaimed}. Add a prefix group "
-        f"in GROUPS (integrations) or CHANNELS (notifications), or to the allowlist here")
+        f"in GROUPS (integrations), or to the allowlist here")
 
 
 # ── Config field TYPES must reach an operable control ────────────────────────

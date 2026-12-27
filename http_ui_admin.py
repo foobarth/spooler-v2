@@ -31,7 +31,9 @@ from api_models import (
     FeatureInfo, FeatureUpdateRequest, FeatureUpdateResponse, IntegrationsPatchRequest,
     IntegrationsPatchResponse, IntegrationsResponse, IntegrationTestResponse, MeProfile,
     MyChannelTestResponse, MyChannelUpdateRequest, MyChannelUpdateResponse,
-    MyChannelsResponse, MyNotifications, MyNotificationsUpdate, NotificationSettings,
+    MyChannelsResponse, MyNotifications, MyNotificationsUpdate,
+    NotificationChannelUpdateRequest, NotificationChannelUpdateResponse,
+    NotificationSettings,
     OkResponse, OnboardingStatus, OnboardingUpdateRequest, PluginActionRequest,
     PluginActionResult, PluginEnablePatchRequest, PluginInstallPreview,
     PluginInstallResult, PluginListResponse,
@@ -56,6 +58,7 @@ import http_common
 import job_queue
 import me
 import notify
+from notify import channel_settings
 import onboarding
 import persistence
 import plugins.host as plugin_host
@@ -71,7 +74,6 @@ import update_check
 import uploads
 import users
 from notify import notifiers, push, user_channels
-from notify.notifiers import USER_CHANNELS
 from notify.push import (
     WEBPUSH_AVAILABLE, add_subscription, has_subscriptions, remove_subscription,
     save_notif_settings, send_push_all,
@@ -340,12 +342,17 @@ def _onboarding_update_sync(body: Any) -> tuple[int, Any]:
 def _notification_settings_get_sync() -> dict:
     data = dict(push.load_notif_settings())
     data["plugin_notifications"] = plugin_host.host.notify_metadata(shared=True)
+    data["channels"] = channel_settings.describe_shared_channels()
+    data["fields"] = [f for f in config.describe_all()
+                      if str(f.get("key", "")).startswith("notify.")]
     return data
 
 
 def _save_notification_settings_sync(body: dict) -> None:
     s = dict(body)
     s.pop("plugin_notifications", None)
+    s.pop("channels", None)
+    s.pop("fields", None)
     existing = push.load_notif_settings()
     for key, value in existing.items():
         if key.startswith(notify.PLUGIN_EVENT_PREFIX) and key not in s:
@@ -431,18 +438,38 @@ def _my_channel_test_sync(channel: str, view: _AuthRequest) -> tuple[int, Any]:
     user, status, error = _my_channels_user_sync(view)
     if user is None:
         return status, error
-    vals = (user_channels.channels_of(user).get(channel) or {}).get("values") or {}
-    if not user_channels.is_configured(channel, vals):
+    entry = channel_settings.find_channel(channel)
+    if entry is None or not entry.get("active") or not entry.get("user_configuration"):
+        return 404, {"error": "Not found"}
+    data = channel_settings.user_channel(entry, user)
+    if not data.user_configured(user):
+        values = data.user_effective(user)
         msg = ("Spooler has no shared Telegram bot yet: ask an admin to set one up, "
                "or enter your own bot token."
-               if channel == "telegram" and vals.get("telegram.chat_id")
+               if channel == "telegram" and values.get("chat_id") and not values.get("token")
                else "Fill in the channel's settings first.")
         return 400, {"ok": False, "message": msg}
     try:
-        notify.send_test(channel, notifiers.user_getter(vals, channel))
+        notify.send_test(channel, user=user)
     except notifiers.NotifierError as e:
         return 502, {"ok": False, "message": str(e)}
+    except Exception as e:
+        return 502, {"ok": False,
+                     "message": diagnostics.redact(f"{type(e).__name__}: {e}")}
     return 200, {"ok": True, "message": "Sent. Check your " + channel + "."}
+
+
+def _shared_channel_update_sync(channel: str, values: dict, clear: list) -> tuple[int, Any]:
+    try:
+        changed = channel_settings.update_shared_channel(channel, values, clear)
+    except channel_settings.ChannelSettingsError as e:
+        return 400, {"error": str(e)}
+    except plugin_data.PluginDataError as e:
+        return 400, {"error": str(e)}
+    except plugin_manifest.PluginError as e:
+        return 400, {"error": str(e)}
+    view = channel_settings.describe_shared_channel(channel)
+    return 200, {"ok": True, "changed": changed, "channel": view}
 
 
 def _push_test_sync(owner: str) -> tuple[int, Any]:
@@ -667,10 +694,12 @@ def _plugin_discard_sync(token: str) -> bool:
 # ── integrations, updates and dataset labels ────────────────────────────────
 
 def _integrations_get_sync() -> dict:
+    channel_keys = list(notifiers.CHANNELS)
+    channel_keys += [entry["key"] for entry in channel_settings.channel_catalog()]
+    keys = tuple(dict.fromkeys(("spoolman", "spaghetti", *channel_keys)))
     return {
         "fields": config.describe_all(),
-        "tests": {k: config.last_test_result(k)
-                  for k in ("spoolman", "spaghetti", *notifiers.CHANNELS)},
+        "tests": {k: config.last_test_result(k) for k in keys},
         "server_settings": _server_settings_readonly(),
     }
 
@@ -736,14 +765,28 @@ def _test_spaghetti_sync() -> tuple[int, Any]:
 
 
 def _test_notifier_sync(channel: str) -> tuple[int, Any]:
-    feature = notifiers.CHANNELS[channel][0]
-    if not features.is_enabled(feature):
-        return 403, {"error": "feature_disabled", "feature": feature}
+    meta = channel_settings.channel_meta(channel)
+    if meta is None:
+        return 404, {"error": "Not found"}
+    if meta.get("core"):
+        feature = notifiers.CHANNELS[channel][0]
+        if not features.is_enabled(feature):
+            return 403, {"error": "feature_disabled", "feature": feature}
+    else:
+        if not meta.get("active") and not meta.get("enabled"):
+            return 403, {"error": "channel_disabled", "channel": channel}
+        if not meta.get("enabled") or meta.get("state") != "started":
+            return 403, {"error": "channel_disabled", "channel": channel}
     ok, message = True, "Test message sent."
-    try:
-        notify.send_test(channel)
-    except notifiers.NotifierError as e:
-        ok, message = False, str(e)
+    if not meta.get("core") and not meta.get("configured"):
+        ok, message = False, "Fill in the channel's settings first."
+    else:
+        try:
+            notify.send_test(channel)
+        except notifiers.NotifierError as e:
+            ok, message = False, str(e)
+        except Exception as e:
+            ok, message = False, diagnostics.redact(f"{type(e).__name__}: {e}")
     config.record_test_result(channel, ok, message)
     return 200, {"ok": ok, "message": message}
 
@@ -1111,6 +1154,34 @@ async def my_channels_patch(request: Request) -> Response:
     return _json(data, status)
 
 
+@router.patch("/api/notification-settings/channels/{channel}",
+              response_model=NotificationChannelUpdateResponse,
+              tags=["notifications"], summary="Change a shared channel's settings",
+              openapi_extra=_request_body(NotificationChannelUpdateRequest),
+              responses=ERROR_RESPONSES)
+async def notification_channel_patch(request: Request, channel: str) -> Response:
+    err = await _require(request, "settings.manage")
+    if err is not None:
+        return err
+    err = _feature_gate("notifications")
+    if err is not None:
+        return err
+    if channel_settings.find_channel(channel) is None:
+        return _json({"error": "Not found"}, 404)
+    body, err = await _json_body(request)
+    if err is not None:
+        return err
+    if not isinstance(body, dict):
+        return _json({"error": "Expected a JSON object"}, 400)
+    values = body.get("values", {})
+    clear = body.get("clear", [])
+    if not isinstance(values, dict) or not isinstance(clear, list):
+        return _json({"error": 'Expected {"values": {...}, "clear": [...]}'}, 400)
+    status, data = await asyncio.to_thread(
+        _shared_channel_update_sync, channel, values, clear)
+    return _json(data, status)
+
+
 @router.post("/api/my-channels/{channel}/test", response_model=MyChannelTestResponse,
              tags=["notifications"], summary="Send a test through a user's own channel",
              responses=ERROR_RESPONSES)
@@ -1118,7 +1189,8 @@ async def my_channel_test(request: Request, channel: str) -> Response:
     err = _check_auth(request)
     if err is not None:
         return err
-    if channel not in USER_CHANNELS:
+    entry = channel_settings.find_channel(channel)
+    if entry is None or not entry.get("active") or not entry.get("user_configuration"):
         return _json({"error": "Not found"}, 404)
     err = _feature_gate("notifications")
     if err is not None:
@@ -1778,7 +1850,7 @@ async def integration_channel_test(request: Request, channel: str) -> Response:
     err = _check_auth(request)
     if err is not None:
         return err
-    if channel not in notifiers.CHANNELS:
+    if channel_settings.channel_meta(channel) is None:
         return _json({"error": "Not found"}, 404)
     if not await asyncio.to_thread(
             auth.has_permission, _AuthRequest(request), "settings.manage"):

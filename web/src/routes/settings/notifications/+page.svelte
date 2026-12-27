@@ -1,8 +1,8 @@
 <script lang="ts">
-	// Notifications, as the previous settings page. An
-	// admin (settings.manage) edits the shared setup: channels, thresholds,
-	// pictures and the events those channels get; their own devices follow it.
-	// Everyone else picks only which events reach their own devices and channels.
+	// Notifications: shared channels (built-in browser push + MQTT, plus the
+	// generic fields declared by enabled channel plugins), per-user channels and
+	// event choices. An admin (settings.manage) edits the shared setup; everyone
+	// with notify.channels can configure their own channels.
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -13,17 +13,28 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
 	import { toast } from 'svelte-sonner';
 	import { Camera, ChevronRight, LoaderCircle } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { subscribePush, unsubscribePush } from '#lib/spooler/push.js';
 	import { consentedPluginCount, normalizePluginNotifications, notificationSettingsBody, userNotificationEvents, type PluginNotify } from '#lib/spooler/plugin-notify.js';
-	import type { FeatureInfo as Feat, IntegrationField as Field, UserChannelView as MyChan } from '#lib/spooler/api-types.js';
+	import {
+		channelFieldVisible, channelPatch, configuredChannelCount, disabledPluginChannels,
+		enabledPluginChannels, initialChannelDraft, isSecretField, patchEmpty, visibleChannelFields,
+		type ChannelDraft, type NotificationChannel, type NotificationChannelField
+	} from '#lib/spooler/notification-channels.js';
+	import type {
+		FeatureInfo as Feat, IntegrationField as Field, UserChannelView as MyChan,
+		NotificationChannelInfo as ApiChannelInfo
+	} from '#lib/spooler/api-types.js';
 
 	type Param = { name: string; label: string; def: number; min: number; max: number };
 	type Ev = { key: string; label: string; desc: string; image?: boolean; param?: Param; perm?: string };
 	type Setting = { enabled: boolean; image?: boolean; [k: string]: number | boolean | undefined };
+	type MyChanView = MyChan & { label?: string; help?: string; user_help?: string };
+	type FieldDraft = Record<string, string | boolean>;
 
 	const t = (name: string, label: string, def: number, max: number): Param => ({ name, label, def, min: 1, max });
 	const GROUPS: { key: string; title: string; sub: string; events: Ev[] }[] = [
@@ -52,26 +63,10 @@
 		] }
 	];
 
-	const CHANNELS = [
-		{ key: 'webpush', feature: 'notify_webpush', title: 'Browser push', prefix: null, help: 'Notifications on this device, even when the app is closed. Allow notifications in your browser when asked.' },
-		{ key: 'ntfy', feature: 'notify_ntfy', title: 'ntfy', prefix: 'ntfy.', help: 'ntfy.sh or your own ntfy server. Install the ntfy app and subscribe to the topic.' },
-		{ key: 'telegram', feature: 'notify_telegram', title: 'Telegram', prefix: 'telegram.', help: 'Create a bot with @BotFather, send it a message, and enter the bot token and your chat ID. For a group with topics, add the topic number too (the number in the topic link, e.g. t.me/c/123/7 → 7).' },
-		{ key: 'discord', feature: 'notify_discord', title: 'Discord', prefix: 'discord.', help: 'Channel settings → Integrations → Webhooks → copy the webhook address.' },
-		{ key: 'webhook', feature: 'notify_webhook', title: 'Webhook', prefix: 'webhook.', help: 'Spooler sends each notification as JSON (POST) to this address.' },
-		{ key: 'mqtt', feature: 'notify_mqtt', title: 'MQTT', prefix: 'mqtt.', help: 'Publishes each notification as JSON to a topic on your MQTT broker (spooler/notification), with the picture on spooler/notification/image. Uses the broker set under Services and data → MQTT; automations on your broker (Home Assistant among them) can act on it.' }
+	const CORE_CHANNELS = [
+		{ key: 'mqtt', feature: 'notify_mqtt', title: 'MQTT', help: 'Publishes each notification as JSON to a topic on your MQTT broker (spooler/notification), with the picture on spooler/notification/image. Uses the broker set under Services and data → MQTT; automations on your broker (Home Assistant among them) can act on it.' },
+		{ key: 'webpush', feature: 'notify_webpush', title: 'Browser push', help: 'Notifications on this device, even when the app is closed. Allow notifications in your browser when asked.' }
 	];
-	const MY_INFO: Record<string, { title: string; help: string }> = {
-		ntfy: { title: 'ntfy', help: 'ntfy.sh or your own ntfy server. Install the ntfy app and subscribe to your topic.' },
-		telegram: { title: 'Telegram', help: 'Send any message to the Spooler bot, then enter your chat ID (e.g. from @userinfobot). The bot token is only needed if you want to use your own bot.' },
-		discord: { title: 'Discord', help: 'Channel settings → Integrations → Webhooks → copy the webhook address.' },
-		webhook: { title: 'Webhook', help: 'Spooler sends each of your notifications as JSON (POST) to this address.' }
-	};
-	const MY_LABEL: Record<string, string> = {
-		'ntfy.url': 'ntfy server (blank = ntfy.sh)', 'ntfy.topic': 'ntfy topic', 'ntfy.token': 'ntfy access token (optional)',
-		'telegram.chat_id': 'Your Telegram chat ID', 'telegram.thread_id': 'Topic number (optional, for groups with topics)',
-		'telegram.token': 'Own bot token (optional)', 'discord.webhook': 'Discord webhook address', 'webhook.url': 'Webhook address'
-	};
-
 
 	const admin = $derived(live.perms.includes('settings.manage'));
 	const ownChannels = $derived(live.perms.includes('notify.channels'));
@@ -85,10 +80,17 @@
 	let ceiling = $state<string | number>('');
 	let fields = $state<Field[]>([]);
 	let tests = $state<Record<string, { ok: boolean; message: string } | null>>({});
-	let draft = $state<Record<string, string | number | boolean>>({}); // shared channel inputs
-	let myChans = $state<Record<string, MyChan>>({});
-	let myDraft = $state<Record<string, Record<string, string>>>({});
+	let mqttDraft = $state<Record<string, string | number | boolean>>({});
+	let channels = $state<NotificationChannel[]>([]);
+	let channelDrafts = $state<Record<string, FieldDraft>>({});
+	let myChans = $state<Record<string, MyChanView>>({});
+	let myDrafts = $state<Record<string, FieldDraft>>({});
 	const feat = $derived(live.features as unknown as Record<string, Feat>);
+	const pluginCards = $derived(enabledPluginChannels(channels));
+	const disabledPlugins = $derived(disabledPluginChannels(channels));
+	const sharedOn = $derived(configuredChannelCount(channels));
+	const mqttFields = $derived(fields.filter((f) => f.key.startsWith('mqtt.')));
+	const coreMqtt = $derived(channels.find((c) => c.core && c.key === 'mqtt'));
 
 	function fill(raw: Record<string, Partial<Setting>>) {
 		const out: Record<string, Setting> = {};
@@ -102,27 +104,57 @@
 		s = out;
 	}
 
-	// keep: what has been typed into the other channels survives a reload (after
-	// a test or a Remove), instead of being reset to the saved values.
+	function setChannels(raw: unknown, keep = false) {
+		const list = Array.isArray(raw) ? (raw as ApiChannelInfo[]).map((c) => c as unknown as NotificationChannel) : [];
+		channels = list;
+		if (!keep) {
+			channelDrafts = Object.fromEntries(list.filter((c) => c.plugin_id).map((c) => [c.key, initialChannelDraft(c.fields ?? [])]));
+		} else {
+			for (const c of list.filter((x) => x.plugin_id)) {
+				channelDrafts[c.key] = { ...initialChannelDraft(c.fields ?? []), ...(channelDrafts[c.key] ?? {}) };
+			}
+		}
+	}
+
+	// keep: typed values in other cards survive a reload (after a test).
 	async function loadShared(keep = false) {
 		const r = await fetch('/api/integrations').catch(() => null);
-		if (!r?.ok) return;
-		const d = await r.json();
-		fields = d.fields;
-		tests = d.tests ?? {};
-		const ceilingField = (d.fields as Field[]).find((f) => f.key === 'notify.plugin_per_hour');
-		if (ceilingField && (!keep || ceiling === '')) ceiling = String(ceilingField.value ?? '');
-		const typed = keep ? { ...draft } : {};
-		draft = { ...Object.fromEntries((d.fields as Field[]).filter((f) => CHANNELS.some((c) => c.prefix && f.key.startsWith(c.prefix))).map((f) => [f.key, f.type === 'secret' ? '' : (f.value ?? (f.type === 'bool' ? false : ''))])), ...typed };
+		if (r?.ok) {
+			const d = await r.json();
+			fields = d.fields;
+			tests = { ...tests, ...(d.tests ?? {}) };
+			const ceilingField = (d.fields as Field[]).find((f) => f.key === 'notify.plugin_per_hour');
+			if (ceilingField && (!keep || ceiling === '')) ceiling = String(ceilingField.value ?? '');
+			const typed = keep ? { ...mqttDraft } : {};
+			mqttDraft = {
+				...Object.fromEntries((d.fields as Field[]).filter((f) => f.key.startsWith('mqtt.')).map((f) => [f.key, f.type === 'secret' ? '' : (f.value ?? (f.type === 'bool' ? false : ''))])),
+				...typed
+			};
+		}
+		const nr = await fetch('/api/notification-settings').catch(() => null);
+		if (nr?.ok) {
+			const nd = await nr.json();
+			setChannels(nd.channels ?? [], keep);
+		}
 	}
+
 	async function loadMine() {
 		const r = await fetch('/api/my-channels').catch(() => null);
 		if (!r?.ok) return;
-		setMine((await r.json()).channels ?? {});
+		const d = await r.json();
+		setMine(d.channels ?? {});
 	}
-	function setMine(ch: Record<string, MyChan>) {
+
+	function setMine(ch: Record<string, MyChanView>, keep = false) {
 		myChans = ch;
-		myDraft = Object.fromEntries(Object.entries(ch).map(([k, c]) => [k, Object.fromEntries(c.fields.map((f) => [f.key, f.secret ? '' : f.value || '']))]));
+		if (keep) {
+			for (const [k, c] of Object.entries(ch))
+				myDrafts[k] = { ...initialChannelDraft((c.fields ?? []) as unknown as NotificationChannelField[]), ...(myDrafts[k] ?? {}) };
+		} else {
+			myDrafts = Object.fromEntries(Object.entries(ch).map(([k, c]) => [
+				k, initialChannelDraft((c.fields ?? []) as unknown as NotificationChannelField[])
+			]));
+		}
 	}
 
 	function setPluginNotifications(raw: unknown) {
@@ -146,14 +178,13 @@
 	}
 
 	onMount(async () => {
-		// Wait for the permissions: they decide which form this is.
 		for (let i = 0; i < 50 && !live.perms.length; i++) await new Promise((r) => setTimeout(r, 100));
 		if (admin) await loadShared();
 		if (ownChannels) await loadMine();
 		const r = await fetch(admin ? '/api/notification-settings' : '/api/my-notifications').catch(() => null);
 		const d = r?.ok ? await r.json().catch(() => ({})) : {};
 		setPluginNotifications(d.plugin_notifications);
-		// Shape a user's own on/off choices like the shared settings, so one form fills both.
+		if (admin) setChannels(d.channels ?? []);
 		fill(admin ? d : Object.fromEntries(Object.entries(d.events ?? {}).map(([k, on]) => [k, { enabled: !!on }])));
 		loading = false;
 	});
@@ -164,18 +195,17 @@
 		return on ? `${on} of ${evs.length} on` : 'None on';
 	};
 
-	// ── Shared channels (admin) ──
 	async function setChannel(feature: string, enabled: boolean) {
 		const r = await fetch('/api/features', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: feature, enabled }) }).catch(() => null);
 		const d = await r?.json().catch(() => ({}));
 		if (!r?.ok) return toast.error(d?.error || 'Could not update');
 		live.applyFeatures(d.features);
+		if (admin) await loadShared(true);
 	}
-	// Blank secrets mean "unchanged"; a bool is sent as a bool.
-	async function saveChannelFields(prefix: string | null) {
-		if (!prefix) return true;
+
+	async function saveMqttFields() {
 		const values: Record<string, string | number | boolean> = {};
-		for (const f of fields.filter((x) => x.key.startsWith(prefix) && !x.locked)) values[f.key] = draft[f.key];
+		for (const f of mqttFields.filter((x) => !x.locked)) values[f.key] = mqttDraft[f.key];
 		if (!Object.keys(values).length) return true;
 		const r = await fetch('/api/integrations', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) }).catch(() => null);
 		if (!r?.ok) {
@@ -184,19 +214,47 @@
 		}
 		return true;
 	}
-	async function clearField(key: string) {
-		const r = await fetch('/api/integrations', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clear: [key] }) }).catch(() => null);
-		if (r?.ok) {
-			await loadShared(true);
-			draft[key] = '';
-			toast('Removed');
-		} else toast.error('Could not remove');
+
+	async function saveSharedChannel(key: string) {
+		const ch = channels.find((c) => c.key === key);
+		if (!ch) return true;
+		const patch = channelPatch(ch.fields ?? [], channelDrafts[key] ?? {}, []);
+		if (patchEmpty(patch)) return true;
+		const r = await fetch(`/api/notification-settings/channels/${encodeURIComponent(key)}`, {
+			method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch)
+		}).catch(() => null);
+		const d = await r?.json().catch(() => ({}));
+		if (!r?.ok) {
+			toast.error(d?.error || 'Could not save');
+			return false;
+		}
+		const updated = d.channel as unknown as NotificationChannel | null;
+		if (updated) {
+			channels = channels.map((c) => (c.key === key ? updated : c));
+			channelDrafts[key] = initialChannelDraft(updated.fields ?? []);
+		}
+		return true;
 	}
+
+	async function clearSharedSecret(key: string, field: string) {
+		const r = await fetch(`/api/notification-settings/channels/${encodeURIComponent(key)}`, {
+			method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clear: [field] })
+		}).catch(() => null);
+		const d = await r?.json().catch(() => ({}));
+		if (!r?.ok) return toast.error(d?.error || 'Could not remove');
+		const updated = d.channel as unknown as NotificationChannel | null;
+		if (updated) {
+			channels = channels.map((c) => (c.key === key ? updated : c));
+			channelDrafts[key] = initialChannelDraft(updated.fields ?? []);
+		}
+		toast('Removed');
+	}
+
 	let testing = $state<string | null>(null);
-	async function testChannel(c: (typeof CHANNELS)[number]) {
-		testing = c.key;
+	async function testChannel(key: string) {
+		testing = key;
 		try {
-			if (c.key === 'webpush') {
+			if (key === 'webpush') {
 				if ((await Notification.requestPermission()) !== 'granted') return toast.error('Allow notifications in browser settings first');
 				if (!(await subscribePush())) return toast.error('Could not register push subscription');
 				const r = await fetch('/api/push-test', { method: 'POST' }).catch(() => null);
@@ -204,12 +262,15 @@
 				else toast.error((await r?.json().catch(() => ({})))?.error || 'Failed to send test notification');
 				return;
 			}
-			if (!(await saveChannelFields(c.prefix))) return;
-			const r = await fetch(`/api/integrations/${encodeURIComponent(c.key)}/test`, { method: 'POST' }).catch(() => null);
+			if (key === 'mqtt') {
+				if (!(await saveMqttFields())) return;
+			} else if (!(await saveSharedChannel(key))) return;
+			const r = await fetch(`/api/integrations/${encodeURIComponent(key)}/test`, { method: 'POST' }).catch(() => null);
 			const d = await r?.json().catch(() => ({}));
-			if (r?.status === 403) toast.error('Switch this channel on first');
+			if (r?.status === 403) toast.error(d?.error === 'channel_disabled' ? 'Enable this channel plugin under Settings → Plugins first' : 'Switch this channel on first');
 			else if (d?.ok) toast(d.message || 'Sent');
 			else toast.error(d?.message || 'Failed');
+			if (r?.status === 200) tests = { ...tests, [key]: { ok: !!d?.ok, message: String(d?.message ?? '') } };
 			await loadShared(true);
 		} finally {
 			testing = null;
@@ -224,11 +285,18 @@
 			toast.error(d?.error || 'Could not save');
 			return null;
 		}
-		return d.channels as Record<string, MyChan>;
+		return d.channels as Record<string, MyChanView>;
 	}
 	async function saveMine(key: string) {
-		const ch = await patchMine({ channel: key, enabled: myChans[key].enabled, values: myDraft[key] });
-		return !!ch;
+		const ch = myChans[key];
+		if (!ch) return false;
+		const patch = channelPatch((ch.fields ?? []) as unknown as NotificationChannelField[], myDrafts[key] ?? {}, []);
+		const updated = await patchMine({ channel: key, enabled: ch.enabled, ...patch });
+		if (!updated) return false;
+		const fresh = updated[key];
+		myChans = { ...myChans, [key]: fresh };
+		myDrafts = { ...myDrafts, [key]: initialChannelDraft((fresh?.fields ?? []) as unknown as NotificationChannelField[]) };
+		return true;
 	}
 	async function testMine(key: string) {
 		testing = 'my-' + key;
@@ -243,9 +311,10 @@
 		}
 	}
 	async function clearMine(key: string, field: string) {
-		const ch = await patchMine({ channel: key, clear: [field] });
-		if (ch) {
-			setMine(ch);
+		const updated = await patchMine({ channel: key, clear: [field] });
+		if (updated) {
+			setMine(updated, true);
+			if (myDrafts[key]) myDrafts[key][field] = '';
 			toast('Removed');
 		}
 	}
@@ -254,7 +323,6 @@
 	async function save() {
 		saving = true;
 		try {
-			// Browser push needs this browser's permission. Other channels don't, so a refusal must not block saving.
 			const anyOn = Object.values(s).some((v) => v.enabled);
 			if (live.enabled('notify_webpush') && 'Notification' in window) {
 				if (anyOn) {
@@ -273,9 +341,9 @@
 			}
 			let r: Response | null;
 			if (admin) {
-				for (const c of CHANNELS) if (!(await saveChannelFields(c.prefix))) return;
+				if (!(await saveMqttFields())) return;
+				for (const c of pluginCards) if (!(await saveSharedChannel(c.key))) return;
 				r = await fetch('/api/notification-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(notificationSettingsBody(s, pluginNotifications)) }).catch(() => null);
-				// An admin's own devices follow the shared setup.
 				if (r?.ok) await fetch('/api/my-notifications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events: null }) }).catch(() => {});
 			} else {
 				const coreEvents = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, !!v.enabled]));
@@ -292,6 +360,42 @@
 	}
 </script>
 
+{#snippet channelField(id: string, f: NotificationChannelField, values: FieldDraft, onClear: (key: string) => void)}
+	<div class="space-y-1.5">
+		{#if f.type === 'bool'}
+			<div class="flex items-center justify-between gap-3">
+				<Label for={id} class="font-normal">{f.label}</Label>
+				<Switch id={id} checked={!!values[f.key]} onCheckedChange={(v) => (values[f.key] = v)} />
+			</div>
+		{:else}
+			<Label for={id} class="font-normal">{f.label}{f.required ? ' *' : ''}</Label>
+			<div class="flex gap-2">
+				{#if f.type === 'choice'}
+					<Select.Root type="single" value={String(values[f.key] ?? '')} onValueChange={(v) => (values[f.key] = v)}>
+						<Select.Trigger id={id} class="w-full min-w-0">{String(values[f.key] ?? '') || '—'}</Select.Trigger>
+						<Select.Content>
+							{#if !f.required}<Select.Item value="" label="—">—</Select.Item>{/if}
+							{#each f.choices ?? [] as c (c)}<Select.Item value={c} label={c}>{c}</Select.Item>{/each}
+						</Select.Content>
+					</Select.Root>
+				{:else}
+					<Input {id} autocomplete="off"
+						type={isSecretField(f) ? 'password' : f.type === 'int' || f.type === 'float' ? 'number' : f.type === 'url' ? 'url' : 'text'}
+						min={f.min ?? undefined} max={f.max ?? undefined} step={f.type === 'float' ? 'any' : undefined}
+						placeholder={isSecretField(f) ? (f.set ? '•••• (leave blank to keep)' : 'Not set') : (f.placeholder || '')}
+						value={values[f.key] as string} oninput={(e) => (values[f.key] = e.currentTarget.value)} />
+				{/if}
+				{#if isSecretField(f) && f.set}
+					<Button size="sm" variant="secondary" onclick={() => onClear(f.key)}>Remove</Button>
+				{/if}
+			</div>
+			{#if isSecretField(f) && f.error}<p class="text-danger text-xs">{f.error}</p>{/if}
+			{#if f.fallback_shared && f.fallback_set}<p class="text-muted-foreground text-xs">Blank uses the shared setting.</p>{/if}
+		{/if}
+		{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}
+	</div>
+{/snippet}
+
 <SettingsHeader title="Notifications" description={admin ? 'Where notifications go, and which events send one.' : 'Which events reach your own devices and channels.'} />
 
 {#if loading}
@@ -299,51 +403,80 @@
 {:else}
 	<div class="max-w-2xl space-y-3">
 		{#if admin}
-			{@const on = CHANNELS.filter((c) => feat[c.feature]?.enabled && !feat[c.feature]?.missing).length}
 			<Card.Root class="gap-0 py-0">
 				<details class="group/g">
 					<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-						<div class="flex-1"><div class="font-medium">Shared channels</div><div class="text-muted-foreground text-xs">Browser push, ntfy, Telegram, Discord, webhook, MQTT</div></div>
-						<Badge variant="secondary">{on ? `${on} on` : 'None on'}</Badge>
+						<div class="flex-1"><div class="font-medium">Shared channels</div><div class="text-muted-foreground text-xs">Browser push, MQTT and enabled channel plugins</div></div>
+						<Badge variant="secondary">{sharedOn ? `${sharedOn} on` : 'None on'}</Badge>
 						<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/g:rotate-90" />
 					</summary>
 					<div class="divide-y border-t">
-						{#each CHANNELS as c (c.key)}
+						{#each CORE_CHANNELS as c (c.key)}
 							{@const f = feat[c.feature]}
+							{@const meta = c.key === 'mqtt' ? coreMqtt : channels.find((x) => x.core && x.key === c.key)}
 							{#if f}
 								<details class="group/c">
 									<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
 										<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
 										<span class="flex-1 text-sm font-medium">{c.title}</span>
-										<span class="text-xs {f.missing ? 'text-warning' : 'text-muted-foreground'}">{f.missing ? 'Not set up' : f.enabled ? 'On' : 'Off'}</span>
+										<span class="text-xs {f.missing ? 'text-warning' : 'text-muted-foreground'}">{f.missing ? 'Not set up' : f.enabled ? (meta?.active ?? f.enabled ? 'On' : 'Off') : 'Off'}</span>
 										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 										<span onclick={(e) => e.stopPropagation()}><Switch checked={f.enabled} disabled={f.locked} aria-label="{c.title} on" onCheckedChange={(v) => setChannel(c.feature, v)} /></span>
 									</summary>
 									<div class="space-y-3 px-4 pb-4 pl-11">
 										<p class="text-muted-foreground text-xs">{c.help}</p>
-										{#each fields.filter((x) => c.prefix && x.key.startsWith(c.prefix)) as fl (fl.key)}
-											{#if fl.type === 'bool'}
-												<div class="flex items-center justify-between gap-3"><Label for="f-{fl.key}" class="font-normal">{fl.label}</Label><Switch id="f-{fl.key}" checked={!!draft[fl.key]} disabled={fl.locked} onCheckedChange={(v) => (draft[fl.key] = v)} /></div>
-											{:else}
-												<div class="space-y-1.5">
-													<Label for="f-{fl.key}" class="font-normal">{fl.label}</Label>
-													<div class="flex gap-2">
-														<Input id="f-{fl.key}" type={fl.type === 'secret' ? 'password' : fl.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={fl.locked}
-															placeholder={fl.type === 'secret' ? (fl.set ? '•••• (leave blank to keep)' : 'Not set') : ''}
-															value={draft[fl.key] as string} oninput={(e) => (draft[fl.key] = e.currentTarget.value)} />
-														{#if fl.type === 'secret' && fl.set && !fl.locked}<Button size="sm" variant="secondary" onclick={() => clearField(fl.key)}>Remove</Button>{/if}
+										{#if c.key === 'mqtt'}
+											{#each mqttFields as fl (fl.key)}
+												{#if fl.type === 'bool'}
+													<div class="flex items-center justify-between gap-3"><Label for="f-{fl.key}" class="font-normal">{fl.label}</Label><Switch id="f-{fl.key}" checked={!!mqttDraft[fl.key]} disabled={fl.locked} onCheckedChange={(v) => (mqttDraft[fl.key] = v)} /></div>
+												{:else}
+													<div class="space-y-1.5">
+														<Label for="f-{fl.key}" class="font-normal">{fl.label}</Label>
+														<div class="flex gap-2">
+															<Input id="f-{fl.key}" type={fl.type === 'secret' ? 'password' : fl.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={fl.locked}
+																placeholder={fl.type === 'secret' ? (fl.set ? '•••• (leave blank to keep)' : 'Not set') : ''}
+																value={mqttDraft[fl.key] as string} oninput={(e) => (mqttDraft[fl.key] = e.currentTarget.value)} />
+														</div>
 													</div>
-												</div>
-											{/if}
-										{/each}
+												{/if}
+											{/each}
+										{/if}
 										<div class="flex items-center gap-3">
-											<Button size="sm" variant="secondary" disabled={testing === c.key} onclick={() => testChannel(c)}>{testing === c.key ? 'Sending…' : 'Send test'}</Button>
+											<Button size="sm" variant="secondary" disabled={testing === c.key} onclick={() => testChannel(c.key)}>{testing === c.key ? 'Sending…' : 'Send test'}</Button>
 											{#if tests[c.key]}<span class="text-xs {tests[c.key]?.ok ? 'text-success' : 'text-danger'}">{tests[c.key]?.message}</span>{/if}
 										</div>
 									</div>
 								</details>
 							{/if}
 						{/each}
+
+						{#each pluginCards as ch (ch.key)}
+							{@const values = channelDrafts[ch.key] ?? {}}
+							{@const visible = visibleChannelFields(ch.fields ?? [], values)}
+							<details class="group/c">
+								<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
+									<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
+									<span class="flex-1 text-sm font-medium">{ch.label}</span>
+									<span class="text-xs {ch.configured ? 'text-muted-foreground' : 'text-warning'}">{!ch.configured ? 'Not set up' : ch.active ? 'On' : 'Off'}</span>
+								</summary>
+								<div class="space-y-3 px-4 pb-4 pl-11">
+									{#if ch.help}<p class="text-muted-foreground text-xs">{ch.help}</p>{/if}
+									{#each visible as f (f.key)}
+										{@render channelField(`pl-${ch.key}-${f.key}`, f, values, (key) => clearSharedSecret(ch.key, key))}
+									{/each}
+									<div class="flex items-center gap-3">
+										<Button size="sm" variant="secondary" disabled={testing === ch.key} onclick={() => testChannel(ch.key)}>{testing === ch.key ? 'Sending…' : 'Send test'}</Button>
+										{#if tests[ch.key]}<span class="text-xs {tests[ch.key]?.ok ? 'text-success' : 'text-danger'}">{tests[ch.key]?.message}</span>{/if}
+									</div>
+								</div>
+							</details>
+						{/each}
+
+						{#if !pluginCards.length && disabledPlugins.length}
+							<div class="space-y-1 px-4 py-3 text-xs">
+								<p class="text-muted-foreground">No notification channel plugins are enabled. Enable ntfy, Telegram, Discord, webhook or a third-party channel plugin under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
+							</div>
+						{/if}
 					</div>
 				</details>
 			</Card.Root>
@@ -354,30 +487,26 @@
 			<Card.Root class="gap-0 py-0">
 				<details class="group/g">
 					<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-						<div class="flex-1"><div class="font-medium">My channels</div><div class="text-muted-foreground text-xs">Your own ntfy, Telegram, Discord or webhook</div></div>
+						<div class="flex-1"><div class="font-medium">My channels</div><div class="text-muted-foreground text-xs">Your own notification destinations</div></div>
 						<Badge variant="secondary">{on ? `${on} on` : 'None on'}</Badge>
 						<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/g:rotate-90" />
 					</summary>
 					<div class="divide-y border-t">
 						{#each Object.entries(myChans) as [key, ch] (key)}
+							{@const values = myDrafts[key] ?? {}}
+							{@const visible = visibleChannelFields((ch.fields ?? []) as unknown as NotificationChannelField[], values)}
 							<details class="group/c">
 								<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
 									<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
-									<span class="flex-1 text-sm font-medium">{MY_INFO[key]?.title ?? key}</span>
+									<span class="flex-1 text-sm font-medium">{ch.label || key}</span>
 									<span class="text-xs {ch.configured ? 'text-muted-foreground' : 'text-warning'}">{!ch.configured ? 'Not set up' : ch.enabled ? 'On' : 'Off'}</span>
 									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-									<span onclick={(e) => e.stopPropagation()}><Switch bind:checked={myChans[key].enabled} aria-label="My {MY_INFO[key]?.title ?? key} on" /></span>
+									<span onclick={(e) => e.stopPropagation()}><Switch bind:checked={myChans[key].enabled} aria-label="My {ch.label || key} on" /></span>
 								</summary>
 								<div class="space-y-3 px-4 pb-4 pl-11">
-									<p class="text-muted-foreground text-xs">{MY_INFO[key]?.help}</p>
-									{#each ch.fields as fl (fl.key)}
-										<div class="space-y-1.5">
-											<Label for="my-{fl.key}" class="font-normal">{MY_LABEL[fl.key] ?? fl.key}</Label>
-											<div class="flex gap-2">
-												<Input id="my-{fl.key}" type={fl.secret ? 'password' : 'text'} autocomplete="off" placeholder={fl.secret ? (fl.set ? '•••• (leave blank to keep)' : 'Not set') : ''} bind:value={myDraft[key][fl.key]} />
-												{#if fl.secret && fl.set}<Button size="sm" variant="secondary" onclick={() => clearMine(key, fl.key)}>Remove</Button>{/if}
-											</div>
-										</div>
+									{#if ch.user_help || ch.help}<p class="text-muted-foreground text-xs">{ch.user_help || ch.help}</p>{/if}
+									{#each visible as f (f.key)}
+										{@render channelField(`my-${key}-${f.key}`, f, values, (field) => clearMine(key, field))}
 									{/each}
 									<Button size="sm" variant="secondary" disabled={testing === 'my-' + key} onclick={() => testMine(key)}>{testing === 'my-' + key ? 'Sending…' : 'Send test'}</Button>
 								</div>
@@ -386,6 +515,8 @@
 					</div>
 				</details>
 			</Card.Root>
+		{:else if ownChannels}
+			<p class="text-muted-foreground px-1 text-xs">No channel plugins are enabled for your own channels yet. Ask an admin to enable one under Settings → Plugins.</p>
 		{/if}
 
 		{#if pluginNotifications.length}
@@ -453,7 +584,6 @@
 										<div class="min-w-0 flex-1"><div class="text-sm font-medium">{e.label}</div><div class="text-muted-foreground text-xs">{e.desc}</div></div>
 										<Switch bind:checked={s[e.key].enabled} aria-label={e.label} />
 									</div>
-									<!-- Thresholds and pictures are part of the shared setup: an admin's. -->
 									{#if admin && s[e.key].enabled && (e.param || e.image)}
 										<div class="flex flex-wrap items-center gap-4 pl-1">
 											{#if e.param}

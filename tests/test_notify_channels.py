@@ -1,0 +1,1123 @@
+"""Notification channel plugins: manifest contract, encrypted storage, delivery,
+bundled providers, generic API/UI metadata and the legacy migration."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import stat
+import textwrap
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import httpx
+import pytest
+
+import auth
+import backup
+import config
+import diagnostics
+import features
+import notify
+import persistence
+import transport
+import users
+from notify import channel_settings, notifiers
+from plugins import data as data_mod
+from plugins import host as host_mod
+from plugins import manifest as manifest_mod
+from spooler_plugin import ChannelError, ChannelNotification, notification_payload
+
+
+# ── SDK contract ─────────────────────────────────────────────────────────────
+
+def test_channel_sdk_types_and_payload_contract():
+    n = ChannelNotification(
+        id="id-1", timestamp="2026-12-27T10:00:00Z", time="2026-12-27T10:00:00+0000",
+        event="print_complete", printer_id="p1", printer_name="Bench", title="T",
+        body="B", priority="high", image=b"\xff\xd8x\xff\xd9", plugin_id="example",
+        template="done", details={"code": 7})
+    assert n.is_test is False and n.image == b"\xff\xd8x\xff\xd9"
+    payload = notification_payload(n)
+    assert payload["schema_version"] == 1
+    assert (payload["event"], payload["printer"], payload["has_image"]) == (
+        "print_complete", "Bench", True)
+    assert payload["details"] == {"code": 7, "plugin_id": "example", "template": "done"}
+    test_n = ChannelNotification(event="test", title="test")
+    assert test_n.is_test is True
+    assert "details" not in notification_payload(ChannelNotification(event="x", title="x"))
+    with pytest.raises(AttributeError):
+        n.title = "changed"  # frozen record
+
+
+def test_retired_feature_flags_and_config_fields_are_gone_but_core_ones_stay():
+    for key in ("notify_ntfy", "notify_telegram", "notify_discord",
+                "notify_webhook", "telegram_commands"):
+        assert key not in features.FEATURES
+    for key in ("notifications", "notify_webpush", "notify_mqtt", "mqtt_integration"):
+        assert key in features.FEATURES
+    for key in ("ntfy.url", "ntfy.topic", "ntfy.token", "telegram.token",
+                "telegram.chat_id", "telegram.thread_id", "discord.webhook", "webhook.url"):
+        assert key not in config.FIELDS
+    for key in ("mqtt.url", "mqtt.username", "spoolman.url", "notify.plugin_per_hour"):
+        assert key in config.FIELDS
+
+
+# ── manifest [channel] ───────────────────────────────────────────────────────
+
+def _plugin_dir(tmp_path, toml, entry="def setup(core):\n    pass\n", name="example"):
+    d = tmp_path / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "plugin.toml").write_text(toml)
+    (d / "plugin.py").write_text(textwrap.dedent(entry))
+    return d
+
+
+BASE_TOML = """id = "org.example.chat"
+name = "Example chat"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+"""
+
+
+def test_a_channel_block_is_parsed_with_fields_and_fallback(tmp_path):
+    d = _plugin_dir(tmp_path, BASE_TOML + """
+[channel]
+key = "org.example.chat"
+label = "Example chat"
+help = "Shared help."
+user_help = "User help."
+supports_image = false
+user_configuration = true
+
+[[channel.shared_fields]]
+key = "url"
+type = "url"
+label = "Server"
+default = "https://example.org"
+
+[[channel.shared_fields]]
+key = "token"
+type = "password"
+label = "Token"
+
+[[channel.shared_fields]]
+key = "topic"
+type = "string"
+label = "Topic"
+required = true
+
+[[channel.user_fields]]
+key = "topic"
+type = "string"
+label = "Your topic"
+
+[[channel.user_fields]]
+key = "token"
+type = "password"
+label = "Own token"
+fallback_shared = true
+""")
+    m = manifest_mod.load(d)
+    spec = m.channel
+    assert spec is not None
+    assert spec.key == "org.example.chat" and spec.label == "Example chat"
+    assert spec.help == "Shared help." and spec.user_help == "User help."
+    assert spec.supports_image is False and spec.user_configuration is True
+    assert [f.key for f in spec.shared_fields] == ["url", "token", "topic"]
+    assert spec.shared_field("url").default == "https://example.org"
+    assert spec.user_field("token").fallback_shared is True
+    assert spec.user_field("topic").fallback_shared is False
+
+
+@pytest.mark.parametrize("block,message", [
+    ('[[channel.shared_fields]]\nkey = "x"\ntype = "string"\nlabel = "X"', "needs key"),
+    ('key = "x"\nlabel = "X"\n[[channel.shared_fields]]\nkey = "a"\ntype = "string"\nlabel = "A"\n'
+     '[[channel.shared_fields]]\nkey = "a"\ntype = "string"\nlabel = "A2"', "duplicate field"),
+    ('key = "x"\nlabel = "X"\n[[channel.shared_fields]]\nkey = "a"\ntype = "colour"\nlabel = "A"', "type must be one of"),
+    ('key = "x"\nlabel = "X"\n[[channel.shared_fields]]\nkey = "a"\ntype = "password"\nlabel = "A"\ndefault = "longenough"', "cannot declare a default"),
+    ('key = "x"\nlabel = "X"\n[[channel.shared_fields]]\nkey = "a"\ntype = "url"\nlabel = "A"\ndefault = "ftp://x"', "http:// or https"),
+    ('key = "x"\nlabel = "X"\n[[channel.user_fields]]\nkey = "a"\ntype = "string"\nlabel = "A"\nfallback_shared = true', "needs a shared field"),
+    ('key = "x"\nlabel = "X"\nsupports_image = "yes"', "true or false"),
+    ('key = "Bad Key"\nlabel = "X"', "invalid channel key"),
+    ('key = "x"\nlabel = "X"\nextra = 1', "unknown key"),
+])
+def test_bad_channel_manifests_are_refused(tmp_path, block, message):
+    with pytest.raises(manifest_mod.PluginError, match=message):
+        manifest_mod.load(_plugin_dir(tmp_path, BASE_TOML + "[channel]\n" + block + "\n"))
+
+
+def test_channel_field_limits_are_enforced(tmp_path):
+    fields = "".join(
+        f'[[channel.shared_fields]]\nkey = "f{i}"\ntype = "string"\nlabel = "F{i}"\n'
+        for i in range(17))
+    with pytest.raises(manifest_mod.PluginError, match="at most 16 fields"):
+        manifest_mod.load(_plugin_dir(tmp_path, BASE_TOML + '[channel]\nkey = "x"\nlabel = "X"\n' + fields))
+
+
+def test_fallback_shared_is_only_allowed_on_user_fields(tmp_path):
+    body = BASE_TOML + """
+[channel]
+key = "x"
+label = "X"
+[[channel.shared_fields]]
+key = "a"
+type = "string"
+label = "A"
+fallback_shared = true
+"""
+    with pytest.raises(manifest_mod.PluginError, match="unknown key"):
+        manifest_mod.load(_plugin_dir(tmp_path, body))
+
+
+# ── plugin host registration, catalog metadata and lifecycle ─────────────────
+
+def _host_roots(tmp_path):
+    user = tmp_path / "user-plugins"
+    user.mkdir(exist_ok=True)
+    bundled = tmp_path / "bundled-plugins"
+    bundled.mkdir(exist_ok=True)
+    return user, bundled
+
+
+def _write_channel_plugin(root, plugin_id, key, channel_extra="", entry=None):
+    body = f'''id = "{plugin_id}"
+name = "{plugin_id}"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[channel]
+key = "{key}"
+label = "Channel {key}"
+help = "Help for {key}."
+user_help = "User help for {key}."
+{textwrap.dedent(channel_extra)}
+'''
+    return _plugin_dir(root, body, entry or """
+        def send(n, settings):
+            return None
+        def setup(core):
+            core.channels.register(send)
+    """, name=plugin_id)
+
+
+CHANNEL_FIELDS = """
+[[channel.shared_fields]]
+key = "url"
+type = "url"
+label = "Server"
+default = "https://example.org"
+
+[[channel.shared_fields]]
+key = "secret"
+type = "password"
+label = "Secret"
+required = true
+
+[[channel.user_fields]]
+key = "target"
+type = "string"
+label = "Target"
+required = true
+
+[[channel.user_fields]]
+key = "secret"
+type = "password"
+label = "Own secret"
+required = true
+fallback_shared = true
+"""
+
+
+async def test_channel_plugin_must_register_and_is_active_only_while_started(tmp_path):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(user, "org.example.no-register", "org.example.no-register",
+                          entry="def setup(core):\n    pass\n")
+    _write_channel_plugin(user, "org.example.chat", "org.example.chat", CHANNEL_FIELDS)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    started = await h.load_all()
+    assert "org.example.chat" in started
+    assert h.plugins["org.example.no-register"].state == host_mod.DISABLED
+    assert any("did not call core.channels.register" in e for _, e in h.errors)
+
+    loaded = h.active_channel("org.example.chat")
+    assert loaded is not None and loaded.running
+    meta = next(e for e in h.channel_catalog() if e["key"] == "org.example.chat")
+    assert meta["active"] is True and meta["plugin_id"] == "org.example.chat"
+    assert meta["shared_fields"][0]["key"] == "url"
+    assert meta["user_fields"][1]["fallback_shared"] is True
+
+    await h.suspend("org.example.chat", "test")
+    assert h.active_channel("org.example.chat") is None
+    await h.resume("org.example.chat")
+    assert h.active_channel("org.example.chat") is not None
+    await h.disable_plugin("org.example.chat")
+    assert h.active_channel("org.example.chat") is None
+    meta = next(e for e in h.channel_catalog() if e["key"] == "org.example.chat")
+    assert meta["enabled"] is False and meta["state"] == "disabled"
+    # Manifest metadata is still available for a disabled channel plugin.
+    assert meta["label"] == "Channel org.example.chat"
+
+
+async def test_channel_registration_refuses_bad_calls(tmp_path):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(user, "org.example.nochan", "org.example.nochan",
+                          entry="def setup(core):\n    pass\n", channel_extra="")
+    # A plugin with no channel block calling register is refused.
+    d = _plugin_dir(user, 'id = "org.example.plain"\nname = "Plain"\nversion = "1.0.0"\n'
+                         'api_version = 1\nentry = "plugin.py"\n',
+                    entry="def setup(core):\n    core.channels.register(lambda n, s: None)\n",
+                    name="org.example.plain")
+    assert d.exists()
+    _write_channel_plugin(user, "org.example.twice", "org.example.twice", entry="""
+        def send(n, settings):
+            pass
+        def setup(core):
+            core.channels.register(send)
+            core.channels.register(send)
+    """)
+    _write_channel_plugin(user, "org.example.bad", "org.example.bad", entry="""
+        def setup(core):
+            core.channels.register(42)
+    """)
+    _write_channel_plugin(user, "org.example.late", "org.example.late", entry="""
+        def send(n, settings):
+            pass
+        def setup(core):
+            global c
+            c = core
+        def start(payload):
+            c.channels.register(send)
+        def h(core):
+            core.on("lifecycle:start", start)
+    """)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    await h.load_all()
+    for pid in ("org.example.plain", "org.example.twice", "org.example.bad"):
+        assert pid not in h.plugins or h.plugins[pid].state != host_mod.STARTED
+    assert any("needs a [channel] block" in e for _, e in h.errors)
+    assert any("already registered" in e for _, e in h.errors)
+    assert any("must be callable" in e for _, e in h.errors)
+
+
+async def test_channel_keys_are_reserved_and_namespaced_for_user_plugins(tmp_path):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(bundled, "spooler.notify.ntfy", "ntfy", CHANNEL_FIELDS)
+    _write_channel_plugin(user, "org.example.reserved", "ntfy", CHANNEL_FIELDS)
+    _write_channel_plugin(user, "org.example.short", "mychat", CHANNEL_FIELDS)
+    _write_channel_plugin(user, "org.example.chat", "org.example.chat", CHANNEL_FIELDS)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert await h.load_all() == ["org.example.chat"]
+    errors = " | ".join(e for _, e in h.errors)
+    assert "reserved for bundled" in errors
+    assert "must be namespaced" in errors
+    # A bundled short key is accepted and its metadata is visible while disabled.
+    assert h.catalog_entry("spooler.notify.ntfy")["channel"]["key"] == "ntfy"
+
+
+async def test_duplicate_channel_keys_across_sources_refuse_both(tmp_path):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(bundled, "spooler.notify.chat", "org.example.chat", CHANNEL_FIELDS)
+    _write_channel_plugin(user, "org.example.chat", "org.example.chat", CHANNEL_FIELDS)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert await h.load_all() == []
+    assert sum("duplicate channel key" in e for _, e in h.errors) == 2
+
+
+async def test_bundled_channel_plugins_are_discovered_disabled_without_code_running():
+    h = host_mod.PluginHost()
+    assert await h.load_all() == []
+    entries = {e["key"]: e for e in h.channel_catalog()}
+    assert set(entries) == {"ntfy", "telegram", "discord", "webhook"}
+    for entry in entries.values():
+        assert entry["source"] == "bundled"
+        assert entry["enabled"] is False and entry["state"] == "disabled"
+        assert entry["active"] is False
+        assert entry["label"] and entry["shared_fields"]
+    assert entries["telegram"]["user_fields"][-1]["fallback_shared"] is True
+    assert entries["ntfy"]["shared_fields"][0]["default"] == "https://ntfy.sh"
+
+
+# ── core-managed encrypted channel storage ───────────────────────────────────
+
+def _channel_data(plugin="spooler.notify.telegram"):
+    m = manifest_mod.load(host_mod.bundled_plugins_dir() / plugin)
+    assert m.channel is not None
+    return data_mod.ChannelData(m.id, m.channel), m.channel
+
+
+def test_channel_storage_validates_encrypts_and_resolves_fallback():
+    data, spec = _channel_data()
+    assert data.shared_configured() is False
+    with pytest.raises(manifest_mod.PluginError, match="required"):
+        data.shared_patch({"chat_id": ""})
+    with pytest.raises(data_mod.PluginDataError, match="no field"):
+        data.shared_patch({"nope": "x"})
+    with pytest.raises(manifest_mod.PluginError):
+        data.shared_patch({"token": "short"})
+    changed = data.shared_patch({"token": "111:shared-token", "chat_id": "-100"})
+    assert set(changed) == {"token", "chat_id"} and data.shared_configured() is True
+    path = data.path
+    raw = path.read_text()
+    assert "111:shared-token" not in raw
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert len(data_mod.instance_key_path().read_bytes()) == 32
+    assert data.shared_effective() == {
+        "token": "111:shared-token", "chat_id": "-100", "thread_id": None}
+    view = {f["key"]: f for f in data.shared_view()}
+    assert view["token"]["set"] is True and view["token"]["value"] == ""
+    assert view["token"]["error"] is None
+
+    # Write-only secret: blank leaves it unchanged; clear removes it.
+    assert data.shared_patch({"token": ""}) == []
+    assert data.shared_effective()["token"] == "111:shared-token"
+    assert data.shared_patch({}, ["token"]) == ["token"]
+    assert data.shared_effective()["token"] is None
+    assert {f["key"]: f for f in data.shared_view()}["token"]["set"] is False
+
+    # User fields fall back to the shared secret when empty, and override it.
+    data.shared_patch({"token": "111:shared-token", "chat_id": "-100"})
+    assert data.user_configured("alice") is False
+    data.user_patch("alice", enabled=True, values={"chat_id": "42"})
+    assert data.user_configured("alice") is True
+    eff = data.user_effective("alice")
+    assert eff["token"] == "111:shared-token" and eff["chat_id"] == "42"
+    data.user_patch("alice", values={"token": "222:own-token"})
+    eff = data.user_effective("alice")
+    assert eff["token"] == "222:own-token"
+    assert "222:own-token" not in data.path.read_text()
+    user_view = {f["key"]: f for f in data.user_view("alice")}
+    assert user_view["token"]["set"] is True and user_view["token"]["value"] == ""
+    assert data.remove_user("alice") is True
+    assert data.user_record("alice")["values"] == {}
+
+
+def test_channel_storage_clears_records_and_handles_damaged_key(caplog):
+    data, _ = _channel_data()
+    data.shared_patch({"token": "111:shared-token", "chat_id": "42"})
+    data_mod.instance_key_path().unlink()
+    assert data.shared_effective()["token"] is None
+    view = {f["key"]: f for f in data.shared_view()}
+    assert view["token"]["set"] is False and "set it again" in view["token"]["error"]
+
+
+def test_channel_data_is_backed_up_with_plugin_secrets_behaviour():
+    data, _ = _channel_data()
+    data.shared_patch({"token": "111:shared-token", "chat_id": "42"})
+    data.user_patch("alice", enabled=True, values={"chat_id": "7", "token": "222:own-token"})
+    zip_path = persistence.DATA_DIR / "b.zip"
+    manifest = backup.create_backup_zip(zip_path, include_secrets=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert "instance.key" in names
+    assert "plugin-data/spooler.notify.telegram/channels.json" in names
+    with zipfile.ZipFile(zip_path) as zf:
+        raw = zf.read("plugin-data/spooler.notify.telegram/channels.json").decode()
+        assert "111:shared-token" not in raw and "222:own-token" not in raw
+
+    # Without the instance key the encrypted channel secrets cannot be read.
+    zip_no_key = persistence.DATA_DIR / "b2.zip"
+    manifest2 = backup.create_backup_zip(zip_no_key, include_secrets=True,
+                                         include_plugin_secrets=False)
+    assert manifest2["includes_plugin_secrets"] is False
+    with zipfile.ZipFile(zip_no_key) as zf:
+        assert "instance.key" not in zf.namelist()
+        assert "plugin-data/spooler.notify.telegram/channels.json" in zf.namelist()
+    backup.restore_from_zip(zip_no_key)
+    assert not data_mod.instance_key_path().exists()
+    restored, _ = _channel_data()
+    assert restored.shared_effective()["token"] is None
+    view = {f["key"]: f for f in restored.shared_view()}
+    assert view["token"]["set"] is False and "set it again" in view["token"]["error"]
+
+
+# ── bundled channel providers ────────────────────────────────────────────────
+
+def _provider(name):
+    directory = host_mod.bundled_plugins_dir() / f"spooler.notify.{name}"
+    spec = importlib.util.spec_from_file_location(f"bundled_provider_{name}",
+                                                   directory / "plugin.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Capture(BaseHTTPRequestHandler):
+    seen: list[dict] = []
+    status = 200
+
+    def _record(self):
+        length = int(self.headers.get("Content-Length", 0))
+        _Capture.seen.append({
+            "method": self.command, "path": self.path,
+            "headers": {k.lower(): v for k, v in self.headers.items()},
+            "body": self.rfile.read(length) if length else b"",
+        })
+        self.send_response(_Capture.status)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    do_POST = _record
+    do_PUT = _record
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def http_capture():
+    _Capture.seen, _Capture.status = [], 200
+    srv = HTTPServer(("127.0.0.1", 0), _Capture)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02},
+                     daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}", _Capture
+    srv.shutdown()
+
+
+def _cn(**kw):
+    base = dict(id="n1", timestamp="2026-12-27T10:00:00Z",
+                time="2026-12-27T10:00:00+0000", event="print_error", printer_id="p1",
+                printer_name="Bench", title="Bench — Print error", body="Hotend fault",
+                priority="urgent", image=None, plugin_id="", template="", details={})
+    base.update(kw)
+    return ChannelNotification(**base)
+
+
+def test_ntfy_provider_text_and_picture(http_capture):
+    base, cap = http_capture
+    ntfy = _provider("ntfy")
+    ntfy.send(_cn(), {"url": base, "topic": "my printers", "token": "tk_secret"})
+    c = cap.seen[0]
+    assert c["method"] == "POST" and c["path"] == "/my%20printers"
+    assert c["body"] == b"Hotend fault"
+    assert c["headers"]["priority"] == "5"
+    assert c["headers"]["authorization"] == "Bearer tk_secret"
+    assert c["headers"]["user-agent"] == "Spooler"
+    from email.header import decode_header, make_header
+    assert str(make_header(decode_header(c["headers"]["title"]))) == "Bench — Print error"
+
+    ntfy.send(_cn(event="print_complete", title="Done", body="x.gcode",
+                  image=b"\xff\xd8JPEG\xff\xd9"),
+              {"url": base, "topic": "t", "token": ""})
+    c = cap.seen[1]
+    assert c["method"] == "PUT" and c["path"] == "/t" and c["body"].startswith(b"\xff\xd8")
+    assert c["headers"]["filename"] == "snapshot.jpg"
+    assert c["headers"]["message"] == "x.gcode"
+
+
+def test_ntfy_provider_errors_are_readable_and_secret_free(http_capture, monkeypatch):
+    base, cap = http_capture
+    ntfy = _provider("ntfy")
+    with pytest.raises(ChannelError, match="topic"):
+        ntfy.send(_cn(), {"url": base, "topic": ""})
+    with pytest.raises(ChannelError, match="http"):
+        ntfy.send(_cn(), {"url": "file:///etc/passwd", "topic": "t"})
+    cap.status = 503
+    with pytest.raises(ChannelError, match="HTTP 503"):
+        ntfy.send(_cn(), {"url": base, "topic": "t"})
+
+    import urllib.error
+    def boom(*a, **k):
+        raise urllib.error.URLError("connection refused")
+    monkeypatch.setattr(ntfy.urllib.request, "urlopen", boom)
+    with pytest.raises(ChannelError, match="refused") as e:
+        ntfy.send(_cn(), {"url": base, "topic": "t", "token": "SECRETTOKEN"})
+    assert "SECRETTOKEN" not in str(e.value)
+
+
+def test_discord_provider_json_multipart_and_errors(http_capture):
+    base, cap = http_capture
+    discord = _provider("discord")
+    hook = f"{base}/api/webhooks/1/abc"
+    discord.send(_cn(title="T", body="B"), {"webhook": hook})
+    c = cap.seen[0]
+    assert c["headers"]["content-type"] == "application/json"
+    assert json.loads(c["body"]) == {"content": "**T**\nB"}
+    discord.send(_cn(title="T", body="B", image=b"\xff\xd8x\xff\xd9"), {"webhook": hook})
+    body = cap.seen[1]["body"]
+    assert b'name="payload_json"' in body and b'name="files[0]"' in body
+    with pytest.raises(ChannelError, match="http"):
+        discord.send(_cn(), {"webhook": "ftp://x"})
+    with pytest.raises(ChannelError, match="webhook"):
+        discord.send(_cn(), {"webhook": ""})
+
+
+def test_webhook_provider_posts_the_shared_contract_and_errors(http_capture):
+    base, cap = http_capture
+    webhook = _provider("webhook")
+    n = _cn(title="T", body="B", details={"code": 704}, priority="high",
+            image=b"\xff\xd8x\xff\xd9")
+    webhook.send(n, {"url": f"{base}/hook"})
+    c = cap.seen[0]
+    assert c["method"] == "POST" and c["path"] == "/hook"
+    assert c["headers"]["content-type"] == "application/json"
+    body = json.loads(c["body"])
+    assert body == notification_payload(n)
+    assert body["details"] == {"code": 704} and body["has_image"] is True
+    assert body["event"] == "print_error" and body["printer"] == "Bench"
+    cap.status = 500
+    with pytest.raises(ChannelError, match="HTTP 500"):
+        webhook.send(n, {"url": f"{base}/hook"})
+    with pytest.raises(ChannelError, match="http"):
+        webhook.send(n, {"url": "file:///etc/passwd"})
+
+
+def test_telegram_provider_message_photo_topic_and_errors(monkeypatch):
+    telegram = _provider("telegram")
+    calls = []
+    def fake_request(url, data=None, headers=None, method=None):
+        calls.append({"url": url, "data": data, "headers": headers or {}, "method": method})
+        return b"{}"
+    monkeypatch.setattr(telegram, "_request", fake_request)
+    telegram.send(_cn(title="Title", body="Body"),
+                  {"token": "123:ABC", "chat_id": "42"})
+    assert calls[0]["url"] == "https://api.telegram.org/bot123:ABC/sendMessage"
+    assert json.loads(calls[0]["data"]) == {"chat_id": "42", "text": "Title\nBody"}
+    telegram.send(_cn(title="Title", body="Body", image=b"\xff\xd8x\xff\xd9"),
+                  {"token": "123:ABC", "chat_id": "-100123", "thread_id": "7"})
+    assert calls[1]["url"].endswith("/sendPhoto")
+    assert b'name="photo"' in calls[1]["data"]
+    assert b'name="message_thread_id"' in calls[1]["data"]
+    with pytest.raises(ChannelError, match="number"):
+        telegram.send(_cn(), {"token": "123:ABC", "chat_id": "-100123",
+                              "thread_id": "abc"})
+    with pytest.raises(ChannelError, match="token"):
+        telegram.send(_cn(), {"token": "", "chat_id": "42"})
+
+
+def test_telegram_provider_never_leaks_the_token_in_errors(monkeypatch):
+    telegram = _provider("telegram")
+    import urllib.error
+    def boom(*a, **k):
+        raise urllib.error.URLError("connection refused")
+    monkeypatch.setattr(telegram.urllib.request, "urlopen", boom)
+    with pytest.raises(ChannelError, match="refused") as e:
+        telegram.send(_cn(), {"token": "123:SECRETTOKEN", "chat_id": "42"})
+    assert "SECRETTOKEN" not in str(e.value)
+
+
+# ── core delivery through plugin providers ───────────────────────────────────
+
+def _write_test_channel(root, plugin_id="org.example.chat", key="org.example.chat",
+                        *, supports_image=True, async_send=False, body=None):
+    extra = CHANNEL_FIELDS
+    if not supports_image:
+        extra = "supports_image = false\n" + extra
+    entry = body or f"""
+        import asyncio
+        seen = []
+        def send(n, settings):
+            seen.append((n, dict(settings)))
+        async def send_async(n, settings):
+            seen.append((n, dict(settings)))
+        def setup(core):
+            core.channels.register(send_async if {async_send!r} else send)
+    """
+    return _write_channel_plugin(root, plugin_id, key, channel_extra=extra, entry=entry)
+
+
+def _local_host(tmp_path, *, failure_limit=2, channel_timeout=10.0):
+    user, bundled = _host_roots(tmp_path)
+    h = host_mod.PluginHost(user, bundled_directory=bundled, long_timeout=1.0,
+                            short_timeout=1.0, failure_limit=failure_limit,
+                            channel_timeout=channel_timeout)
+    return h, user
+
+
+@pytest.fixture
+def use_host(monkeypatch):
+    def install(h):
+        monkeypatch.setattr(host_mod, "host", h)
+        return h
+    return install
+
+
+async def test_delivery_calls_sync_and_async_providers_with_effective_settings(
+        tmp_path, use_host, monkeypatch):
+    _write_test_channel(tmp_path / "user-plugins", "org.example.chat",
+                        "org.example.chat", async_send=True)
+    h, _ = _local_host(tmp_path)
+    use_host(h)
+    await h.load_all()
+    channel_settings.update_shared_channel("org.example.chat", {
+        "url": "https://example.org", "secret": "s3cret-value"})
+    assert "org.example.chat" in channel_settings.active_channel_keys()
+    n = notify.Notification("print_error", "p1", "Title", "Body", priority="high",
+                            printer_name="Bench")
+    notify.send_test("org.example.chat")
+    await asyncio.sleep(0)
+    module = h.plugins["org.example.chat"].module
+    assert len(module.seen) == 1
+    sent, settings = module.seen[0]
+    assert sent.is_test is True and sent.event == "test"
+    assert settings["secret"] == "s3cret-value"
+    assert settings["url"] == "https://example.org"
+
+    # Shared delivery keeps the event and image, and a user target resolves fallback.
+    image = b"\xff\xd8x\xff\xd9"
+    n.image = image
+    notifiers.send("org.example.chat", n)
+    assert module.seen[-1][0].event == "print_error"
+    assert module.seen[-1][0].image == image
+
+    channel_settings.update_my_channel("alice", "org.example.chat", True,
+                                       {"target": "desk", "secret": ""})
+    assert dict(channel_settings.user_channels_active("alice"))["org.example.chat"]["secret"] == "s3cret-value"
+    assert channel_settings.describe_my_channels("alice")["org.example.chat"]["configured"] is True
+
+
+async def test_supports_image_false_strips_the_image(tmp_path, use_host):
+    _write_test_channel(tmp_path / "user-plugins", "org.example.text",
+                        "org.example.text", supports_image=False)
+    h, _ = _local_host(tmp_path)
+    use_host(h)
+    await h.load_all()
+    channel_settings.update_shared_channel("org.example.text", {
+        "url": "https://example.org", "secret": "s3cret-value"})
+    n = notify.Notification("print_complete", "p1", "T", "B",
+                            image=b"\xff\xd8x\xff\xd9")
+    notifiers.send("org.example.text", n)
+    sent, _ = h.plugins["org.example.text"].module.seen[0]
+    assert sent.image is None
+
+
+async def test_expected_channel_error_is_recorded_without_the_breaker(
+        tmp_path, use_host):
+    user, bundled = _host_roots(tmp_path)
+    _write_test_channel(user, "org.example.expected", "org.example.expected", body="""
+        from spooler_plugin import ChannelError
+        def send(n, settings):
+            raise ChannelError("The service said no.")
+        def setup(core):
+            core.channels.register(send)
+    """)
+    h = host_mod.PluginHost(user, bundled_directory=bundled, failure_limit=1,
+                            long_timeout=1.0, short_timeout=1.0)
+    use_host(h)
+    await h.load_all()
+    channel_settings.update_shared_channel("org.example.expected", {
+        "url": "https://example.org", "secret": "s3cret-value"})
+    diagnostics.clear_records()
+    for _ in range(2):
+        with pytest.raises(notifiers.NotifierError, match="service said no"):
+            notify.send_test("org.example.expected")
+    loaded = h.plugins["org.example.expected"]
+    assert loaded.state == host_mod.STARTED and loaded.failures == {}
+    records = [r for r in diagnostics.recent_records() if r["code"] == "channel_error"]
+    assert records and records[-1]["count"] == 2
+
+
+async def test_unexpected_provider_failure_uses_the_breaker_and_other_channels_run(
+        tmp_path, use_host, monkeypatch):
+    user, bundled = _host_roots(tmp_path)
+    _write_test_channel(user, "org.example.bad", "org.example.bad", body="""
+        def send(n, settings):
+            raise RuntimeError("secret bug")
+        def setup(core):
+            core.channels.register(send)
+    """)
+    _write_test_channel(user, "org.example.good", "org.example.good")
+    h = host_mod.PluginHost(user, bundled_directory=bundled, failure_limit=1,
+                            long_timeout=1.0, short_timeout=1.0)
+    use_host(h)
+    await h.load_all()
+    for key in ("org.example.bad", "org.example.good"):
+        channel_settings.update_shared_channel(key, {
+            "url": "https://example.org", "secret": "s3cret-value"})
+    good = h.plugins["org.example.good"].module
+    diagnostics.clear_records()
+    notify._deliver(notify.Notification("print_complete", "p1", "T"), [
+        "org.example.bad", "org.example.good"])
+    assert h.plugins["org.example.bad"].state == host_mod.DISABLED
+    assert len(good.seen) == 1
+    assert any(r["code"] == "channel_failed" for r in diagnostics.recent_records())
+
+
+async def test_provider_timeout_disables_after_breaker(tmp_path, use_host):
+    user, bundled = _host_roots(tmp_path)
+    _write_test_channel(user, "org.example.slow", "org.example.slow", body="""
+        import time
+        def send(n, settings):
+            time.sleep(0.2)
+        def setup(core):
+            core.channels.register(send)
+    """)
+    h = host_mod.PluginHost(user, bundled_directory=bundled, failure_limit=1,
+                            long_timeout=1.0, short_timeout=1.0, channel_timeout=0.05)
+    use_host(h)
+    await h.load_all()
+    channel_settings.update_shared_channel("org.example.slow", {
+        "url": "https://example.org", "secret": "s3cret-value"})
+    diagnostics.clear_records()
+    with pytest.raises(TimeoutError):
+        notify.send_test("org.example.slow")
+    assert h.plugins["org.example.slow"].state == host_mod.DISABLED
+    assert any("timed out" in r["message"] for r in diagnostics.recent_records())
+
+
+# ── generic HTTP API ─────────────────────────────────────────────────────────
+
+def _call(method, path, cookie=None, body=None):
+    raw = json.dumps(body).encode() if body is not None else b""
+    headers = {"Content-Length": str(len(raw))}
+    if cookie:
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
+    async def go():
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
+                base_url="http://test") as c:
+            return await c.request(method, path, headers=headers, content=raw)
+
+    r = asyncio.run(go())
+    try:
+        data = r.json() if r.content else None
+    except Exception:
+        data = None
+    return r.status_code, data
+
+
+@pytest.fixture
+def login(monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret1", "admin")
+    users.create_user("kid", "secret1", "operator")
+    yield {"boss": auth._create_session("boss"), "kid": auth._create_session("kid")}
+    auth._sessions.clear()
+
+
+def test_shared_channel_api_permissions_validation_and_secrets(
+        bundled_channel_host, login):
+    status, data = _call("GET", "/api/notification-settings", login["kid"])
+    assert status == 200
+    channels = {c["key"]: c for c in data["channels"]}
+    assert {"webpush", "mqtt", "ntfy", "telegram", "discord", "webhook"} <= set(channels)
+    assert channels["webpush"]["core"] is True
+    assert channels["ntfy"]["plugin_id"] == "spooler.notify.ntfy"
+    ntfy_fields = {f["key"]: f for f in channels["ntfy"]["fields"]}
+    assert ntfy_fields["url"]["default"] == "https://ntfy.sh"
+    assert ntfy_fields["token"]["secret"] is True
+    assert ntfy_fields["token"]["value"] == ""
+
+    status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["kid"],
+                         {"values": {"topic": "t"}})
+    assert status == 403
+    status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
+                         {"values": {"nope": "x"}})
+    assert status == 400 and "no field" in data["error"]
+    status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
+                         {"values": {"topic": "t", "token": "s3cret-value"}})
+    assert status == 200 and data["ok"] is True
+    assert "s3cret-value" not in json.dumps(data)
+    assert data["channel"]["configured"] is True and data["channel"]["active"] is True
+    assert any("s3cret-value" in s for s in diagnostics._plugin_secrets)
+    status, data = _call("GET", "/api/notification-settings", login["boss"])
+    dumped = json.dumps(data)
+    assert "s3cret-value" not in dumped
+    ntfy = next(c for c in data["channels"] if c["key"] == "ntfy")
+    fields = {f["key"]: f for f in ntfy["fields"]}
+    assert fields["token"]["set"] is True and fields["token"]["value"] == ""
+    assert fields["topic"]["value"] == "t"
+
+    status, _ = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
+                      {"values": {"topic": "t", "token": ""}})
+    assert status == 200
+    status, data = _call("GET", "/api/notification-settings", login["boss"])
+    ntfy = next(c for c in data["channels"] if c["key"] == "ntfy")
+    assert {f["key"]: f for f in ntfy["fields"]}["token"]["set"] is True
+    status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
+                         {"clear": ["token"]})
+    assert status == 200
+    assert {f["key"]: f for f in data["channel"]["fields"]}["token"]["set"] is False
+    status, _ = _call("PATCH", "/api/notification-settings/channels/nope", login["boss"],
+                      {"values": {}})
+    assert status == 404
+
+
+def test_shared_test_route_maps_channels_and_states(bundled_channel_host, login,
+                                                     http_capture, monkeypatch):
+    base, cap = http_capture
+    status, data = _call("POST", "/api/integrations/ntfy/test", login["boss"])
+    assert status == 200 and data["ok"] is False and "settings" in data["message"]
+    channel_settings.update_shared_channel("ntfy", {"url": base, "topic": "t"})
+    status, data = _call("POST", "/api/integrations/ntfy/test", login["boss"])
+    assert status == 200 and data["ok"] is True
+    assert cap.seen and json.loads(b"{}") == {}
+    status, data = _call("POST", "/api/integrations/ntfy/test", login["kid"])
+    assert status == 403
+
+    monkeypatch.setattr(channel_settings, "find_channel", lambda key, host_obj=None: None)
+    status, data = _call("POST", "/api/integrations/nope/test", login["boss"])
+    assert status == 404
+
+
+def test_disabled_channel_plugin_is_rejected_by_delivery_and_config(bundled_channel_host,
+                                                                    login):
+    asyncio.run(bundled_channel_host.disable_plugin("spooler.notify.ntfy"))
+    status, data = _call("POST", "/api/integrations/ntfy/test", login["boss"])
+    assert status == 403 and data["error"] == "channel_disabled"
+    status, data = _call("GET", "/api/notification-settings", login["boss"])
+    ntfy = next(c for c in data["channels"] if c["key"] == "ntfy")
+    assert ntfy["enabled"] is False and ntfy["active"] is False
+    assert ntfy["label"] == "ntfy"  # metadata still available while disabled
+    status, data = _call("GET", "/api/my-channels", login["boss"])
+    assert status == 200 and "ntfy" not in data["channels"]
+
+
+def test_my_channels_api_generic_fields_fallback_secrets_and_removal(
+        bundled_channel_host, login, http_capture):
+    base, cap = http_capture
+    users.update_role("operator", permissions=["view", "notify.channels"])
+    status, data = _call("PATCH", "/api/my-channels", login["kid"], {
+        "channel": "telegram", "enabled": True,
+        "values": {"chat_id": "42", "token": ""}})
+    assert status == 200
+    tg = data["channels"]["telegram"]
+    assert tg["label"] == "Telegram" and tg["user_help"]
+    assert tg["configured"] is False  # needs the shared bot or own token
+    fields = {f["key"]: f for f in tg["fields"]}
+    assert fields["token"]["fallback_shared"] is True
+
+    channel_settings.update_shared_channel("telegram", {
+        "token": "111:shared", "chat_id": "shared-chat"})
+    status, data = _call("GET", "/api/my-channels", login["kid"])
+    tg = data["channels"]["telegram"]
+    assert tg["configured"] is True
+    fields = {f["key"]: f for f in tg["fields"]}
+    assert fields["token"]["fallback_set"] is True
+
+    status, data = _call("PATCH", "/api/my-channels", login["kid"], {
+        "channel": "webhook", "enabled": True,
+        "values": {"url": f"{base}/user-hook"}})
+    assert status == 200 and data["channels"]["webhook"]["configured"] is True
+    assert f"{base}" not in json.dumps(data)
+    status, data = _call("PATCH", "/api/my-channels", login["kid"], {
+        "channel": "ntfy", "values": {"nope": "x"}})
+    assert status == 400
+
+    status, d = _call("POST", "/api/my-channels/webhook/test", login["kid"])
+    assert status == 200 and d["ok"] is True
+    assert cap.seen and json.loads(cap.seen[-1]["body"])["event"] == "test"
+    status, data = _call("POST", "/api/my-channels/webhook/test", login["boss"])
+    assert status == 400 and data["ok"] is False
+
+    # Deleting the user clears their plugin channel records.
+    status, _ = _call("DELETE", "/api/users/kid", login["boss"])
+    assert status == 200
+    path = persistence.DATA_DIR / "plugin-data" / "spooler.notify.webhook" / "channels.json"
+    assert "kid" not in json.loads(path.read_text()).get("users", {})
+
+
+def test_deleting_a_user_directly_clears_records_even_for_an_unknown_plugin(
+        bundled_channel_host, login):
+    channel_settings.update_my_channel("boss", "ntfy", True, {"topic": "mine"})
+    users.create_user("tempuser", "secret1", "viewer")
+    # A record under a plugin id no longer in the catalog is cleaned too.
+    extra = persistence.DATA_DIR / "plugin-data" / "org.example.removed" / "channels.json"
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_text(json.dumps({"shared": {}, "users": {
+        "tempuser": {"enabled": True, "values": {}, "secrets": {}},
+        "boss": {"enabled": True, "values": {}, "secrets": {}}}}))
+    users.delete_user("tempuser")
+    left = json.loads(extra.read_text())["users"]
+    assert "tempuser" not in left and "boss" in left
+    # The boss's declared-plugin channel record is untouched.
+    assert channel_settings.user_channels_active("boss")
+
+
+def test_my_channels_requires_permission_and_login(bundled_channel_host, login):
+    status, data = _call("GET", "/api/my-channels", login["kid"])
+    assert status == 403 and data["need"] == "notify.channels"
+    status, data = _call("GET", "/api/my-channels")
+    assert status in (400, 401)
+
+
+# ── migration from legacy files, flags and old backups ───────────────────────
+
+def _copy_bundled(tmp_path):
+    import shutil
+    bundled = tmp_path / "bundled-plugins"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    return user, bundled
+
+
+def _write_json(path: Path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def test_migration_imports_settings_users_and_enables_only_channels_in_use(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {
+        "ntfy.topic": "my printers", "ntfy.token": "tk_secret_token",
+        "telegram.token": "123:telegram-token", "telegram.chat_id": "42",
+        "discord.webhook": "https://discord.com/api/webhooks/1/abc",
+    })
+    _write_json(features.FEATURES_FILE, {
+        "notify_ntfy": True, "notify_telegram": False, "telegram_commands": True,
+    })
+    _write_json(persistence.DATA_DIR / "notification_channels.json", {
+        "alice": {
+            "discord": {"enabled": True,
+                        "values": {"discord.webhook": "https://discord.com/api/webhooks/2/user"}},
+            "webhook": {"enabled": True, "values": {"webhook.url": "https://example.org/u"}},
+        },
+        "bob": {"ntfy": {"enabled": False, "values": {"ntfy.topic": "off"}}},
+    })
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    started = asyncio.run(h.load_all())
+    # ntfy shared configured + flag not false; discord per-user enabled configured
+    # + flag absent (default was true).  Telegram has explicit false; webhook was
+    # only enabled for a user but its flag is absent too, so it is enabled as well.
+    assert "spooler.notify.ntfy" in started
+    assert "spooler.notify.discord" in started
+    assert "spooler.notify.webhook" in started
+    assert "spooler.notify.telegram" not in h.plugins
+    assert h.catalog_entry("spooler.notify.telegram")["enabled"] is False
+
+    ntfy_data = data_mod.ChannelData(
+        "spooler.notify.ntfy",
+        h.channel_manifest("spooler.notify.ntfy").channel)
+    assert ntfy_data.shared_effective()["topic"] == "my printers"
+    assert ntfy_data.shared_effective()["token"] == "tk_secret_token"
+    assert "tk_secret_token" not in ntfy_data.path.read_text()
+
+    tg_data = data_mod.ChannelData(
+        "spooler.notify.telegram",
+        h.channel_manifest("spooler.notify.telegram").channel)
+    assert tg_data.shared_effective()["token"] == "123:telegram-token"
+    # Old commands feature moved into the Telegram plugin's settings form.
+    tg_settings = json.loads((persistence.DATA_DIR / "plugin-data" /
+                              "spooler.notify.telegram" / "settings.json").read_text())
+    assert tg_settings == {"commands_enabled": True}
+
+    discord_data = data_mod.ChannelData(
+        "spooler.notify.discord",
+        h.channel_manifest("spooler.notify.discord").channel)
+    record = discord_data.user_record("alice")
+    assert record["enabled"] is True
+    assert discord_data.user_effective("alice")["webhook"] == (
+        "https://discord.com/api/webhooks/2/user")
+    # Disabled user record is preserved too.
+    assert ntfy_data.user_record("bob")["enabled"] is False
+    # Old files are preserved for downgrade.
+    assert config.INTEGRATIONS_FILE.exists()
+    assert (persistence.DATA_DIR / "notification_channels.json").exists()
+    assert features.FEATURES_FILE.exists()
+
+
+def test_clean_install_enables_no_channel_plugin_and_keeps_old_flags_out(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert asyncio.run(h.load_all()) == []
+    for plugin_id in ("spooler.notify.ntfy", "spooler.notify.telegram",
+                      "spooler.notify.discord", "spooler.notify.webhook"):
+        assert h.catalog_entry(plugin_id)["enabled"] is False
+    assert not (persistence.DATA_DIR / "plugin-data").exists()
+
+
+def test_migration_respects_explicit_false_and_configured_requirement(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {
+        "ntfy.topic": "t", "telegram.token": "123:only-token", "discord.webhook": "",
+    })
+    _write_json(features.FEATURES_FILE, {"notify_ntfy": False})
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert asyncio.run(h.load_all()) == []
+    assert h.catalog_entry("spooler.notify.ntfy")["enabled"] is False
+    assert h.catalog_entry("spooler.notify.telegram")["enabled"] is False
+    assert h.catalog_entry("spooler.notify.discord")["enabled"] is False
+
+
+def test_migration_is_idempotent_and_does_not_overwrite_later_edits(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {"ntfy.topic": "legacy-topic"})
+    _write_json(features.FEATURES_FILE, {"telegram_commands": True})
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert asyncio.run(h.load_all()) == ["spooler.notify.ntfy"]
+    channel_settings.update_shared_channel("ntfy", {}, ["topic"], host_obj=h)
+    # Turn the migrated commands setting off explicitly; a restart must keep it off.
+    tg_settings = data_mod.PluginData(
+        "spooler.notify.telegram",
+        h.channel_manifest("spooler.notify.telegram").settings)
+    tg_settings.set_public("commands_enabled", False)
+    h2 = host_mod.PluginHost(user, bundled_directory=bundled,
+                             long_timeout=1.0, short_timeout=1.0)
+    assert "spooler.notify.ntfy" in asyncio.run(h2.load_all())
+    ntfy_data = data_mod.ChannelData(
+        "spooler.notify.ntfy", h2.channel_manifest("spooler.notify.ntfy").channel)
+    assert ntfy_data.shared_effective()["topic"] is None
+    assert json.loads((persistence.DATA_DIR / "plugin-data" /
+                       "spooler.notify.telegram" / "settings.json").read_text())[
+        "commands_enabled"] is False
+
+
+def test_restoring_an_old_backup_repopulates_channel_storage_on_restart(tmp_path):
+    import shutil
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {"ntfy.topic": "backup-topic"})
+    _write_json(features.FEATURES_FILE, {"notify_ntfy": True})
+    _write_json(persistence.DATA_DIR / "notification_channels.json", {
+        "alice": {"webhook": {"enabled": True,
+                              "values": {"webhook.url": "https://example.org/u"}}},
+    })
+    old_backup = persistence.DATA_DIR / "old.zip"
+    manifest = backup.create_backup_zip(old_backup, include_secrets=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert {"integrations.json", "features.json", "notification_channels.json"} <= names
+    assert not any(n.startswith("plugin-data/") for n in names)
+
+    # Simulate restoring that old backup on a clean data folder.
+    keep = {old_backup.name, "bundled-plugins", "user-plugins"}
+    for child in list(persistence.DATA_DIR.iterdir()):
+        if child.name in keep:
+            continue
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    backup.restore_from_zip(old_backup)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    started = asyncio.run(h.load_all())
+    assert "spooler.notify.ntfy" in started and "spooler.notify.webhook" in started
+    ntfy_data = data_mod.ChannelData(
+        "spooler.notify.ntfy", h.channel_manifest("spooler.notify.ntfy").channel)
+    assert ntfy_data.shared_effective()["topic"] == "backup-topic"
+    webhook_data = data_mod.ChannelData(
+        "spooler.notify.webhook", h.channel_manifest("spooler.notify.webhook").channel)
+    assert webhook_data.user_effective("alice")["url"] == "https://example.org/u"
+
+
+def test_new_backup_carries_channel_data_and_legacy_files(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {"ntfy.topic": "t", "ntfy.token": "tk_secret_token"})
+    _write_json(persistence.DATA_DIR / "notification_channels.json", {})
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    asyncio.run(h.load_all())
+    zip_path = persistence.DATA_DIR / "new.zip"
+    manifest = backup.create_backup_zip(zip_path, include_secrets=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert {"integrations.json", "notification_channels.json",
+            "plugin-data/spooler.notify.ntfy/channels.json",
+            "channel-migration.json", "instance.key"} <= names

@@ -47,6 +47,7 @@ PLUGIN_DATA_DIRNAME = "plugin-data"
 SETTINGS_FILE = "settings.json"
 SECRETS_FILE = "secrets.json"
 STORAGE_FILE = "storage.json"
+CHANNELS_FILE = "channels.json"
 FILES_DIR = "files"
 INSTANCE_KEY_NAME = "instance.key"
 SECRETS_VERSION = 1
@@ -592,3 +593,420 @@ class PluginData:
             raise PluginDataError(
                 f"storage path {name!r} leaves the plugin's files/ folder (symlink)")
         return candidate
+
+
+# ── notification channel settings, secrets and per-user records ─────────────
+
+def _is_present(field: manifest_mod.SettingField, value) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return True
+
+
+class ChannelData:
+    """Core-managed shared and per-user settings for one channel plugin.
+
+    Stored under ``plugin-data/<plugin_id>/channels.json`` (mode 0600) with
+    the same per-plugin encrypted secret envelopes as ``secrets.json``.  The
+    channel provider never reads storage; core resolves effective values and
+    hands them to the provider at send time.
+    """
+
+    def __init__(self, plugin_id: str, spec: manifest_mod.ChannelSpec):
+        self.plugin_id = plugin_id
+        self.spec = spec
+        self._lock = _lock_for(plugin_id)
+
+    @property
+    def root(self) -> Path:
+        return plugin_data_dir(self.plugin_id)
+
+    @property
+    def path(self) -> Path:
+        return self.root / CHANNELS_FILE
+
+    # ── storage ─────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _blank() -> dict:
+        return {"shared": {"values": {}, "secrets": {}},
+                "users": {}}
+
+    def _load(self) -> dict:
+        data = _read_json(self.path, f"plugin {self.plugin_id!r} channel settings")
+        out = self._blank()
+        if not isinstance(data, dict):
+            return out
+        shared = data.get("shared")
+        if isinstance(shared, dict):
+            shared_values = shared.get("values")
+            if isinstance(shared_values, dict):
+                out["shared"]["values"] = dict(shared_values)
+            shared_secrets = shared.get("secrets")
+            if isinstance(shared_secrets, dict):
+                out["shared"]["secrets"] = dict(shared_secrets)
+        users = data.get("users")
+        if isinstance(users, dict):
+            for user, record in users.items():
+                if not isinstance(user, str) or not isinstance(record, dict):
+                    continue
+                values = record.get("values")
+                secrets = record.get("secrets")
+                out["users"][user] = {
+                    "enabled": bool(record.get("enabled")),
+                    "values": dict(values) if isinstance(values, dict) else {},
+                    "secrets": dict(secrets) if isinstance(secrets, dict) else {},
+                }
+        return out
+
+    def _save(self, data: dict) -> None:
+        _write_json(self.path, data)
+
+    def _user_record(self, data: dict, user: str) -> dict:
+        record = data["users"].get(user)
+        if record is None:
+            record = {"enabled": False, "values": {}, "secrets": {}}
+        return record
+
+    # ── effective values and validation ─────────────────────────────────────
+
+    def _public_effective(self, field: manifest_mod.SettingField, stored: dict):
+        if field.key in stored:
+            try:
+                return manifest_mod.validate_value(field, stored[field.key])
+            except manifest_mod.PluginError as e:
+                log.warning("[Plugins] %s: stored channel setting %r is no longer valid (%s); "
+                            "using default", self.plugin_id, field.key, e)
+        if field.has_default:
+            return field.default
+        return None
+
+    def _secret_effective(self, scope_key: str, field: manifest_mod.SettingField,
+                          secrets: dict, *, strict: bool = False) -> str | None:
+        env = secrets.get(field.key)
+        if env is None:
+            return None
+        instance_key = _instance_key_for_read()
+        if instance_key is None:
+            message = (f"secret {field.key!r}: the instance key changed or the value is "
+                       "damaged; set it again")
+            if strict:
+                raise PluginDataError(message)
+            log.warning("[Plugins] %s: %s", self.plugin_id, message)
+            return None
+        try:
+            value = _decrypt_secret(instance_key, self.plugin_id, scope_key, env)
+        except PluginDataError as e:
+            if strict:
+                raise
+            log.warning("[Plugins] %s: %s", self.plugin_id, e)
+            return None
+        diagnostics.register_plugin_secret(value)
+        return value
+
+    def _seal(self, scope_key: str, value: str) -> dict:
+        return _encrypt_secret(instance_key_for_write(), self.plugin_id, scope_key, value)
+
+    @staticmethod
+    def _shared_scope(key: str) -> str:
+        return f"channel:shared:{key}"
+
+    @staticmethod
+    def _user_scope(user: str, key: str) -> str:
+        return f"channel:user:{user}:{key}"
+
+    def _field_view(self, field: manifest_mod.SettingField, stored: dict, secrets: dict,
+                    scope: str, *, shared_for_fallback: dict | None = None) -> dict:
+        entry: dict = {
+            "key": field.key,
+            "label": field.label,
+            "type": field.type,
+            "help": field.help,
+            "placeholder": field.placeholder,
+            "required": field.required,
+            "visible_if": [c.to_dict() for c in field.visible_if],
+            "fallback_shared": field.fallback_shared,
+        }
+        if field.is_secret:
+            entry["secret"] = True
+            entry["min_length"] = MIN_SECRET_LEN
+            entry["max_length"] = MAX_SECRET_LEN
+            try:
+                value = self._secret_effective(scope, field, secrets, strict=True)
+                entry["set"] = value is not None
+                entry["error"] = None
+            except PluginDataError as e:
+                entry["set"] = False
+                entry["error"] = str(e)
+            entry["value"] = ""
+        else:
+            entry["secret"] = False
+            if field.choices:
+                entry["choices"] = list(field.choices)
+            if field.min is not None:
+                entry["min"] = field.min
+            if field.max is not None:
+                entry["max"] = field.max
+            if field.has_default:
+                entry["default"] = field.default
+            value = self._public_effective(field, stored)
+            entry["value"] = "" if value is None else value
+            entry["set"] = _is_present(field, value)
+        if field.fallback_shared and shared_for_fallback is not None:
+            shared_field = shared_for_fallback.get(field.key)
+            if shared_field is not None:
+                value = shared_field.get("effective")
+                entry["fallback_set"] = _is_present(field, value)
+                if not field.is_secret and value is not None:
+                    entry["shared_value"] = value
+        return entry
+
+    def shared_effective(self) -> dict:
+        with self._lock:
+            data = self._load()
+            stored = data["shared"]["values"]
+            secrets = data["shared"]["secrets"]
+            out: dict = {}
+            for field in self.spec.shared_fields:
+                if field.is_secret:
+                    out[field.key] = self._secret_effective(
+                        self._shared_scope(field.key), field, secrets)
+                else:
+                    out[field.key] = self._public_effective(field, stored)
+            return out
+
+    def _shared_field_values(self, data: dict) -> dict:
+        stored = data["shared"]["values"]
+        secrets = data["shared"]["secrets"]
+        out = {}
+        for field in self.spec.shared_fields:
+            if field.is_secret:
+                value = self._secret_effective(self._shared_scope(field.key), field, secrets,
+                                               strict=False)
+            else:
+                value = self._public_effective(field, stored)
+            out[field.key] = {"field": field, "effective": value}
+        return out
+
+    def shared_configured(self) -> bool:
+        shared = self.shared_effective()
+        for field in self.spec.shared_fields:
+            if field.required and not _is_present(field, shared.get(field.key)):
+                return False
+        return True
+
+    def shared_view(self) -> list[dict]:
+        with self._lock:
+            data = self._load()
+            stored = data["shared"]["values"]
+            secrets = data["shared"]["secrets"]
+            return [self._field_view(field, stored, secrets,
+                                     self._shared_scope(field.key))
+                    for field in self.spec.shared_fields]
+
+    def _patch_values(self, fields: tuple[manifest_mod.SettingField, ...], stored: dict,
+                      secrets: dict, values: dict, clear, *, scope_for) -> list[str]:
+        if not isinstance(values, dict):
+            raise PluginDataError("values must be an object")
+        if not isinstance(clear, (list, tuple)) or any(not isinstance(k, str) for k in clear):
+            raise PluginDataError("clear must be a list of field names")
+        by_key = {f.key: f for f in fields}
+        public: dict = {}
+        public_clear: list[str] = []
+        secrets_to_set: dict[str, str] = {}
+        secret_clear: list[str] = []
+        for key, raw in values.items():
+            field = by_key.get(key)
+            if field is None:
+                raise PluginDataError(f"channel {self.spec.key!r} has no field {key!r}")
+            if field.is_secret:
+                if raw is None or raw == "":
+                    continue
+                secrets_to_set[key] = manifest_mod.validate_value(field, raw)
+            else:
+                if raw is None or raw == "":
+                    if field.required:
+                        public[key] = manifest_mod.validate_value(field, raw)
+                    else:
+                        public_clear.append(key)
+                    continue
+                public[key] = manifest_mod.validate_value(field, raw)
+        for key in clear:
+            field = by_key.get(key)
+            if field is None:
+                raise PluginDataError(f"channel {self.spec.key!r} has no field {key!r}")
+            if field.is_secret:
+                secret_clear.append(key)
+            else:
+                public_clear.append(key)
+
+        before = dict(stored)
+        new_secrets = dict(secrets)
+        changed: list[str] = []
+        for key, value in public.items():
+            stored[key] = value
+            if before.get(key) != value:
+                changed.append(key)
+        for key in public_clear:
+            if key in stored:
+                del stored[key]
+                if key not in changed:
+                    changed.append(key)
+        for key, value in secrets_to_set.items():
+            new_secrets[key] = self._seal(scope_for(key), value)
+            diagnostics.register_plugin_secret(value)
+            if key not in changed:
+                changed.append(key)
+        for key in secret_clear:
+            if key in new_secrets:
+                del new_secrets[key]
+                if key not in changed:
+                    changed.append(key)
+        secrets.clear()
+        secrets.update(new_secrets)
+        return changed
+
+    def shared_patch(self, values: dict, clear=()) -> list[str]:
+        with self._lock:
+            data = self._load()
+            changed = self._patch_values(
+                self.spec.shared_fields, data["shared"]["values"],
+                data["shared"]["secrets"], values, clear, scope_for=self._shared_scope)
+            if changed:
+                self._save(data)
+            return changed
+
+    def user_effective(self, user: str) -> dict:
+        shared = self.shared_effective()
+        with self._lock:
+            data = self._load()
+            record = self._user_record(data, user)
+            stored = record["values"]
+            secrets = record["secrets"]
+            out = dict(shared)
+            for field in self.spec.user_fields:
+                if field.is_secret:
+                    value = self._secret_effective(
+                        self._user_scope(user, field.key), field, secrets)
+                else:
+                    value = self._public_effective(field, stored)
+                if not _is_present(field, value) and field.fallback_shared:
+                    shared_field = self.spec.shared_field(field.key)
+                    if shared_field is not None:
+                        value = shared.get(field.key)
+                out[field.key] = value
+            return out
+
+    def user_configured(self, user: str) -> bool:
+        values = self.user_effective(user)
+        for field in self.spec.user_fields:
+            if field.required and not _is_present(field, values.get(field.key)):
+                return False
+        return True
+
+    def user_view(self, user: str) -> list[dict]:
+        with self._lock:
+            data = self._load()
+            record = self._user_record(data, user)
+            shared_info = self._shared_field_values(data)
+            out = []
+            for field in self.spec.user_fields:
+                shared_for_fallback = shared_info if field.fallback_shared else None
+                out.append(self._field_view(
+                    field, record["values"], record["secrets"],
+                    self._user_scope(user, field.key),
+                    shared_for_fallback=shared_for_fallback))
+            return out
+
+    def user_enabled(self, user: str) -> bool:
+        with self._lock:
+            return bool(self._user_record(self._load(), user)["enabled"])
+
+    def user_record(self, user: str) -> dict:
+        with self._lock:
+            record = self._user_record(self._load(), user)
+            return {"enabled": bool(record["enabled"]),
+                    "values": dict(record["values"]),
+                    "secrets": dict(record["secrets"])}
+
+    def user_patch(self, user: str, *, enabled: bool | None = None,
+                   values: dict | None = None, clear=()) -> None:
+        if not isinstance(user, str) or not user:
+            raise PluginDataError("a user name is required")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise PluginDataError("enabled must be true or false")
+        values = {} if values is None else values
+        with self._lock:
+            data = self._load()
+            record = data["users"].setdefault(
+                user, {"enabled": False, "values": {}, "secrets": {}})
+            changed = self._patch_values(
+                self.spec.user_fields, record["values"], record["secrets"], values, clear,
+                scope_for=lambda key: self._user_scope(user, key))
+            if enabled is not None:
+                if record["enabled"] != enabled:
+                    changed.append("enabled")
+                record["enabled"] = enabled
+            if changed or user in data["users"]:
+                self._save(data)
+
+    def users_with_enabled(self) -> list[str]:
+        with self._lock:
+            data = self._load()
+            return sorted(user for user, record in data["users"].items()
+                          if isinstance(record, dict) and record.get("enabled"))
+
+    def remove_user(self, user: str) -> bool:
+        with self._lock:
+            data = self._load()
+            if data["users"].pop(user, None) is None:
+                return False
+            self._save(data)
+            return True
+
+    # ── one-time legacy import (still encrypted, validation left to legacy) ─
+
+    def import_shared(self, values: dict, secrets: dict) -> bool:
+        with self._lock:
+            data = self._load()
+            shared = data["shared"]
+            if shared["values"] or shared["secrets"]:
+                return False
+            public_keys = {f.key for f in self.spec.shared_fields if not f.is_secret}
+            secret_keys = {f.key for f in self.spec.shared_fields if f.is_secret}
+            for key, value in values.items():
+                if key in public_keys and value not in (None, ""):
+                    shared["values"][key] = str(value)
+            for key, value in secrets.items():
+                if key in secret_keys and value not in (None, ""):
+                    shared["secrets"][key] = self._seal(self._shared_scope(key), str(value))
+                    diagnostics.register_plugin_secret(str(value))
+            if shared["values"] or shared["secrets"]:
+                self._save(data)
+                return True
+            return False
+
+    def import_user(self, user: str, *, enabled: bool, values: dict,
+                    secrets: dict) -> bool:
+        with self._lock:
+            data = self._load()
+            if user in data["users"]:
+                return False
+            public_keys = {f.key for f in self.spec.user_fields if not f.is_secret}
+            secret_keys = {f.key for f in self.spec.user_fields if f.is_secret}
+            record: dict = {"enabled": bool(enabled), "values": {}, "secrets": {}}
+            for key, value in values.items():
+                if key in public_keys and value not in (None, ""):
+                    record["values"][key] = str(value)
+            for key, value in secrets.items():
+                if key in secret_keys and value not in (None, ""):
+                    record["secrets"][key] = self._seal(
+                        self._user_scope(user, key), str(value))
+                    diagnostics.register_plugin_secret(str(value))
+            if record["values"] or record["secrets"] or record["enabled"]:
+                data["users"][user] = record
+                self._save(data)
+                return True
+            return False

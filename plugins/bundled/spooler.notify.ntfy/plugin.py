@@ -1,0 +1,73 @@
+"""ntfy notification channel provider (bundled).
+
+Imports only the standard library and the public ``spooler_plugin`` SDK.
+"""
+
+import base64
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from spooler_plugin import ChannelError, ChannelNotification
+
+TIMEOUT = 10.0
+
+_PRIORITY = {"low": "2", "default": "3", "high": "4", "urgent": "5"}
+
+
+def _request(url: str, data: bytes | None = None, headers: dict | None = None,
+             method: str | None = None) -> bytes:
+    headers = dict(headers or {})
+    if not any(k.lower() == "user-agent" for k in headers):
+        headers["User-Agent"] = "Spooler"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise ChannelError(f"The service answered HTTP {e.code}.") from None
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise ChannelError(f"Could not reach the service: {reason}") from None
+
+
+def _check_http_url(value: str, what: str) -> str:
+    parsed = urllib.parse.urlparse(value or "")
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ChannelError(f"{what} must be a full http(s):// address.")
+    return value
+
+
+def _header(value: str) -> str:
+    value = value.replace("\r", " ").replace("\n", " ")
+    try:
+        value.encode("latin-1")
+        return value
+    except UnicodeEncodeError:
+        return "=?UTF-8?B?" + base64.b64encode(value.encode("utf-8")).decode() + "?="
+
+
+def send(n: ChannelNotification, settings: dict) -> None:
+    base = _check_http_url(str(settings.get("url") or "https://ntfy.sh"),
+                           "The ntfy server address").rstrip("/")
+    topic = str(settings.get("topic") or "").strip()
+    if not topic:
+        raise ChannelError("No ntfy topic is set.")
+    url = f"{base}/{urllib.parse.quote(topic, safe='')}"
+    headers = {"Priority": _PRIORITY.get(n.priority, "3")}
+    token = str(settings.get("token") or "")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if n.image:
+        headers.update({
+            "Filename": "snapshot.jpg", "Title": _header(n.title),
+            "Message": _header(n.body), "Content-Type": "image/jpeg",
+        })
+        _request(url, n.image, headers, "PUT")
+    else:
+        headers["Title"] = _header(n.title)
+        _request(url, n.body.encode("utf-8"), headers, "POST")
+
+
+def setup(core):
+    core.channels.register(send)

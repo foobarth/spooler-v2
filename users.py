@@ -373,6 +373,9 @@ def delete_user(username: str) -> None:
             raise ValueError("Cannot delete the last admin.")
         del data["users"][username]
         _save(data)
+    # Deleting an account also clears their own notification channels.
+    from notify import user_channels
+    user_channels.remove_user(username)
 
 
 def set_password(username: str, password: str) -> None:

@@ -90,17 +90,6 @@ FIELDS: dict = {
     "slicer.url": Field(
         key="slicer.url", label="Slicer URL", type="url", default="", schemes=("http", "https"),
     ),
-    "ntfy.url": Field(
-        key="ntfy.url", label="ntfy server", type="url", default="https://ntfy.sh",
-        schemes=("http", "https"),
-    ),
-    "ntfy.topic": Field(key="ntfy.topic", label="ntfy topic", type="text", default=""),
-    "ntfy.token": Field(key="ntfy.token", label="ntfy access token (optional)", type="secret", default=""),
-    "telegram.token": Field(key="telegram.token", label="Telegram bot token", type="secret", default=""),
-    "telegram.chat_id": Field(key="telegram.chat_id", label="Telegram chat ID", type="text", default=""),
-    "telegram.thread_id": Field(key="telegram.thread_id", label="Telegram topic number (optional, for groups with topics)", type="text", default=""),
-    "discord.webhook": Field(key="discord.webhook", label="Discord webhook address", type="secret", default=""),
-    "webhook.url": Field(key="webhook.url", label="Webhook address", type="secret", default=""),
     "mqtt.url": Field(
         key="mqtt.url", label="MQTT broker address", type="url",
         env="MQTT_URL", default="", schemes=("mqtt", "mqtts"),

@@ -45,6 +45,8 @@ class FakeHost:
         self.ui = UI()
         self.notify = Notify(notify_results if notify_results is not None else notify_result)
         self.drivers = Drivers()
+        self.channels = Channels()
+        self.cameras = Cameras()
         self._checks = dict(checks or {})
         self._handlers: dict[str, list] = {}
         self._closed = False
@@ -323,6 +325,37 @@ class Drivers:
             raise ValueError("the driver factory was already registered")
         self.registered.append(factory)
         return factory
+
+
+class Channels:
+    """In-memory stand-in for `core.channels` (one channel provider)."""
+
+    def __init__(self):
+        self.send = None
+        self.shared: dict = {}
+
+    def register(self, send):
+        if not callable(send):
+            raise TypeError("channel send handler must be callable")
+        if self.send is not None:
+            raise ValueError("the channel send handler was already registered")
+        self.send = send
+        return send
+
+    def shared_settings(self) -> dict:
+        return copy.deepcopy(self.shared)
+
+
+class Cameras:
+    """In-memory stand-in for `core.cameras.picture`."""
+
+    def __init__(self):
+        self.pictures: dict[str, bytes | None] = {}
+        self.calls: list[str] = []
+
+    async def picture(self, printer_id: str) -> bytes | None:
+        self.calls.append(printer_id)
+        return self.pictures.get(printer_id)
 
 
 class Storage:

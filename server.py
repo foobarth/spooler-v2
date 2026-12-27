@@ -60,7 +60,6 @@ import planned
 import print_requests
 import idle_guard
 import spoolman
-from notify import telegram_commands
 import update_check
 import logs
 import uploads
@@ -215,7 +214,6 @@ async def main() -> None:
     asyncio.create_task(print_requests.sync_loop())
     asyncio.create_task(idle_guard.watch_loop())
     asyncio.create_task(update_check.check_loop())
-    asyncio.create_task(telegram_commands.poll_loop())
 
     # Startup is done: the bus tells every channel that wants to do one-shot
     # startup work (power reads the switch states). Fire-and-forget, so a slow
