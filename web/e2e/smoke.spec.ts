@@ -221,13 +221,17 @@ test.describe('the printer card', () => {
 		await page.goto('/');
 		await show({ ...print, state: 'printing', time_remaining: 3360 });
 		const time = page.getByRole('button', { name: /Print time display/ });
-		await expect(time).toHaveText(/^Done ~/);
+		await expect(time).toHaveText(/^Done /);
 		await time.click();
 		await expect(time).toHaveText('41m elapsed');
 		await time.click();
 		await expect(time).toHaveText('56m left');
 		await time.click();
-		await expect(time).toHaveText(/^Done ~/);
+		await expect(time).toHaveText(/^Done /);
+		await time.click();
+		await expect(time).toHaveText('41m elapsed');
+		await page.reload();
+		await expect(page.getByRole('button', { name: /Print time display/ })).toHaveText('41m elapsed');
 	});
 
 	test('sends the speed that was picked, and nothing for the one it already has', async ({ page }) => {

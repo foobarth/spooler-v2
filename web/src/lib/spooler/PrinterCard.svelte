@@ -20,6 +20,7 @@
 	import { toast } from 'svelte-sonner';
 	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, singleSpool, slots, stateOf, tempView } from './view';
 	import { cameraFeed } from './camera-feed.svelte';
+	import { cardPrefs, type TimeView } from './card-prefs.svelte';
 
 	// The picture carries the printer's name and the print; the controls sit right under it and keep
 	// that place in every state, so messages and planned events come below them. The card lays itself
@@ -85,24 +86,25 @@
 	// A print on the card: a running one, or one that just ended and still names its file.
 	const shown = $derived(active || (!!p.filename && ['complete', 'cancelled', 'error'].includes(p.state)));
 	// The time in the corner of the picture cycles on click: finish time, elapsed, time left.
-	let timeView = $state<'eta' | 'elapsed' | 'left'>('eta');
+	// The choice is remembered across printer cards and reloads on this device.
 	const left = $derived(timeLeft(p));
 	const timeText = $derived(
-		timeView === 'eta'
+		cardPrefs.timeView === 'eta'
 			? done ?? '—'
-			: timeView === 'elapsed'
+			: cardPrefs.timeView === 'elapsed'
 				? `${duration(p.time_elapsed)} elapsed`
 				: active && left != null ? `${duration(left)} left` : '—'
 	);
 	const timeHint = $derived(
-		timeView === 'eta'
+		cardPrefs.timeView === 'eta'
 			? 'Showing finish time · click for elapsed'
-			: timeView === 'elapsed'
+			: cardPrefs.timeView === 'elapsed'
 				? 'Showing elapsed · click for time left'
 				: 'Showing time left · click for finish time'
 	);
 	const cycleTime = () => {
-		timeView = timeView === 'eta' ? 'elapsed' : timeView === 'elapsed' ? 'left' : 'eta';
+		const next: TimeView = cardPrefs.timeView === 'eta' ? 'elapsed' : cardPrefs.timeView === 'elapsed' ? 'left' : 'eta';
+		cardPrefs.setTimeView(next);
 	};
 	// Every pill on the picture shares one shape and solid tone: a 15 % tint would let a bright picture through.
 	const PILL_TONE: Record<string, string> = {
