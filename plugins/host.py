@@ -15,8 +15,10 @@ import asyncio
 import concurrent.futures
 import copy
 import importlib.util
+import inspect
 import json
 import logging
+import math
 import re
 import shutil
 import threading
@@ -148,6 +150,20 @@ def _register(handlers: list, handler) -> Callable[[], None]:
             pass
 
     return unsubscribe
+
+
+def _run_channel_handler(handler, record, settings):
+    """Run one channel send in a plugin-executor worker thread.
+
+    Async handlers get their own fresh event loop in that worker thread; a
+    provider never executes on Spooler's event loop.  Timeouts abandon the
+    worker just like any other plugin handler (threads cannot be killed)."""
+    result = handler(record, settings)
+    if inspect.isawaitable(result):
+        async def _await():
+            return await result
+        return asyncio.run(_await())
+    return result
 
 
 class PluginSuspended(RuntimeError):
@@ -690,7 +706,8 @@ class PluginHost:
                 log.warning("[Plugins] %s", message)
                 refused_paths.add(path)
 
-        # Duplicate channel keys follow the same rule as driver types.
+        # Duplicate channel keys always refuse every plugin declaring them,
+        # whether within one source or across bundled/user sources.
         by_channel: dict[str, list[tuple[str, Path, manifest_mod.Manifest]]] = {}
         for item in valid:
             m = item[2]
@@ -703,16 +720,11 @@ class PluginHost:
             if len(sources) > 1:
                 where = " and ".join(
                     f"{source} {path.name!r}" for source, path, _ in group)
-                for _, path, m in group:
-                    message = (f"{m.id}: duplicate channel key {ckey!r}: declared by "
-                               f"{where}; neither copy is loaded")
-                    self._record_failure(path, message)
-                    log.warning("[Plugins] %s", message)
-                    refused_paths.add(path)
-                continue
-            for _, path, m in group[1:]:
-                message = (f"{m.id}: channel key {ckey!r} is also declared by "
-                           f"plugin {group[0][2].id!r}")
+            else:
+                where = " and ".join(f"directory {path.name!r}" for _, path, _ in group)
+            for _, path, m in group:
+                message = (f"{m.id}: duplicate channel key {ckey!r}: declared by "
+                           f"{where}; neither copy is loaded")
                 self._record_failure(path, message)
                 log.warning("[Plugins] %s", message)
                 refused_paths.add(path)
@@ -1732,14 +1744,11 @@ class PluginHost:
         return send
 
     async def _invoke_channel_send(self, handler, record, settings, timeout: float):
-        if asyncio.iscoroutinefunction(handler):
-            return await asyncio.wait_for(handler(record, settings), timeout)
         loop = asyncio.get_running_loop()
-        result = await asyncio.wait_for(
-            loop.run_in_executor(PLUGIN_EXECUTOR, handler, record, settings), timeout)
-        if asyncio.iscoroutine(result):
-            result = await asyncio.wait_for(result, timeout)
-        return result
+        return await asyncio.wait_for(
+            loop.run_in_executor(PLUGIN_EXECUTOR, _run_channel_handler,
+                                 handler, record, settings),
+            timeout)
 
     async def send_channel(self, plugin_id: str, channel_key: str, record,
                            settings: dict) -> None:
@@ -2698,8 +2707,9 @@ class CamerasAPI:
         try:
             return await asyncio.wait_for(printer.picture_with_light(), timeout=10.0)
         except Exception as e:
-            log.info("[Plugins] %s: camera snapshot for %s failed: %s: %s",
-                     self._core.plugin_id, printer_id, type(e).__name__, e)
+            detail = diagnostics.redact(f"{type(e).__name__}: {e}")
+            log.info("[Plugins] %s: camera snapshot for %s failed: %s",
+                     self._core.plugin_id, printer_id, detail)
             return None
 
 
@@ -2836,6 +2846,23 @@ class TasksAPI:
         loaded.tasks.add(task)
         task.add_done_callback(loaded.tasks.discard)
         return task
+
+    async def to_thread(self, fn, *args, timeout: float = SHORT_TIMEOUT_S):
+        """Run blocking work in the plugin executor under a deadline.
+
+        Returns the function's result when awaited.  A timeout raises
+        ``TimeoutError`` and abandons the worker thread (threads cannot be
+        killed), matching the host's handler deadline discipline.  The event
+        loop stays free while the blocking call runs."""
+        self._core._check()
+        if not callable(fn):
+            raise TypeError("fn must be callable")
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout) or timeout <= 0):
+            raise ValueError("timeout must be a positive number of seconds")
+        loop = asyncio.get_running_loop()
+        return await asyncio.wait_for(
+            loop.run_in_executor(PLUGIN_EXECUTOR, fn, *args), timeout)
 
 
 class SettingsAPI:

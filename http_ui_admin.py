@@ -443,12 +443,11 @@ def _my_channel_test_sync(channel: str, view: _AuthRequest) -> tuple[int, Any]:
         return 404, {"error": "Not found"}
     data = channel_settings.user_channel(entry, user)
     if not data.user_configured(user):
-        values = data.user_effective(user)
-        msg = ("Spooler has no shared Telegram bot yet: ask an admin to set one up, "
-               "or enter your own bot token."
-               if channel == "telegram" and values.get("chat_id") and not values.get("token")
-               else "Fill in the channel's settings first.")
-        return 400, {"ok": False, "message": msg}
+        spec = channel_settings.channel_spec(entry)
+        message = "Fill in the channel's settings first."
+        if spec.user_help:
+            message = f"{message} {spec.user_help}"
+        return 400, {"ok": False, "message": message}
     try:
         notify.send_test(channel, user=user)
     except notifiers.NotifierError as e:

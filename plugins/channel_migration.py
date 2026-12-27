@@ -46,19 +46,40 @@ def migration_file() -> Path:
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError):
+    except (OSError, UnicodeDecodeError) as e:
+        detail = getattr(e, "strerror", None) or type(e).__name__
+        log.warning("[Plugins] legacy migration: %s could not be read: %s",
+                    path.name, diagnostics.redact(str(detail)))
+        diagnostics.record("plugin", "migration_read_failed",
+                           f"{path.name} could not be read: {type(e).__name__}: {detail}")
         return {}
-    return data if isinstance(data, dict) else {}
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        message = f"{path.name} is not valid JSON: {e}"
+        log.warning("[Plugins] legacy migration: %s", diagnostics.redact(message))
+        diagnostics.record("plugin", "migration_invalid_json", message)
+        return {}
+    if not isinstance(data, dict):
+        message = f"{path.name} must be a JSON object"
+        log.warning("[Plugins] legacy migration: %s", message)
+        diagnostics.record("plugin", "migration_invalid_json", message)
+        return {}
+    return data
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     try:
         persistence._atomic_write(path, json.dumps(data, indent=2), mode=0o600)
     except OSError as e:
-        log.warning("[Plugins] could not save %s: %s", path.name, e)
+        detail = getattr(e, "strerror", None) or type(e).__name__
+        log.warning("[Plugins] %s could not be saved: %s",
+                    path.name, diagnostics.redact(str(detail)))
+        diagnostics.record("plugin", "migration_write_failed",
+                           f"{path.name} could not be saved: {type(e).__name__}: {detail}")
 
 
 def _legacy_config() -> dict[str, Any]:
@@ -74,6 +95,19 @@ def _legacy_users() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _legacy_value(manifest: manifest_mod.Manifest, field: manifest_mod.SettingField,
+                  raw: Any, source: str) -> str | None:
+    text = str(raw)
+    try:
+        return str(manifest_mod.validate_value(field, text))
+    except manifest_mod.PluginError as e:
+        message = f"{manifest.id}: legacy {source} field {field.key!r}: {e}"
+        log.warning("[Plugins] refusing invalid migrated value: %s",
+                    diagnostics.redact(message))
+        diagnostics.record("plugin", "migration_invalid_value", message)
+        return None
+
+
 def _channel_values(manifest: manifest_mod.Manifest, channel_key: str,
                     config_raw: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
     spec = manifest.channel
@@ -85,11 +119,13 @@ def _channel_values(manifest: manifest_mod.Manifest, channel_key: str,
         raw = config_raw.get(legacy_key)
         if raw is None or raw == "":
             continue
-        text = str(raw)
+        valid = _legacy_value(manifest, field, raw, legacy_key)
+        if valid is None:
+            continue
         if field.is_secret:
-            secrets[field.key] = text
+            secrets[field.key] = valid
         else:
-            values[field.key] = text
+            values[field.key] = valid
     return values, secrets
 
 
@@ -106,13 +142,22 @@ def _user_values(manifest: manifest_mod.Manifest, channel_key: str,
             continue
         field_key = raw_key[len(prefix):]
         field = by_key.get(field_key)
-        if field is None or raw is None or raw == "":
+        if field is None:
+            message = (f"{manifest.id}: legacy notification_channels.json field "
+                       f"{raw_key!r} is not declared")
+            log.warning("[Plugins] refusing invalid migrated value: %s", message)
+            diagnostics.record("plugin", "migration_invalid_value", message)
             continue
-        text = str(raw)
+        if raw is None or raw == "":
+            continue
+        valid = _legacy_value(manifest, field, raw,
+                              f"notification_channels.json {channel_key}.{field_key}")
+        if valid is None:
+            continue
         if field.is_secret:
-            secrets[field.key] = text
+            secrets[field.key] = valid
         else:
-            values[field.key] = text
+            values[field.key] = valid
     return values, secrets
 
 
@@ -153,8 +198,10 @@ def migrate(found: list[manifest_mod.Manifest],
                 marks["shared"] = True
                 changed_marker = True
             except Exception as e:
-                log.warning("[Plugins] could not migrate %s shared settings: %s: %s",
-                            channel_key, type(e).__name__, diagnostics.redact(str(e)))
+                message = (f"{m.id}: could not migrate legacy {channel_key} shared settings: "
+                           f"{type(e).__name__}: {e}")
+                log.warning("[Plugins] %s", diagnostics.redact(message))
+                diagnostics.record("plugin", "migration_failed", message)
 
         user_records = {
             user: chans[channel_key]
@@ -175,9 +222,10 @@ def migrate(found: list[manifest_mod.Manifest],
                                         values=values, secrets=secrets):
                         imported += 1
                 except Exception as e:
-                    log.warning("[Plugins] could not migrate %s channel for %s: %s: %s",
-                                channel_key, user, type(e).__name__,
-                                diagnostics.redact(str(e)))
+                    message = (f"{m.id}: could not migrate legacy {channel_key} channel "
+                               f"for {user}: {type(e).__name__}: {e}")
+                    log.warning("[Plugins] %s", diagnostics.redact(message))
+                    diagnostics.record("plugin", "migration_failed", message)
             if imported:
                 log.info("[Plugins] migrated legacy %s channels for %d user(s)",
                          channel_key, imported)
@@ -217,8 +265,10 @@ def migrate(found: list[manifest_mod.Manifest],
                     log.info("[Plugins] migrated Telegram commands enablement into %s",
                              telegram.id)
                 except Exception as e:
-                    log.warning("[Plugins] could not migrate Telegram commands setting: %s: %s",
-                                type(e).__name__, diagnostics.redact(str(e)))
+                    message = (f"{telegram.id}: could not migrate Telegram commands setting: "
+                               f"{type(e).__name__}: {e}")
+                    log.warning("[Plugins] %s", diagnostics.redact(message))
+                    diagnostics.record("plugin", "migration_failed", message)
 
     if marker_changed or not migration_file().exists():
         marker["version"] = VERSION

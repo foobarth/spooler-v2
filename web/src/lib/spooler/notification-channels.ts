@@ -49,6 +49,15 @@ export type ChannelValue = string | number | boolean | null;
 export type ChannelDraft = Record<string, unknown>;
 export type ChannelPatch = { values: Record<string, ChannelValue>; clear: string[] };
 
+export const PERMISSION_MANAGE_SETTINGS = 'settings.manage';
+export const PERMISSION_OWN_CHANNELS = 'notify.channels';
+
+export const canManageSharedChannels = (permissions: readonly string[]): boolean =>
+	permissions.includes(PERMISSION_MANAGE_SETTINGS);
+
+export const canConfigureOwnChannels = (permissions: readonly string[]): boolean =>
+	permissions.includes(PERMISSION_OWN_CHANNELS);
+
 export const isSecretField = (field: NotificationChannelField): boolean =>
 	field.secret === true || field.type === 'password';
 
@@ -176,4 +185,38 @@ export function coreChannel(channels: NotificationChannel[], key: string): Notif
 
 export function configuredChannelCount(channels: NotificationChannel[]): number {
 	return channels.filter((c) => c.active && (c.core ? c.enabled !== false : c.configured)).length;
+}
+
+export type ChannelDisplayState = 'disabled' | 'unconfigured' | 'on' | 'off';
+
+export type ChannelStateInput = {
+	key?: string;
+	enabled?: boolean;
+	configured?: boolean;
+	active?: boolean;
+	core?: boolean;
+};
+
+/** UI state of one channel card from its manifest/API metadata. */
+export function channelDisplayState(channel: ChannelStateInput): ChannelDisplayState {
+	if (channel.enabled === false) return 'disabled';
+	if (channel.core) {
+		if (channel.key === 'mqtt' && channel.configured === false) return 'unconfigured';
+		return channel.active === false ? 'off' : 'on';
+	}
+	if (channel.configured === false) return 'unconfigured';
+	return channel.active === false ? 'off' : 'on';
+}
+
+export function channelStatusLabel(channel: ChannelStateInput): string {
+	switch (channelDisplayState(channel)) {
+		case 'disabled':
+			return 'Disabled';
+		case 'unconfigured':
+			return 'Not set up';
+		case 'on':
+			return 'On';
+		case 'off':
+			return 'Off';
+	}
 }

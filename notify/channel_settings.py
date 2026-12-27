@@ -13,7 +13,6 @@ import logging
 from spooler_plugin import ChannelError, ChannelNotification
 
 import config
-import diagnostics
 import features
 from plugins import data as data_mod
 import plugins.host as plugin_host
@@ -43,13 +42,6 @@ def find_channel(key: str, host_obj=None) -> dict | None:
     return None
 
 
-def find_channel_by_plugin(plugin_id: str, host_obj=None) -> dict | None:
-    for entry in channel_catalog(host_obj):
-        if entry.get("plugin_id") == plugin_id:
-            return entry
-    return None
-
-
 def _channel_data(entry: dict, host_obj=None) -> data_mod.ChannelData:
     h = host() if host_obj is None else host_obj
     m = h.channel_manifest(entry["plugin_id"])
@@ -69,10 +61,6 @@ def channel_spec(entry: dict, host_obj=None) -> manifest_mod.ChannelSpec:
 # ── built-in channels ───────────────────────────────────────────────────────
 
 CORE_CHANNELS = ("webpush", "mqtt")
-
-
-def is_core_channel(key: str) -> bool:
-    return key in CORE_CHANNELS
 
 
 def _core_meta(key: str) -> dict:
@@ -225,11 +213,6 @@ def active_channel_keys(host_obj=None) -> list[str]:
     return out
 
 
-def channel_supports_image(key: str, host_obj=None) -> bool:
-    meta = channel_meta(key, host_obj)
-    return bool(meta and meta.get("supports_image", True))
-
-
 # ── per-user channel configuration ──────────────────────────────────────────
 
 def describe_my_channels(user: str, host_obj=None) -> dict[str, dict]:
@@ -369,8 +352,3 @@ def send_plugin_channel(channel: str, n, *, user: str | None = None,
                 else data.shared_effective())
     record = record_from_notification(n, keep_image=spec.supports_image)
     h.send_channel_sync(entry["plugin_id"], channel, record, settings)
-
-
-def redacted_error(exc: BaseException) -> str:
-    return diagnostics.redact(str(exc))
-

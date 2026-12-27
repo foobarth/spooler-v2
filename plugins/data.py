@@ -966,7 +966,38 @@ class ChannelData:
             self._save(data)
             return True
 
-    # ── one-time legacy import (still encrypted, validation left to legacy) ─
+    # ── one-time legacy import ──────────────────────────────────────────────
+
+    def _validated_import(self, fields: tuple[manifest_mod.SettingField, ...],
+                          values: dict, secrets: dict) -> tuple[dict, dict]:
+        if not isinstance(values, dict) or not isinstance(secrets, dict):
+            raise PluginDataError("import values and secrets must be objects")
+        by_key = {f.key: f for f in fields}
+        public: dict = {}
+        secret_values: dict = {}
+        for key, raw in values.items():
+            if not isinstance(key, str):
+                raise PluginDataError("channel field names must be strings")
+            field = by_key.get(key)
+            if field is None:
+                raise PluginDataError(f"channel {self.spec.key!r} has no field {key!r}")
+            if field.is_secret:
+                raise PluginDataError(f"field {key!r} is a secret; pass it in secrets")
+            if raw is None or raw == "":
+                continue
+            public[key] = manifest_mod.validate_value(field, raw)
+        for key, raw in secrets.items():
+            if not isinstance(key, str):
+                raise PluginDataError("channel field names must be strings")
+            field = by_key.get(key)
+            if field is None:
+                raise PluginDataError(f"channel {self.spec.key!r} has no field {key!r}")
+            if not field.is_secret:
+                raise PluginDataError(f"field {key!r} is not a secret")
+            if raw is None or raw == "":
+                continue
+            secret_values[key] = manifest_mod.validate_value(field, raw)
+        return public, secret_values
 
     def import_shared(self, values: dict, secrets: dict) -> bool:
         with self._lock:
@@ -974,15 +1005,15 @@ class ChannelData:
             shared = data["shared"]
             if shared["values"] or shared["secrets"]:
                 return False
-            public_keys = {f.key for f in self.spec.shared_fields if not f.is_secret}
-            secret_keys = {f.key for f in self.spec.shared_fields if f.is_secret}
-            for key, value in values.items():
-                if key in public_keys and value not in (None, ""):
-                    shared["values"][key] = str(value)
-            for key, value in secrets.items():
-                if key in secret_keys and value not in (None, ""):
-                    shared["secrets"][key] = self._seal(self._shared_scope(key), str(value))
-                    diagnostics.register_plugin_secret(str(value))
+            public, secret_values = self._validated_import(
+                self.spec.shared_fields, values, secrets)
+            sealed = {key: self._seal(self._shared_scope(key), value)
+                      for key, value in secret_values.items()}
+            for key, value in public.items():
+                shared["values"][key] = value
+            for key, envelope in sealed.items():
+                shared["secrets"][key] = envelope
+                diagnostics.register_plugin_secret(secret_values[key])
             if shared["values"] or shared["secrets"]:
                 self._save(data)
                 return True
@@ -990,21 +1021,22 @@ class ChannelData:
 
     def import_user(self, user: str, *, enabled: bool, values: dict,
                     secrets: dict) -> bool:
+        if not isinstance(user, str) or not user:
+            raise PluginDataError("a user name is required")
+        if not isinstance(enabled, bool):
+            raise PluginDataError("enabled must be true or false")
         with self._lock:
             data = self._load()
             if user in data["users"]:
                 return False
-            public_keys = {f.key for f in self.spec.user_fields if not f.is_secret}
-            secret_keys = {f.key for f in self.spec.user_fields if f.is_secret}
-            record: dict = {"enabled": bool(enabled), "values": {}, "secrets": {}}
-            for key, value in values.items():
-                if key in public_keys and value not in (None, ""):
-                    record["values"][key] = str(value)
-            for key, value in secrets.items():
-                if key in secret_keys and value not in (None, ""):
-                    record["secrets"][key] = self._seal(
-                        self._user_scope(user, key), str(value))
-                    diagnostics.register_plugin_secret(str(value))
+            public, secret_values = self._validated_import(
+                self.spec.user_fields, values, secrets)
+            sealed = {key: self._seal(self._user_scope(user, key), value)
+                      for key, value in secret_values.items()}
+            record: dict = {"enabled": enabled, "values": dict(public), "secrets": {}}
+            for key, envelope in sealed.items():
+                record["secrets"][key] = envelope
+                diagnostics.register_plugin_secret(secret_values[key])
             if record["values"] or record["secrets"] or record["enabled"]:
                 data["users"][user] = record
                 self._save(data)

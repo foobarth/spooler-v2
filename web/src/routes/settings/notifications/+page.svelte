@@ -21,7 +21,8 @@
 	import { subscribePush, unsubscribePush } from '#lib/spooler/push.js';
 	import { consentedPluginCount, normalizePluginNotifications, notificationSettingsBody, userNotificationEvents, type PluginNotify } from '#lib/spooler/plugin-notify.js';
 	import {
-		channelFieldVisible, channelPatch, configuredChannelCount, disabledPluginChannels,
+		canConfigureOwnChannels, canManageSharedChannels, channelDisplayState, channelFieldVisible,
+		channelPatch, channelStatusLabel, configuredChannelCount, disabledPluginChannels,
 		enabledPluginChannels, initialChannelDraft, isSecretField, patchEmpty, visibleChannelFields,
 		type ChannelDraft, type NotificationChannel, type NotificationChannelField
 	} from '#lib/spooler/notification-channels.js';
@@ -68,8 +69,8 @@
 		{ key: 'webpush', feature: 'notify_webpush', title: 'Browser push', help: 'Notifications on this device, even when the app is closed. Allow notifications in your browser when asked.' }
 	];
 
-	const admin = $derived(live.perms.includes('settings.manage'));
-	const ownChannels = $derived(live.perms.includes('notify.channels'));
+	const admin = $derived(canManageSharedChannels(live.perms));
+	const ownChannels = $derived(canConfigureOwnChannels(live.perms));
 	const allowed = (e: Ev) => !e.perm || live.perms.includes(e.perm);
 
 	let loading = $state(true);
@@ -457,7 +458,7 @@
 								<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
 									<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
 									<span class="flex-1 text-sm font-medium">{ch.label}</span>
-									<span class="text-xs {ch.configured ? 'text-muted-foreground' : 'text-warning'}">{!ch.configured ? 'Not set up' : ch.active ? 'On' : 'Off'}</span>
+									<span class="text-xs {channelDisplayState(ch) === 'unconfigured' ? 'text-warning' : 'text-muted-foreground'}">{channelStatusLabel(ch)}</span>
 								</summary>
 								<div class="space-y-3 px-4 pb-4 pl-11">
 									{#if ch.help}<p class="text-muted-foreground text-xs">{ch.help}</p>{/if}
@@ -499,7 +500,7 @@
 								<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
 									<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
 									<span class="flex-1 text-sm font-medium">{ch.label || key}</span>
-									<span class="text-xs {ch.configured ? 'text-muted-foreground' : 'text-warning'}">{!ch.configured ? 'Not set up' : ch.enabled ? 'On' : 'Off'}</span>
+									<span class="text-xs {channelDisplayState(ch) === 'unconfigured' ? 'text-warning' : 'text-muted-foreground'}">{channelStatusLabel(ch)}</span>
 									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 									<span onclick={(e) => e.stopPropagation()}><Switch bind:checked={myChans[key].enabled} aria-label="My {ch.label || key} on" /></span>
 								</summary>

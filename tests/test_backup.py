@@ -1004,3 +1004,65 @@ def test_restore_tightens_an_existing_backups_directory():
     assert stat.S_IMODE(backup.BACKUP_DIR.stat().st_mode) == 0o700
     for item in backup.BACKUP_DIR.glob("pre-restore-*.zip"):
         assert stat.S_IMODE(item.stat().st_mode) == 0o600
+
+
+# ── notification channel backups ────────────────────────────────────────────
+
+def test_restore_rejects_malformed_plugin_channel_json():
+    _write("plugin-data/spooler.notify.ntfy/channels.json", "{not valid json")
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    with pytest.raises(backup.RestoreError, match="not valid JSON"):
+        backup.restore_from_zip(zip_path)
+
+
+def test_backup_without_secrets_redacts_legacy_user_and_integration_secrets():
+    legacy = {
+        "alice": {
+            "ntfy": {"enabled": True, "values": {
+                "ntfy.url": "https://ntfy.sh", "ntfy.topic": "t",
+                "ntfy.token": "user-ntfy-secret"}},
+            "telegram": {"enabled": True, "values": {
+                "telegram.chat_id": "42", "telegram.token": "123:user-bot-secret"}},
+            "discord": {"enabled": True, "values": {
+                "discord.webhook": "https://discord.com/api/webhooks/1/user-secret"}},
+            "webhook": {"enabled": True, "values": {
+                "webhook.url": "https://example.org/user-secret"}},
+        },
+    }
+    _write("notification_channels.json", legacy)
+    _write("integrations.json", {
+        "ntfy.token": "shared-ntfy-secret", "telegram.token": "123:shared-bot-secret",
+        "discord.webhook": "https://discord.com/api/webhooks/1/shared-secret",
+        "webhook.url": "https://example.org/shared-secret",
+        "mqtt.password": "mqtt-password-secret", "mqtt.url": "mqtt://broker:1883",
+    })
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=False)
+    with zipfile.ZipFile(zip_path) as zf:
+        users = json.loads(zf.read("notification_channels.json"))
+        values = users["alice"]
+        assert values["ntfy"]["values"]["ntfy.token"] == ""
+        assert values["telegram"]["values"]["telegram.token"] == ""
+        assert values["discord"]["values"]["discord.webhook"] == ""
+        assert values["webhook"]["values"]["webhook.url"] == ""
+        assert values["ntfy"]["values"]["ntfy.url"] == "https://ntfy.sh"
+        assert values["ntfy"]["values"]["ntfy.topic"] == "t"
+        integrations = json.loads(zf.read("integrations.json"))
+        assert integrations["ntfy.token"] == ""
+        assert integrations["telegram.token"] == ""
+        assert integrations["discord.webhook"] == ""
+        assert integrations["webhook.url"] == ""
+        assert integrations["mqtt.password"] == ""
+        assert integrations["mqtt.url"] == "mqtt://broker:1883"
+        dumped = zf.read("notification_channels.json").decode() + zf.read("integrations.json").decode()
+        for secret in ("user-ntfy-secret", "user-bot-secret", "shared-ntfy-secret",
+                       "shared-bot-secret", "user-secret", "shared-secret",
+                       "mqtt-password-secret"):
+            assert secret not in dumped
+
+    zip_full = persistence.DATA_DIR / "full.zip"
+    backup.create_backup_zip(zip_full, include_secrets=True)
+    with zipfile.ZipFile(zip_full) as zf:
+        assert json.loads(zf.read("notification_channels.json")) == legacy
+        assert json.loads(zf.read("integrations.json"))["ntfy.token"] == "shared-ntfy-secret"

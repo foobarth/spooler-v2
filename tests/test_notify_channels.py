@@ -23,9 +23,11 @@ import diagnostics
 import features
 import notify
 import persistence
+import state
 import transport
 import users
-from notify import channel_settings, notifiers
+from notify import channel_settings, notifiers, user_channels
+from plugins import catalog as catalog_mod
 from plugins import data as data_mod
 from plugins import host as host_mod
 from plugins import manifest as manifest_mod
@@ -333,6 +335,20 @@ async def test_duplicate_channel_keys_across_sources_refuse_both(tmp_path):
     assert sum("duplicate channel key" in e for _, e in h.errors) == 2
 
 
+async def test_duplicate_channel_keys_within_one_source_refuse_every_copy(tmp_path):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(user, "org.example.one", "org.example.chat", CHANNEL_FIELDS)
+    _write_channel_plugin(user, "org.example.two", "org.example.chat", CHANNEL_FIELDS)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    assert await h.load_all() == []
+    assert h.plugins == {}
+    errors = [e for _, e in h.errors if "duplicate channel key" in e]
+    assert len(errors) == 2
+    assert any("org.example.one" in e for e in errors)
+    assert any("org.example.two" in e for e in errors)
+
+
 async def test_bundled_channel_plugins_are_discovered_disabled_without_code_running():
     h = host_mod.PluginHost()
     assert await h.load_all() == []
@@ -410,6 +426,57 @@ def test_channel_storage_clears_records_and_handles_damaged_key(caplog):
     assert view["token"]["set"] is False and "set it again" in view["token"]["error"]
 
 
+def test_channel_import_validates_public_and_secret_values_before_storing():
+    data, _ = _channel_data("spooler.notify.ntfy")
+    with pytest.raises(manifest_mod.PluginError, match="http:// or https://"):
+        data.import_shared({"topic": "good", "url": "ftp://bad.example"}, {})
+    with pytest.raises(manifest_mod.PluginError, match="at least 6 characters"):
+        data.import_shared({"topic": "good"}, {"token": "short"})
+    with pytest.raises(data_mod.PluginDataError, match="secret"):
+        data.import_shared({"token": "tk_not_a_public_value"}, {})
+    with pytest.raises(data_mod.PluginDataError, match="not a secret"):
+        data.import_shared({}, {"topic": "good"})
+    with pytest.raises(data_mod.PluginDataError, match="no field"):
+        data.import_shared({"nope": "x"}, {})
+    assert not data.path.exists()
+    assert data.import_shared({"topic": "good"}, {"token": "tk_valid_token"}) is True
+    assert data.shared_effective()["topic"] == "good"
+    assert data.shared_effective()["token"] == "tk_valid_token"
+    assert data.import_shared({"topic": "other"}, {}) is False  # one-time only
+
+    with pytest.raises(data_mod.PluginDataError, match="no field"):
+        data.import_user("bob", enabled=True, values={"nope": "x"}, secrets={})
+    with pytest.raises(manifest_mod.PluginError, match="http:// or https://"):
+        data.import_user("bob", enabled=True,
+                         values={"topic": "t", "url": "ftp://bad.example"}, secrets={})
+    with pytest.raises(manifest_mod.PluginError, match="at least 6 characters"):
+        data.import_user("bob", enabled=True, values={"topic": "t"},
+                         secrets={"token": "short"})
+    assert "bob" not in data._load()["users"]
+    assert data.import_user("bob", enabled=True, values={"topic": "t"},
+                            secrets={"token": "222:own-token"}) is True
+    assert data.user_effective("bob")["token"] == "222:own-token"
+    assert data.import_user("bob", enabled=False, values={"topic": "u"},
+                            secrets={}) is False
+
+
+def test_legacy_user_channel_cleanup_logs_corrupt_files_and_serializes(caplog):
+    legacy = persistence.DATA_DIR / "notification_channels.json"
+    legacy.write_text("{not json")
+    with caplog.at_level("WARNING"):
+        user_channels.remove_user("kid")
+    assert "notification_channels.json is not valid JSON" in caplog.text
+    assert legacy.read_text() == "{not json"
+
+    legacy.write_text(json.dumps({
+        "kid": {"ntfy": {"enabled": True, "values": {"ntfy.topic": "t"}}},
+        "boss": {"ntfy": {"enabled": True, "values": {"ntfy.topic": "b"}}},
+    }))
+    user_channels.remove_user("kid")
+    remaining = json.loads(legacy.read_text())
+    assert "kid" not in remaining and "boss" in remaining
+
+
 def test_channel_data_is_backed_up_with_plugin_secrets_behaviour():
     data, _ = _channel_data()
     data.shared_patch({"token": "111:shared-token", "chat_id": "42"})
@@ -417,6 +484,7 @@ def test_channel_data_is_backed_up_with_plugin_secrets_behaviour():
     zip_path = persistence.DATA_DIR / "b.zip"
     manifest = backup.create_backup_zip(zip_path, include_secrets=True)
     names = {f["name"] for f in manifest["files"]}
+    assert manifest["includes_plugin_secrets"] is True
     assert "instance.key" in names
     assert "plugin-data/spooler.notify.telegram/channels.json" in names
     with zipfile.ZipFile(zip_path) as zf:
@@ -431,12 +499,20 @@ def test_channel_data_is_backed_up_with_plugin_secrets_behaviour():
     with zipfile.ZipFile(zip_no_key) as zf:
         assert "instance.key" not in zf.namelist()
         assert "plugin-data/spooler.notify.telegram/channels.json" in zf.namelist()
+        raw_no_key = zf.read("plugin-data/spooler.notify.telegram/channels.json").decode()
+        assert "111:shared-token" not in raw_no_key and "222:own-token" not in raw_no_key
     backup.restore_from_zip(zip_no_key)
     assert not data_mod.instance_key_path().exists()
     restored, _ = _channel_data()
     assert restored.shared_effective()["token"] is None
     view = {f["key"]: f for f in restored.shared_view()}
     assert view["token"]["set"] is False and "set it again" in view["token"]["error"]
+
+    # With the key included the channel secrets restore and decrypt again.
+    backup.restore_from_zip(zip_path)
+    restored, _ = _channel_data()
+    assert restored.shared_effective()["token"] == "111:shared-token"
+    assert restored.user_effective("alice")["token"] == "222:own-token"
 
 
 # ── bundled channel providers ────────────────────────────────────────────────
@@ -562,9 +638,14 @@ def test_webhook_provider_posts_the_shared_contract_and_errors(http_capture):
     assert c["method"] == "POST" and c["path"] == "/hook"
     assert c["headers"]["content-type"] == "application/json"
     body = json.loads(c["body"])
+    assert body == {
+        "schema_version": 1, "id": "n1", "timestamp": "2026-12-27T10:00:00Z",
+        "event": "print_error", "printer_id": "p1", "printer": "Bench",
+        "title": "T", "body": "B", "priority": "high",
+        "time": "2026-12-27T10:00:00+0000", "has_image": True,
+        "plugin_id": "", "details": {"code": 704},
+    }
     assert body == notification_payload(n)
-    assert body["details"] == {"code": 704} and body["has_image"] is True
-    assert body["event"] == "print_error" and body["printer"] == "Bench"
     cap.status = 500
     with pytest.raises(ChannelError, match="HTTP 500"):
         webhook.send(n, {"url": f"{base}/hook"})
@@ -604,6 +685,35 @@ def test_telegram_provider_never_leaks_the_token_in_errors(monkeypatch):
     with pytest.raises(ChannelError, match="refused") as e:
         telegram.send(_cn(), {"token": "123:SECRETTOKEN", "chat_id": "42"})
     assert "SECRETTOKEN" not in str(e.value)
+
+
+@pytest.mark.parametrize("name", ["ntfy", "telegram", "discord", "webhook"])
+def test_provider_requests_identify_as_spooler_and_keep_explicit_user_agent(
+        name, monkeypatch):
+    module = _provider(name)
+    seen = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout=None):
+        seen.append(req)
+        return _Resp()
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
+    url = ("https://api.telegram.org/bot123:SECRET/sendMessage"
+           if name == "telegram" else "https://example.org/hook")
+    module._request(url, data=b"{}")
+    module._request(url, data=b"{}", headers={"user-agent": "Mine"})
+    assert seen[0].get_header("User-agent") == "Spooler"
+    assert seen[1].get_header("User-agent") == "Mine"
 
 
 # ── core delivery through plugin providers ───────────────────────────────────
@@ -765,6 +875,147 @@ async def test_provider_timeout_disables_after_breaker(tmp_path, use_host):
     assert any("timed out" in r["message"] for r in diagnostics.recent_records())
 
 
+async def test_async_channel_provider_runs_off_the_main_loop_and_keeps_semantics(
+        tmp_path, use_host):
+    user, bundled = _host_roots(tmp_path)
+    main_ident = threading.get_ident()
+    main_loop = asyncio.get_running_loop()
+    _write_channel_plugin(user, "org.example.async", "org.example.async", CHANNEL_FIELDS, entry="""
+        import asyncio, threading
+        from spooler_plugin import ChannelError
+        seen = {}
+        async def send(n, settings):
+            seen["ident"] = threading.get_ident()
+            seen["thread"] = threading.current_thread().name
+            seen["loop"] = asyncio.get_running_loop()
+            if settings.get("url") == "https://error.invalid":
+                raise ChannelError("expected async failure")
+            if settings.get("url") == "https://slow.invalid":
+                await asyncio.sleep(1)
+        def setup(core):
+            core.channels.register(send)
+    """)
+    h = host_mod.PluginHost(user, bundled_directory=bundled, failure_limit=1,
+                            long_timeout=1.0, short_timeout=1.0, channel_timeout=0.15)
+    use_host(h)
+    await h.load_all()
+    module = h.plugins["org.example.async"].module
+    record = ChannelNotification(event="test", title="test")
+
+    await h.send_channel("org.example.async", "org.example.async", record,
+                         {"url": "https://ok.invalid", "secret": "s3cret-value"})
+    assert module.seen["ident"] != main_ident
+    assert str(module.seen["thread"]).startswith("spooler-plugin")
+    assert module.seen["loop"] is not main_loop
+
+    with pytest.raises(ChannelError, match="expected async failure"):
+        await h.send_channel("org.example.async", "org.example.async", record,
+                             {"url": "https://error.invalid", "secret": "s3cret-value"})
+    assert h.plugins["org.example.async"].state == host_mod.STARTED
+    assert h.plugins["org.example.async"].failures == {}
+
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        for _ in range(5):
+            ticks += 1
+            await asyncio.sleep(0.005)
+
+    tick_task = asyncio.create_task(ticker())
+    with pytest.raises(TimeoutError):
+        await h.send_channel("org.example.async", "org.example.async", record,
+                             {"url": "https://slow.invalid", "secret": "s3cret-value"})
+    await tick_task
+    assert ticks == 5
+    assert h.plugins["org.example.async"].state == host_mod.DISABLED
+
+
+async def test_core_tasks_to_thread_uses_plugin_executor_deadline_and_keeps_loop_free(
+        tmp_path, use_host):
+    import time
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(user, "org.example.tasks", "org.example.tasks", entry="""
+        def setup(core):
+            global c
+            c = core
+            core.channels.register(lambda n, settings: None)
+    """)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    use_host(h)
+    await h.load_all()
+    c = h.plugins["org.example.tasks"].module.c
+
+    name = await c.tasks.to_thread(lambda: threading.current_thread().name)
+    assert str(name).startswith("spooler-plugin")
+    assert await c.tasks.to_thread(lambda a, b: a + b, 2, 3, timeout=1.0) == 5
+    with pytest.raises(ValueError, match="timeout"):
+        await c.tasks.to_thread(lambda: None, timeout=0)
+
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        for _ in range(4):
+            ticks += 1
+            await asyncio.sleep(0.01)
+
+    tick_task = asyncio.create_task(ticker())
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        await c.tasks.to_thread(time.sleep, 0.4, timeout=0.05)
+    assert time.monotonic() - started < 0.3
+    await tick_task
+    assert ticks == 4
+
+
+async def test_fake_host_tasks_to_thread_matches_result_and_timeout(tmp_path):
+    import time
+    from plugins import testing as fake_testing
+    entry = tmp_path / "plugin.py"
+    entry.write_text("def setup(core):\n    global c\n    c = core\n")
+    host = fake_testing.FakeHost()
+    module = host.load(entry)
+    assert await module.c.tasks.to_thread(lambda x: x * 2, 21) == 42
+    with pytest.raises(TimeoutError):
+        await module.c.tasks.to_thread(time.sleep, 0.2, timeout=0.02)
+    await host.close()
+
+
+async def test_camera_snapshot_error_is_redacted(tmp_path, use_host, caplog):
+    user, bundled = _host_roots(tmp_path)
+    _write_channel_plugin(user, "org.example.cam", "org.example.cam", entry="""
+        def setup(core):
+            global c
+            c = core
+            core.channels.register(lambda n, settings: None)
+    """)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    use_host(h)
+    await h.load_all()
+    c = h.plugins["org.example.cam"].module.c
+
+    class _Printer:
+        id = "p1"
+        name = "Bench"
+        ip = "192.0.2.5"
+        access_code = ""
+        mainboard_id = ""
+        attrs: dict = {}
+
+        async def picture_with_light(self):
+            raise RuntimeError("camera failed with camera-secret-token")
+
+    diagnostics.register_plugin_secret("camera-secret-token")
+    state.printers["p1"] = _Printer()
+    with caplog.at_level("INFO"):
+        assert await c.cameras.picture("p1") is None
+    assert "camera-secret-token" not in caplog.text
+    assert "<redacted>" in caplog.text
+
+
 # ── generic HTTP API ─────────────────────────────────────────────────────────
 
 def _call(method, path, cookie=None, body=None):
@@ -801,6 +1052,9 @@ def login(monkeypatch):
 
 def test_shared_channel_api_permissions_validation_and_secrets(
         bundled_channel_host, login):
+    assert _call("GET", "/api/notification-settings")[0] == 401
+    assert _call("PATCH", "/api/notification-settings/channels/ntfy",
+                 body={"values": {"topic": "t"}})[0] == 401
     status, data = _call("GET", "/api/notification-settings", login["kid"])
     assert status == 200
     channels = {c["key"]: c for c in data["channels"]}
@@ -818,6 +1072,12 @@ def test_shared_channel_api_permissions_validation_and_secrets(
     status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
                          {"values": {"nope": "x"}})
     assert status == 400 and "no field" in data["error"]
+    status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
+                         {"values": {"topic": "t", "token": "short"}})
+    assert status == 400 and "at least 6" in data["error"]
+    status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
+                         {"values": {"url": "ftp://bad.example"}})
+    assert status == 400 and "http:// or https://" in data["error"]
     status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
                          {"values": {"topic": "t", "token": "s3cret-value"}})
     assert status == 200 and data["ok"] is True
@@ -855,7 +1115,9 @@ def test_shared_test_route_maps_channels_and_states(bundled_channel_host, login,
     channel_settings.update_shared_channel("ntfy", {"url": base, "topic": "t"})
     status, data = _call("POST", "/api/integrations/ntfy/test", login["boss"])
     assert status == 200 and data["ok"] is True
-    assert cap.seen and json.loads(b"{}") == {}
+    assert cap.seen and cap.seen[-1]["method"] == "POST"
+    assert cap.seen[-1]["path"] == "/t"
+    assert cap.seen[-1]["body"] == b"If you can read this, this channel works."
     status, data = _call("POST", "/api/integrations/ntfy/test", login["kid"])
     assert status == 403
 
@@ -941,8 +1203,46 @@ def test_deleting_a_user_directly_clears_records_even_for_an_unknown_plugin(
 def test_my_channels_requires_permission_and_login(bundled_channel_host, login):
     status, data = _call("GET", "/api/my-channels", login["kid"])
     assert status == 403 and data["need"] == "notify.channels"
+    status, data = _call("PATCH", "/api/my-channels", login["kid"],
+                         {"channel": "ntfy", "enabled": True, "values": {"topic": "t"}})
+    assert status == 403 and data["need"] == "notify.channels"
+    status, data = _call("POST", "/api/my-channels/ntfy/test", login["kid"])
+    assert status == 403 and data["need"] == "notify.channels"
     status, data = _call("GET", "/api/my-channels")
     assert status in (400, 401)
+
+    users.update_role("operator", permissions=["view", "notify.channels"])
+    status, data = _call("PATCH", "/api/my-channels", login["kid"], {
+        "channel": "ntfy", "enabled": True,
+        "values": {"topic": "t", "url": "ftp://bad.example"}})
+    assert status == 400 and "http:// or https://" in data["error"]
+    status, data = _call("PATCH", "/api/my-channels", login["kid"], {
+        "channel": "webhook", "enabled": True, "values": {"url": "short"}})
+    assert status == 400 and "at least 6" in data["error"]
+    # Taking the permission away refuses the own-channel route again.
+    users.update_role("operator", permissions=["view"])
+    assert _call("GET", "/api/my-channels", login["kid"])[0] == 403
+    assert _call("POST", "/api/my-channels/webhook/test", login["kid"])[0] == 403
+
+
+def test_user_channel_delivery_respects_printer_visibility_and_event_choice(
+        bundled_channel_host, login, monkeypatch):
+    from notify import push
+    from notify import Notification
+    users.update_role("operator", permissions=["view", "notify.channels"])
+    users.set_user_printers("kid", ["p2"])
+    channel_settings.update_my_channel("kid", "ntfy", True, {"topic": "kid-topic"})
+    push.save_notif_settings({"started": {"enabled": True}, "finished": {"enabled": True}})
+    push.save_user_event_choices("kid", {"started": True})
+    captured = []
+    monkeypatch.setattr(notify._executor, "submit",
+                        lambda fn, n, channels: captured.append((fn, n, channels)))
+    monkeypatch.setattr(notifiers, "active_channels", lambda: [])
+    assert notify.notify(Notification("print_started", "p1", "T")) is False  # hidden printer
+    assert notify.notify(Notification("print_complete", "p2", "T")) is False  # event off
+    assert notify.notify(Notification("print_started", "p2", "T")) is True
+    _fn, _n, channels = captured[-1]
+    assert [(label, name) for label, name, _user in channels] == [("kid/ntfy", "ntfy")]
 
 
 # ── migration from legacy files, flags and old backups ───────────────────────
@@ -1121,3 +1421,76 @@ def test_new_backup_carries_channel_data_and_legacy_files(tmp_path):
     assert {"integrations.json", "notification_channels.json",
             "plugin-data/spooler.notify.ntfy/channels.json",
             "channel-migration.json", "instance.key"} <= names
+
+
+def test_migration_logs_corrupt_and_unreadable_legacy_files(tmp_path, caplog):
+    user, bundled = _copy_bundled(tmp_path)
+    config.INTEGRATIONS_FILE.write_text("{not json", encoding="utf-8")
+    features.FEATURES_FILE.mkdir()
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    diagnostics.clear_records()
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(h.load_all()) == []
+    records = {r["code"]: r["message"] for r in diagnostics.recent_records()}
+    assert "integrations.json" in records.get("migration_invalid_json", "")
+    assert "features.json" in records.get("migration_read_failed", "")
+    assert "legacy migration" in caplog.text
+
+
+def test_migration_refuses_invalid_legacy_values_and_logs_them(tmp_path, caplog):
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {
+        "ntfy.topic": "good-topic",
+        "ntfy.url": "ftp://bad.example",
+        "ntfy.token": "short",
+    })
+    _write_json(persistence.DATA_DIR / "notification_channels.json", {
+        "alice": {"ntfy": {"enabled": True, "values": {
+            "ntfy.topic": "alice-topic", "ntfy.url": "not-a-url",
+        }}},
+    })
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    diagnostics.clear_records()
+    with caplog.at_level("WARNING"):
+        started = asyncio.run(h.load_all())
+    assert "spooler.notify.ntfy" in started
+    ntfy_data = data_mod.ChannelData(
+        "spooler.notify.ntfy", h.channel_manifest("spooler.notify.ntfy").channel)
+    assert ntfy_data.shared_effective()["topic"] == "good-topic"
+    assert ntfy_data.shared_effective()["token"] is None
+    raw = ntfy_data.path.read_text()
+    assert "ftp://bad.example" not in raw and "short" not in raw
+    assert ntfy_data.user_effective("alice")["topic"] == "alice-topic"
+    assert ntfy_data.user_record("alice")["values"] == {"topic": "alice-topic"}
+    records = [r for r in diagnostics.recent_records()
+               if r["code"] == "migration_invalid_value"]
+    assert len(records) == 3
+    assert "ntfy.url" in caplog.text and "ntfy.token" in caplog.text
+
+
+def test_migration_respects_existing_catalog_overrides_while_preserving_settings(tmp_path):
+    user, bundled = _copy_bundled(tmp_path)
+    _write_json(config.INTEGRATIONS_FILE, {
+        "ntfy.topic": "legacy-topic", "ntfy.token": "legacy-secret-token",
+        "webhook.url": "https://example.org/hook",
+    })
+    catalog_mod.set_override("spooler.notify.ntfy", False)
+    catalog_mod.set_override("spooler.notify.webhook", True)
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    started = asyncio.run(h.load_all())
+    assert "spooler.notify.ntfy" not in started
+    assert h.catalog_entry("spooler.notify.ntfy")["enabled"] is False
+    assert "spooler.notify.webhook" in started
+    assert set(started) == {"spooler.notify.webhook"}
+    assert catalog_mod.load_overrides()["spooler.notify.ntfy"] is False
+    assert catalog_mod.load_overrides()["spooler.notify.webhook"] is True
+    ntfy_data = data_mod.ChannelData(
+        "spooler.notify.ntfy", h.channel_manifest("spooler.notify.ntfy").channel)
+    assert ntfy_data.shared_effective()["topic"] == "legacy-topic"
+    assert ntfy_data.shared_effective()["token"] == "legacy-secret-token"
+    webhook_data = data_mod.ChannelData(
+        "spooler.notify.webhook", h.channel_manifest("spooler.notify.webhook").channel)
+    assert webhook_data.shared_effective()["url"] == "https://example.org/hook"

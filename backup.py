@@ -204,12 +204,21 @@ def _plugin_files_total(plugin_id: str) -> int:
     return total
 
 # Fields inside specific files to redact when a backup is created without
-# secrets. Printer access codes are the only credential-shaped data in the
-# files above today (auth.json/vapid_keys.json are this instance's own
-# identity, not third-party integration credentials, so they're always
-# included in full -- see the module docstring in the project's roadmap notes
-# for the reasoning).
-_SECRET_FIELDS = {"printers.json": ("access_code",)}
+# secrets. Printer access codes, integration credentials and legacy per-user
+# notification channel secrets are never written in a backup that did not ask
+# for secrets. (auth.json/vapid_keys.json are this instance's own identity, not
+# third-party integration credentials, so they're always included in full.)
+_LEGACY_USER_SECRET_FIELDS = frozenset({
+    "ntfy.token", "telegram.token", "discord.webhook", "webhook.url",
+})
+_INTEGRATION_SECRET_FIELDS = (
+    "ntfy.token", "telegram.token", "discord.webhook", "webhook.url",
+    "mqtt.password", "spoolman.auth_pass", "spaghetti.token",
+)
+_SECRET_FIELDS = {
+    "printers.json": ("access_code",),
+    "integrations.json": _INTEGRATION_SECRET_FIELDS,
+}
 
 MANIFEST_NAME = "manifest.json"
 
@@ -221,12 +230,26 @@ def _sha256(data: bytes) -> str:
 
 
 def _redact(filename: str, raw: bytes) -> bytes:
-    fields = _SECRET_FIELDS.get(filename)
-    if not fields:
-        return raw
     try:
         data = json.loads(raw)
     except Exception:
+        return raw
+    if filename == "notification_channels.json":
+        def _blank_secrets(value) -> None:
+            if isinstance(value, dict):
+                for key, inner in value.items():
+                    if key in _LEGACY_USER_SECRET_FIELDS:
+                        value[key] = ""
+                    else:
+                        _blank_secrets(inner)
+            elif isinstance(value, list):
+                for inner in value:
+                    _blank_secrets(inner)
+
+        _blank_secrets(data)
+        return json.dumps(data, indent=2).encode()
+    fields = _SECRET_FIELDS.get(filename)
+    if not fields:
         return raw
     if isinstance(data, list):
         for entry in data:
@@ -234,6 +257,10 @@ def _redact(filename: str, raw: bytes) -> bytes:
                 for f in fields:
                     if f in entry:
                         entry[f] = ""
+    elif isinstance(data, dict):
+        for f in fields:
+            if f in data:
+                data[f] = ""
     return json.dumps(data, indent=2).encode()
 
 
@@ -471,7 +498,7 @@ def _spooler_json(name: str) -> bool:
     if name in BACKUP_FILES:
         return name.endswith(".json")
     return bool(_plugin_data_name(name)) and name.split("/")[2:3] in (
-        ["settings.json"], ["secrets.json"], ["storage.json"])
+        ["settings.json"], ["secrets.json"], ["storage.json"], ["channels.json"])
 
 
 def _validate_staged_json(staged: dict[str, Path]) -> None:

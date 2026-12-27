@@ -80,6 +80,12 @@ def setup(core):
   Every canonical key is always present; a value that is not known yet (or
   cannot exist on this printer) is `null`, while a reported zero stays `0`.
 - `core.tasks.spawn(coro)` — cancelled at stop or suspend.
+- `await core.tasks.to_thread(fn, *args, timeout=5.0)` — run a blocking
+  function in the plugin executor off the event loop, under a deadline. On
+  timeout it raises `TimeoutError` and abandons the worker thread (threads
+  cannot be killed), matching the host's handler deadline discipline. Use it
+  for blocking HTTP/filesystem calls from async handlers instead of the
+  default executor.
 - `core.cameras.picture(printer_id)` — an async read-only camera snapshot
   (`bytes | None`) for a printer when the camera feature is on; a generic
   capability used by channel/lifecycle plugins such as the bundled Telegram
@@ -446,8 +452,8 @@ fields = ["url", "token"]
   a downgrade does not delete them.
 
 `core.settings.*` and `core.storage.*` are synchronous and each write fsyncs
-its file; call them from a sync handler, or wrap them in `asyncio.to_thread`
-for frequent writes from an async handler.
+its file; call them from a sync handler, or run them with
+`await core.tasks.to_thread(...)` from an async handler.
 
 ### Secrets
 

@@ -5,6 +5,8 @@ Tests must never touch the real DATA_DIR, Spoolman, or the network. Every test
 gets its persistence files redirected into a fresh tmp_path automatically.
 """
 
+import logging
+
 import pytest
 
 import backup
@@ -229,11 +231,14 @@ def bundled_channel_host(tmp_path, monkeypatch):
     finally:
         loop.close()
     yield h
+    log = logging.getLogger(__name__)
+    loop = asyncio.new_event_loop()
     try:
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(h.stop("spooler.notify.telegram"))
-        finally:
-            loop.close()
-    except Exception:
-        pass
+        for plugin_id in list(h.plugins):
+            try:
+                loop.run_until_complete(h.stop(plugin_id))
+            except Exception as e:
+                log.warning("could not stop test plugin %s: %s: %s",
+                            plugin_id, type(e).__name__, e)
+    finally:
+        loop.close()

@@ -223,8 +223,12 @@ def test_unknown_printer_and_command_and_help(sent, printers):
 
 def test_nothing_in_the_commands_can_reach_printer_control():
     source = (PLUGIN_DIR / "plugin.py").read_text()
-    for name in ("import control", "printer_actions", "send_command", "ws_handler"):
+    for name in ("import control", "printer_actions", "send_command", "ws_handler",
+                 "run_in_executor"):
         assert name not in source
+    # Blocking Telegram HTTP goes through the plugin executor helper, not the
+    # host/default executor.
+    assert "core.tasks.to_thread" in source
 
 
 # ── the poll loop ────────────────────────────────────────────────────────────

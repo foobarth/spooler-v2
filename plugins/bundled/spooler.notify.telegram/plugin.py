@@ -23,6 +23,9 @@ TIMEOUT = 10.0
 
 POLL_TIMEOUT_S = 25
 REQUEST_TIMEOUT_S = 10.0
+#: Outer deadline for the plugin executor around blocking HTTP calls.
+HTTP_TASK_TIMEOUT_S = REQUEST_TIMEOUT_S + 5.0
+POLL_TASK_TIMEOUT_S = POLL_TIMEOUT_S + 15.0
 OFF_SLEEP_S = 5.0
 ERROR_SLEEP_S = 30.0
 MAX_AGE_S = 120
@@ -257,16 +260,22 @@ def _set_commands(token: str) -> None:
 async def _picture(core, printer_id: str) -> bytes | None:
     try:
         return await core.cameras.picture(printer_id)
-    except Exception:
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        log.warning("[Telegram commands] camera snapshot for %s failed: %s: %s",
+                    printer_id, type(e).__name__, e)
         return None
 
 
-async def _reply(token: str, chat: str, thread, text: str, jpeg: bytes | None = None) -> None:
-    loop = asyncio.get_running_loop()
+async def _reply(core, token: str, chat: str, thread, text: str,
+                 jpeg: bytes | None = None) -> None:
     if jpeg:
-        await loop.run_in_executor(None, _send_photo, token, chat, thread, jpeg, text)
+        await core.tasks.to_thread(_send_photo, token, chat, thread, jpeg, text,
+                                   timeout=HTTP_TASK_TIMEOUT_S)
     else:
-        await loop.run_in_executor(None, _send_text, token, chat, thread, text)
+        await core.tasks.to_thread(_send_text, token, chat, thread, text,
+                                   timeout=HTTP_TASK_TIMEOUT_S)
 
 
 async def handle(core, message: dict, token: str) -> None:
@@ -278,40 +287,43 @@ async def handle(core, message: dict, token: str) -> None:
     chat = str(message["chat"]["id"])
     thread = message.get("message_thread_id")
     if cmd in ("help", "start"):
-        await _reply(token, chat, thread, HELP_TEXT)
+        await _reply(core, token, chat, thread, HELP_TEXT)
         return
     if cmd not in ("status", "picture"):
-        await _reply(token, chat, thread, f"Unknown command /{cmd}.\n\n{HELP_TEXT}")
+        await _reply(core, token, chat, thread, f"Unknown command /{cmd}.\n\n{HELP_TEXT}")
         return
     printers = core.printers.list()
     if not printers:
-        await _reply(token, chat, thread, "Spooler has no printers yet.")
+        await _reply(core, token, chat, thread, "Spooler has no printers yet.")
         return
     found = match_printers(arg, printers)
     if not found:
         names = ", ".join(p.get("name") or p.get("id") or "?" for p in printers)
-        await _reply(token, chat, thread, f"No printer called \"{arg}\". Printers: {names}")
+        await _reply(core, token, chat, thread, f"No printer called \"{arg}\". Printers: {names}")
         return
     if cmd == "picture" and not arg and len(found) > 1:
         names = ", ".join(p.get("name") or p.get("id") or "?" for p in found)
-        await _reply(token, chat, thread, f"Which printer? /picture <name>. Printers: {names}")
+        await _reply(core, token, chat, thread, f"Which printer? /picture <name>. Printers: {names}")
         return
     for d in found:
         jpeg = await _picture(core, d["id"]) if d.get("state") != "offline" else None
         if cmd == "status":
-            await _reply(token, chat, thread, format_status(d), jpeg)
+            await _reply(core, token, chat, thread, format_status(d), jpeg)
         elif jpeg:
-            await _reply(token, chat, thread, d.get("name") or d.get("id") or "?", jpeg)
+            await _reply(core, token, chat, thread, d.get("name") or d.get("id") or "?", jpeg)
         else:
-            await _reply(token, chat, thread, f"{d.get('name') or d.get('id')}: no camera picture right now "
-                                              f"({'offline' if d.get('state') == 'offline' else 'no camera or no answer'}).")
+            await _reply(core, token, chat, thread,
+                         f"{d.get('name') or d.get('id')}: no camera picture right now "
+                         f"({'offline' if d.get('state') == 'offline' else 'no camera or no answer'}).")
 
 
 def _shared_values(core) -> tuple[bool, str, str, str]:
     try:
         enabled = bool(core.settings.get("commands_enabled"))
         shared = core.channels.shared_settings()
-    except Exception:
+    except Exception as e:
+        log.warning("[Telegram commands] could not read settings: %s: %s",
+                    type(e).__name__, e)
         return False, "", "", ""
     token = str(shared.get("token") or "")
     chat = str(shared.get("chat_id") or "").strip()
@@ -326,7 +338,6 @@ def _ready(core) -> bool:
 
 async def poll_loop(core) -> None:
     """Runs while the plugin is started; does nothing while commands are off."""
-    loop = asyncio.get_running_loop()
     offset: int | None = None
     commands_set_for = None
     last_error = ""
@@ -338,9 +349,11 @@ async def poll_loop(core) -> None:
             continue
         try:
             if commands_set_for != token:
-                await loop.run_in_executor(None, _set_commands, token)
+                await core.tasks.to_thread(_set_commands, token,
+                                           timeout=HTTP_TASK_TIMEOUT_S)
                 commands_set_for = token
-            updates = await loop.run_in_executor(None, _get_updates, token, offset)
+            updates = await core.tasks.to_thread(_get_updates, token, offset,
+                                                 timeout=POLL_TASK_TIMEOUT_S)
             last_error = ""
         except TelegramError as e:
             if str(e) != last_error:
@@ -373,15 +386,18 @@ def _cancel_task() -> None:
     if task is not None:
         try:
             task.cancel()
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("[Telegram commands] could not cancel the poll task: %s: %s",
+                        type(e).__name__, e)
 
 
 def _ensure_task(core) -> None:
     global _commands_task
     try:
         enabled = bool(core.settings.get("commands_enabled"))
-    except Exception:
+    except Exception as e:
+        log.warning("[Telegram commands] could not read the commands setting: %s: %s",
+                    type(e).__name__, e)
         enabled = False
     if not enabled:
         _cancel_task()

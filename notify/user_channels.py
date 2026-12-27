@@ -1,33 +1,31 @@
 """Per-user notification channels, backed by core-managed plugin channel storage.
 
-The provider declarations come from each channel plugin's ``[channel]``
-manifest; this module keeps the old public helper shape (permission,
-describe/update/active/remove) for core code such as Me/onboarding while the
-real storage lives under ``plugin-data/<plugin_id>/channels.json``.
+This is a thin compatibility facade kept for core callers such as Me and
+onboarding; new code should use ``notify.channel_settings`` directly.  Channel
+field declarations come from each plugin's ``[channel]`` manifest and storage
+lives under ``plugin-data/<plugin_id>/channels.json``.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import threading
+
+import diagnostics
+import persistence
+
 from . import channel_settings
 
+log = logging.getLogger(__name__)
+
 PERMISSION = "notify.channels"
+_legacy_lock = threading.RLock()
 
 
 def describe(user: str) -> dict:
     """What the browser may see for one user's own channels."""
     return channel_settings.describe_my_channels(user)
-
-
-def is_configured(channel: str, values: dict | None = None, *, user: str | None = None) -> bool:
-    """Whether a user's own channel is configured (manifest required fields)."""
-    del values
-    if user is None:
-        return False
-    entry = channel_settings.find_channel(channel)
-    if entry is None or not entry.get("active"):
-        return False
-    data = channel_settings.user_channel(entry, user)
-    return data.user_configured(user)
 
 
 def update(user: str, channel: str, enabled: bool | None = None,
@@ -53,16 +51,30 @@ def remove_user(user: str) -> None:
 
 
 def _remove_legacy(user: str) -> None:
-    import json
-    import persistence
     path = persistence.DATA_DIR / "notification_channels.json"
-    try:
-        data = json.loads(path.read_text()) if path.exists() else {}
-    except Exception:
-        return
-    if isinstance(data, dict) and data.pop(user, None) is not None:
+    with _legacy_lock:
         try:
-            from persistence import _atomic_write
-            _atomic_write(path, json.dumps(data), mode=0o600)
-        except Exception:
-            pass
+            raw = path.read_text(encoding="utf-8") if path.exists() else None
+        except OSError as e:
+            log.warning("[Notify] could not read %s while removing %s: %s: %s",
+                        path.name, user, type(e).__name__, diagnostics.redact(str(e)))
+            return
+        if raw is None:
+            return
+        try:
+            data = json.loads(raw)
+        except ValueError as e:
+            log.warning("[Notify] %s is not valid JSON while removing %s: %s",
+                        path.name, user, diagnostics.redact(str(e)))
+            return
+        if not isinstance(data, dict):
+            log.warning("[Notify] %s must be a JSON object while removing %s",
+                        path.name, user)
+            return
+        if data.pop(user, None) is None:
+            return
+        try:
+            persistence._atomic_write(path, json.dumps(data), mode=0o600)
+        except OSError as e:
+            log.warning("[Notify] could not update %s while removing %s: %s: %s",
+                        path.name, user, type(e).__name__, diagnostics.redact(str(e)))

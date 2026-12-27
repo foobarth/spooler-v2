@@ -119,13 +119,16 @@ do not modify core pages or replace core workflows:
 ### 4. Notifications: stable provider API and channel plugins in 3.0
 
 We accept the extra wait to do this like drivers: define a stable notification **channel
-provider API** and implement the current external channels (ntfy, Telegram, Discord, webhook,
-MQTT notifications) as bundled channel plugins over it. Core keeps the notification engine,
-templates/events, consent, per-user and shared preferences, dedupe/rate limits, rendering,
-diagnostics and the browser web-push path inseparable from the PWA/service worker. Channel
-plugins own transport, provider settings/secrets, per-user channel configuration/test behavior
-and provider-specific data; signed provider contracts remain additive within `api_version` 1.
-Future channels are plugins, not core additions.
+provider API** and implement the current external channels (ntfy, Telegram, Discord, webhook)
+as bundled channel plugins over it. Core keeps the notification engine, templates/events,
+consent, per-user and shared preferences, dedupe/rate limits, rendering, diagnostics, the
+generic shared/per-user channel settings schema validation, storage, encryption, UI and routes,
+and the browser web-push path inseparable from the PWA/service worker. Channel plugins declare
+their field schemas in the manifest and own transport, protocol/provider-specific behavior and
+provider-specific data; they do not own storage or recipients. Signed provider contracts remain
+additive within `api_version` 1. Web push remains core, and MQTT notifications remain a core
+built-in channel in 3.0 because the MQTT integration is core; MQTT notifications move later
+together with the MQTT adapter. Future channels are plugins, not core additions.
 
 This is part of 3.0 scope, after the printer-driver conversion (see §7).
 
@@ -171,9 +174,10 @@ by an admin.
 1. **Finish driver plugins:** PrusaLink and Moonraker merged; CC1 and CC2 converted and
    reviewed; remove the core built-in driver path completely (already in progress).
 2. **Notification channel provider API + bundled channel plugins:** design the stable provider
-   contract and move external channels to bundled plugins; this is in 3.0 and worth waiting for,
-   following the driver-plugin precedent. Core delivery/preferences/consent/rate limits and web
-   push stay core.
+   contract and move ntfy, Telegram, Discord and webhook to bundled plugins; this is in 3.0 and
+   worth waiting for, following the driver-plugin precedent. Core delivery/preferences/consent/
+   rate limits, generic channel settings/validation/storage/UI/routes and web push stay core;
+   MQTT notifications stay a core built-in channel in 3.0 and move later with the MQTT adapter.
 3. **Ship 3.0:** core keeps queue/planned/requests/Spoolman-until-adapter and the other
    vendor-agnostic capabilities; complete current compatibility/soak/testers (#19), docs and
    beta validation. Do not block 3.0 on moving core workflows into plugins.

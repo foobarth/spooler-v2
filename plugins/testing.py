@@ -404,6 +404,15 @@ class Tasks:
         task.add_done_callback(self._tasks.discard)
         return task
 
+    async def to_thread(self, fn, *args, timeout: float = 5.0):
+        """Fake of `core.tasks.to_thread`: run blocking work off the loop."""
+        if not callable(fn):
+            raise TypeError("fn must be callable")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+            raise ValueError("timeout must be a positive number of seconds")
+        loop = asyncio.get_running_loop()
+        return await asyncio.wait_for(loop.run_in_executor(None, fn, *args), timeout)
+
     def cancel_all(self) -> None:
         for task in list(self._tasks):
             task.cancel()
