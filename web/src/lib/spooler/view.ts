@@ -176,9 +176,15 @@ export function paceText(p: Printer): string | null {
 	return `${off} % ${pace > 1 ? 'behind' : 'ahead'}`;
 }
 
+// Printer-reported phases that mean a filament change is under way.
+const FILAMENT_CHANGE_PHASES = new Set(['Filament change', 'Loading filament', 'Unloading filament']);
+
 /** The status badge: the phase while preparing/printing/error, and an error's code. */
 export function badgeText(p: Printer): string {
 	if (p.state === 'error' && p.state_reason?.code != null) return `Error (${p.state_reason.code})`;
+	if (p.phase && FILAMENT_CHANGE_PHASES.has(p.phase) && ['printing', 'pausing', 'paused'].includes(p.state)) {
+		return 'Filament change';
+	}
 	if (p.phase && ['preparing', 'error', 'printing'].includes(p.state)) return p.phase;
 	return stateOf(p).label;
 }

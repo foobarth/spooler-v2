@@ -364,6 +364,24 @@ def test_midprint_reheat_keeps_printing_state_but_shows_phase(printer):
     assert printer.to_dict()["state"] == "printing" and printer.phase == "Heating nozzle"
 
 
+@pytest.mark.parametrize("state,ms,sub", [
+    ("printing", 3, 0),
+    ("printing", 3, 1045),
+    ("printing", 4, 1133),
+    ("printing", 2, 1133),
+    ("paused", 3, 0),
+    ("paused", 2, 1144),
+])
+def test_midprint_filament_change_is_reported_as_its_own_phase(printer, state, ms, sub):
+    printer._cc2_state["machine_status"] = {"status": ms, "sub_status": sub}
+    printer._cc2_state["print_status"] = {"state": state, "print_duration": 900,
+                                          "remaining_time_sec": 2000, "current_layer": 100,
+                                          "total_layer": 200}
+    printer._apply_cc2_status()
+    assert printer.phase == "Filament change"
+    assert printer.to_dict()["phase"] == "Filament change"
+
+
 def test_unknown_sub_status_before_extrusion_is_preparing_not_printing(printer, capsys):
     # sub_status 1066 was observed with print_duration 0 during bed leveling.
     printer._cc2_state["machine_status"] = {"status": 2, "sub_status": 1066}

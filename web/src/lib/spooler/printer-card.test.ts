@@ -55,6 +55,11 @@ describe('the printer card', () => {
 		for (const part of ['12.4 / 31.0 g', 'Slot 2 may run out', 'vase.gcode']) expect(s).toContain(part);
 	});
 
+	it('says Filament change in the status badge when the printer reports it', () => {
+		const s = text({ state: 'printing', phase: 'Loading filament' });
+		expect(s).toContain('Filament change');
+	});
+
 	it('offers a file instead of Pause and Stop while idle', () => {
 		const s = text({ state: 'idle', filename: '' });
 		expect(s).toContain('Print a file');
