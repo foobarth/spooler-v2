@@ -1,6 +1,6 @@
 # ADR 0001: Plugin-first architecture for Spooler 3.x
 
-- **Status:** Accepted for the 3.x architecture direction
+- **Status:** Partially superseded by [ADR 0002](0002-vendor-agnostic-core-and-adapters.md); the plugin host, driver-plugin, enablement, namespaced-ID and security decisions remain in force, while the scope of moving core workflows/optional product features into plugins is superseded.
 - **Date:** 2026-12-25
 - **Scope:** Spooler 3.x (`v3`), superseding the remaining 2.x monolith assumptions
 - **Related:** #144 (plugin contract), #161 (design guide), #163 (3.x architecture), #179 (3.0 scope), #182 (plugin UI), #183 (driver contract)

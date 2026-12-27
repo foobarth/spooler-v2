@@ -71,7 +71,7 @@ needs on top of it.
 - `printers/` holds the connection base plus one class per protocol. Printer commands are reverse-engineered: never add one that has not been verified against a real printer, and note the firmware in `printers/tested_firmware.json`.
 - Drivers declare their capabilities from `capabilities.py`; `tests/test_capabilities.py` fails if a driver declares a name the registry does not know.
 - The first entry of `changelog.json` (repo root) is the version. `/api/health`, image tags and the smoke test read it.
-- A 3.x architecture is under discussion in spooler-v2/spooler-v2#163. The agreed plugin-first direction — core owns machinery and invariants; optional user-facing product surface lives in bundled plugins disabled by default; all printer drivers are bundled plugins with no privileged core path — is recorded in `docs/adr/0001-plugin-first-architecture.md`. Read it before changing the core/plugin boundary, and update the ADR when that boundary changes.
+- The 3.x architecture in spooler-v2/spooler-v2#163 is recorded in `docs/adr/0001-plugin-first-architecture.md` and `docs/adr/0002-vendor-agnostic-core-and-adapters.md`. ADR 0002 supersedes ADR 0001's scope for core workflows: Spooler's vendor-agnostic capabilities (printer/job/queue and filament management, notifications delivery, safety, history/accounting, auth, storage, UI shell) stay in core; personal external variation (printer protocols, notification channels, inventory/hardware/automation adapters) and independent add-on pages are plugins. All printer drivers are bundled plugins with no privileged core path. Read both ADRs before changing the core/plugin boundary, and update them when that boundary changes.
 
 ## Backend
 
