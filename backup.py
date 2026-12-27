@@ -71,6 +71,7 @@ BACKUP_FILES = [
     "history.json",
     STORE_NAME,                   # 3.x history + ledger; a VACUUM INTO snapshot, below
     "tray_map.json",
+    "manual_links.json",          # which tray links a person set by hand (kept on a mismatch)
     "notification_settings.json",
     "push_subscriptions.json",
     "notification_prefs.json",

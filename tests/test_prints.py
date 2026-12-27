@@ -14,11 +14,11 @@ import prints
 import state
 import store
 from printaccount import PrintAccounting
-from printers.cc1 import CC1Connection
+from printers import make_printer
 
 
 def _running_printer(printer_id="p1", job_id=None):
-    p = CC1Connection(printer_id, "192.0.2.5", "Workshop")
+    p = make_printer("cc1", printer_id, "192.0.2.5", "Workshop")
     p.connected = True
     p.status = {"PrintInfo": {"Status": 2, "Filename": "box.gcode",
                               "CurrentLayer": 5, "TotalLayer": 40, "TotalExtrusion": 123.0}}
@@ -72,7 +72,7 @@ def test_a_running_record_carries_its_planned_labels():
 
 
 def test_current_is_none_without_a_running_print():
-    p = CC1Connection("p1", "192.0.2.5", "Workshop")
+    p = make_printer("cc1", "p1", "192.0.2.5", "Workshop")
     p.connected = True
     p.status = {"PrintInfo": {"Status": 0}}
     p._acct = PrintAccounting()          # a stale leftover, but no print is running
@@ -151,7 +151,7 @@ def test_history_layer_fields_keep_a_reported_zero():
 
 
 def test_current_falls_back_to_the_stored_running_print():
-    p = CC1Connection("p1", "192.0.2.5", "Workshop")
+    p = make_printer("cc1", "p1", "192.0.2.5", "Workshop")
     p.connected = False
     p.status = {"PrintInfo": {"Status": 0}}          # nothing reported yet after a restart
     state.printers["p1"] = p
@@ -188,7 +188,7 @@ def test_get_finds_the_stored_running_print():
 
 
 def test_a_finished_print_is_not_returned_as_running():
-    p = CC1Connection("p1", "192.0.2.5", "Workshop")
+    p = make_printer("cc1", "p1", "192.0.2.5", "Workshop")
     p.connected = True
     p.status = {"PrintInfo": {"Status": 0}}
     state.printers["p1"] = p
@@ -486,3 +486,8 @@ def test_a_failed_mirror_write_is_finished_on_the_next_start(tmp_path, monkeypat
     assert persistence.labels_repaired() is True
     assert job_queue.get_job(job["id"])["reference"] == "042"
     assert persistence.get_history_entry("e1")["revision"] == 1
+
+
+@pytest.fixture(autouse=True)
+def _load_cc1_plugin(cc1_plugin):
+    return cc1_plugin

@@ -116,12 +116,12 @@ def test_the_card_carries_the_slots_waiting_for_a_spool_pick(monkeypatch):
     assert _p({}).to_dict()["tray_choices"] == {}
 
 
-def test_canonical_tray_slots_report_the_hardware_count():
+def test_canonical_tray_slots_report_the_hardware_count(cc1_plugin):
     """Consumers gate tray entities on this, so they need no brand check."""
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
     from printers.cc2 import CC2Connection
     assert _p({}).to_dict()["tray_slots"] == 0
-    assert CC1Connection.tray_slots == 4
+    assert make_printer("cc1", "p1", "192.0.2.5", "Bench").tray_slots == 4
     assert CC2Connection.tray_slots == 4
 
 

@@ -11,7 +11,7 @@ import persistence
 import state
 import ws_handler
 from printers.base import PrinterConnection
-from printers.cc1 import CC1Connection
+from printers import make_printer
 from printers.cc2 import CC2Connection
 
 
@@ -59,8 +59,8 @@ async def test_renaming_or_readdressing_a_printer_leaves_last_seen_alone(monkeyp
 
 @pytest.mark.asyncio
 async def test_cc1_message_marks_seen():
-    p = CC1Connection("a", "10.0.0.1", "A")
-    await p._handle_message(json.dumps({"Status": {"PrintInfo": {"Status": 0}}}))
+    p = make_printer("cc1", "a", "10.0.0.1", "A")
+    await p.driver.handle_message(json.dumps({"Status": {"PrintInfo": {"Status": 0}}}))
     assert p.last_seen is not None
 
 
@@ -138,3 +138,8 @@ def test_migration_is_a_noop_when_every_entry_has_an_id():
     before = persistence.load_history()
     persistence.migrate_history_ids()
     assert persistence.load_history() == before
+
+
+@pytest.fixture(autouse=True)
+def _load_cc1_plugin(cc1_plugin):
+    return cc1_plugin

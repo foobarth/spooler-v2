@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 import secrets
 import time
 import uuid
@@ -70,6 +71,21 @@ _logged_sub_status: set = set()
 _SPEED_MODE_FACTOR = {0: 0.5, 1: 1.0, 2: 1.3, 3: 1.6}
 # Nozzle target G28 sets before homing (safe_home_temp in the firmware log)
 _SAFE_HOME_TEMP = 140
+_TIME_RE = re.compile(r'_(?:(\d+)h)?(\d+)m(?:(\d+)s)?\.[^.]+$')
+
+
+def _parse_print_time(filename: str) -> int | None:
+    """Extract estimated print time in seconds from Elegoo slicer filename."""
+    m = _TIME_RE.search(filename)
+    if m:
+        h    = int(m.group(1) or 0)
+        mins = int(m.group(2))
+        secs = int(m.group(3) or 0)
+        total = h * 3600 + mins * 60 + secs
+        return total if total > 0 else None
+    return None
+
+
 _HOMING_SUBS = {2801, 1045, 1066}
 # Spooler fan name → key under the status "fans" object
 _FAN_KEYS = {"part": "fan", "aux": "aux_fan", "chamber": "box_fan"}
@@ -515,7 +531,6 @@ class CC2Driver(PrinterDriver):
                 if raw_list:
                     log.debug(f"[CC2 file_list] first item keys: {list(raw_list[0].keys())}")
                     log.debug(f"[CC2 file_list] first item: {json.dumps(raw_list[0])[:400]}")
-                from printers.cc1 import _parse_print_time
                 files = [
                     {
                         "name":       f.get("filename", ""),
@@ -806,9 +821,6 @@ class CC2Driver(PrinterDriver):
     async def delete_file(self, filename: str) -> bool:
         return await self.delete_files([filename])
 
-    # Verified on a real CC2 (fw 02.01.00.00) by the owner, 2026-10-08. Follows what
-    # Elegoo's own elegoo-link SDK (the library ElegooSlicer uses) does -- chunked
-    # PUT /upload on port 80, see uploads.put_file_chunked and spooler-cc2-research.md.
     async def set_light(self, on: bool) -> bool:
         return await self._send(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on)}})
 
@@ -819,8 +831,20 @@ class CC2Driver(PrinterDriver):
         token = self._token()
 
         def _send():
+            # One whole-file PUT, not 1 MB chunks. The upload still uses the same
+            # endpoint Elegoo's elegoo-link SDK uses (PUT /upload on port 80, see
+            # uploads.put_file_chunked and spooler-cc2-research.md), but with
+            # chunk_size == the file size so it is sent in a single request.
+            # Verified on firmware 02.02.00.03 (upload-only live test, 2026-12):
+            # the resumable-chunk upload there intermittently rejects a
+            # continuation chunk ("Start byte is not 0 for new upload" in the
+            # printer log) and then answers HTTP 408, while a single PUT at
+            # offset 0 is accepted. On other firmware the single-PUT contract is
+            # the expectation from inspecting the upload handler, not a live test.
+            # Trade-off: the file is read into memory; acceptable for G-code, and
+            # chunking buys nothing here since the firmware will not resume anyway.
             return put_file_chunked(self.ip, 80, "/upload", local_path, remote_name, token,
-                                    timeout=forward_timeout(size))
+                                    chunk_size=size, timeout=forward_timeout(size))
         try:
             async with self._read_lock:    # one transfer with the printer at a time
                 reply = await loop.run_in_executor(None, _send)

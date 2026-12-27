@@ -14,7 +14,7 @@ new question instead of being overwritten by it.
 import asyncio
 
 import state
-from persistence import save_tray_map
+from persistence import save_manual_links, save_tray_map
 from spoolman import spoolman_release, spoolman_set_location
 
 
@@ -32,8 +32,15 @@ def tray_link(printer_id: str, tray_id):
     return (state.tray_map.get(printer_id) or {}).get(str(tray_id))
 
 
+def is_manual_link(printer_id: str, tray_id) -> bool:
+    """True when this slot's link was set by a person (UI Link Spool), so
+    Canvas auto-link must not override it on a material/colour mismatch."""
+    return bool((state.manual_links.get(printer_id) or {}).get(str(tray_id)))
+
+
 async def set_tray_link(printer_id: str, tray_id, spool_id, *,
-                        release_previous: bool = True, mode: str | None = None):
+                        release_previous: bool = True, mode: str | None = None,
+                        manual: bool = False):
     """Link spool_id to the tray (None unlinks it) and return the spool that
     was linked before, or None.
 
@@ -47,12 +54,19 @@ async def set_tray_link(printer_id: str, tray_id, spool_id, *,
     is saved and the running print's accounting is left alone."""
     async with lock:
         return await set_tray_link_held(printer_id, tray_id, spool_id,
-                                        release_previous=release_previous, mode=mode)
+                                        release_previous=release_previous, mode=mode,
+                                        manual=manual)
 
 
 async def set_tray_link_held(printer_id: str, tray_id, spool_id, *,
-                             release_previous: bool = True, mode: str | None = None):
-    """set_tray_link for a caller that already holds `lock`."""
+                             release_previous: bool = True, mode: str | None = None,
+                             manual: bool = False):
+    """set_tray_link for a caller that already holds `lock`.
+
+    `manual=True` marks the link as one a person set by hand (the UI Link Spool
+    action): auto-link then keeps it on a mismatch instead of dropping it, and
+    only lets go when the slot is physically emptied. Auto-link's own calls
+    leave it False, which also clears any earlier manual mark for the slot."""
     loop = asyncio.get_running_loop()
     key = str(tray_id)
     links = state.tray_map.setdefault(printer_id, {})
@@ -61,6 +75,21 @@ async def set_tray_link_held(printer_id: str, tray_id, spool_id, *,
         links.pop(key, None)
     else:
         links[key] = spool_id
+    # Remember/forget whether this slot's link was set by hand, and persist it.
+    pins = state.manual_links.setdefault(printer_id, {})
+    had = pins.get(key)
+    if spool_id is None or not manual:
+        pins.pop(key, None)
+    else:
+        pins[key] = True
+    if not pins:
+        state.manual_links.pop(printer_id, None)
+    # Persist the pin before the link (two files, two atomic writes): a crash
+    # between them can then only leave a pin without its link -- harmless, a pin
+    # for a missing link does nothing -- never a link without its pin, which is
+    # the case auto-link would wrongly drop.
+    if had != pins.get(key):
+        await loop.run_in_executor(None, save_manual_links, state.manual_links)
     # A link made either way answers an open "which spool?" for this slot.
     answered = set_tray_choices(printer_id, tray_id, None)
     await loop.run_in_executor(None, save_tray_map, state.tray_map)

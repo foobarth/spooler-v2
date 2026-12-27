@@ -245,12 +245,12 @@ async def test_linking_the_same_print_twice_keeps_the_job_as_it_is(tmp_path):
     assert job_queue.list_jobs()[0] == once
 
 
-async def test_the_entry_base_builds_is_labeled_and_announced(tmp_path, monkeypatch):
+async def test_the_entry_base_builds_is_labeled_and_announced(tmp_path, monkeypatch, cc1_plugin):
     """The entry base.py writes itself carries the job's labels from the start,
     and the finished record is announced only after the append (so a re-read
     finds it)."""
     import job_queue
-    from printers.cc1 import CC1Connection
+    from printers import make_printer
     features.set_enabled("job_queue", True)
     features.set_enabled("file_upload", True)
     features.set_enabled("spoolman", False)
@@ -270,7 +270,7 @@ async def test_the_entry_base_builds_is_labeled_and_announced(tmp_path, monkeypa
     off = prints.subscribe(lambda payload: seen.append(
         (payload["print_id"], [e["id"] for e in persistence.load_history()])))
 
-    p = CC1Connection("p1", "192.0.2.5", "Bench")
+    p = make_printer("cc1", "p1", "192.0.2.5", "Bench")
     p._pending_job_id = job_id
     p._pending_labels = job_queue.planned_labels(job)
     p.status = {"PrintInfo": {"Status": 2, "Filename": "a.gcode"}}

@@ -49,7 +49,9 @@ On a CC2, a Canvas slot's record changes when you scan a spool's RFID tag or set
 - Several match: nothing is linked, and the slot on the card asks you which one it is.
 - None match: nothing is linked. Use **Link spool** yourself.
 
-A link the printer contradicts is cleared, whether or not auto-link is on, so the next print isn't charged to a spool that's gone. That happens when the slot's record shows another material or a clearly different colour, when the spool is archived in Spoolman, or when the slot reported empty in the meantime.
+A link Spooler made itself and the printer then contradicts is cleared, whether or not auto-link is on, so the next print isn't charged to a spool that's gone. That happens when the slot's record shows another material or a clearly different colour, when the spool is archived in Spoolman, or when the slot reported empty in the meantime.
+
+A link you set by hand with **Link spool** is treated differently: a material or colour mismatch no longer clears it — Spooler assumes you meant it, because slot colours the printer reports are presets that rarely match a spool's exact Spoolman colour. A hand-set link is let go only when the slot is physically emptied, or when you unlink it yourself.
 
 ## How filament is deducted
 

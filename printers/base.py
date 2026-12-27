@@ -228,8 +228,8 @@ class _DriverHost:
         await self.printer._broadcast_state()
 
     async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
-        # First-party CC1 keeps its legacy send_cmd() entry point patchable by
-        # tests and callers; driver -> host -> connection -> driver send.
+        # Connection-level send_cmd entry point (core printers such as CC2 and
+        # tests patch it); driver -> host -> connection -> driver send.
         return await self.printer.send_cmd(cmd, data if data is not None else {})
 
     def connected(self) -> None:
@@ -690,13 +690,18 @@ class PrinterConnection:
         self._last_spooler_cmd_at = time.time()
 
     def _protocol_reason_hint(self) -> dict | None:
-        """Override in a subclass to surface protocol-specific reason info
-        when available (e.g. Moonraker's print_stats.message, CC2's
-        error_code). Return a dict with any of "code", "category", "message",
-        "raw" — or None if this protocol doesn't currently surface anything
-        for the printer's present state. Must never guess: only return
-        fields actually present in the payload, exactly as reported.
+        """Protocol-specific reason info when available (e.g. Moonraker's
+        print_stats.message, CC2's error_code). A driver's own reason_hint()
+        is consulted when present; a connection subclass may override this.
+        Return a dict with any of "code", "category", "message", "raw" — or
+        None if this protocol doesn't currently surface anything for the
+        printer's present state. Must never guess: only return fields actually
+        present in the payload, exactly as reported.
         """
+        if self.driver is not None:
+            fn = getattr(self.driver, "reason_hint", None)
+            if callable(fn):
+                return fn()
         return None
 
     def diagnostic_capture_fields(self, probe_id: str) -> dict:

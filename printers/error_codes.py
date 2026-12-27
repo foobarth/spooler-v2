@@ -196,7 +196,7 @@ CC2_ERROR_CODES = {
 # licence (compatible with this project's AGPL-3.0).
 # NOT yet seen arriving over SDCP: CC1's WebSocket status isn't known to carry
 # these codes, so nothing looks them up until a real capture shows where they
-# come from (see printers/cc1.py _protocol_reason_hint). 101-104, 302-304 and
+# come from (see the bundled CC1 driver plugin's reason_hint). 101-104, 302-304 and
 # 701-703 mean the same on CC2 (the .13 screen carries 302/303 too, so they are
 # in CC2_ERROR_CODES above now). Only 402 is CC1-only: CC1 splits the
 # accelerometer fault per axis (401 X / 402 Y) where CC2 has a single 401.

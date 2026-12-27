@@ -315,6 +315,7 @@ def test_printer_types_api_lists_builtins_and_plugin_drivers(plugins_root, monke
     make_driver_plugin(plugins_root)
     h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
+    monkeypatch.setattr(host_mod, "host", h)
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     try:
         status, data = _http_call("GET", "/api/printer-types")
@@ -323,8 +324,11 @@ def test_printer_types_api_lists_builtins_and_plugin_drivers(plugins_root, monke
         cc1 = by_type["cc1"]
         assert cc1["name"] == "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
         assert cc1["capabilities"] and "temp_nozzle" in cc1["capabilities"]
-        assert cc1["access_code_required"] is False and cc1["builtin"] is True
+        assert cc1["access_code_required"] is False and cc1["builtin"] is False
+        assert cc1["plugin"] == "spooler.printer.elegoo.cc1"
+        assert cc1["enabled"] is False and cc1["source"] == "bundled"
         cc2 = by_type["cc2"]
+        assert cc2["builtin"] is True and cc2["enabled"] is True
         assert cc2["access_code_label"] == "MQTT password"
         assert cc2["access_code_required"] is True
         plugin = by_type["example"]

@@ -33,6 +33,7 @@ LEDGER_FILE   = DATA_DIR / "spoolman_ledger.json"
 ACTIVE_FILE   = DATA_DIR / "active_prints.json"
 STORE_FILE    = DATA_DIR / "spooler.db"
 TRAY_MAP_FILE = DATA_DIR / "tray_map.json"
+MANUAL_LINKS_FILE = DATA_DIR / "manual_links.json"
 RAW_DIR       = DATA_DIR / "raw"
 
 # The version, and what the footer's "what's new" shows. At the repo root so release
@@ -113,6 +114,7 @@ HISTORY_MAX_ENTRIES = 1000
 _PRINTERS_LOCK = threading.Lock()
 _HISTORY_LOCK  = threading.Lock()
 _TRAY_MAP_LOCK = threading.Lock()
+_MANUAL_LINKS_LOCK = threading.Lock()
 _instance_lock_fd: int | None = None
 _instance_lock_held: bool | None = None
 
@@ -383,6 +385,19 @@ def load_tray_map() -> dict:
 def save_tray_map(tray_map: dict) -> None:
     with _TRAY_MAP_LOCK:
         _atomic_write(TRAY_MAP_FILE, json.dumps(tray_map, indent=2))
+
+
+def load_manual_links() -> dict:
+    try:
+        data = json.loads(MANUAL_LINKS_FILE.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_manual_links(manual_links: dict) -> None:
+    with _MANUAL_LINKS_LOCK:
+        _atomic_write(MANUAL_LINKS_FILE, json.dumps(manual_links, indent=2))
 
 
 def append_history(entry: dict, ledger_entries: list | None = None) -> None:

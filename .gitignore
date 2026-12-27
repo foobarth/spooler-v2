@@ -12,6 +12,7 @@ spooler.db
 spooler.db-wal
 spooler.db-shm
 tray_map.json
+manual_links.json
 auth.json
 api_tokens.json
 spoolman_ledger.json

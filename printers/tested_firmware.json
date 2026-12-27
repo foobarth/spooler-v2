@@ -6,7 +6,7 @@
   },
   "cc2": {
     "tested": ["02.01.00.00", "02.01.01.07", "02.01.01.13", "02.02.00.03"],
-    "notes": {"02.02.00.03": "Status, a full print and NFC tag reads/Canvas auto-linking tested 2026-12"}
+    "notes": {"02.02.00.03": "Status, a full print and NFC tag reads/Canvas auto-linking tested 2026-12; single-PUT file upload verified (upload-only) 2026-12 -- the resumable multi-chunk upload is rejected on this firmware"}
   },
   "moonraker": {
     "tested": [],

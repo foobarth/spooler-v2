@@ -65,7 +65,7 @@ import logs
 import uploads
 from backup import check_startup_backup, daily_backup_loop
 from persistence import (DATA_DIR, acquire_instance_lock, cleanup_orphan_snapshots,
-                         current_version, load_tray_map, migrate_history_ids,
+                         current_version, load_tray_map, load_manual_links, migrate_history_ids,
                          open_store, release_instance_lock, version_channel)
 import printaccount
 import prints
@@ -194,6 +194,7 @@ async def main() -> None:
     uploads.remove_stale_uploads()
 
     state.tray_map = load_tray_map()
+    state.manual_links = load_manual_links()
     # Keep the shared Spoolman inventory fresh in the background; the config,
     # the external API and the MQTT/HA projection all read the same snapshot.
     spoolman.start_refresher()

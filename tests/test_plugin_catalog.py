@@ -195,9 +195,26 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
         "spooler.notify.ntfy",
         "spooler.notify.telegram",
         "spooler.notify.webhook",
+        "spooler.printer.elegoo.cc1",
         "spooler.printer.klipper.moonraker",
         "spooler.printer.prusa.prusalink",
     ]
+    cc1 = manifest_mod.load(bundled / "spooler.printer.elegoo.cc1")
+    assert cc1.id == "spooler.printer.elegoo.cc1"
+    assert cc1.name == "CC1"
+    assert cc1.version == "1.0.0" and cc1.api_version == 1
+    assert cc1.driver is not None
+    assert cc1.driver.type == "cc1"
+    assert cc1.driver.capabilities == (
+        "fan_aux", "fan_chamber", "fan_part", "home", "home_axes", "layer",
+        "light", "move", "set_fan_aux", "set_fan_chamber", "set_fan_part",
+        "set_temp_bed", "set_temp_nozzle", "temp_bed", "temp_chamber",
+        "temp_nozzle", "upload")
+    assert cc1.driver.label == "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
+    assert cc1.driver.access_code_label is None
+    assert cc1.driver.access_code_required is False
+    assert cc1.driver.access_code_hint is None
+    assert cc1.driver.model_hints == ("centauri carbon",)
     prusa = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
     assert prusa.id == "spooler.printer.prusa.prusalink"
     assert prusa.driver is not None and prusa.driver.type == "prusa"
@@ -225,6 +242,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     h = host_mod.PluginHost(user, long_timeout=1.0, short_timeout=1.0)
     assert await h.load_all() == []
     for plugin_id, driver_type in (
+            ("spooler.printer.elegoo.cc1", "cc1"),
             ("spooler.printer.prusa.prusalink", "prusa"),
             ("spooler.printer.klipper.moonraker", "moonraker")):
         entry = h.catalog_entry(plugin_id)
@@ -232,6 +250,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
         assert entry["enabled"] is False and entry["state"] == "disabled"
         assert entry["driver"]["type"] == driver_type
     from printers import registry
+    assert registry.get("cc1") is None
     assert registry.get("prusa") is None
     assert registry.get("moonraker") is None
 
@@ -377,6 +396,76 @@ async def test_upgrade_auto_enables_only_bundled_moonraker_for_saved_moonraker_p
     assert p.capabilities == frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
     state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
     assert json.loads(state_file.read_text())["overrides"] == {plugin_id: True}
+
+
+async def test_upgrade_auto_enables_only_bundled_cc1_for_saved_cc1_printer(tmp_path):
+    import shutil
+
+    from printers import make_printer, registry
+
+    plugin_id = "spooler.printer.elegoo.cc1"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="cc1")]))
+
+    h = make_host(user, bundled)
+    try:
+        assert await h.load_all() == [plugin_id]
+        descriptor = registry.get("cc1")
+        assert descriptor is not None
+        assert descriptor.plugin == plugin_id
+        assert descriptor.source == "bundled" and descriptor.builtin is False
+        assert descriptor.capabilities == frozenset({
+            "temp_nozzle", "temp_bed", "temp_chamber",
+            "fan_part", "fan_aux", "fan_chamber",
+            "set_temp_nozzle", "set_temp_bed",
+            "set_fan_part", "set_fan_aux", "set_fan_chamber",
+            "move", "home", "home_axes", "upload", "light", "layer"})
+        assert descriptor.firmware_tested == ("V0.4.0-o", "V1.4.49")
+        assert [c["code"] for c in descriptor.error_codes] == [
+            101, 102, 103, 104, 302, 303, 304, 401, 402, 502, 701, 702, 703]
+        assert h.catalog_entry(plugin_id)["enabled"] is True
+        for other_id, other_type in (
+                ("spooler.printer.prusa.prusalink", "prusa"),
+                ("spooler.printer.klipper.moonraker", "moonraker")):
+            other = h.catalog_entry(other_id)
+            assert other is not None and other["enabled"] is False
+            assert other_id not in h.plugins
+            assert registry.get(other_type) is None
+        p = make_printer("cc1", "p1", "192.0.2.5", "Saved printer")
+        assert p.printer_type == "cc1" and p.driver.type == "cc1"
+        assert p.driver.label == "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
+        p.connected = True
+        p.status = {"CurrentStatus": [0], "PrintInfo": {"Status": 13, "Filename": "box.gcode"}}
+        assert p.to_dict()["state"] == "printing"
+        state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+        assert json.loads(state_file.read_text())["overrides"] == {plugin_id: True}
+    finally:
+        await h.discard(plugin_id)
+
+
+async def test_saved_cc1_printer_respects_explicitly_disabled_cc1_plugin(tmp_path):
+    import shutil
+
+    from printers import registry
+
+    plugin_id = "spooler.printer.elegoo.cc1"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="cc1")]))
+    state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+    state_file.write_text(json.dumps({"version": 1, "overrides": {plugin_id: False}}))
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    assert plugin_id not in h.plugins
+    assert h.catalog_entry(plugin_id)["enabled"] is False
+    assert registry.get("cc1") is None
+    assert json.loads(state_file.read_text())["overrides"] == {plugin_id: False}
 
 
 async def test_defaults_are_bundled_disabled_user_enabled_without_state_file(tmp_path):
@@ -1206,14 +1295,14 @@ async def test_add_printer_keeps_existing_manual_type_behavior(
     monkeypatch.setattr(ws_handler, "make_printer", fake_make_printer)
     try:
         ws = _WS()
-        await _add_printer(ws, "cc1", ip="192.0.2.9", name="CC1",
-                           access_code="")
+        await _add_printer(ws, "cc2", ip="192.0.2.9", name="CC2",
+                           access_code="secret")
         assert not any(m["type"] == "error" for m in ws.sent), ws.sent
         assert len(created) == 1
-        assert created[0].printer_type == "cc1"
+        assert created[0].printer_type == "cc2"
         assert len(state.printers) == 1
         saved = persistence.load_printers()
-        assert len(saved) == 1 and saved[0]["printer_type"] == "cc1"
+        assert len(saved) == 1 and saved[0]["printer_type"] == "cc2"
         assert "unused" not in h.plugins
         assert registry.get("unused") is None
 

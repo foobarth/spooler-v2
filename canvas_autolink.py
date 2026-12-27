@@ -39,7 +39,8 @@ import features
 import spoolman
 import state
 import tray_links
-from tray_links import broadcast_printer, set_tray_choices, set_tray_link_held, tray_link
+from tray_links import (broadcast_printer, is_manual_link, set_tray_choices,
+                        set_tray_link_held, tray_link)
 
 log = logging.getLogger(__name__)
 
@@ -182,6 +183,12 @@ def candidates(tray: dict, index: dict) -> list:
     return sorted(exact or near)
 
 
+def _held_by_hand(pid: str, tid, pulled) -> bool:
+    """True for a slot whose link a person set by hand that wasn't emptied this
+    round: auto-link leaves such a link alone on a material/colour mismatch."""
+    return tid not in pulled and is_manual_link(pid, tid)
+
+
 def contradicted(pid: str, trays: dict, index: dict, pulled=frozenset()) -> dict:
     """The slots whose stored link the printer's record rules out.
 
@@ -197,6 +204,8 @@ def contradicted(pid: str, trays: dict, index: dict, pulled=frozenset()) -> dict
             continue
         if current in candidates(tray, index):
             continue
+        if _held_by_hand(pid, tid, pulled):
+            continue   # a person set this link by hand: keep it unless the slot was emptied
         if tid in pulled or not still_fits(tray, index.get(current)):
             out[tid] = tray
     return out
@@ -374,6 +383,8 @@ async def _apply(pid: str, changed: dict, index: dict, pulled: set) -> None:
 async def _apply_held(pid: str, changed: dict, index: dict, pulled: set) -> None:
     plan, ask, clear = {}, {}, set()
     for tid, tray in changed.items():
+        if _held_by_hand(pid, tid, pulled):
+            continue   # a person set this link by hand: auto-link leaves it untouched
         found = candidates(tray, index)
         current = tray_link(pid, tid)
         what = f"{tray.get('material')} {norm_color(tray.get('color'))}"
@@ -423,10 +434,20 @@ async def _apply_held(pid: str, changed: dict, index: dict, pulled: set) -> None
         # The spool is in this slot now, so no other slot holds it, on any printer.
         for other_pid, links in list(state.tray_map.items()):
             for other_key, other_sid in list(links.items()):
-                if other_sid == sid and (other_pid, other_key) != (pid, key):
-                    await set_tray_link_held(other_pid, other_key, None, release_previous=False)
-                    log.info(f"[Canvas auto-link] {other_pid} slot {_slot(other_key)}: "
-                             f"unlinked spool {sid} (now in {pid} slot {_slot(tid)})")
+                if other_sid != sid or (other_pid, other_key) == (pid, key):
+                    continue
+                if is_manual_link(other_pid, other_key):
+                    # A person hand-linked this spool to that slot. The spool is
+                    # physically here now, so the two disagree -- but auto-link
+                    # never silently drops a hand-set link; leave it for a person
+                    # to resolve.
+                    log.warning(f"[Canvas auto-link] spool {sid} is now in {pid} slot "
+                                f"{_slot(tid)}, but is also hand-linked to {other_pid} slot "
+                                f"{_slot(other_key)}; leaving the hand-set link to resolve by hand")
+                    continue
+                await set_tray_link_held(other_pid, other_key, None, release_previous=False)
+                log.info(f"[Canvas auto-link] {other_pid} slot {_slot(other_key)}: "
+                         f"unlinked spool {sid} (now in {pid} slot {_slot(tid)})")
 
     # Last, because a link above answers (drops) the slot's question.
     shown = False

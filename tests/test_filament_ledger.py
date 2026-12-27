@@ -13,7 +13,7 @@ import printers.base as base
 import printaccount
 import state
 from printaccount import PrintAccounting
-from printers.cc1 import CC1Connection
+from printers import make_printer as build_printer
 from persistence import filament_mm_to_grams
 
 
@@ -263,7 +263,7 @@ def make_printer(monkeypatch):
     monkeypatch.setattr(state, "tray_map", {"pid1": {"0": 1, "1": 2}})
 
     def make():
-        p = CC1Connection("pid1", "10.0.0.5", "Bench")
+        p = build_printer("cc1", "pid1", "10.0.0.5", "Bench")
         p.connected = True
         p.emitted = []
         # bus-level recorder: every published event name lands here (the
@@ -1230,3 +1230,8 @@ async def test_resuming_after_a_restart_keeps_the_owner(make_printer):
     q._last_print_status = None
     status(q, 13, 200, tray=0); await q._check_print_transition()
     assert q._acct is not None and q._current_print_owner == "alice"
+
+
+@pytest.fixture(autouse=True)
+def _load_cc1_plugin(cc1_plugin):
+    return cc1_plugin

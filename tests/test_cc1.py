@@ -1,23 +1,34 @@
-"""printers/cc1.py -- CC1 status phases, command rejections, reason hint."""
+"""Bundled CC1 driver plugin -- status phases, command rejections, reason hint."""
 
 import asyncio
 import json
 
 import pytest
 
-from printers.cc1 import CC1Connection
+from printers import make_printer
+
+CC1_PLUGIN_ID = "spooler.printer.elegoo.cc1"
+
+
+def plugin_module(host):
+    return host.plugins[CC1_PLUGIN_ID].module
+
+
+def driver_module(printer):
+    return printer._test_cc1_module
 
 
 @pytest.fixture
-def printer():
-    p = CC1Connection("pid1", "10.0.0.5", "Test CC1")
+def printer(cc1_plugin):
+    p = make_printer("cc1", "pid1", "10.0.0.5", "Test CC1")
     p.connected = True
+    p._test_cc1_module = plugin_module(cc1_plugin)
     return p
 
 
 def _status(p, current, print_status=0, **extra):
     p.status = {"CurrentStatus": current, "PrintInfo": {"Status": print_status, **extra}}
-    p._update_phase()
+    p.driver._update_phase(p.status)
 
 
 @pytest.mark.parametrize("current,print_status,expected_state,expected_phase", [
@@ -43,19 +54,19 @@ def test_cc1_state_and_phase(printer, current, print_status, expected_state, exp
 
 def test_reason_hint_none_when_not_in_error(printer):
     _status(printer, [0], 8)
-    assert printer._protocol_reason_hint() is None
+    assert printer.driver.reason_hint(printer.status) is None
 
 
 def test_reason_hint_for_status_14_points_to_the_screen(printer):
     _status(printer, [0], 14)
-    hint = printer._protocol_reason_hint()
+    hint = printer.driver.reason_hint(printer.status)
     assert hint["category"] == "unknown" and "screen" in hint["message"]
     assert hint["raw"]["Status"] == 14
 
 
 def test_reason_hint_keeps_nonzero_error_number_raw(printer):
     _status(printer, [0], 8, ErrorNumber=3)
-    hint = printer._protocol_reason_hint()
+    hint = printer.driver.reason_hint(printer.status)
     assert hint["code"] == 3 and hint["category"] == "unknown" and hint["message"] == ""
 
 
@@ -73,7 +84,7 @@ async def test_rejected_start_command_is_reported_to_browsers(printer, monkeypat
     b = _Broadcasts()
     monkeypatch.setattr(state, "broadcast_to_browsers", b)
     raw = json.dumps({"Data": {"Cmd": 128, "Data": {"Ack": 2}}})
-    await printer._handle_message(raw)
+    await printer.driver.handle_message(raw)
     errors = [m for m in b.sent if m.get("type") == "error"]
     assert errors and "Start print" in errors[0]["message"] and "wasn't found" in errors[0]["message"]
 
@@ -83,7 +94,7 @@ async def test_accepted_command_stays_silent(printer, monkeypatch):
     import state
     b = _Broadcasts()
     monkeypatch.setattr(state, "broadcast_to_browsers", b)
-    await printer._handle_message(json.dumps({"Data": {"Cmd": 129, "Data": {"Ack": 0}}}))
+    await printer.driver.handle_message(json.dumps({"Data": {"Cmd": 129, "Data": {"Ack": 0}}}))
     assert not [m for m in b.sent if m.get("type") == "error"]
 
 
@@ -103,7 +114,7 @@ def test_cc1_error_catalog_matches_screen_codes():
 def _start_acks(printer, monkeypatch, acks):
     """Make send_cmd answer each start command with the next Ack in `acks`
     (None: no answer), the way the printer's reply would arrive."""
-    import printers.cc1 as cc1
+    cc1 = driver_module(printer)
     monkeypatch.setattr(cc1, "START_RETRY_DELAY", 0)
     monkeypatch.setattr(cc1, "START_ACK_TIMEOUT", 0.05)
     sent = []
@@ -114,10 +125,10 @@ def _start_acks(printer, monkeypatch, acks):
         ack = queue.pop(0) if queue else 0
         if cmd == 128 and ack is not None:
             asyncio.get_running_loop().call_soon(
-                lambda: asyncio.ensure_future(printer._handle_message(
+                lambda: asyncio.ensure_future(printer.driver.handle_message(
                     json.dumps({"Data": {"Cmd": 128, "Data": {"Ack": ack}}}))))
         return True
-    monkeypatch.setattr(printer, "send_cmd", fake_send)
+    monkeypatch.setattr(printer.driver, "send_cmd", fake_send)
     return sent
 
 
@@ -137,7 +148,7 @@ async def test_start_right_after_upload_retries_until_the_file_is_there(printer,
 @pytest.mark.asyncio
 async def test_start_that_stays_rejected_returns_false_and_reports_once(printer, monkeypatch):
     import state
-    import printers.cc1 as cc1
+    cc1 = driver_module(printer)
     b = _Broadcasts()
     monkeypatch.setattr(state, "broadcast_to_browsers", b)
     sent = _start_acks(printer, monkeypatch, [2] * 20)
@@ -184,12 +195,12 @@ class _FakeWs:
 
 def _fast_liveness(monkeypatch, printer):
     import printers.base as base_mod
-    import printers.cc1 as cc1_mod
+    cc1_mod = driver_module(printer)
     monkeypatch.setattr(cc1_mod, "POLL_INTERVAL_S", 0.01)
     monkeypatch.setattr(cc1_mod, "STATUS_EVERY_S", 0.03)
     printer.silence_timeout_s = 0.05
     printer.driver.silence_timeout_s = 0.05
-    printer.ws = _FakeWs()
+    printer.driver.ws = _FakeWs()
     broadcasts = []
 
     async def fake_broadcast():
@@ -236,7 +247,7 @@ async def _run_status_poller(printer, seconds):
 
 
 async def test_a_failed_connect_records_why_offline_and_a_good_one_clears_it(printer, monkeypatch):
-    import printers.cc1 as cc1_mod
+    cc1_mod = driver_module(printer)
 
     async def no_broadcast():
         pass
@@ -281,7 +292,7 @@ async def test_a_failed_connect_records_why_offline_and_a_good_one_clears_it(pri
 
 
 async def test_a_cc1_that_drops_mid_stream_records_the_outage(printer, monkeypatch):
-    import printers.cc1 as cc1_mod
+    cc1_mod = driver_module(printer)
 
     class _Ws(_FakeWs):
         def __aiter__(self):
@@ -309,7 +320,7 @@ async def test_a_cc1_that_drops_mid_stream_records_the_outage(printer, monkeypat
 async def test_a_silent_cc1_keeps_its_reason_when_the_socket_finally_closes(printer, monkeypatch):
     """The liveness watchdog marks "silent" and closes the socket; the connect
     loop's own close must not overwrite that with a generic error."""
-    import printers.cc1 as cc1_mod
+    cc1_mod = driver_module(printer)
 
     class _Ws(_FakeWs):
         def __aiter__(self):
@@ -336,7 +347,7 @@ async def test_a_silent_cc1_keeps_its_reason_when_the_socket_finally_closes(prin
 
 async def test_a_silent_cc1_is_marked_disconnected_and_its_socket_closed(printer, monkeypatch):
     broadcasts, clock = _fast_liveness(monkeypatch, printer)
-    ws = printer.ws
+    ws = printer.driver.ws
     printer.last_seen = clock[0] - 1
 
     await _run_watchdog(printer, 0.2)
@@ -356,18 +367,18 @@ async def test_a_cc1_that_keeps_answering_stays_connected(printer, monkeypatch):
 
     assert printer.connected is True
     assert broadcasts == []
-    assert not printer.ws.closed
+    assert not printer.driver.ws.closed
 
     # The driver's status poll still asks at STATUS_EVERY_S, not every tick.
     await _run_status_poller(printer, 0.15)
-    asked = [m for m in printer.ws.sent if m["Data"]["Cmd"] == 0]
+    asked = [m for m in printer.driver.ws.sent if m["Data"]["Cmd"] == 0]
     assert 2 <= len(asked) < 15
 
 
 async def test_connecting_counts_as_hearing_from_the_cc1(printer, monkeypatch):
     """last_seen from before a power cut must not make a fresh connection look
     silent and drop it at once."""
-    import printers.cc1 as cc1_mod
+    cc1_mod = driver_module(printer)
     old = 1000.0
     printer.last_seen = old
     printer.connected = False

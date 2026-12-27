@@ -1,4 +1,4 @@
-"""CC1 as a first-party driver on the driver contract."""
+"""CC1 as a bundled first-party driver plugin on the driver contract."""
 
 import asyncio
 import json
@@ -7,12 +7,16 @@ import time
 import pytest
 
 import state
-from printers.cc1 import CC1Connection, CC1Driver, _fan_percents
+from printers import make_printer, registry
+from printers.base import PluginDriverConnection
 from printers.contract import PrinterDriver, STATES
 from printers.protocol import (
     CMD_DELETE_FILES, CMD_HOME_AXIS, CMD_LIGHT, CMD_LIST_FILES,
     CMD_MOVE_AXIS, CMD_PAUSE, CMD_RESUME, CMD_SET_STATUS, CMD_START, CMD_STATUS, CMD_STOP,
 )
+from uploads import UploadError
+
+CC1_PLUGIN_ID = "spooler.printer.elegoo.cc1"
 
 
 class FakeWs:
@@ -27,27 +31,68 @@ class FakeWs:
         self.closed = True
 
 
-def connected_cc1():
-    p = CC1Connection("p1", "192.0.2.10", "Bench")
+def plugin_module(host):
+    return host.plugins[CC1_PLUGIN_ID].module
+
+
+def connected_cc1(host):
+    p = make_printer("cc1", "p1", "192.0.2.10", "Bench")
     p.connected = True
-    p.ws = FakeWs()
+    p.driver.ws = FakeWs()
     return p
 
 
-def test_cc1_connection_uses_the_contract_driver_and_metadata():
-    p = CC1Connection("p1", "192.0.2.10", "Bench")
+def test_cc1_is_a_bundled_plugin_driver_with_unchanged_metadata(cc1_plugin):
+    CC1Driver = plugin_module(cc1_plugin).CC1Driver
+    p = make_printer("cc1", "p1", "192.0.2.10", "Bench")
+    assert isinstance(p, PluginDriverConnection)
     assert isinstance(p.driver, CC1Driver)
     assert isinstance(p.driver, PrinterDriver)
     assert p.driver.type == "cc1"
     assert p.silence_timeout_s == 45
     assert p.driver.silence_timeout_s == 45
-    assert p.capabilities == CC1Driver.capabilities
+    assert p.capabilities == CC1Driver.capabilities == frozenset({
+        "temp_nozzle", "temp_bed", "temp_chamber",
+        "fan_part", "fan_aux", "fan_chamber",
+        "set_temp_nozzle", "set_temp_bed",
+        "set_fan_part", "set_fan_aux", "set_fan_chamber",
+        "move", "home", "home_axes", "upload", "light", "layer"})
     assert p.tray_slots == 4 and p.limits == CC1Driver.limits
     assert p.host is p.driver.host
 
+    d = registry.descriptor("cc1")
+    assert d.builtin is False
+    assert d.plugin == CC1_PLUGIN_ID and d.source == "bundled"
+    assert d.connection_cls is None
+    assert d.capabilities == CC1Driver.capabilities
+    assert d.label == "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
+    assert d.model_hints == ("centauri carbon",)
+    assert d.access_code_label is None
+    assert d.access_code_required is False
+    assert d.access_code_hint is None
+    assert d.silence_timeout_s == 45
+    assert d.tray_slots == 4
+    assert d.levelling_statuses == frozenset({20})
+    # Hardware claims stay unchanged: tested firmware and the CC1 screen codes.
+    assert d.firmware_tested == ("V0.4.0-o", "V1.4.49")
+    assert d.firmware_notes == {
+        "V0.4.0-o": "OpenCentauri patched firmware",
+        "V1.4.49": "OpenCentauri firmware; status, files, camera and advanced control (temperatures) tested 2026-11",
+    }
+    from printers import error_codes
+    assert list(d.error_codes) == error_codes.reference_table("cc1")
+    # Slice 1 keeps the old fixed 5 s retry cadence.
+    assert d.retry_backoff is False
+    assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
 
-def test_cc1_translation_produces_a_complete_canonical_snapshot():
-    p = connected_cc1()
+    made = make_printer("cc1", "p1", "192.0.2.10", "Bench")
+    assert isinstance(made, PluginDriverConnection)
+    assert isinstance(made.driver, CC1Driver)
+    assert made.retry_backoff is False
+
+
+def test_cc1_translation_produces_a_complete_canonical_snapshot(cc1_plugin):
+    p = connected_cc1(cc1_plugin)
     # A real SDCP status shape with hex-encoded PrintInfo keys and ticks.
     hex_total = " ".join(f"{b:02X}" for b in b"TotalExtrusion")
     hex_name = " ".join(f"{b:02X}" for b in b"Filename")
@@ -57,7 +102,7 @@ def test_cc1_translation_produces_a_complete_canonical_snapshot():
         "TempOfHotbed": 55, "TempTargetHotbed": 60,
         "TempOfBox": 30, "TempTargetBox": None,
         "CurrentFanSpeed": {"ModelFan": 85, "AuxiliaryFan": 0, "BoxFan": 100},
-        "FanSpeed": _fan_percents({"ModelFan": 85, "AuxiliaryFan": 0, "BoxFan": 100}),
+        "FanSpeed": {"part": 85, "aux": 0, "chamber": 100},
         "PrintInfo": {
             "Status": 13, "CurrentLayer": 12, "TotalLayer": 100,
             "CurrentTicks": 600, "TotalTicks": 1800,
@@ -91,8 +136,8 @@ def test_cc1_translation_produces_a_complete_canonical_snapshot():
     assert d["status"]["PrintInfo"]["PrintTime"] == 600
 
 
-def test_cc1_service_and_recovering_print_states_are_distinct():
-    p = connected_cc1()
+def test_cc1_service_and_recovering_print_states_are_distinct(cc1_plugin):
+    p = connected_cc1(cc1_plugin)
     p.status = {"CurrentStatus": [0], "PrintInfo": {"Status": 23}}
     snap = p.driver.translate_status(p.status, p.attrs, p.connected)
     assert snap["state"] == "preparing" and snap["print_state"] == "service"
@@ -104,18 +149,18 @@ def test_cc1_service_and_recovering_print_states_are_distinct():
     assert snap["state"] == "printing" and snap["print_state"] == "recovering"
 
 
-def test_cc1_keeps_the_fixed_five_second_retry_delay():
-    p = CC1Connection("p1", "192.0.2.10", "Bench")
+def test_cc1_keeps_the_fixed_five_second_retry_delay(cc1_plugin):
+    p = make_printer("cc1", "p1", "192.0.2.10", "Bench")
     assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
 
 
-def test_cc1_phase_and_reason_hints_come_from_the_driver():
-    p = connected_cc1()
+def test_cc1_phase_and_reason_hints_come_from_the_driver(cc1_plugin):
+    p = connected_cc1(cc1_plugin)
     p.status = {"CurrentStatus": [5], "PrintInfo": {"Status": 0}}
     assert p.to_dict()["phase"] == "Leveling"
     assert p.to_dict()["state"] == "preparing"
     p.status = {"CurrentStatus": [0], "PrintInfo": {"Status": 14, "ErrorNumber": 0}}
-    hint = p._protocol_reason_hint()
+    hint = p.driver.reason_hint(p.status)
     assert hint["category"] == "unknown" and "screen" in hint["message"]
     d = p.to_dict()
     assert d["state"] == "error"
@@ -125,9 +170,9 @@ def test_cc1_phase_and_reason_hints_come_from_the_driver():
 
 
 @pytest.mark.asyncio
-async def test_cc1_semantic_commands_go_out_over_the_transport(monkeypatch):
-    p = connected_cc1()
-    import printers.cc1 as cc1_mod
+async def test_cc1_semantic_commands_go_out_over_the_transport(cc1_plugin, monkeypatch):
+    p = connected_cc1(cc1_plugin)
+    cc1_mod = plugin_module(cc1_plugin)
 
     async def no_sleep(_t):
         return None
@@ -147,7 +192,7 @@ async def test_cc1_semantic_commands_go_out_over_the_transport(monkeypatch):
     assert await p.home("XYZ") is True
     assert await p.request_file_list() is True
     assert await p.delete_files(["a.gcode"]) is True
-    sent = [(m["Data"]["Cmd"], m["Data"]["Data"]) for m in p.ws.sent]
+    sent = [(m["Data"]["Cmd"], m["Data"]["Data"]) for m in p.driver.ws.sent]
     assert (CMD_PAUSE, {}) in sent
     assert (CMD_RESUME, {}) in sent
     assert (CMD_STOP, {}) in sent
@@ -163,8 +208,8 @@ async def test_cc1_semantic_commands_go_out_over_the_transport(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cc1_file_list_and_start_retry_use_host_callbacks(monkeypatch):
-    p = connected_cc1()
+async def test_cc1_file_list_and_start_retry_use_host_callbacks(cc1_plugin, monkeypatch):
+    p = connected_cc1(cc1_plugin)
     sent = []
 
     async def browsers(msg):
@@ -174,7 +219,7 @@ async def test_cc1_file_list_and_start_retry_use_host_callbacks(monkeypatch):
         {"name": "a_1h2m3s.gcode", "FileSize": 123, "TotalLayers": 40, "EstFilamentLength": 900},
         {"name": "/usb/b.gcode", "FileSize": 55},
     ]}}})
-    await p._handle_message(raw)
+    await p.driver.handle_message(raw)
     files = next(m for m in sent if m.get("type") == "file_list")
     assert files["printer_id"] == "p1"
     assert files["files"][0]["name"] == "a_1h2m3s.gcode"
@@ -185,31 +230,32 @@ async def test_cc1_file_list_and_start_retry_use_host_callbacks(monkeypatch):
 
     # A start right after upload gets Ack 2 then succeeds: the driver retries,
     # the Ack travels through the same message handler.
-    import printers.cc1 as cc1_mod
+    cc1_mod = plugin_module(cc1_plugin)
     monkeypatch.setattr(cc1_mod, "START_RETRY_DELAY", 0)
     monkeypatch.setattr(cc1_mod, "START_ACK_TIMEOUT", 0.05)
     outcomes = [2, 0]
+    real_send = p.driver.send_cmd
 
     async def fake_send(cmd, data=None):
-        await p.driver.send_cmd(cmd, data)
+        await real_send(cmd, data)
         if cmd == CMD_START:
             ack = outcomes.pop(0)
             asyncio.get_running_loop().call_soon(
-                lambda ack=ack: asyncio.ensure_future(p._handle_message(
+                lambda ack=ack: asyncio.ensure_future(p.driver.handle_message(
                     json.dumps({"Data": {"Cmd": CMD_START, "Data": {"Ack": ack}}}))))
         return True
 
-    monkeypatch.setattr(p, "send_cmd", fake_send)
+    monkeypatch.setattr(p.driver, "send_cmd", fake_send)
     assert await p.start_print_file("a.gcode", {"leveling": True}) is True
-    starts = [m["Data"]["Data"] for m in p.ws.sent if m["Data"]["Cmd"] == CMD_START]
+    starts = [m["Data"]["Data"] for m in p.driver.ws.sent if m["Data"]["Cmd"] == CMD_START]
     assert len(starts) == 2
     assert starts[0]["Filename"] == "a.gcode" and starts[0]["Calibration_switch"] == 1
 
 
 @pytest.mark.asyncio
-async def test_cc1_upload_uses_http_and_can_start(monkeypatch, tmp_path):
-    import printers.cc1 as cc1_mod
-    p = connected_cc1()
+async def test_cc1_upload_uses_http_and_can_start(cc1_plugin, monkeypatch, tmp_path):
+    cc1_mod = plugin_module(cc1_plugin)
+    p = connected_cc1(cc1_plugin)
     path = tmp_path / "a.gcode"
     path.write_bytes(b"G28\n")
     calls = []
@@ -235,7 +281,6 @@ async def test_cc1_upload_uses_http_and_can_start(monkeypatch, tmp_path):
     def refuse(*a, **kw):
         raise OSError("down")
     monkeypatch.setattr(cc1_mod, "post_multipart_chunked", refuse)
-    from uploads import UploadError
     with pytest.raises(UploadError, match="Could not reach the printer"):
         await p.upload_file(path, "a.gcode")
 
@@ -254,11 +299,11 @@ class ScriptedWs(FakeWs):
         raise StopAsyncIteration
 
 
-async def test_cc1_connect_does_not_treat_attributes_or_connect_as_idle(monkeypatch):
+async def test_cc1_connect_does_not_treat_attributes_or_connect_as_idle(cc1_plugin, monkeypatch):
     """A Spooler restart mid-print must wait for the first status frame before
     running the state machine: attributes can arrive first, and the empty
     status at connect must not flush the saved active print as cancelled."""
-    import printers.cc1 as cc1_mod
+    cc1_mod = plugin_module(cc1_plugin)
     from printaccount import PrintAccounting, load_active, save_active
 
     saved = PrintAccounting(filename="box.gcode", started_at=time.time() - 60)
@@ -269,7 +314,7 @@ async def test_cc1_connect_does_not_treat_attributes_or_connect_as_idle(monkeypa
     async def fake_connect(url, **kw):
         return ws
     monkeypatch.setattr(cc1_mod, "ws_connect", fake_connect)
-    p = CC1Connection("p1", "192.0.2.10", "Bench")
+    p = make_printer("cc1", "p1", "192.0.2.10", "Bench")
     await p.connect()
 
     assert p._last_print_state is None
@@ -278,8 +323,8 @@ async def test_cc1_connect_does_not_treat_attributes_or_connect_as_idle(monkeypa
     assert active is not None and active.print_id == saved.print_id
 
 
-async def test_cc1_connect_uses_an_updated_ip_and_access_code(monkeypatch):
-    import printers.cc1 as cc1_mod
+async def test_cc1_connect_uses_an_updated_ip_and_access_code(cc1_plugin, monkeypatch):
+    cc1_mod = plugin_module(cc1_plugin)
 
     seen = {}
 
@@ -287,7 +332,7 @@ async def test_cc1_connect_uses_an_updated_ip_and_access_code(monkeypatch):
         seen["url"] = url
         return ScriptedWs()
     monkeypatch.setattr(cc1_mod, "ws_connect", fake_connect)
-    p = CC1Connection("p1", "192.0.2.10", "Bench")
+    p = make_printer("cc1", "p1", "192.0.2.10", "Bench")
     p.ip = "192.0.2.77"
     p.access_code = "new-secret"
     await p.connect()

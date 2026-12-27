@@ -51,6 +51,8 @@ def env(monkeypatch):
     monkeypatch.setattr(state, "tray_map", {})
     monkeypatch.setattr(state, "printers", {})
     monkeypatch.setattr(tray_links, "save_tray_map", lambda m: None)
+    monkeypatch.setattr(state, "manual_links", {})
+    monkeypatch.setattr(tray_links, "save_manual_links", lambda m: None)
     # Offline: a test that checks the Spoolman location patches these itself.
     monkeypatch.setattr(tray_links, "spoolman_set_location", lambda sid, pid: None)
     monkeypatch.setattr(tray_links, "spoolman_release", lambda sid, pid: None)
@@ -218,6 +220,85 @@ async def test_a_change_is_checked_again_when_spoolman_returns_with_auto_link_of
     monkeypatch.setattr(canvas_autolink, "_retry_after", {})   # the retry window has passed
     await canvas_autolink.on_status(_payload("p", RAINBOW))
     assert state.tray_map == {"p": {}}
+
+
+async def test_a_manual_link_the_record_contradicts_is_kept_with_auto_link_off(env):
+    """A link set by hand stays even when the slot's new record rules it out."""
+    features.set_enabled("canvas_autolink", False)
+    state.tray_map["p"] = {"0": 5}
+    state.manual_links["p"] = {"0": True}
+    await canvas_autolink.on_status(_payload("p", GRAY_PLA))
+    await canvas_autolink.on_status(_payload("p", RAINBOW))
+    assert state.tray_map == {"p": {"0": 5}}
+
+
+async def test_a_manual_link_the_record_contradicts_is_kept_with_auto_link_on(env):
+    """Auto-link on: a hand-set link is not relinked to the spool the record matches."""
+    state.tray_map["p"] = {"0": 5}
+    state.manual_links["p"] = {"0": True}
+    await canvas_autolink.on_status(_payload("p", GRAY_PLA))
+    await canvas_autolink.on_status(_payload("p", RAINBOW))
+    assert state.tray_map == {"p": {"0": 5}}
+
+
+async def test_a_manual_link_is_still_dropped_when_the_slot_is_emptied(env):
+    """A hand-set link gives way when the filament is physically pulled out."""
+    features.set_enabled("canvas_autolink", False)
+    env["index"][50] = {"material": "PLA", "color_hex": "7A8182", "archived": False}
+    state.tray_map["p"] = {"0": 5}
+    state.manual_links["p"] = {"0": True}
+    await canvas_autolink.on_status(_payload("p", GRAY_PLA))
+    await canvas_autolink.on_status(_payload("p", GRAY_PLA, status=0))
+    await canvas_autolink.on_status(_payload("p", dict(RAINBOW, color="#7A8182")))
+    assert state.tray_map == {"p": {}}
+    assert state.manual_links == {}
+
+
+async def test_a_restart_keeps_a_manual_link_the_first_record_contradicts(env):
+    """On restart the first record would drop an auto link, but a hand-set one stays."""
+    features.set_enabled("canvas_autolink", False)
+    state.tray_map["p"] = {"0": 4}
+    state.manual_links["p"] = {"0": True}
+    env["index"][4] = {"material": "PLA+", "color_hex": "000000", "archived": False}
+    await canvas_autolink.on_status(_payload("p", PLA_PLUS_WHITE))
+    assert state.tray_map == {"p": {"0": 4}}
+
+
+async def test_a_hand_set_link_is_marked_manual_and_an_auto_link_clears_it(env):
+    await tray_links.set_tray_link("p", 0, 5, manual=True)
+    assert tray_links.is_manual_link("p", 0) is True
+    await tray_links.set_tray_link("p", 0, 19)          # auto-link replaces it
+    assert tray_links.is_manual_link("p", 0) is False
+
+
+async def test_unlinking_clears_the_manual_mark(env):
+    await tray_links.set_tray_link("p", 0, 5, manual=True)
+    await tray_links.set_tray_link("p", 0, None)
+    assert tray_links.is_manual_link("p", 0) is False
+    assert state.manual_links == {}
+
+
+async def test_auto_link_keeps_a_hand_set_link_on_another_printer(env):
+    """A spool found in one printer's slot is unlinked from any other slot that
+    still holds it -- but never from a slot a person hand-linked: that stays for
+    a person to resolve rather than vanishing silently."""
+    state.tray_map["q"] = {"0": 5}            # spool 5 hand-linked to printer q
+    state.manual_links["q"] = {"0": True}
+    state.tray_map["p"] = {"0": 1}            # p has a stale link the record contradicts
+    await canvas_autolink.on_status(_payload("p", GRAY_PLA))   # gray PLA uniquely = spool 5
+    assert state.tray_map["p"] == {"0": 5}            # p picked spool 5 up
+    assert state.tray_map["q"] == {"0": 5}            # q's hand-set link kept
+    assert tray_links.is_manual_link("q", "0") is True
+
+
+async def test_auto_link_still_steals_a_spool_from_an_auto_link_on_another_printer(env):
+    """The dedup only spares hand-set links: an auto link to the same spool on
+    another printer is still released when the spool turns up here."""
+    state.tray_map["q"] = {"0": 5}            # spool 5 auto-linked to printer q (no pin)
+    state.tray_map["p"] = {"0": 1}
+    await canvas_autolink.on_status(_payload("p", GRAY_PLA))
+    assert state.tray_map["p"] == {"0": 5}
+    assert state.tray_map["q"] == {}                  # released from q
 
 
 async def test_a_scan_that_matches_one_spool_links_it(env):

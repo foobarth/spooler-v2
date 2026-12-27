@@ -10,7 +10,7 @@ import state
 import tray_links
 import users
 import ws_handler
-from printers.cc1 import CC1Connection
+from printers import make_printer
 
 
 class WS:
@@ -33,14 +33,14 @@ def setup(monkeypatch):
     users.create_user("boss", "secret1", "admin")
     users.create_user("gran", "secret1", "viewer")
     users.create_user("kid", "secret1", "operator")
-    p = CC1Connection("a", "10.0.0.1", "A")
+    p = make_printer("cc1", "a", "10.0.0.1", "A")
     p.connected = True                  # no "offline" timer from _broadcast_state
     calls = []
 
     async def send_cmd(cmd, data=None):
         calls.append(cmd)
         return True
-    p.send_cmd = send_cmd
+    p.driver.send_cmd = send_cmd
     monkeypatch.setattr(state, "printers", {"a": p})
     monkeypatch.setattr(state, "tray_map", {})
 
@@ -169,3 +169,8 @@ def test_control_log_endpoint_needs_advanced_and_hides_other_printers(setup, mon
     users.set_user_printers("kid", ["a"])
     st, d = _call("GET", "/api/control/log", _session("kid"))
     assert st == 200 and [e["printer_id"] for e in d] == ["a"]
+
+
+@pytest.fixture(autouse=True)
+def _load_cc1_plugin(cc1_plugin):
+    return cc1_plugin

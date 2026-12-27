@@ -475,13 +475,13 @@ def test_reregister_publishes_a_new_request(printer):
     assert printer._mqtt_registered is False and printer._unanswered == 0
 
 
-def test_cc1_status_20_is_leveling_not_heating():
+def test_cc1_status_20_is_leveling_not_heating(cc1_plugin):
     """Seen on a real CC1: PrintInfo.Status 20 while leveling, temperatures already at target."""
-    from printers.cc1 import CC1Connection
-    p = CC1Connection("pid1", "10.0.0.6", "Test CC1", mainboard_id="MB")
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.0.0.6", "Test CC1", mainboard_id="MB")
     p.status = {"CurrentStatus": [1], "PrintInfo": {"Status": 20}}
-    p._update_phase()
-    assert p.phase == "Leveling"
+    p.driver._update_phase(p.status)
+    assert p.driver.phase == "Leveling"
 
 
 def test_zero_duration_at_the_end_of_a_print_does_not_hide_the_end(printer):

@@ -7,8 +7,8 @@ temperatures, fans, move and home) and runs a started print to the end in
 `print_seconds`, while the printer's clock shows the file's own time.
 
 Not here: uploads (the real CC1 takes them over HTTP on port 80) and the
-camera. Message shapes follow printers/cc1.py and printers/protocol.py; when
-the driver learns a new field, the mock should learn it too.
+camera. Message shapes follow the bundled CC1 driver plugin and printers/protocol.py;
+when the driver learns a new field, the mock should learn it too.
 """
 
 from __future__ import annotations

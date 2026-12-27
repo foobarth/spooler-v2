@@ -264,7 +264,7 @@ The export covers history only. The Spoolman retry ledger also lives in `spooler
 
 ## File upload
 
-Open a printer's file browser and use **Upload** (or drop a `.gcode`/`.gco`/`.bgcode` file on the box) to send a file to the printer, optionally starting the print right away. Supported on Elegoo CC1 and CC2, Moonraker and PrusaLink printers (CC2 upload follows the same method Elegoo's own slicer uses — chunked `PUT /upload` on port 80 — and is verified on a real CC2; Moonraker/PrusaLink are not yet verified on real printers). Files are streamed through `DATA_DIR/uploads/` (never held in memory) and deleted once sent; leftovers older than 24 h are removed at startup. The size limit is `SPOOLER_MAX_UPLOAD_MB` (default 500). Can be switched off under Settings → Features (`file_upload`).
+Open a printer's file browser and use **Upload** (or drop a `.gcode`/`.gco`/`.bgcode` file on the box) to send a file to the printer, optionally starting the print right away. Supported on Elegoo CC1 and CC2, Moonraker and PrusaLink printers (CC2 upload uses the same `PUT /upload` endpoint on port 80 Elegoo's own slicer uses, sent as one whole-file PUT — verified on a real CC2, firmware `02.02.00.03`, which rejects the resumable multi-chunk variant; Moonraker/PrusaLink are not yet verified on real printers). The browser upload is streamed to `DATA_DIR/uploads/` (never held in memory) and deleted once sent; leftovers older than 24 h are removed at startup. The CC2 driver then reads that staged file into memory for its single PUT (fine for G-code); CC1/Moonraker/PrusaLink stream it to the printer. The size limit is `SPOOLER_MAX_UPLOAD_MB` (default 500). Can be switched off under Settings → Features (`file_upload`).
 
 ## Print queue
 

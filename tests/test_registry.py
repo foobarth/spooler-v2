@@ -6,34 +6,26 @@ from pathlib import Path
 import pytest
 
 from printers import PRINTER_TYPES, make_printer, registry
-from printers.cc1 import CC1Connection, CC1Driver
 from printers.cc2 import CC2Connection, CC2Driver
 from printers.contract import DriverMetadata, PrinterDriver
 
 
 def test_builtin_types_are_registered_descriptors():
-    assert set(PRINTER_TYPES) == {"cc1", "cc2"}
+    assert set(PRINTER_TYPES) == {"cc2"}
     assert set(registry.types()) == set(PRINTER_TYPES)
     for driver_type in PRINTER_TYPES:
         d = registry.get(driver_type)
         assert d is not None and d.type == driver_type and d.builtin is True
         assert d.capabilities
-    assert PRINTER_TYPES["cc1"] is CC1Connection
+    assert PRINTER_TYPES["cc2"] is CC2Connection
     assert registry.get("cc2").connection_cls is CC2Connection
-    # PrusaLink and Moonraker are bundled plugin drivers, not built-in types.
+    # CC1, PrusaLink and Moonraker are bundled plugin drivers, not built-in types.
+    assert registry.get("cc1") is None
     assert registry.get("prusa") is None
     assert registry.get("moonraker") is None
 
 
 def test_builtin_drivers_on_the_contract():
-    cc1 = registry.descriptor("cc1")
-    assert cc1.silence_timeout_s == CC1Driver.silence_timeout_s == 45
-    assert cc1.capabilities == CC1Connection.capabilities
-    assert cc1.tray_slots == 4
-    p = make_printer("cc1", "p1", "192.0.2.1", "Bench")
-    assert isinstance(p, CC1Connection)
-    assert isinstance(p.driver, CC1Driver)
-
     cc2 = registry.descriptor("cc2")
     assert cc2.silence_timeout_s == CC2Driver.silence_timeout_s == 15
     assert cc2.capabilities == CC2Connection.capabilities
@@ -77,13 +69,13 @@ def test_registry_refuses_duplicate_reserved_and_invalid_drivers():
 
 def test_builtin_driver_cannot_be_unregistered_or_shadowed_by_a_plugin():
     with pytest.raises(registry.DriverRegistryError, match="built-in"):
-        registry.unregister("cc1")
+        registry.unregister("cc2")
     with pytest.raises(registry.DriverRegistryError, match="reserved"):
         registry.register_descriptor(registry.DriverDescriptor(
-            type="cc1", factory=lambda *a, **k: None, metadata=CC1Driver.metadata(),
+            type="cc2", factory=lambda *a, **k: None, metadata=CC2Driver.metadata(),
             plugin="shadow",
         ))
-    assert registry.has("cc1")
+    assert registry.has("cc2")
 
 
 def test_the_temporary_compat_layer_is_gone():

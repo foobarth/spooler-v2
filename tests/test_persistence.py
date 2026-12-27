@@ -24,6 +24,33 @@ def test_load_tray_map_returns_empty_dict_on_corrupt_json():
     assert persistence.load_tray_map() == {}
 
 
+def test_manual_links_round_trip():
+    persistence.save_manual_links({"p": {"0": True}, "q": {"2": True}})
+    assert persistence.load_manual_links() == {"p": {"0": True}, "q": {"2": True}}
+
+
+def test_load_manual_links_returns_empty_dict_when_file_missing():
+    assert persistence.load_manual_links() == {}
+
+
+def test_load_manual_links_returns_empty_dict_on_corrupt_or_non_dict_json():
+    persistence.MANUAL_LINKS_FILE.write_text("{broken")
+    assert persistence.load_manual_links() == {}
+    persistence.MANUAL_LINKS_FILE.write_text("[1, 2, 3]")   # valid JSON, wrong shape
+    assert persistence.load_manual_links() == {}
+
+
+def test_a_saved_manual_pin_is_read_back_after_a_reload():
+    """What server startup does: load the file into state.manual_links, so
+    is_manual_link sees a hand-set link again after a restart."""
+    import state
+    import tray_links
+    persistence.save_manual_links({"p": {"0": True}})
+    state.manual_links = persistence.load_manual_links()   # server.py startup wiring
+    assert tray_links.is_manual_link("p", "0") is True
+    assert tray_links.is_manual_link("p", "1") is False
+
+
 def test_append_history_roundtrips_a_single_entry():
     persistence.append_history({"filename": "a.gcode"})
     history = persistence.load_history()

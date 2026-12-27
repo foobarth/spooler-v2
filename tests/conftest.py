@@ -50,6 +50,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(persistence, "ACTIVE_FILE", tmp_path / "active_prints.json")
     monkeypatch.setattr(persistence, "STORE_FILE", tmp_path / "spooler.db")
     monkeypatch.setattr(persistence, "TRAY_MAP_FILE", tmp_path / "tray_map.json")
+    monkeypatch.setattr(persistence, "MANUAL_LINKS_FILE", tmp_path / "manual_links.json")
     monkeypatch.setattr(backup, "DATA_DIR", tmp_path)
     monkeypatch.setattr(backup, "BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(backup, "_VERSION_MARKER", tmp_path / ".last_version")
@@ -89,6 +90,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     state.browser_clients.clear()
     state.reset_print_finishing()
     monkeypatch.setattr(state, "tray_map", {})
+    monkeypatch.setattr(state, "manual_links", {})
     monkeypatch.setattr(state, "tray_spools", {})
     monkeypatch.setattr(state, "tray_choices", {})
     monkeypatch.setattr(state, "filament_notices", {})
@@ -144,6 +146,7 @@ def fast_password_hashing(monkeypatch):
 
 PRUSA_PLUGIN_ID = "spooler.printer.prusa.prusalink"
 MOONRAKER_PLUGIN_ID = "spooler.printer.klipper.moonraker"
+CC1_PLUGIN_ID = "spooler.printer.elegoo.cc1"
 
 
 @pytest.fixture
@@ -164,6 +167,36 @@ def prusa_plugin(tmp_path):
     yield h
     try:
         asyncio.run(h.discard(PRUSA_PLUGIN_ID))
+    except Exception:
+        pass
+
+
+@pytest.fixture
+def cc1_plugin(tmp_path):
+    """Load the bundled CC1 driver plugin through the real plugin host."""
+    import asyncio
+    import shutil
+
+    from plugins import host as host_mod
+
+    bundled = tmp_path / "bundled-plugins-cc1"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins-cc1"
+    user.mkdir()
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(h.enable(CC1_PLUGIN_ID))
+    finally:
+        loop.close()
+    yield h
+    try:
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(h.discard(CC1_PLUGIN_ID))
+        finally:
+            loop.close()
     except Exception:
         pass
 

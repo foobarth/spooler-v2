@@ -26,6 +26,10 @@ browser_clients: set = set()
 
 # { printer_id: { str(tray_id): spoolman_spool_id } }
 tray_map: dict = {}
+# Links a person set by hand (UI "Link Spool"): {pid: {tray_key: True}}.
+# Canvas auto-link will not override these on a colour/material mismatch; it
+# only clears one when that slot is physically emptied.
+manual_links: dict = {}
 
 # { printer_id: [ {tray_id, spool_id, name, ..., link_status, stale} ] }
 # The joined tray→Spoolman inventory (spoolman.rebuild_tray_spools()); a plain

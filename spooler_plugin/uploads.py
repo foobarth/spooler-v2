@@ -172,11 +172,14 @@ def put_file(host: str, port: int, path: str, local_path: Path, headers: dict | 
 def put_file_chunked(host: str, port: int, path: str, local_path: Path, remote_name: str,
                      token: str, chunk_size: int = CC2_UPLOAD_CHUNK,
                      timeout: float = 60.0) -> dict:
-    """Upload the way Elegoo's elegoo-link SDK does for the Centauri Carbon 2:
-    repeated PUTs of <= 1 MB with a Content-Range, X-File-Name, X-File-MD5 and
-    X-Token header, over one kept-alive connection. Each reply is JSON like
-    {"error_code": 0, "offset": N}. Returns the last reply; raises UploadError
-    if the printer reports a non-zero error_code or a non-200 status."""
+    """Upload to the Centauri Carbon 2 the way Elegoo's elegoo-link SDK does:
+    PUT(s) to /upload with a Content-Range, X-File-Name, X-File-MD5 and X-Token
+    header over one kept-alive connection, each reply JSON like
+    {"error_code": 0, "offset": N}. With the default chunk_size it sends the file
+    in <= 1 MB chunks; pass a chunk_size >= the file size to send the whole file
+    in one PUT (what the CC2 driver does, because firmware 02.02.00.03 rejects a
+    continuation chunk). Returns the last reply; raises UploadError if the printer
+    reports a non-zero error_code or a non-200 status."""
     size = local_path.stat().st_size
     if size <= 0:
         raise UploadError("Empty upload.")
