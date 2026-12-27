@@ -246,9 +246,11 @@ function timeline(p: Printer, events: Planned[], now: number) {
 
 /** The card's line for one of fileEvents()'s upcoming events. */
 export function nextEventText(n: { kind: Planned['kind']; layer: number; eta: number | null; at: string | null; z: number | string | null; color: string; material: string }): string {
-	const what = n.kind === 'pause' ? 'Pause' : n.material ? `Filament change to ${n.material}` : 'Filament change';
-	const when = n.eta == null ? '' : n.eta < 60 ? ' · any moment' : ` · ~${duration(n.eta)}, around ${n.at}`;
-	return `${what} at layer ${n.layer}${when}${n.z != null ? ` · z ${n.z}` : ''}`;
+	const what = n.kind === 'pause'
+		? `Pause at layer ${n.layer}`
+		: `${n.material ? `Filament change to ${n.material}` : 'Filament change'} at layer ${n.layer}`;
+	const when = n.eta == null ? '' : n.eta < 60 ? 'any moment' : `~${duration(n.eta)}`;
+	return when ? `${what} (${when})` : what;
 }
 
 /** Data is stale when the printer has gone quiet while still connected: 30 s
@@ -327,7 +329,7 @@ export function cameraSrc(p: Printer): string | null {
 	return `/api/camera/${encodeURIComponent(p.id)}`;
 }
 
-/** "3.56 m · 10.6 / 25.6 g": metres used, and grams against the slicer's plan. */
+/** "3.56 m, 10.6 / 25.6 g": metres used, and grams against the slicer's plan. */
 export function filament(p: Printer): string | null {
 	const mm = p.filament_mm, g = p.filament_g;
 	if (mm == null && g == null && p.filament_planned_g == null) return null;
@@ -339,7 +341,7 @@ export function filament(p: Printer): string | null {
 		: g != null
 			? `${about || '~'}${g.toFixed(1)} g`
 			: `${about}${p.filament_planned_g ?? '—'} g`;
-	return mm != null ? `${about}${(mm / 1000).toFixed(2)} m · ${grams}` : grams;
+	return mm != null ? `${about}${(mm / 1000).toFixed(2)} m, ${grams}` : grams;
 }
 
 export type SlotView = {

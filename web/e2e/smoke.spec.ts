@@ -215,6 +215,21 @@ test.describe('the printer card', () => {
 		});
 	}
 
+	test('cycles the time readout between finish time, elapsed and time left', async ({ page }) => {
+		const show = await dress(page, 'mock-cc1');
+		await signIn(page, 'boss');
+		await page.goto('/');
+		await show({ ...print, state: 'printing', time_remaining: 3360 });
+		const time = page.getByRole('button', { name: /Print time display/ });
+		await expect(time).toHaveText(/^Done ~/);
+		await time.click();
+		await expect(time).toHaveText('41m elapsed');
+		await time.click();
+		await expect(time).toHaveText('56m left');
+		await time.click();
+		await expect(time).toHaveText(/^Done ~/);
+	});
+
 	test('sends the speed that was picked, and nothing for the one it already has', async ({ page }) => {
 		const sent: { action?: string; speed?: number }[] = [];
 		const show = await dress(page, 'mock-cc1', (m) => sent.push(m));
@@ -222,7 +237,7 @@ test.describe('the printer card', () => {
 		await page.goto('/');
 		await show({ ...print, state: 'printing', speed_factor: 100 });
 		const speed = page.getByLabel('Print speed');
-		await expect(speed).toHaveText('Balanced 100%');
+		await expect(speed).toHaveText('100%');
 		await speed.click();
 		await page.getByRole('option', { name: 'Balanced 100%' }).click();
 		await speed.click();

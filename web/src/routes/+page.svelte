@@ -48,6 +48,8 @@
 	]);
 
 	// Today's date and the time, in the browser's own language and clock (24 h or 12 h).
+	let summaryWidth = $state(0);
+	const railWidth = $derived(Math.max(280, Math.round((summaryWidth - 3 * 16) / 4)));
 	let now = $state(new Date());
 	onMount(() => {
 		const t = setInterval(() => (now = new Date()), 10_000);
@@ -103,7 +105,7 @@
 			{/if}
 
 			{#if printers.length}
-				<ul class="mb-4 flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm md:mb-6 md:grid md:grid-cols-4 md:gap-4" aria-label="Summary">
+				<ul class="mb-4 flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm md:mb-6 md:grid md:grid-cols-4 md:gap-4" aria-label="Summary" bind:clientWidth={summaryWidth}>
 					{#each summary as s (s.label)}
 						<li class="md:bg-card md:ring-foreground/10 md:flex md:items-center md:gap-3 md:rounded-xl md:px-4 md:py-3.5 md:ring-1">
 							<span class="bg-muted hidden size-9 shrink-0 place-items-center rounded-lg md:grid"><s.icon class="text-muted-foreground size-4" aria-hidden="true" /></span>
@@ -119,7 +121,7 @@
 			<!-- As many columns as fit, each card at least 560 px (420 with four or more printers),
 			     so cards are roomy instead of squeezed. -->
 			{#if printers.length}
-				<div class="grid items-start gap-4 {gridCols}">
+				<div class="printer-grid grid items-start gap-4 {gridCols}" style:--summary-rail="{railWidth}px">
 					{#each printers as p (p.id)}<PrinterCard {p} spools={live.spools} />{/each}
 				</div>
 			{:else if live.connected}
@@ -141,4 +143,13 @@
 <FileBrowser />
 <PrintOptions />
 <AddPrinterDialog />
+
+<style>
+	/* The printer card's right rail matches one column of the summary tiles above. */
+	@media (min-width: 768px) {
+		.printer-grid {
+			--rail-width: var(--summary-rail);
+		}
+	}
+</style>
 

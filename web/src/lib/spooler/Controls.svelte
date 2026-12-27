@@ -4,7 +4,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import type { Snippet } from 'svelte';
-	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis, FolderOpen } from '@lucide/svelte';
+	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis, FolderOpen, Gauge } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
 	import { pluginIcon } from './plugin-icons';
@@ -46,6 +46,13 @@
 	};
 	// PrintSpeed is the last move's feed in mm/s before the speed factor; the factor scales it.
 	const realSpeed = $derived(effectiveSpeed(p));
+	const speedTitle = $derived(
+		shownMode
+			? `${shownMode[1]} · ${realSpeed != null ? `${realSpeed} mm/s` : `${shownMode[0]}%`}`
+			: realSpeed != null
+				? `${realSpeed} mm/s`
+				: 'Print speed'
+	);
 	const webhooks = $derived(
 		live.enabled('webhook_buttons') ? live.buttons.filter((b) => (b.kind ?? 'webhook') !== 'power' && b.placement === p.id) : []
 	);
@@ -61,7 +68,7 @@
 	);
 	// bits-ui's Action button doesn't close the dialog by itself.
 	let confirmStop = $state(false);
-	const wide = 'min-w-0 flex-1 gap-1 rounded-sm px-1 @min-[360px]:gap-1.5';
+	const standard = 'shrink-0 rounded-sm';
 </script>
 
 {#snippet actionButton(a: CardAction)}
@@ -73,13 +80,13 @@
 	</Button>
 {/snippet}
 
-<!-- Power at the far left, light and advanced control at the far right; what the print needs fills the middle. -->
-<div class="flex items-center gap-1.5 px-4 py-3 @min-[360px]:gap-2">
+<!-- Power at the far left, light and advanced control at the far right; what the print needs sits next to it. -->
+<div class="control-row flex items-center px-4 py-3">
 	{#if power}
 		<Button
-			variant="outline"
+			variant="ghost"
 			size="icon"
-			class="relative size-9 shrink-0 rounded-sm {powerState === 'on' ? 'border-success/60 bg-success/10' : ''} {autoOff ? 'animate-pulse border-warning/70' : ''} {powerLocked ? 'cursor-not-allowed opacity-50' : ''}"
+			class="relative size-9 shrink-0 rounded-sm {powerState === 'on' ? 'bg-success/15' : ''} {autoOff ? 'animate-pulse bg-warning/15' : ''} {powerLocked ? 'cursor-not-allowed opacity-50' : ''}"
 			aria-disabled={powerLocked}
 			aria-label="{power.label || 'Power'}: {powerHint}"
 			aria-pressed={powerState === 'on' ? true : powerState === 'off' ? false : 'mixed'}
@@ -92,14 +99,14 @@
 	{/if}
 
 	{#if printing}
-		<Button variant="secondary" class={wide} onclick={() => live.action(p.id, 'pause')}><Pause />Pause</Button>
+		<Button variant="secondary" class={standard} onclick={() => live.action(p.id, 'pause')}><Pause /><span class="@max-[739px]:sr-only">Pause</span></Button>
 	{:else if paused}
-		<Button class={wide} onclick={() => live.action(p.id, 'resume')}><Play />Resume</Button>
+		<Button class={standard} onclick={() => live.action(p.id, 'resume')}><Play /><span class="@max-[739px]:sr-only">Resume</span></Button>
 	{/if}
 
 	{#if printing || paused}
 		<AlertDialog.Root bind:open={confirmStop}>
-			<AlertDialog.Trigger class={buttonVariants({ variant: 'destructive', class: wide })}><Square />Stop</AlertDialog.Trigger>
+			<AlertDialog.Trigger class={buttonVariants({ variant: 'destructive', class: standard })}><Square /><span class="@max-[739px]:sr-only">Stop</span></AlertDialog.Trigger>
 			<AlertDialog.Content>
 				<AlertDialog.Header>
 					<AlertDialog.Title>Stop the print on {p.name}?</AlertDialog.Title>
@@ -117,37 +124,52 @@
 	{/if}
 
 	{#if !isActive(p)}
-		<Button variant="secondary" class={wide} disabled={!p.connected} onclick={() => live.openFiles(p.id)}><FolderOpen />Print a file</Button>
+		<Button class={standard} disabled={!p.connected} onclick={() => live.openFiles(p.id)}><FolderOpen /><span class="@max-[739px]:sr-only">Print a file</span></Button>
 	{:else if !printing && !paused}
 		<div class="flex-1"></div>
 	{/if}
 
-	{#if p.supports_light !== false}
-		<Button
-			variant="ghost"
-			size="icon"
-			class="size-9 shrink-0 rounded-sm {lightOn ? 'bg-warning/15' : ''}"
-			disabled={!p.connected}
-			aria-pressed={lightOn}
-			aria-label={lightOn ? 'Light on' : 'Light off'}
-			title={lightOn ? 'Light on' : 'Light off'}
-			onclick={() => live.action(p.id, lightOn ? 'light_off' : 'light_on')}
-		>
-			<Lightbulb class="size-4 {lightOn ? 'text-warning' : 'text-muted-foreground'}" />
-		</Button>
+	{#if printing || paused}
+		<Select.Root type="single" value={shownMode ? String(shownMode[0]) : ''} onValueChange={pickSpeed} disabled={!p.connected}>
+			<Select.Trigger class="shrink-0 gap-1 rounded-sm border-transparent bg-transparent px-2 tabular-nums shadow-none hover:bg-muted dark:bg-transparent dark:hover:bg-muted/50 {pct != null && pct !== 100 ? 'bg-primary/10 text-primary-ink hover:bg-primary/15' : 'text-muted-foreground'}"
+				aria-label="Print speed" title={speedTitle}>
+				<Gauge class="size-4" />
+				<span>{pct == null ? '—' : `${pct}%`}</span>
+			</Select.Trigger>
+			<Select.Content align="end">
+				{#each SPEED_MODES as [value, label] (value)}<Select.Item value={String(value)} label="{label} {value}%">{label} {value}%</Select.Item>{/each}
+			</Select.Content>
+		</Select.Root>
 	{/if}
 
-	{#if live.controlAvailable(p)}
-		<Button variant="ghost" size="icon" class="size-9 shrink-0 rounded-sm" disabled={!p.connected} title="Advanced control" aria-label="Advanced control" onclick={() => (live.controlFor = p.id)}>
-			<SlidersHorizontal class="size-4" />
-		</Button>
-	{/if}
+	<div class="ml-auto flex shrink-0 items-center gap-1.5 @min-[360px]:gap-2">
+		{#if p.supports_light !== false}
+			<Button
+				variant="ghost"
+				size="icon"
+				class="size-9 shrink-0 rounded-sm {lightOn ? 'bg-warning/15' : ''}"
+				disabled={!p.connected}
+				aria-pressed={lightOn}
+				aria-label={lightOn ? 'Light on' : 'Light off'}
+				title={lightOn ? 'Light on' : 'Light off'}
+				onclick={() => live.action(p.id, lightOn ? 'light_off' : 'light_on')}
+			>
+				<Lightbulb class="size-4 {lightOn ? 'text-warning' : 'text-muted-foreground'}" />
+			</Button>
+		{/if}
+
+		{#if live.controlAvailable(p)}
+			<Button variant="ghost" size="icon" class="size-9 shrink-0 rounded-sm" disabled={!p.connected} title="Advanced control" aria-label="Advanced control" onclick={() => (live.controlFor = p.id)}>
+				<SlidersHorizontal class="size-4" />
+			</Button>
+		{/if}
+	</div>
 </div>
 
 {@render children?.()}
 
 {#if pluginActions.length}
-	<div class="border-t px-4 py-2.5">
+	<div class="border-t px-4 py-2">
 		<div class="plugin-actions-wide flex flex-wrap items-center gap-1.5">
 			{#each pluginActions as a (a.item.plugin_id + '/' + a.data.action)}
 				{@render actionButton(a)}
@@ -178,29 +200,24 @@
 {/if}
 
 {#if webhooks.length}
-	<div class="flex flex-wrap gap-1.5 border-t px-4 py-2.5">
+	<div class="flex flex-wrap gap-1.5 border-t px-4 py-2">
 		{#each webhooks as b (b.id)}
 			<Button variant="secondary" size="sm" class="rounded-sm" title={b.confirm ? 'Asks for confirmation' : undefined} onclick={() => live.runButton(b.id, p.id)}>{b.label}</Button>
 		{/each}
 	</div>
 {/if}
 
-{#if printing || paused}
-	<div class="flex items-center gap-2 border-t px-4 py-2.5">
-		<span class="text-muted-foreground flex-1 text-xs">Speed</span>
-		{#if realSpeed != null}<span class="text-muted-foreground text-xs tabular-nums" title="The last move's speed times the speed factor">{realSpeed} mm/s</span>{/if}
-		<Select.Root type="single" value={shownMode ? String(shownMode[0]) : ''} onValueChange={pickSpeed} disabled={!p.connected}>
-			<Select.Trigger class="rounded-sm tabular-nums" aria-label="Print speed">
-				{#if shownMode}{shownMode[1]} {shownMode[0]}%{:else}{pct == null ? '—' : `${pct}%`}{/if}
-			</Select.Trigger>
-			<Select.Content align="end">
-				{#each SPEED_MODES as [value, label] (value)}<Select.Item value={String(value)} label="{label} {value}%">{label} {value}%</Select.Item>{/each}
-			</Select.Content>
-		</Select.Root>
-	</div>
-{/if}
-
 <style>
+	.control-row {
+		gap: 0.5rem;
+	}
+
+	@container (max-width: 739px) {
+		.control-row {
+			gap: 0.25rem;
+		}
+	}
+
 	.plugin-actions-compact {
 		display: none;
 		align-items: center;

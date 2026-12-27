@@ -22,11 +22,44 @@ const before = (s: string, a: string, b: string) => {
 };
 
 describe('the printer card', () => {
-	it('puts the print on the picture and the controls right under it', () => {
+	it('puts the filename at the top of the picture, percentage at the bottom, layers under the controls', () => {
 		const s = text();
-		before(s, 'hook.gcode', 'Layer 51 / 120');
-		before(s, 'Layer 51 / 120', 'Pause');
-		before(s, 'Stop', '41m elapsed');
+		before(s, 'hook.gcode', 'CC2');
+		before(s, 'CC2', '42%');
+		before(s, '42%', 'Pause');
+		before(s, 'Stop', 'Layer 51 / 120');
+		expect(s).toContain('Done ~');
+		expect(s).toContain('12.4 / 31.0 g');
+		expect(s).not.toContain('No active print');
+	});
+
+	it('puts the header pills on the picture, not in the status bar', () => {
+		const s = text({ firmware_tested: false, firmware_version: '2.5.1' });
+		before(s, 'fw 2.5.1 untested', 'Pause');
+	});
+
+	it('shows fan speeds subtly when the printer reports fans', () => {
+		const body = render(PrinterCard, {
+			props: {
+				p: printer({
+					capabilities: ['fan_part', 'fan_aux', 'fan_chamber'],
+					fan_part: 100, fan_aux: 0, fan_chamber: null
+				}),
+				spools: []
+			}
+		}).body;
+		expect(body).toContain('Fans');
+		expect(body).toContain('>100%<');
+		expect(body).toContain('>0%<');
+		expect(body).toContain('>—<');
+		const idle = render(PrinterCard, { props: { p: printer(), spools: [] } }).body;
+		expect(idle).not.toContain('>Fans<');
+	});
+
+	it('keeps the percentage static and offers a clickable time readout while printing', () => {
+		const body = render(PrinterCard, { props: { p: printer(), spools: [] } }).body;
+		expect(body).toContain('aria-label="Print time display: Showing finish time · click for elapsed"');
+		expect(body).toContain('>42%<');
 	});
 
 	it('puts every message under the controls, so they keep their place', () => {
@@ -37,7 +70,7 @@ describe('the printer card', () => {
 		before(text({ standalone_fault: { message: 'Fan stuck', code: 5 } }), 'Stop', 'Fan stuck');
 	});
 
-	it('lists the next two events of the file under the controls', () => {
+	it('lists only the next event of the file, inline with the other facts', () => {
 		const s = text({
 			gcode_events: [
 				{ kind: 'pause', layer: 79, pct: 67 },
@@ -45,8 +78,9 @@ describe('the printer card', () => {
 				{ kind: 'pause', layer: 109, pct: 91 }
 			]
 		});
-		before(s, 'Stop', 'Pause at layer 80');
-		expect(s).toContain('Filament change to PETG at layer 100');
+		before(s, 'Stop', 'Layer 51 / 120');
+		before(s, 'Layer 51 / 120', 'Pause at layer 80');
+		expect(s).not.toContain('Filament change to PETG');
 		expect(s).not.toContain('layer 110');
 	});
 
@@ -64,5 +98,29 @@ describe('the printer card', () => {
 	it('announces nothing to come once the print has ended', () => {
 		const ended = text({ state: 'error', gcode_events: [{ kind: 'pause', layer: 79, pct: 67 }] });
 		expect(ended).not.toContain('Pause at layer 80 ·');
+	});
+
+	it('shows the print speed as a compact percentage with the mode in its title', () => {
+		const body = render(PrinterCard, { props: { p: printer({ speed_factor: 100 }), spools: [] } }).body;
+		expect(body).toContain('aria-label="Print speed"');
+		expect(body).toContain('title="Balanced · 100%"');
+	});
+
+	it('marks the active Canvas spool slot accessibly and distinctly', () => {
+		const canvas = {
+			active_tray: 0,
+			trays: [
+				{ id: 0, status: 2, material: 'PLA', name: null, brand: null, color: '#2F6FE4' },
+				{ id: 1, status: 1, material: 'PETG', name: null, brand: null, color: '#F26A21' }
+			]
+		};
+		const body = render(PrinterCard, {
+			props: { p: printer({ tray_slots: 2, canvas: canvas as Printer['canvas'] }), spools: [] }
+		}).body;
+		expect(body.match(/aria-current="true"/g)).toHaveLength(1);
+		expect(body).not.toContain('slot-active');
+		expect(body).toContain('stroke-primary');
+		expect(body).toContain('fill-primary-ink');
+		expect(body).toContain('Active slot.');
 	});
 });
