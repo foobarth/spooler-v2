@@ -461,7 +461,7 @@
 		height: 10px;
 		translate: -50% 0;
 		border-radius: 2px;
-		box-shadow: 0 0 0 1.5px var(--background), 0 0 0 2.75px color-mix(in oklch, var(--foreground) 65%, transparent);
+		box-shadow: 0 0 0 1.5px var(--background);
 	}
 
 	.tick-colour {

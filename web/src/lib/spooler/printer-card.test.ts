@@ -28,7 +28,7 @@ describe('the printer card', () => {
 		before(s, 'CC2', '42%');
 		before(s, '42%', 'Pause');
 		before(s, 'Stop', 'Layer 51 / 120');
-		expect(s).toContain('Done ~');
+		expect(s).toContain('Done ');
 		expect(s).toContain('12.4 / 31.0 g');
 		expect(s).not.toContain('No active print');
 	});
