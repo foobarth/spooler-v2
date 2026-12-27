@@ -38,6 +38,12 @@ describe('the printer card', () => {
 		before(s, 'fw 2.5.1 untested', 'Pause');
 	});
 
+	it('shows unknown temperatures as a bare dash, without a degree sign', () => {
+		const s = text({ connected: false, nozzle_temp: null, bed_temp: null, chamber_temp: null });
+		expect(s).not.toContain('—°');
+		expect(s).toContain('—');
+	});
+
 	it('shows fan speeds subtly when the printer reports fans', () => {
 		const body = render(PrinterCard, {
 			props: {

@@ -6,7 +6,7 @@
 	import Controls from './Controls.svelte';
 	import PluginItem from './PluginItem.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
-	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Bug, CirclePause, Palette } from '@lucide/svelte';
+	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { Printer, Spool } from './models';
 	import { live } from './live.svelte';
@@ -104,7 +104,6 @@
 	const cycleTime = () => {
 		timeView = timeView === 'eta' ? 'elapsed' : timeView === 'elapsed' ? 'left' : 'eta';
 	};
-	const lastLine = $derived(last ? [last.result, last.when, last.elapsed].filter(Boolean).join(' · ') : '');
 	// Every pill on the picture shares one shape and solid tone: a 15 % tint would let a bright picture through.
 	const PILL_TONE: Record<string, string> = {
 		info: 'bg-info text-background hover:bg-info/80',
@@ -201,8 +200,19 @@
 					<div class="fact">finish time updates when the print resumes</div>
 				{/if}
 			</li>
-		{:else if last && (last.layers || last.filament)}
+		{:else if last}
 			<li class="facts text-muted-foreground">
+				<div class="fact fact-file" title="Last: {last.filename}">
+					<CalendarClock class="size-4" />
+					<span class="sr-only">Last print: </span>
+					<span class="file-name">{last.filename}</span>
+				</div>
+				{#if last.result || last.when || last.elapsed}
+					<div class="fact">
+						<Clock class="size-4" />
+						<span>{[last.result, last.when, last.elapsed].filter(Boolean).join(', ')}</span>
+					</div>
+				{/if}
 				{#if last.layers}
 					<div class="fact" title="Layer {last.layers}">
 						<Layers class="size-4" /><span class="tabular-nums">{last.layers}</span>
@@ -257,8 +267,8 @@
 				{#if showsCamera}
 					<img src={camShown} alt="Camera of {p.name}" class="absolute inset-0 -z-10 size-full scale-[1.01] object-cover" onerror={() => (camFailed = true)} />
 				{/if}
-				<div class="flex items-start gap-2 bg-linear-to-b from-black/80 via-black/65 to-transparent px-4 pt-2.5 pb-6">
-					<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+				<div class="flex flex-wrap items-start gap-x-2 gap-y-1.5 bg-linear-to-b from-black/80 via-black/65 to-transparent px-4 pt-2.5 pb-6">
+					<div class="camera-title flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
 						{#if shown}
 							<Card.Title class="line-clamp-2 text-base! font-semibold break-words @max-[559px]:text-sm!" title={p.filename}>{p.filename || 'Print'}</Card.Title>
 							<div class="text-foreground/75 line-clamp-1 text-xs break-words" title={p.name}>{p.name}</div>
@@ -266,7 +276,7 @@
 							<Card.Title class="line-clamp-2 text-base! font-semibold break-words @max-[559px]:text-sm!" title={p.name}>{p.name}</Card.Title>
 						{/if}
 					</div>
-					<div class="mt-1 flex max-w-[65%] shrink-0 flex-wrap items-center justify-end gap-1.5 text-xs">
+					<div class="mt-1 ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
 						<Badge variant="ghost" class={pill}>{badgeText(p)}</Badge>
 						{#if capturing}
 							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics."><Bug />Capturing</Badge>
@@ -301,7 +311,7 @@
 				</div>
 
 				{#if shown}
-					<div class="flex items-center justify-between gap-3 px-4 pt-6 pb-1.5 text-base tabular-nums @max-[559px]:text-sm">
+					<div class="camera-readout flex items-center justify-between gap-3 px-4 pt-6 pb-1.5 text-base tabular-nums @max-[559px]:text-sm">
 						<span class="font-bold">{pct}%</span>
 						{#if active}
 							<button
@@ -326,11 +336,6 @@
 								<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
 							{/if}
 						{/each}
-					</div>
-				{:else if last}
-					<div class="bg-linear-to-t from-black/85 via-black/75 to-transparent px-4 pt-8 pb-3">
-						<div class="line-clamp-2 text-sm break-words" title={last.filename}>Last: {last.filename}</div>
-						<div class="text-foreground/90 text-xs tabular-nums">{lastLine}</div>
 					</div>
 				{/if}
 			</div>
@@ -366,7 +371,7 @@
 							<Reel pct={single.pct} color={single.color} label="1" size={reelSize} />
 							<div class="min-w-0 text-xs leading-tight">
 								<div class="font-semibold break-words">
-									{single.material} · {#if single.estimated}<span aria-hidden="true">≈ </span><span class="sr-only">about </span>{/if}{single.grams} g / {single.total} g
+									{single.material} · <span class="whitespace-nowrap">{#if single.estimated}<span aria-hidden="true">≈ </span><span class="sr-only">about </span>{/if}{single.grams} g / {single.total} g</span>
 									{#if single.none}<Badge variant="secondary" class="ml-1 h-4 bg-danger/20 px-1.5 text-3xs text-danger">Empty</Badge>
 									{:else if single.low}<Badge variant="secondary" class="ml-1 h-4 bg-warning/20 px-1.5 text-3xs text-warning">Low</Badge>{/if}
 								</div>
@@ -391,7 +396,7 @@
 						{@const h = heat(t)}
 						<div class="min-w-0 {i === temps.length - 1 ? 'text-right' : ''}">
 							<div class="text-muted-foreground text-3xs font-medium tracking-wide uppercase">{t.label}</div>
-							<div class="text-lg leading-tight font-semibold tabular-nums {h.tone}">{p.connected && t.now != null ? Math.round(t.now) : '—'}°</div>
+							<div class="text-lg leading-tight font-semibold tabular-nums {h.tone}">{p.connected && t.now != null ? `${Math.round(t.now)}°` : '—'}</div>
 							<div class="text-muted-foreground text-2xs">{h.note}</div>
 						</div>
 					{/each}
@@ -443,6 +448,11 @@
 		aspect-ratio: 4 / 3;
 	}
 
+	.picture .camera-title,
+	.picture .camera-readout {
+		text-shadow: 0 1px 2px color-mix(in oklch, var(--background) 70%, transparent);
+	}
+
 	/* A planned event on the progress bar: taller than the bar, with a dark edge on any colour. */
 	.tick {
 		position: absolute;
@@ -451,7 +461,7 @@
 		height: 10px;
 		translate: -50% 0;
 		border-radius: 2px;
-		box-shadow: 0 0 0 1.5px var(--background);
+		box-shadow: 0 0 0 1.5px var(--background), 0 0 0 2.75px color-mix(in oklch, var(--foreground) 65%, transparent);
 	}
 
 	.tick-colour {
@@ -490,6 +500,22 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.25rem;
+		white-space: nowrap;
+	}
+
+	.lines > :global(li > .fact-file) {
+		flex-shrink: 1;
+		min-width: 0;
+	}
+
+	.fact-file > :global(svg) {
+		flex-shrink: 0;
+	}
+
+	.fact-file .file-name {
+		overflow: hidden;
+		min-width: 0;
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
