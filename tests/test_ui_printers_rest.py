@@ -620,6 +620,33 @@ async def test_api_v1_proxy_and_its_body_and_feature_gates(client, monkeypatch):
     assert len(calls) == before
 
 
+@pytest.mark.parametrize("prefix", ["/api/spoolman/api/v1", "/api/v1"])
+@pytest.mark.parametrize("method, path", [("POST", "/spool"), ("PATCH", "/spool/1"), ("DELETE", "/spool/1")])
+async def test_changing_spoolman_needs_filament_manage(client, monkeypatch, prefix, method, path):
+    reached = []
+
+    def fake(verb, sm_path, body=None):
+        reached.append((verb, sm_path))
+        return api_models.json_response({})
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_sync", fake)
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui_sync", fake)
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    for role in ("family", "viewer", "operator"):
+        users.create_user(f"a-{role}", "secret1", role)
+        r = await client.request(method, prefix + path, json={"remaining_weight": 1},
+                                 headers={"Cookie": _cookie(_session(f"a-{role}"))})
+        assert r.status_code == 403, role
+        assert r.json() == {"error": "forbidden", "need": "filament.manage"}
+    assert reached == []
+    keeper = _role_user("keeper", ["view", "filament.manage"])
+    r = await client.request(method, prefix + path, json={"remaining_weight": 1},
+                             headers={"Cookie": keeper})
+    assert r.status_code == 200 and reached == [(method, "/api/v1" + path)]
+    viewer = _cookie(_session("a-viewer"))
+    r = await client.get(prefix + "/spool", headers={"Cookie": viewer})
+    assert r.status_code == 200 and reached[-1] == ("GET", "/api/v1/spool")
+
+
 async def test_api_spoolman_proxy_routes_and_invalid_path(client, monkeypatch, two_printers):
     calls = []
     real_api = http_ui_printers._proxy_spoolman_sync

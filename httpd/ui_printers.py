@@ -36,6 +36,7 @@ import persistence
 import state
 import uploads
 import users
+from httpd.ui_reports import FILAMENT_MANAGE
 from spoolman import get_spoolman_url, spoolman_auth_header
 
 log = logging.getLogger(__name__)
@@ -647,6 +648,13 @@ async def _handle_spoolman_ui(request: Request) -> Response:
     return await _proxy_spoolman_ui("GET", sm_path or "/")
 
 
+async def _spoolman_write_gate(request: Request, method: str) -> Response | None:
+    """Every signed-in user may read Spoolman; changing it is filament management."""
+    if method == "GET":
+        return None
+    return await _require(request, FILAMENT_MANAGE)
+
+
 async def _handle_api_v1_proxy(request: Request) -> Response:
     err = _check_auth(request)
     if err is not None:
@@ -654,6 +662,9 @@ async def _handle_api_v1_proxy(request: Request) -> Response:
     if not proxy_spoolman_enabled():
         return _json({"error": "Not found"}, 404)
     method = request.method.upper()
+    err = await _spoolman_write_gate(request, method)
+    if err is not None:
+        return err
     body = None
     if method in ("POST", "PATCH"):
         body, err = await _read_proxy_body(request)
@@ -667,6 +678,9 @@ async def _handle_spoolman_proxy(request: Request) -> Response:
     if err is not None:
         return err
     method = request.method.upper()
+    err = await _spoolman_write_gate(request, method)
+    if err is not None:
+        return err
     body = None
     if method in ("POST", "PATCH"):
         body, err = await _read_proxy_body(request)

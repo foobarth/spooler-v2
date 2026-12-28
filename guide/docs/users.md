@@ -38,7 +38,7 @@ Change Operator, Viewer and Family to fit, or make your own roles by ticking per
 | Control the printer | pause, resume, stop, light and speed |
 | Run webhook buttons on printers | use the [buttons](integrations.md#webhook-buttons) |
 | Advanced control | heaters, fans, axes, homing, levelling and calibration |
-| Manage filament / Spoolman ledger | link spools, handle the ledger |
+| Manage filament / Spoolman ledger | add, edit, remove and link spools, handle the ledger |
 | Change settings, features, integrations and notifications | change settings |
 | Add, rename and remove printers and change their address | manage printers |
 | Set up own notification channels | get **My channels** (see [Notifications](notifications.md#per-person)) |

@@ -21,6 +21,8 @@ You can switch the whole integration off under **Settings → Features → Spool
 - **Add spool** adds one: brand, material, colour and colour name, weight, density and diameter. A barcode (EAN) can be scanned with the phone's camera or typed in, and fills in what it knows.
 - The **Spoolman** button opens Spoolman's own interface for everything else.
 
+Everyone who can sign in sees the spools. Adding, removing and linking spools, and handling [the ledger](#the-ledger), need the permission **Manage filament / Spoolman ledger**. Of the built-in roles only Admin has it by default; an Admin can tick it for the others (see [Users and roles](users.md)).
+
 **Filament catalogue import** (under **Settings → Services and data**) imports a brand's filament types from SpoolmanDB, so you don't have to type them. Elegoo is preselected.
 
 ![The Spools page: spools stacked by brand, material and colour, with search, filters and where each spool is](/img/spools.png)
