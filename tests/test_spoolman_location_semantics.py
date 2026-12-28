@@ -65,6 +65,20 @@ def test_density_still_uses_the_location_on_a_single_spool_printer(monkeypatch):
     assert "/api/v1/spool?location=Elli" in urlopen.call_args.args[0].full_url
 
 
+def test_spool_filament_info_reads_the_cached_inventory(monkeypatch):
+    monkeypatch.setattr(spoolman, "_spool_snapshot",
+                        {6: {"material": "PETG", "vendor": "Elegoo"}})
+    assert spoolman.spool_filament_info(6) == {"material": "PETG", "vendor": "Elegoo"}
+    assert spoolman.spool_filament_info(99) == {}
+
+
+def test_spool_filament_info_falls_back_to_the_cached_index(monkeypatch):
+    monkeypatch.setattr(spoolman, "_spool_snapshot", {})
+    monkeypatch.setattr(spoolman, "_spool_index_cache",
+                        (1.0, {6: {"material": "PLA", "vendor": "CaiLab"}}))
+    assert spoolman.spool_filament_info(6) == {"material": "PLA", "vendor": "CaiLab"}
+
+
 # ── release: only when the spool is still at this printer ────────────────────
 
 def test_release_clears_a_spool_that_is_still_at_the_printer(monkeypatch):

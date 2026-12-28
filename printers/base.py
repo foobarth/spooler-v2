@@ -50,7 +50,7 @@ from printaccount import (
     PrintAccounting, PrintFinishingError, begin_finish, begin_finish_from_store,
     clear_active, load_active, save_active_data,
 )
-from spoolman import get_spool_density, last_spool_info, spoolman_set_location
+from spoolman import get_spool_density, last_spool_info, spool_filament_info, spoolman_set_location
 
 log = logging.getLogger(__name__)
 
@@ -1222,6 +1222,19 @@ class PrinterConnection:
         spool_id = info.get("spool_id") if info.get("status") == "found" else None
         self._remember_density(spool_id, density)
 
+    def _history_filament_info(self, used: list[dict]) -> tuple[str | None, str | None]:
+        """Material and vendor for a finished print: from the spool that fed
+        most of it, read from the cached Spoolman inventory. Falls back to the
+        last density lookup when the print used no resolved spool or the spool
+        isn't in the inventory. The live active tray is not reliable at print
+        end: the CC2 clears it before it reports the print complete."""
+        for spool in sorted(used, key=lambda s: float(s.get("g") or 0), reverse=True):
+            meta = spool_filament_info(spool.get("id"))
+            if meta:
+                return meta.get("material"), meta.get("vendor")
+        info = last_spool_info(self.id)
+        return info.get("material"), info.get("vendor")
+
     def _fill_last_estimate(self, filename: str, meta: dict) -> None:
         """The print of `filename` that just ended here was saved without the
         slicer's estimate, which Stats measures it against (#157): add it."""
@@ -2136,11 +2149,11 @@ class PrinterConnection:
                     "started_at":   (time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(saved.started_at))
                                      if saved.started_at else None),
                 }
-                info = last_spool_info(self.id)
-                if info.get("material"):
-                    entry["material"] = info["material"]
-                if info.get("vendor"):
-                    entry["vendor"] = info["vendor"]
+                material, vendor = self._history_filament_info(used)
+                if material:
+                    entry["material"] = material
+                if vendor:
+                    entry["vendor"] = vendor
                 # A crash between the append and clear_active() leaves this entry in
                 # place; the retry must not append the same print twice. Its
                 # deductions may still be missing, so they are attached to it.
@@ -3004,16 +3017,16 @@ class PrinterConnection:
                     if self._max_total_layer > 0:
                         entry["total_layers"]  = self._max_total_layer
                         entry["current_layer"] = max(self._max_current_layer, self._max_total_layer if completed else 0)
-                    info = last_spool_info(self.id)
-                    if info.get("material"):
-                        entry["material"] = info["material"]
-                    if info.get("vendor"):
-                        entry["vendor"] = info["vendor"]
                     # The filament figures are settled now, so the history row and its
                     # ledger entries are written in one transaction below.
                     used, deductions = await self._deductions(acct, per, density)
                     if used:
                         entry["spools"] = used
+                    material, vendor = self._history_filament_info(used)
+                    if material:
+                        entry["material"] = material
+                    if vendor:
+                        entry["vendor"] = vendor
                     pending_finish = {
                         "entry": entry, "deductions": deductions, "print_time": print_time,
                         "filament_mm": filament_mm, "filament_g": filament_g,
