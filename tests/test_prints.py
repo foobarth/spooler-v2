@@ -1,5 +1,6 @@
 """The print registry seam: one record for the running print and the history."""
 
+import json
 import sqlite3
 import threading
 import time
@@ -423,7 +424,7 @@ def test_repair_backs_up_the_store_before_the_first_write(tmp_path):
     assert len(copies) == 1
     with sqlite3.connect(copies[0]) as conn:
         (data,) = conn.execute("SELECT data FROM prints WHERE id = 'e1'").fetchone()
-    assert "042" not in data                 # the copy predates the repair
+    assert json.loads(data).get("reference") != "042"   # the copy predates the repair
 
 
 def test_repair_does_not_run_when_the_backup_fails(tmp_path, monkeypatch):
