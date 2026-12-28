@@ -1099,6 +1099,18 @@ def test_model_hints_come_from_registered_driver_metadata(cc1_plugin, cc2_plugin
     assert hints["cc2"] == ("centauri carbon 2",)
 
 
+def test_model_hints_include_disabled_bundled_drivers(cc1_plugin, monkeypatch):
+    """Only CC1 is enabled; the disabled CC2 manifest still prevents a CC2
+    file from matching the shorter CC1 hint."""
+    import plugins.host as plugin_host
+    monkeypatch.setattr(plugin_host, "host", cc1_plugin)
+    hints = job_queue._model_hints()
+    assert hints["cc1"] == ("centauri carbon",)
+    assert hints["cc2"] == ("centauri carbon 2",)
+    assert job_queue._model_matches("Elegoo Centauri Carbon 2", "cc1") is False
+    assert job_queue.family_of_model("Elegoo Centauri Carbon 2") == "cc2"
+
+
 def test_job_matching_filters_by_printer_id_and_type():
     p1 = FakePrinter("p1", printer_type="cc2")
     assert job_queue._matches({"printer_id": "p1", "printer_type": None, "gcode_printer_model": None}, p1)

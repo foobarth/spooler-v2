@@ -466,6 +466,30 @@ async def test_upgrade_auto_enables_only_bundled_cc1_for_saved_cc1_printer(tmp_p
         await h.discard(plugin_id)
 
 
+async def test_upgrade_auto_enables_cc1_for_a_legacy_printer_without_a_type(tmp_path):
+    import shutil
+
+    from printers import registry
+
+    plugin_id = "spooler.printer.elegoo.cc1"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    legacy = _saved_printer(ptype="cc1")
+    del legacy["printer_type"]
+    persistence.PRINTERS_FILE.write_text(json.dumps([legacy]))
+
+    h = make_host(user, bundled)
+    try:
+        assert await h.load_all() == [plugin_id]
+        assert registry.get("cc1") is not None
+        assert h.catalog_entry(plugin_id)["enabled"] is True
+        assert persistence.load_printers()[0]["printer_type"] == "cc1"
+    finally:
+        await h.discard(plugin_id)
+
+
 async def test_saved_cc1_printer_respects_explicitly_disabled_cc1_plugin(tmp_path):
     import shutil
 

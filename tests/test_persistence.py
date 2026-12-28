@@ -1,6 +1,7 @@
 """persistence.py — corrupt-file recovery and concurrent-write safety."""
 
 import concurrent.futures
+import json
 
 import persistence
 
@@ -17,6 +18,18 @@ def test_load_history_returns_empty_list_on_corrupt_json():
 def test_load_printers_returns_empty_list_on_corrupt_json():
     persistence.PRINTERS_FILE.write_text("not json at all")
     assert persistence.load_printers() == []
+
+
+def test_a_legacy_printer_without_a_type_loads_as_cc1():
+    persistence.PRINTERS_FILE.write_text(json.dumps([
+        {"id": "p1", "ip": "192.0.2.5", "name": "Old printer",
+         "access_code": "", "auto_light": False},
+        {"id": "p2", "ip": "192.0.2.6", "name": "New printer",
+         "printer_type": "moonraker", "access_code": "", "auto_light": False},
+    ]))
+    entries = persistence.load_printers()
+    assert entries[0]["printer_type"] == "cc1"
+    assert entries[1]["printer_type"] == "moonraker"
 
 
 def test_load_tray_map_returns_empty_dict_on_corrupt_json():
