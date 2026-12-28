@@ -447,6 +447,8 @@ class CC2Driver(PrinterDriver):
         self._unanswered          = 0  # requests sent since the printer last answered this client
         self._pending_thumb_fut: asyncio.Future | None = None
         self._pending_meta_fut:  asyncio.Future | None = None
+        self._pending_meta_filename: str | None = None
+        self._file_info_lock = asyncio.Lock()   # one file-details request at a time
         self._expected_filament_g    = 0.0  # from method 1046 at print start
         self._expected_print_time_s  = 0    # from method 1046 at print start
         # The printer has given a real time left during this print (#372).
@@ -810,24 +812,30 @@ class CC2Driver(PrinterDriver):
                     self._pending_thumb_fut.set_result(b64 if isinstance(b64, str) else None)
                 return
 
-            # File metadata response (method 1046)
+            # File metadata response (method 1046). Only a reply for the file
+            # asked for may settle a browser request or update the running
+            # print: another file's details can arrive while a print runs.
             if _method == 1046 and isinstance(inner, dict):
-                if self._pending_meta_fut and not self._pending_meta_fut.done():
+                filename = inner.get("filename")
+                if (self._pending_meta_fut and not self._pending_meta_fut.done()
+                        and isinstance(filename, str)
+                        and filename == self._pending_meta_filename):
                     self._pending_meta_fut.set_result(inner)
-                # Always store expected filament + duration for live tracking
-                fila_g = inner.get("total_filament_used")
-                if fila_g is not None and float(fila_g or 0) > 0:
-                    self._expected_filament_g = float(fila_g)
-                pt = inner.get("print_time")
-                if pt is not None and int(pt or 0) > 0:
-                    self._expected_print_time_s = int(pt)
-                ly = inner.get("layer")
-                if ly is not None and int(ly or 0) > 0:
-                    self._expected_total_layer = int(ly)
-                if self._expected_filament_g or self._expected_print_time_s:
-                    log.info(f"[Printer {self.name}] File metadata: "
-                          f"{self._expected_filament_g}g / {self._expected_print_time_s}s")
-                    log.debug(f"[Printer {self.name}] 1046 full response: {json.dumps(inner)[:600]}")
+                if (isinstance(filename, str) and filename
+                        and filename == self._meta_fetch_filename):
+                    fila_g = inner.get("total_filament_used")
+                    if fila_g is not None and float(fila_g or 0) > 0:
+                        self._expected_filament_g = float(fila_g)
+                    pt = inner.get("print_time")
+                    if pt is not None and int(pt or 0) > 0:
+                        self._expected_print_time_s = int(pt)
+                    ly = inner.get("layer")
+                    if ly is not None and int(ly or 0) > 0:
+                        self._expected_total_layer = int(ly)
+                    if self._expected_filament_g or self._expected_print_time_s:
+                        log.info(f"[Printer {self.name}] File metadata: "
+                              f"{self._expected_filament_g}g / {self._expected_print_time_s}s")
+                        log.debug(f"[Printer {self.name}] 1046 full response: {json.dumps(inner)[:600]}")
                 return
 
             source = inner if isinstance(inner, dict) else payload
@@ -923,35 +931,38 @@ class CC2Driver(PrinterDriver):
         """Fetch thumbnail (1045) + metadata (1046) via MQTT and broadcast file_info."""
         if not self._mqtt_registered:
             return
-        loop = asyncio.get_running_loop()
-        self._pending_thumb_fut = loop.create_future()
-        self._pending_meta_fut  = loop.create_future()
-        # The printer firmware reads the name from "file_name" for the thumbnail request and
-        # answers "file name is empty" otherwise; "filename" is what the detail request (1046) uses.
-        await self._send(1045, {"storage_media": "local", "file_name": filename, "filename": filename})
-        await self._send(1046, {"storage_media": "local", "filename": filename})
-        try:
-            results: tuple[object, ...] | list[object] = await asyncio.wait_for(
-                asyncio.gather(self._pending_thumb_fut, self._pending_meta_fut,
-                               return_exceptions=True),
-                timeout=10,
-            )
-        except TimeoutError:
-            results = [None, {}]
-        finally:
-            self._pending_thumb_fut = None
-            self._pending_meta_fut  = None
+        async with self._file_info_lock:
+            loop = asyncio.get_running_loop()
+            self._pending_thumb_fut = loop.create_future()
+            self._pending_meta_fut  = loop.create_future()
+            self._pending_meta_filename = filename
+            # The printer firmware reads the name from "file_name" for the thumbnail request and
+            # answers "file name is empty" otherwise; "filename" is what the detail request (1046) uses.
+            await self._send(1045, {"storage_media": "local", "file_name": filename, "filename": filename})
+            await self._send(1046, {"storage_media": "local", "filename": filename})
+            try:
+                results: tuple[object, ...] | list[object] = await asyncio.wait_for(
+                    asyncio.gather(self._pending_thumb_fut, self._pending_meta_fut,
+                                   return_exceptions=True),
+                    timeout=10,
+                )
+            except TimeoutError:
+                results = [None, {}]
+            finally:
+                self._pending_thumb_fut = None
+                self._pending_meta_fut  = None
+                self._pending_meta_filename = None
 
-        thumb_b64 = results[0] if isinstance(results[0], str) else None
-        meta      = results[1] if isinstance(results[1], dict) else {}
-        await self.host.file_info({
-            "filename":     filename,
-            "thumbnail_b64": thumb_b64,
-            "print_time":   meta.get("print_time"),
-            "layers":       meta.get("layer"),
-            "filament_g":   meta.get("total_filament_used"),
-            "color_map":    meta.get("color_map"),
-        })
+            thumb_b64 = results[0] if isinstance(results[0], str) else None
+            meta      = results[1] if isinstance(results[1], dict) else {}
+            await self.host.file_info({
+                "filename":     filename,
+                "thumbnail_b64": thumb_b64,
+                "print_time":   meta.get("print_time"),
+                "layers":       meta.get("layer"),
+                "filament_g":   meta.get("total_filament_used"),
+                "color_map":    meta.get("color_map"),
+            })
 
     def _active_error_codes(self) -> list:
         """Printer fault codes currently reported, in report order.
@@ -1431,7 +1442,22 @@ class CC2Driver(PrinterDriver):
         self._last_extruder           = 0.0
         self._expected_filament_g     = 0.0
         self._expected_print_time_s   = 0
+        self._expected_total_layer    = 0
         self._last_active_filament_mm = 0.0
+
+    def _request_live_meta(self, filename: str) -> None:
+        """Ask the printer for the file details the live print estimate uses.
+
+        One request per filename while a print runs; the guard is cleared when
+        the printer leaves printing/paused so a reprint asks again."""
+        if not filename or filename == self._meta_fetch_filename:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._meta_fetch_filename = filename
+        loop.create_task(self._send(1046, {"storage_media": "local", "filename": filename}))
 
     def forget_stale_temperatures(self) -> None:
         """After a long outage, drop the raw readings inside the deep-merged
@@ -1631,20 +1657,17 @@ class CC2Driver(PrinterDriver):
             self._last_extruder          = 0.0
             self._expected_filament_g    = 0.0
             self._expected_print_time_s  = 0
+            self._expected_total_layer   = 0
             self._last_active_filament_mm = 0.0
-            fname = self._current_filename
-            if fname and fname != self._meta_fetch_filename:
-                self._meta_fetch_filename = fname
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        self._send(1046, {"storage_media": "local", "filename": fname})
-                    )
-                except RuntimeError:
-                    pass
 
         if state_str:
             self._prev_state_str = state_str
+
+        if state_str in ("printing", "paused"):
+            self._request_live_meta(self._current_filename)
+        else:
+            # The print is over; the next one (even of the same file) asks again.
+            self._meta_fetch_filename = ""
 
         # CC2 MQTT never sends filament_used or reliable gcode_move.extruder.
         # Use time-progress × expected grams (from method 1046) instead.
