@@ -1,4 +1,4 @@
-"""transport.py — `/` serves the frontend (web/build); the old addresses redirect to it,
+"""httpd/transport.py — `/` serves the frontend (web/build); the old addresses redirect to it,
 and a checkout that has not built it says how to."""
 
 import asyncio

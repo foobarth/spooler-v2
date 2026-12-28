@@ -362,7 +362,7 @@ async def test_a_cc1_that_got_a_new_address_is_not_offered_as_a_new_printer(cc1_
     from types import SimpleNamespace
 
     import plugins.host as plugin_host
-    import ws_handler
+    from httpd import ws_handler
     module = cc1_plugin.plugins["spooler.printer.elegoo.cc1"].module
     monkeypatch.setattr(module, "_discover_udp", lambda timeout=3.0: [
         cc1_reply("192.0.2.99"), cc1_reply("192.0.2.42", MainboardID="MB42")])

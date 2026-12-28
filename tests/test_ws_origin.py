@@ -1,4 +1,4 @@
-"""ws_handler.browser_handler: a browser WebSocket from another site is refused.
+"""httpd.ws_handler.browser_handler: a browser WebSocket from another site is refused.
 
 Browsers always send Origin on a WebSocket handshake and a page cannot change it,
 so a page on another site can't open Spooler's socket and drive the printers

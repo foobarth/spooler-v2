@@ -112,6 +112,23 @@ async def test_a_forbidden_import_is_refused(plugins_root):
     assert "core only" in (h.plugins["example"].error or "")
 
 
+@pytest.mark.parametrize("statement", [
+    "import httpd",
+    "import httpd.common",
+    "from httpd import common",
+    "from httpd import ws_handler",
+    "from httpd.transport import create_app",
+])
+async def test_the_http_package_is_forbidden_to_plugins(plugins_root, statement):
+    make_plugin(plugins_root, entry=f"{statement}\n\ndef setup(core):\n    pass\n")
+    h = make_host(plugins_root)
+    await h.load_all()
+    loaded = h.plugins["example"]
+    assert loaded.state == host_mod.FAILED
+    assert "imports 'httpd" in (loaded.error or "")
+    assert "core only" in (loaded.error or "")
+
+
 async def test_plugins_load_in_the_order_their_requirements_ask_for(plugins_root):
     order = str(plugins_root / "order.txt")
     make_plugin(plugins_root, "alpha", version="1.0.0",
