@@ -903,10 +903,12 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._handle_requests_update()
             return
         if proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("PATCH", self.path, self._read_body())
+            if self._require("filament.manage"):
+                self._proxy_spoolman_ui("PATCH", self.path, self._read_body())
             return
         if self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("PATCH", self.path[len("/api/spoolman"):], self._read_body())
+            if self._require("filament.manage"):
+                self._proxy_spoolman("PATCH", self.path[len("/api/spoolman"):], self._read_body())
         else:
             self._json({"error": "Not found"}, 404)
 
@@ -965,10 +967,12 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             self._json({"ok": True} if ok else {"error": "No such key"}, 200 if ok else 404)
             return
         if proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("DELETE", self.path)
+            if self._require("filament.manage"):
+                self._proxy_spoolman_ui("DELETE", self.path)
             return
         if self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("DELETE", self.path[len("/api/spoolman"):], None)
+            if self._require("filament.manage"):
+                self._proxy_spoolman("DELETE", self.path[len("/api/spoolman"):], None)
         else:
             self._json({"error": "Not found"}, 404)
 
@@ -1062,9 +1066,11 @@ class SPHandler(ExternalRoutesMixin, ProxyMixin, AdminMixin, ForensicsMixin, Req
             if self._require("backup.manage"):
                 self._handle_restore()
         elif proxy_spoolman_enabled() and self.path.startswith("/api/v1/"):
-            self._proxy_spoolman_ui("POST", self.path, self._read_body())
+            if self._require("filament.manage"):
+                self._proxy_spoolman_ui("POST", self.path, self._read_body())
         elif self.path.startswith("/api/spoolman"):
-            self._proxy_spoolman("POST", self.path[len("/api/spoolman"):], self._read_body())
+            if self._require("filament.manage"):
+                self._proxy_spoolman("POST", self.path[len("/api/spoolman"):], self._read_body())
         elif self.path.startswith("/api/upload/"):
             if self._require("print.start"):
                 self._handle_upload()

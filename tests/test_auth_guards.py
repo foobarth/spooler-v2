@@ -1,8 +1,10 @@
 """I6: nothing that can act on the printers works while login is off, and the
 external API can never act on a printer, whatever its key allows."""
 
+import http.server
 import io
 import json
+import threading
 
 import pytest
 
@@ -10,6 +12,7 @@ import api_tokens
 import auth
 import features
 import http_handler
+import http_proxy
 import state
 from features import Feature, FeatureError
 
@@ -219,6 +222,54 @@ def test_posting_to_spoolman_needs_the_proxy_switched_on(monkeypatch):
                         lambda self, *a, **k: proxied.append(a))
     status, _ = _call("POST", "/api/v1/spool", body={"filament_id": 1})
     assert status == 404 and proxied == []
+
+
+@pytest.fixture
+def fake_spoolman(monkeypatch):
+    """A stand-in Spoolman that records every request that reaches it."""
+    reached = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _answer(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            reached.append((self.command, self.path))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+        do_GET = do_POST = do_PATCH = do_DELETE = _answer
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(http_proxy, "get_spoolman_url", lambda: f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(http_handler, "proxy_spoolman_enabled", lambda: True)
+    features.set_enabled("spoolman", True)
+    yield reached
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("prefix", ["/api/spoolman/api/v1", "/api/v1"])
+@pytest.mark.parametrize("method, path", [("POST", "/spool"), ("PATCH", "/spool/1"), ("DELETE", "/spool/1")])
+def test_changing_spoolman_needs_filament_manage(accounts, fake_spoolman, prefix, method, path):
+    accounts.create_role("filament", ["view", "filament.manage"])
+    accounts.create_user("keeper", "secret12", "filament")
+    for role in ("family", "viewer", "operator"):
+        accounts.create_user(f"a-{role}", "secret12", role)
+        status, body = _call_as(method, prefix + path, auth._create_session(f"a-{role}"), {"remaining_weight": 1})
+        assert (status, json.loads(body)["need"]) == (403, "filament.manage"), role
+    assert fake_spoolman == []
+    status, _ = _call_as(method, prefix + path, auth._create_session("keeper"), {"remaining_weight": 1})
+    assert status == 200 and fake_spoolman == [(method, "/api/v1" + path)]
+
+
+@pytest.mark.parametrize("prefix", ["/api/spoolman/api/v1", "/api/v1"])
+def test_reading_spools_stays_open_to_every_role(accounts, fake_spoolman, prefix):
+    status, _ = _call_as("GET", prefix + "/spool", auth._create_session("grandma"))
+    assert status == 200 and fake_spoolman == [("GET", "/api/v1/spool")]
 
 
 # ── backups need backup.manage; old sessions end with the account or password ──

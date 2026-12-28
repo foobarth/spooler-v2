@@ -17,6 +17,7 @@
 	const unsent = $derived(shown.filter((e) => ['pending', 'sending', 'failed'].includes(e.status)));
 	const checks = $derived(shown.filter((e) => e.check).length);
 	const grams = (e: LedgerItem) => (e.grams ?? 0).toFixed(1);
+	const canManage = $derived(live.perms.includes('filament.manage'));
 	const spoolText = (e: LedgerItem) => {
 		if (e.spool_id == null) return 'unknown spool';
 		const s = live.spools.find((x) => x.id === e.spool_id);
@@ -46,16 +47,18 @@
 			{#if e.check}<span class="text-warning text-xs">{e.check}</span>{/if}
 			{#if e.note}<span class="text-muted-foreground text-xs">{e.note}</span>{/if}
 		</div>
-		<div class="flex gap-1.5">
-			{#if e.status === 'pending' || e.status === 'failed'}
-				<Button size="sm" variant="secondary" onclick={() => act(e, 'retry')}>Try again now</Button>
-				<Button size="sm" variant="outline" onclick={() => act(e, 'discard')}>Discard</Button>
-			{:else if e.status === 'discarded'}
-				<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Dismiss</Button>
-			{:else if e.check}
-				<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Done in Spoolman</Button>
-			{/if}
-		</div>
+		{#if canManage}
+			<div class="flex gap-1.5">
+				{#if e.status === 'pending' || e.status === 'failed'}
+					<Button size="sm" variant="secondary" onclick={() => act(e, 'retry')}>Try again now</Button>
+					<Button size="sm" variant="outline" onclick={() => act(e, 'discard')}>Discard</Button>
+				{:else if e.status === 'discarded'}
+					<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Dismiss</Button>
+				{:else if e.check}
+					<Button size="sm" variant="secondary" onclick={() => act(e, 'discard')}>Done in Spoolman</Button>
+				{/if}
+			</div>
+		{/if}
 	</div>
 {/snippet}
 
