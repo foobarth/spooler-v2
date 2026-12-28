@@ -11,10 +11,10 @@ import pytest
 import api_tokens
 import auth
 import features
-import http_ui_printers
+from httpd import ui_printers as http_ui_printers
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 
 A, B = "a" * 32, "b" * 32

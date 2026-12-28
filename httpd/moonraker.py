@@ -22,7 +22,7 @@ from api_models import (
 )
 import api_tokens
 import features
-import http_common
+from httpd import common as http_common
 import job_queue
 import moonraker_host
 import printer_actions

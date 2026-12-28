@@ -9,7 +9,7 @@ import auth
 import state
 import tray_links
 import users
-import ws_handler
+from httpd import ws_handler
 from printers import make_printer
 
 

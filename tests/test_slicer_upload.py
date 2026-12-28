@@ -10,7 +10,7 @@ import features
 import job_queue
 import slicer_upload
 import state
-import transport
+from httpd import transport
 
 GCODE = b"; printer_model = Elegoo Centauri Carbon\n; filament_type = PETG\nG28\n" + b"G1 X1\n" * 5000
 

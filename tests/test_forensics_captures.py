@@ -22,8 +22,8 @@ def _asgi(monkeypatch, method, path, body=None, *, allowed=True, visible=None):
     import asyncio
 
     import httpx
-    import http_ui_forensics
-    import transport
+    from httpd import ui_forensics as http_ui_forensics
+    from httpd import transport
 
     async def fake_require(request, perm):
         if allowed and perm == "maintenance":

@@ -12,7 +12,7 @@ import pytest
 import auth
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 from plugins import data as plugin_data
 from plugins import host as host_mod

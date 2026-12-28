@@ -24,7 +24,7 @@ import features
 import notify
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 from notify import channel_settings, notifiers, user_channels
 from plugins import catalog as catalog_mod

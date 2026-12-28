@@ -69,7 +69,7 @@ from persistence import (DATA_DIR, acquire_instance_lock, cleanup_orphan_snapsho
                          open_store, release_instance_lock, version_channel)
 import printaccount
 import prints
-import transport
+from httpd import transport
 from printers import runtime as printer_runtime
 from notify.push import init_vapid
 

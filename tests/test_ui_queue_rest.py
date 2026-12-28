@@ -16,13 +16,13 @@ import pytest
 import api_models
 import auth
 import features
-import http_common
-import http_ui_queue
+from httpd import common as http_common
+from httpd import ui_queue as http_ui_queue
 import job_queue
 import planned
 import print_requests
 import state
-import transport
+from httpd import transport
 import uploads
 import users
 

@@ -53,7 +53,7 @@ def test_log_capture_keeps_lines_and_passes_through(capsys):
 def test_feature_registered_and_endpoint_gated(monkeypatch):
     import json
 
-    import http_ui_admin
+    from httpd import ui_admin as http_ui_admin
     assert features.FEATURES["report_problem"].default is True
     monkeypatch.setattr(features, "is_enabled", lambda key: False)
     response = http_ui_admin._feature_gate("report_problem")

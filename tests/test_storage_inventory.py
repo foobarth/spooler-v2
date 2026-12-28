@@ -307,7 +307,7 @@ def _request(method: str, path: str, cookie: str | None = None) -> tuple[int, by
     import asyncio
 
     import httpx
-    import transport
+    from httpd import transport
 
     headers = {"Content-Length": "0"}
     if cookie:
@@ -371,7 +371,7 @@ def test_storage_api_needs_login_maintenance_and_visible_printers(login_on, monk
 
 def test_storage_api_is_read_only_and_never_in_health(login_on, monkeypatch):
     import users
-    import transport
+    from httpd import transport
 
     _touch(tmp_path := persistence.DATA_DIR / "queue" / "job.gcode", 12, 1_000)
     _touch(persistence.DATA_DIR / "backups" / "b.zip", 34, 2_000)

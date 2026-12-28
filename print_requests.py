@@ -22,7 +22,7 @@ From outside
 ------------
 Someone without a login can ask too, from the request page (web/static/ask.html)
 or a web shop, through the external API with a key of the scope "requests"
-(http_external.py). They give a name and, if they like, an e-mail address,
+(httpd/external_api.py). They give a name and, if they like, an e-mail address,
 and get a link with the request's token: GET /api/public/requests/<token>
 shows where it is, with no login. The token is the only way in, so it is
 never shown in lists another requester can see.

@@ -247,7 +247,7 @@ def test_http_integrations_patch_can_swap_the_window(monkeypatch):
     import httpx
 
     import auth
-    import transport
+    from httpd import transport
     import users
 
     config.set("quiet_hours.start", "22:00")

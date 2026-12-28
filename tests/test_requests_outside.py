@@ -10,13 +10,13 @@ import pytest
 import api_tokens
 import auth
 import features
-import http_common
+from httpd import common as http_common
 import httpx
 import job_queue
 import notify
 import print_requests
 import state
-import transport
+from httpd import transport
 import users
 
 

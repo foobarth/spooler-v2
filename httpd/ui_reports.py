@@ -27,8 +27,8 @@ from api_models import (
 import auth
 import export
 import features
-import http_common
-import http_external
+from httpd import common as http_common
+from httpd import external as http_external
 import ledger
 import persistence
 import spoolman

@@ -296,7 +296,7 @@ import auth
 import features
 import state
 import users
-import ws_handler
+from httpd import ws_handler
 
 
 class _WS:

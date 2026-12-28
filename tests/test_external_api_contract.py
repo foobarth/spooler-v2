@@ -16,10 +16,10 @@ import pytest
 
 import api_tokens
 import features
-import http_external
+from httpd import external as http_external
 import persistence
 import state
-import transport
+from httpd import transport
 
 S, N, B, NULL = str, (int, float), bool, type(None)
 A, E = "a" * 32, "e" * 32          # a finished print with everything, a failed one with little

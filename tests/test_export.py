@@ -73,7 +73,7 @@ async def test_the_http_export_only_contains_visible_printers(monkeypatch):
     import httpx
 
     import auth
-    import transport
+    from httpd import transport
     import users
 
     persistence.append_history({"id": "a" * 32, "filename": "mine.gcode", "printer_id": "p1"})

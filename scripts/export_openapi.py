@@ -25,7 +25,7 @@ def build_spec() -> dict[str, Any]:
         os.environ["SPOOLER_WEB_DIR"] = str(Path(tmp) / "web")
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
-        import transport
+        from httpd import transport
         return transport.create_app().openapi()
 
 

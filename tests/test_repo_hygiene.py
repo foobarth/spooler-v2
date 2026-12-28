@@ -29,15 +29,6 @@ ROOT_MODULES = {
     "firmware.py",
     "forensics.py",
     "gcode.py",
-    "http_common.py",
-    "http_external.py",
-    "http_external_api.py",
-    "http_moonraker.py",
-    "http_ui_admin.py",
-    "http_ui_forensics.py",
-    "http_ui_printers.py",
-    "http_ui_queue.py",
-    "http_ui_reports.py",
     "idle_guard.py",
     "job_queue.py",
     "ledger.py",
@@ -67,13 +58,11 @@ ROOT_MODULES = {
     "storage_inventory.py",
     "store.py",
     "tray_links.py",
-    "transport.py",
     "update_check.py",
     "uploads.py",
     "users.py",
     "visibility.py",
     "warmup.py",
-    "ws_handler.py",
 }
 
 
@@ -128,7 +117,7 @@ def test_backend_modules_live_in_packages_not_the_root():
 
 def test_dockerfile_copies_every_backend_package():
     dockerfile = (ROOT / "Dockerfile").read_text()
-    for package in ("printers", "plugins", "power", "notify", "onboarding", "spooler_plugin"):
+    for package in ("printers", "plugins", "power", "notify", "onboarding", "spooler_plugin", "httpd"):
         assert f"COPY {package}/ {package}/" in dockerfile, package
 
 

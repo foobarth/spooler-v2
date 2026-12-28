@@ -191,7 +191,7 @@ def test_an_owned_key_queues_as_its_user_and_records_via():
 import asyncio
 import threading
 
-import http_common
+from httpd import common as http_common
 
 
 @pytest.fixture

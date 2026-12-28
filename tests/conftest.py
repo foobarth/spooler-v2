@@ -28,7 +28,7 @@ import service
 import spoolman
 import state
 import store
-import transport
+from httpd import transport
 from plugins import catalog as plugin_catalog
 
 

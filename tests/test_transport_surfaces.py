@@ -12,7 +12,7 @@ import api_tokens
 import features
 import persistence
 import state
-import transport
+from httpd import transport
 
 
 class _Printer:

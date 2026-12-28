@@ -74,7 +74,7 @@ def test_atomic_write_accepts_bytes(tmp_path):
 
 def test_feature_registered_and_endpoint_gated():
     assert features.FEATURES["print_snapshot"].requires == ("camera",)
-    import http_ui_printers
+    from httpd import ui_printers as http_ui_printers
     assert http_ui_printers._feature_gate("print_snapshot") is None
 
 

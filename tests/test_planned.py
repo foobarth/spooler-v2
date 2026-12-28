@@ -275,7 +275,7 @@ def _call(method, path, cookie=None, body=None, raw=None):
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
 
     async def go():
-        import transport
+        from httpd import transport
         app = transport.create_app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
@@ -355,7 +355,7 @@ def test_a_busy_offline_or_unknown_printer_or_a_bad_time_is_refused(http_world):
 
 
 def test_a_refused_body_gets_one_answer(http_world, monkeypatch):
-    import http_ui_queue
+    from httpd import ui_queue as http_ui_queue
     monkeypatch.setattr(http_ui_queue, "MAX_BODY", 10)
     status, data = _call("POST", "/api/planned/p1", http_world["kid"],
                          {"filename": "a.gcode", "start_at": _time.time() + 3600})

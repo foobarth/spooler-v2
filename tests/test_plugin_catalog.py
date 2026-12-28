@@ -16,7 +16,7 @@ import pytest
 import auth
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 from plugins import catalog as catalog_mod
 from plugins import host as host_mod
@@ -1244,7 +1244,7 @@ class _WS:
 
 async def _add_printer(ws, printer_type, ip="192.0.2.5", name="Shop printer",
                        access_code="secret"):
-    import ws_handler
+    from httpd import ws_handler
     await ws_handler.handle_browser_message(ws, json.dumps({
         "action": "add_printer", "ip": ip, "name": name,
         "printer_type": printer_type, "access_code": access_code}))
@@ -1261,7 +1261,7 @@ async def _cleanup_printers():
 
 async def test_add_printer_enables_the_chosen_disabled_driver_plugin(
         tmp_path, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     bundled, user = make_roots(tmp_path)
@@ -1305,7 +1305,7 @@ async def test_add_printer_enables_the_chosen_disabled_driver_plugin(
 async def test_add_printer_enables_the_bundled_prusalink_plugin(tmp_path, monkeypatch):
     import shutil
 
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     bundled = tmp_path / "bundled"
@@ -1363,7 +1363,7 @@ async def test_add_printer_enables_the_bundled_prusalink_plugin(tmp_path, monkey
 
 async def test_add_printer_enable_failure_leaves_no_printer_saved(
         tmp_path, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     bundled, user = make_roots(tmp_path)
@@ -1391,7 +1391,7 @@ async def test_add_printer_enable_failure_leaves_no_printer_saved(
 
 async def test_add_printer_keeps_existing_manual_type_behavior(
         tmp_path, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import registry
 
     import shutil

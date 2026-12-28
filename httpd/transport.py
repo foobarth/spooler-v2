@@ -36,14 +36,14 @@ from starlette.routing import Route
 
 import auth
 import diagnostics
-import http_common
-import http_external_api
-import http_moonraker
-import http_ui_admin
-import http_ui_forensics
-import http_ui_printers
-import http_ui_queue
-import http_ui_reports
+from httpd import common as http_common
+from httpd import external_api as http_external_api
+from httpd import moonraker as http_moonraker
+from httpd import ui_admin as http_ui_admin
+from httpd import ui_forensics as http_ui_forensics
+from httpd import ui_printers as http_ui_printers
+from httpd import ui_queue as http_ui_queue
+from httpd import ui_reports as http_ui_reports
 import moonraker_host
 import persistence
 import spaghetti
@@ -584,7 +584,7 @@ class _StarletteWebSocket:
 
 
 async def _ws_endpoint(websocket: WebSocket) -> None:
-    from ws_handler import browser_handler
+    from httpd.ws_handler import browser_handler
     if websocket.url.path == "/":
         client = websocket.client.host if websocket.client else ""
         warn_legacy_ws_client(client, surface="path /", code="legacy_ws_path")
@@ -623,7 +623,7 @@ def warn_legacy_ws_client(client: str, *, surface: str = "port",
 
 async def legacy_browser_handler(websocket: Any) -> None:
     """The 8765/8766 listener's handler: same protocol, with the #186 warning."""
-    from ws_handler import browser_handler
+    from httpd.ws_handler import browser_handler
     address = getattr(websocket, "remote_address", None)
     client = str(address[0]) if isinstance(address, (tuple, list)) and address else str(address)
     warn_legacy_ws_client(client)

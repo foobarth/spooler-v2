@@ -33,7 +33,7 @@ from api_models import (
 )
 import auth
 import forensics
-import http_common
+from httpd import common as http_common
 import state
 import users
 

@@ -1,11 +1,11 @@
 """Shared history helpers for the native browser and external API routers.
 
-The API-token HTTP routes moved to http_ui_admin.py (#184 slice 4 group 4);
+The API-token HTTP routes moved to httpd/ui_admin.py (#184 slice 4 group 4);
 apply_reference and external_entry stay here so both typed routers and tests
 keep one seam.
 """
 
-import http_common
+from httpd import common as http_common
 import prints
 import stats
 from features import is_enabled

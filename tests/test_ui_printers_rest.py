@@ -20,12 +20,12 @@ import auth
 import camera_hub
 import control
 import features
-import http_common
-import http_ui_printers
+from httpd import common as http_common
+from httpd import ui_printers as http_ui_printers
 import idle_guard
 import persistence
 import state
-import transport
+from httpd import transport
 import uploads
 import users
 

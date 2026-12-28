@@ -18,13 +18,13 @@ import pytest
 import api_models
 import auth
 import features
-import http_common
-import http_ui_reports
+from httpd import common as http_common
+from httpd import ui_reports as http_ui_reports
 import ledger
 import persistence
 import spoolman
 import state
-import transport
+from httpd import transport
 import users
 
 

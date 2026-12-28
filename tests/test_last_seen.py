@@ -9,7 +9,7 @@ import pytest
 
 import persistence
 import state
-import ws_handler
+from httpd import ws_handler
 from printers.base import PrinterConnection
 from printers import make_printer
 

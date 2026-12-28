@@ -630,7 +630,7 @@ def _call(method, path, cookie=None, body=None):
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
 
     async def go():
-        import transport
+        from httpd import transport
         app = transport.create_app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),

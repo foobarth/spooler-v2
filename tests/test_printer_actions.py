@@ -7,7 +7,7 @@ import pytest
 
 import printer_actions as pa
 import users
-import ws_handler
+from httpd import ws_handler
 from printers.protocol import CMD_LIGHT, CMD_PAUSE, CMD_RESUME, CMD_STOP
 
 PERMS = frozenset(users.PERMISSION_KEYS)
