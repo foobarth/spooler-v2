@@ -77,7 +77,7 @@ MAX_NOTIFY_IMAGE_BYTES = 2 * 1024 * 1024
 #: [channel]: notification channel providers (at most one per plugin).
 MAX_CHANNEL_FIELDS = 16
 MAX_CHANNEL_HELP = 300
-RESERVED_CHANNEL_KEYS = frozenset({"webpush", "ntfy", "telegram", "discord", "webhook", "mqtt"})
+RESERVED_CHANNEL_KEYS = frozenset({"webpush", "ntfy", "telegram", "discord", "mattermost", "webhook", "mqtt"})
 RESERVED_CHANNEL_PREFIX = "spooler."
 _UNSAFE_LINK_RE = re.compile(r"(?i)\b(?:javascript|data)\s*:")
 _URL_SCHEME_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*):(?=\S)")

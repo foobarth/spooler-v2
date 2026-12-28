@@ -685,8 +685,8 @@ fallback_shared = true
   configured when every required user field has a value after user override,
   `fallback_shared` and defaults.
 - `key` is unique across declared channel plugins; a duplicate refuses both
-  copies. The legacy keys `webpush`, `ntfy`, `telegram`, `discord`, `webhook`
-  and `mqtt` and the `spooler.` prefix are reserved for core/bundled channel
+  copies. The keys `webpush`, `ntfy`, `telegram`, `discord`, `mattermost`,
+  `webhook` and `mqtt` and the `spooler.` prefix are reserved for core/bundled channel
   plugins. A user-installed channel plugin's key must be namespaced (for
   example `org.example.chat`).
 - Metadata (key, label, help, fields, capabilities, enabled/state) is read from
@@ -756,7 +756,7 @@ def setup(core):
 
 The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 (notification send plus the read-only Telegram command bot),
-`spooler.notify.discord` and `spooler.notify.webhook`. Existing shared/per-user
+`spooler.notify.discord`, `spooler.notify.mattermost` and `spooler.notify.webhook`. Existing shared/per-user
 channel settings and feature flags are migrated once into these plugins on
 upgrade; an install that was not using a channel keeps its plugin disabled.
 

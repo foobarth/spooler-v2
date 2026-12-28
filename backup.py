@@ -706,13 +706,39 @@ def list_auto_backups() -> list:
     return out
 
 
+def _ways_back(pre_upgrade: list[Path]) -> set[Path]:
+    """The pre-upgrade backups the cleanup leaves alone, from all of them newest
+    first. Daily backups would otherwise push them out a week after the upgrade.
+
+    The newest leads back to the version before. The newest one made by a release
+    leads out of a chain of betas ("3.0.0-beta.1", "2.5.0+beta.<sha>"). One whose
+    version can't be read might be either, so it stays."""
+    kept = set(pre_upgrade[:1])
+    release_found = False
+    for path in pre_upgrade:
+        try:
+            with zipfile.ZipFile(path) as zf:
+                version = json.loads(zf.read("manifest.json"))["spooler_version"]
+            is_release = re.fullmatch(r"[0-9]+(\.[0-9]+)*", version) is not None
+        except (OSError, zipfile.BadZipFile, KeyError, TypeError, ValueError):
+            kept.add(path)
+            continue
+        if is_release and not release_found:
+            kept.add(path)
+            release_found = True
+    return kept
+
+
 def cleanup_old_backups(keep: int) -> None:
     # Sort by modification time, not filename -- different backup kinds have
     # different filename prefixes ("daily-", "pre-upgrade-", "pre-restore-"),
     # so sorting by name would group by kind instead of true chronological
     # order and could delete a recent backup while keeping an older one.
     files = sorted(BACKUP_DIR.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+    ways_back = _ways_back([p for p in files if p.name.startswith("pre-upgrade-")])
     for p in files[keep:]:
+        if p in ways_back:
+            continue
         try:
             p.unlink()
         except OSError:

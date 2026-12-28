@@ -41,7 +41,7 @@ Spooler makes a backup by itself:
 
 A failed automatic backup is tried again: the daily one at the next hourly check, the one before an upgrade at the next start.
 
-Automatic backups include secrets and leave out the large files. The newest 7 are kept, in the `backups` folder inside the data folder. They're listed under **Automatic backups**, each with **Download**.
+Automatic backups include secrets and leave out the large files. The newest 7 are kept, in the `backups` folder inside the data folder. Two are kept even when they're older than those: the newest one from before an upgrade, and the newest one from before an upgrade from a released version. So while you try beta versions, you can still go back to the last release. They're listed under **Automatic backups**, each with **Download**.
 
 The interval and the number kept can also be set in `.env`:
 
