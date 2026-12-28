@@ -10,10 +10,10 @@ import pytest
 import api_tokens
 import auth
 import features
-import http_external_api
-import http_ui_printers
+from httpd import external_api as http_external_api
+from httpd import ui_printers as http_ui_printers
 import state
-import transport
+from httpd import transport
 from features import Feature, FeatureError
 
 
@@ -292,7 +292,7 @@ def test_an_admin_password_reset_ends_the_users_sessions(accounts):
 def test_changing_your_own_password_keeps_this_session_and_ends_the_others(accounts):
     import asyncio
     import httpx
-    import transport
+    from httpd import transport
     here, elsewhere = auth._create_session("grandma"), auth._create_session("grandma")
     async def go():
         app = transport.create_app()

@@ -16,7 +16,7 @@ import printer_actions
 import state
 import uploads
 import users
-import ws_handler
+from httpd import ws_handler
 from plugins import checks
 from plugins import host as host_mod
 
@@ -538,8 +538,8 @@ def test_the_card_upload_route_returns_the_reason_and_drops_the_temp_file(
         tmp_path, monkeypatch, running_loop):
     import httpx
     import auth
-    import http_common
-    import transport
+    from httpd import common as http_common
+    from httpd import transport
 
     root = plugin_root()
     write_plugin(root, """

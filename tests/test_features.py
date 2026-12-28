@@ -104,11 +104,11 @@ def test_native_router_feature_gates_reference_real_features():
     import ast
     import inspect
 
-    import http_ui_admin
-    import http_ui_forensics
-    import http_ui_printers
-    import http_ui_queue
-    import http_ui_reports
+    from httpd import ui_admin as http_ui_admin
+    from httpd import ui_forensics as http_ui_forensics
+    from httpd import ui_printers as http_ui_printers
+    from httpd import ui_queue as http_ui_queue
+    from httpd import ui_reports as http_ui_reports
     from notify import notifiers
 
     keys = set()

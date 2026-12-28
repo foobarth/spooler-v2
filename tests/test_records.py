@@ -7,7 +7,7 @@ import httpx
 import diagnostics
 import records
 import state
-import transport
+from httpd import transport
 
 
 async def _wait_for(cond, timeout=2.0):

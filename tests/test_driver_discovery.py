@@ -286,7 +286,7 @@ async def test_a_failing_or_malformed_discovery_hook_does_not_hide_other_drivers
 
 
 async def test_ws_discover_returns_a_generic_list_without_auto_adding_printers(monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from types import SimpleNamespace as NS
 
     class WS:

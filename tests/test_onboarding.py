@@ -9,7 +9,7 @@ import config
 import features
 import onboarding
 import state
-import transport
+from httpd import transport
 import users
 from notify import push, user_channels
 

@@ -151,7 +151,7 @@ async def stop_driver_printers(driver_type: str) -> list[str]:
 async def startup() -> list[str]:
     """The server's ordered printer startup: wire the event bus, load plugins
     (which register driver types), then construct and start saved printers."""
-    import http_common
+    from httpd import common as http_common
     from notify import channels
     from plugins import host as plugin_host
     state.remember_loop()

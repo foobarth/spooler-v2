@@ -610,7 +610,7 @@ async def _ledger_http(method, path, monkeypatch, body=None):
     import httpx
 
     import auth
-    import transport
+    from httpd import transport
 
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     raw = json.dumps(body).encode() if body is not None else b""

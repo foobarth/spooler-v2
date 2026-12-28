@@ -291,7 +291,7 @@ def test_driver_manifest_is_parsed_and_validated(tmp_path):
 
 def _http_call(method, path, cookie=None):
     import httpx
-    import transport
+    from httpd import transport
     headers = {"Content-Length": "0"}
     if cookie:
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
@@ -561,7 +561,7 @@ async def test_startup_wiring_loads_plugins_then_printers_and_wires_the_bus(plug
     saved_printers([printer_entry()])
     h = host_mod.PluginHost(plugins_root, long_timeout=1, short_timeout=1)
     monkeypatch.setattr(host_mod, "host", h)
-    import http_common
+    from httpd import common as http_common
     monkeypatch.setattr(state, "remember_loop", lambda: None)
     monkeypatch.setattr(http_common, "set_ws_loop", lambda loop: None)
     state.reset_subscriptions()
@@ -687,7 +687,7 @@ async def test_a_failing_driver_factory_is_reported_per_printer_and_does_not_sto
 
 @pytest.mark.asyncio
 async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import runtime
     make_driver_plugin(plugins_root)
     saved_printers([printer_entry()])
@@ -731,7 +731,7 @@ async def test_update_printer_does_not_restart_a_suspended_driver(plugins_root, 
 @pytest.mark.asyncio
 async def test_removing_a_printer_while_its_driver_is_suspended_stays_removed(
         plugins_root, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     from printers import runtime
     make_driver_plugin(plugins_root)
     saved_printers([printer_entry()])

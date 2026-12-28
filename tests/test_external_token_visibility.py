@@ -16,7 +16,7 @@ import auth
 import features
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 
 A, B, C = "a" * 32, "b" * 32, "c" * 32

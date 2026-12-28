@@ -26,7 +26,7 @@ from api_models import (
 )
 import api_tokens
 import features
-import http_external
+from httpd import external as http_external
 import job_queue
 import persistence
 import print_requests

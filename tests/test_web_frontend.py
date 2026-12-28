@@ -6,9 +6,9 @@ import asyncio
 import httpx
 import pytest
 
-import http_common
-import http_ui_printers
-import transport
+from httpd import common as http_common
+from httpd import ui_printers as http_ui_printers
+from httpd import transport
 
 
 def _get(path, accept="text/html"):
@@ -110,7 +110,7 @@ def test_the_old_frontends_addresses_go_to_the_same_page_at_root(build):
 
 def test_the_old_frontends_folder_is_gone():
     from pathlib import Path
-    root = Path(transport.__file__).parent
+    root = Path(transport.__file__).resolve().parent.parent
     assert not (root / "public").exists()
     assert not (root / "asset_versions.py").exists()
 
@@ -230,6 +230,6 @@ def test_the_version_file_lives_at_the_repo_root():
     from here, so it does not depend on which frontend is shipped."""
     import persistence
     from pathlib import Path
-    root = Path(transport.__file__).parent
+    root = Path(transport.__file__).resolve().parent.parent
     assert (root / "changelog.json") == persistence.CHANGELOG_FILE
     assert persistence.CHANGELOG_FILE.is_file()

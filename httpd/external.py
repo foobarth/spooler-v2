@@ -5,7 +5,7 @@ apply_reference and external_entry stay here so both typed routers and tests
 keep one seam.
 """
 
-import http_common
+from httpd import common as http_common
 import prints
 import stats
 from features import is_enabled

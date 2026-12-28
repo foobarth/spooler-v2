@@ -9,10 +9,10 @@ import state
 # The new frontend's build (see web/README.md), served at /. Absent in a
 # checkout that hasn't built it (scripts/install-web.sh); / is then the current
 # frontend, as before.
-WEB_BUILD_DIR = Path(os.getenv("SPOOLER_WEB_DIR", str(Path(__file__).parent / "web" / "build")))
+WEB_BUILD_DIR = Path(os.getenv("SPOOLER_WEB_DIR", str(Path(__file__).resolve().parent.parent / "web" / "build")))
 # The installed app's files (manifest, service worker, icons), part of the new
 # frontend; served from here when it isn't built, for the current one at /.
-WEB_STATIC_DIR = Path(__file__).parent / "web" / "static"
+WEB_STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 
 # The asyncio loop; set by printers.runtime.startup() at startup.
 _ws_loop: asyncio.AbstractEventLoop | None = None

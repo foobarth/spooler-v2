@@ -8,7 +8,7 @@ not browsers and are let in as before."""
 import pytest
 
 import state
-import ws_handler
+from httpd import ws_handler
 
 
 class FakeSocket:

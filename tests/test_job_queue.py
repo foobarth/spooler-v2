@@ -92,7 +92,7 @@ def _asgi(method, path, *, monkeypatch, body=None, raw=None, cookie=None):
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
 
     async def go():
-        import transport
+        from httpd import transport
         app = transport.create_app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
@@ -876,7 +876,7 @@ def test_confirm_plate_cleared_starts_with_the_dialog_choices(tmp_path):
 
 
 def test_confirm_route_passes_the_dialog_choices(monkeypatch):
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
     kwargs_seen = {}
 
@@ -902,7 +902,7 @@ def test_confirm_route_answers_503_before_the_ws_loop_exists(monkeypatch):
     """Startup: the asyncio loop is not adopted yet. Handing None to
     run_coroutine_threadsafe used to fall through to the generic handler and
     answer 500; say "Server not ready" and start nothing instead."""
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
     started = []
 
@@ -1291,7 +1291,7 @@ def test_the_list_says_which_free_printer_a_waiting_job_can_start_on(tmp_path, c
 
 
 def test_confirm_route_returns_a_plugin_block_as_400(monkeypatch):
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
 
     async def confirm(*args, **kwargs):
@@ -1671,7 +1671,7 @@ def test_scheduled_plan_ignores_quiet_hours(tmp_path, monkeypatch):
 
 
 def test_confirm_route_passes_and_validates_override_quiet_hours(monkeypatch):
-    import http_common
+    from httpd import common as http_common
     cookie = _admin_cookie(monkeypatch)
     kwargs_seen = {}
 

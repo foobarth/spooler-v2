@@ -7,7 +7,7 @@ import asyncio
 import httpx
 import pytest
 
-import transport
+from httpd import transport
 
 
 @pytest.fixture(autouse=True)

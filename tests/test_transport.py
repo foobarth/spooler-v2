@@ -13,10 +13,10 @@ import pytest
 
 import auth
 import diagnostics
-import http_ui_printers
+from httpd import ui_printers as http_ui_printers
 import persistence
 import state
-import transport
+from httpd import transport
 import users
 
 
@@ -308,7 +308,7 @@ async def _ws_session(app, path, *, headers=(), close_after_first=True):
 
 @pytest.mark.parametrize("path", ["/ws", "/"])
 async def test_same_origin_websocket_accepts_and_sends_initial_state(app, monkeypatch, path):
-    import ws_handler
+    from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     sent = await _ws_session(app, path)
@@ -318,7 +318,7 @@ async def test_same_origin_websocket_accepts_and_sends_initial_state(app, monkey
 
 
 async def test_same_origin_websocket_rejects_no_session(app, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", True)
     sent = await _ws_session(app, "/ws", close_after_first=False)
@@ -328,7 +328,7 @@ async def test_same_origin_websocket_rejects_no_session(app, monkeypatch):
 
 async def test_a_websocket_from_another_site_is_refused_over_asgi(app, monkeypatch):
     # #391's Origin check, through v3's ASGI route rather than the fake socket.
-    import ws_handler
+    from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     monkeypatch.delenv("WS_ALLOWED_ORIGINS", raising=False)
@@ -340,7 +340,7 @@ async def test_a_websocket_from_another_site_is_refused_over_asgi(app, monkeypat
 
 
 async def test_a_websocket_from_spoolers_own_page_is_let_in_over_asgi(app, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     monkeypatch.delenv("WS_ALLOWED_ORIGINS", raising=False)
@@ -351,7 +351,7 @@ async def test_a_websocket_from_spoolers_own_page_is_let_in_over_asgi(app, monke
 
 
 async def test_the_legacy_slash_websocket_warns_and_is_recorded(app, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     transport.reset_legacy_ws_warnings()
@@ -366,7 +366,7 @@ async def test_the_legacy_slash_websocket_warns_and_is_recorded(app, monkeypatch
 
 
 async def test_same_origin_websocket_accepts_a_valid_session(app, monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", True)
     auth._sessions.clear()
@@ -396,7 +396,7 @@ def test_the_old_port_warns_once_per_client_and_records_the_removal_release(capl
 
 
 async def test_legacy_handler_uses_the_same_protocol_with_the_warning(monkeypatch):
-    import ws_handler
+    from httpd import ws_handler
     seen = []
 
     async def fake_handler(websocket):

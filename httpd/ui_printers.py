@@ -30,7 +30,7 @@ import config
 import control
 import diagnostics
 import features
-import http_common
+from httpd import common as http_common
 import idle_guard
 import persistence
 import state

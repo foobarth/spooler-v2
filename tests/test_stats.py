@@ -149,7 +149,7 @@ async def test_endpoints_are_feature_gated(monkeypatch):
     import httpx
 
     import auth
-    import transport
+    from httpd import transport
 
     assert features.FEATURES["statistics"].default is True
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
@@ -197,7 +197,7 @@ async def _patch(monkeypatch, entry_id, body):
     import httpx
 
     import auth
-    import transport
+    from httpd import transport
 
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     raw = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -242,8 +242,8 @@ async def test_patch_reference_edits_the_job_that_started_the_print(tmp_path, mo
 async def test_reference_update_broadcasts_the_printer_id(monkeypatch):
     import asyncio
 
-    import http_common
-    import http_external
+    from httpd import common as http_common
+    from httpd import external as http_external
     import persistence
     import state
 

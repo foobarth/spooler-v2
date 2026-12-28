@@ -31,7 +31,7 @@ def _asgi(method, path, cookie=None, raw=b""):
         headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
 
     async def go():
-        import transport
+        from httpd import transport
         app = transport.create_app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
@@ -79,7 +79,7 @@ def test_no_cookie_is_unauthorized():
 def test_auth_status_reports_role_and_permissions(people):
     import asyncio
     import httpx
-    import transport
+    from httpd import transport
     async def go():
         app = transport.create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),

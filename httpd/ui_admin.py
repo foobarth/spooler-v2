@@ -54,7 +54,7 @@ import control
 import dataset
 import diagnostics
 import features
-import http_common
+from httpd import common as http_common
 import job_queue
 import me
 import notify

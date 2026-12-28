@@ -24,10 +24,10 @@ import config
 import dataset
 import features
 import forensics
-import http_ui_admin
+from httpd import ui_admin as http_ui_admin
 import persistence
 import state
-import transport
+from httpd import transport
 import update_check
 import users
 from notify import notifiers, push

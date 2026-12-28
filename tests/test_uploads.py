@@ -179,7 +179,7 @@ def test_put_file_sends_raw_body_and_headers(tmp_path, server):
 
 def test_file_upload_feature_registered_and_gates_handler():
     assert features.FEATURES["file_upload"].default is True
-    import http_ui_printers
+    from httpd import ui_printers as http_ui_printers
     assert http_ui_printers._feature_gate("file_upload") is None
     features.set_enabled("file_upload", False)
     err = http_ui_printers._feature_gate("file_upload")

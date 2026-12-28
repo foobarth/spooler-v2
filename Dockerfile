@@ -27,6 +27,7 @@ COPY plugins/ plugins/
 COPY spooler_plugin/ spooler_plugin/
 COPY power/ power/
 COPY notify/ notify/
+COPY httpd/ httpd/
 COPY onboarding/ onboarding/
 COPY changelog.json ./
 COPY --from=web /web/build web/build/

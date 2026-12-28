@@ -62,7 +62,7 @@ def test_backups_read_the_marker_as_its_release_number():
 def test_health_reports_the_marker(changelog, monkeypatch):
     import asyncio
     import httpx
-    import transport
+    from httpd import transport
     monkeypatch.setenv("SPOOLER_VERSION", MARKER)
     async def go():
         app = transport.create_app()

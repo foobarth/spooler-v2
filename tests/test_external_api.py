@@ -8,10 +8,10 @@ import pytest
 
 import api_tokens
 import features
-import http_external
+from httpd import external as http_external
 import persistence
 import state
-import transport
+from httpd import transport
 
 JPEG = b"\xff\xd8" + b"x" * 40 + b"\xff\xd9"
 A, B, C = "a" * 32, "b" * 32, "c" * 32

@@ -28,7 +28,7 @@ from api_models import (
 )
 import auth
 import features
-import http_common
+from httpd import common as http_common
 import job_queue
 import planned
 import print_requests

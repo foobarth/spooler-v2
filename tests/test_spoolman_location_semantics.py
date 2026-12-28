@@ -16,7 +16,7 @@ import pytest
 import spoolman
 import state
 import tray_links
-import ws_handler
+from httpd import ws_handler
 from printers.base import PrinterConnection
 
 

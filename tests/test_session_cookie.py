@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 import auth
-import transport
+from httpd import transport
 import users
 
 
