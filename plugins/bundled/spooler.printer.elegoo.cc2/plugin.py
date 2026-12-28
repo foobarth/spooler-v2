@@ -413,6 +413,8 @@ class CC2Driver(PrinterDriver):
     # CC2 keeps its fixed 5 s reconnect cadence.
     retry_backoff = False
     label = "CC2 – Centauri Carbon 2 (MQTT)"
+    manufacturer = "Elegoo"
+    model = "Centauri Carbon 2 (CC2)"
     access_code_label = "MQTT password"
     access_code_required = True
     access_code_hint = "12345"

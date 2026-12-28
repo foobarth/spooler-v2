@@ -81,6 +81,7 @@ def categorize_moonraker_message(message: str) -> str:
 class MoonrakerDriver(PrinterDriver):
     type = "moonraker"
     label = "Klipper – Moonraker HTTP API"
+    model = "Klipper (Moonraker)"
     capabilities = frozenset({"upload", "temp_nozzle", "temp_bed", "layer"})
     model_hints = ("klipper", "voron", "ratrig")
     access_code_label = "API key"

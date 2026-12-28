@@ -484,6 +484,8 @@ def test_printer_types_api_requires_the_view_permission(monkeypatch):
     ({"firmware_notes": []}, "firmware_notes"),
     ({"error_codes": {}}, "error_codes"),
     ({"label": 3}, "label"),
+    ({"manufacturer": 3}, "manufacturer"),
+    ({"model": []}, "model"),
     ({"access_code_required": "yes"}, "true or false"),
     ({"retry_backoff": "yes"}, "true or false"),
 ])
@@ -515,6 +517,12 @@ def test_driver_metadata_checks_capabilities_and_label_default():
     class FixedRetry:
         retry_backoff = False
     assert registry.metadata_from_factory(FixedRetry, ["layer"]).retry_backoff is False
+
+    class Device:
+        manufacturer = "Elegoo"
+        model = "Model X"
+    meta = registry.metadata_from_factory(Device, ["layer"])
+    assert meta.manufacturer == "Elegoo" and meta.model == "Model X"
 
 
 @pytest.mark.asyncio

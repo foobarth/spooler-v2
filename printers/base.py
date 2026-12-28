@@ -440,7 +440,7 @@ class PrinterConnection:
         ip: str,
         name: str,
         mainboard_id: str = "",
-        printer_type: str = "cc1",
+        printer_type: str = "",
         access_code: str = "",
     ):
         self.id           = printer_id
@@ -2314,6 +2314,9 @@ class PrinterConnection:
 
     async def fetch_file_info(self, filename: str) -> None:
         await self._driver_op("fetch_file_info", filename, default=None)
+
+    async def fetch_thumbnail_data(self, filename: str) -> tuple[bytes, str] | None:
+        return await self._driver_op("fetch_thumbnail_data", filename, default=None)
 
     async def learn_file(self, filename: str) -> bool:
         return await self._driver_op("learn_file", filename)

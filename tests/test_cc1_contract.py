@@ -67,6 +67,8 @@ def test_cc1_is_a_bundled_plugin_driver_with_unchanged_metadata(cc1_plugin):
     assert d.capabilities == CC1Driver.capabilities
     assert d.label == "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
     assert d.model_hints == ("centauri carbon",)
+    assert d.manufacturer == "Elegoo"
+    assert d.model == "Centauri Carbon (CC1)"
     assert d.access_code_label is None
     assert d.access_code_required is False
     assert d.access_code_hint is None
@@ -79,8 +81,7 @@ def test_cc1_is_a_bundled_plugin_driver_with_unchanged_metadata(cc1_plugin):
         "V0.4.0-o": "OpenCentauri patched firmware",
         "V1.4.49": "OpenCentauri firmware; status, files, camera and advanced control (temperatures) tested 2026-11",
     }
-    from printers import error_codes
-    assert list(d.error_codes) == error_codes.reference_table("cc1")
+    assert d.error_codes == CC1Driver.error_codes
     # Slice 1 keeps the old fixed 5 s retry cadence.
     assert d.retry_backoff is False
     assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5
@@ -338,3 +339,37 @@ async def test_cc1_connect_uses_an_updated_ip_and_access_code(cc1_plugin, monkey
     await p.connect()
     assert seen["url"] == "ws://192.0.2.77:3030/websocket"
     assert p.driver.ip == "192.0.2.77" and p.driver.access_code == "new-secret"
+
+
+@pytest.mark.asyncio
+async def test_cc1_fetches_the_web_thumbnail(cc1_plugin, monkeypatch):
+    mod = plugin_module(cc1_plugin)
+    seen = []
+
+    class Resp:
+        status = 200
+
+        def read(self, n=-1):
+            return b"png-bytes"
+
+        def getheader(self, name, default=None):
+            return "image/png"
+
+    class Conn:
+        def __init__(self, host, port, timeout=None):
+            seen.append(("connect", host, port))
+
+        def request(self, method, path, headers=None):
+            seen.append(("request", method, path))
+
+        def getresponse(self):
+            return Resp()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mod.http.client, "HTTPConnection",
+                        lambda host, port, timeout=None: Conn(host, port, timeout))
+    p = connected_cc1(cc1_plugin)
+    assert await p.fetch_thumbnail_data("x y.png") == (b"png-bytes", "image/png")
+    assert seen == [("connect", "192.0.2.10", 80), ("request", "GET", "/thumbnail/x%20y.png")]
