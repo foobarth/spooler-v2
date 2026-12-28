@@ -400,11 +400,11 @@ def test_midprint_reheat_keeps_printing_state_but_shows_phase(printer):
     ("paused", 2, 1144),
 ])
 def test_midprint_filament_change_is_reported_as_its_own_phase(printer, state, ms, sub):
-    printer._cc2_state["machine_status"] = {"status": ms, "sub_status": sub}
-    printer._cc2_state["print_status"] = {"state": state, "print_duration": 900,
-                                          "remaining_time_sec": 2000, "current_layer": 100,
-                                          "total_layer": 200}
-    printer._apply_cc2_status()
+    printer.driver._cc2_state["machine_status"] = {"status": ms, "sub_status": sub}
+    printer.driver._cc2_state["print_status"] = {"state": state, "print_duration": 900,
+                                                 "remaining_time_sec": 2000, "current_layer": 100,
+                                                 "total_layer": 200}
+    _apply(printer)
     assert printer.phase == "Filament change"
     assert printer.to_dict()["phase"] == "Filament change"
 
