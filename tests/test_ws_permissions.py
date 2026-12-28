@@ -71,6 +71,11 @@ async def test_viewer_cannot_remove_or_rename_printer(setup):
     assert "a" in state.printers and state.printers["a"].name == "A"
 
 
+async def test_viewer_cannot_scan_the_network(setup):
+    assert (await _do("gran", action="discover")).denied()
+    assert (await _do("kid", action="discover")).denied()
+
+
 async def test_viewer_cannot_start_print_or_link_trays(setup):
     assert (await _do("gran", action="start_print", filename="x.gcode")).denied()
     assert (await _do("gran", action="link_tray", tray_id=0, spool_id=3)).denied()

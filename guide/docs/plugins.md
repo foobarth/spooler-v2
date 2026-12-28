@@ -148,17 +148,22 @@ A plugin can provide one printer protocol. Declare it in `plugin.toml` with a
 type = "example"                 # lowercase letters, digits, '_' and '-' (max 32)
 capabilities = ["temp_nozzle", "temp_bed", "layer", "light"]
 label = "Example printer"        # optional catalog display name (fallback: manifest name)
+manufacturer = "Example Inc."    # optional; device vendor for cards/Home Assistant
+model = "Model X"                # optional; display model for cards/Home Assistant
 access_code_label = "Access code"
 access_code_required = true
 access_code_hint = "From the printer"
 model_hints = ["Example"]
+discovery = true                 # optional: the factory offers a network scan
 ```
 
-The optional `label`, `access_code_label`, `access_code_required`,
-`access_code_hint` and `model_hints` fields let the catalog show a bundled
-driver that is still disabled (manifest metadata only, no plugin code runs).
-After the plugin starts, the factory's own descriptor metadata remains
-authoritative.
+The optional `label`, `manufacturer`, `model`, `access_code_label`,
+`access_code_required`, `access_code_hint`, `model_hints` and `discovery`
+fields let the catalog show a bundled driver that is still disabled (manifest
+metadata only, no plugin code runs). After the plugin starts, the factory's own
+descriptor metadata remains authoritative. `discovery = true` means the driver
+factory implements the optional `discover(known_ips)` hook described below; a
+plugin that declares it without the hook is refused at load.
 
 - `type` is the persisted `printer_type` (and the value saved in
   `printers.json`). It must be unique. The legacy type names (`cc1`, `cc2`,
@@ -202,12 +207,25 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
   plugin driver never imports Spooler modules and never opens a browser
   connection itself.
 - The host also exposes generic slicer/file services so a driver needs no
-  core imports: `host.cached_file_meta(filename)`,
-  `host.parse_file_meta(path, filename)`, `host.filament_tools(meta)` and
+  core imports: `host.cached_file_meta(filename)`, `host.parse_file_meta(path,
+  filename)`, `host.filament_tools(meta)` and
   `host.make_upload_temp_path(prefix, suffix)`. Optional lifecycle hooks
   `reset_per_print_extrusion()` and `forget_stale_temperatures()` let a
   driver clear its own per-print or pre-outage state when the core resets
   accounting or drops stale readings.
+- Optional network discovery: a factory with `discovery = true` declares
+  `@classmethod async def discover(cls, known_ips)` and returns a list of
+  `{"ip": "...", "name": "...", "id": "..."}` devices (`name` and `id` are
+  optional; core adds the driver type, rejects malformed entries, skips
+  `known_ips` and caps the result). Scans run in parallel with a 6 s timeout
+  each; one failing provider never hides another's devices. A scan is an
+  explicit user action, so a bundled discovery driver that is disabled only by
+  its default is loaded for the scan and unloaded again afterwards (no enablement
+  choice is saved); an explicit disable choice is respected.
+  Every found printer is shown in the Add printer dialog and only added after
+  the user confirms it (no silent auto-add, including when no access code is
+  needed). Existing printers stay as they are. The CC1 plugin's UDP broadcast
+  and the CC2 plugin's MQTT port scan are the reference implementations.
 
 Optional descriptor metadata is read from attributes on the factory: `label`
 (the type-list display name),
@@ -309,17 +327,21 @@ configs.
 `GET /api/printer-types` (any user with `view`) returns the registry list used
 by Settings → Printers:
 `[{type, name, capabilities, access_code_label, access_code_required,
-access_code_hint, builtin, plugin, model_hints, enabled, source}]`. The Add
-printer dialog's types, labels and access-code fields come from that list
-(refreshed when the dialog opens), so a plugin driver appears there as soon as
-it is running; bundled driver plugins that are still disabled are listed from
-their manifest metadata with `enabled: false` and `source: "bundled"` (no
-plugin code runs), and the dialog notes that the driver plugin will be enabled
-when the printer is added. Adding a printer with a disabled driver type enables
-only that driver plugin, waits for it to load and register its type, then saves
-the printer; if enabling fails, no printer is created. `GET /api/plugins`
-likewise lists disabled/available catalog entries with `source`, `enabled` and
-`driver` metadata.
+access_code_hint, builtin, plugin, model_hints, manufacturer, model, enabled,
+source}]`. `manufacturer` and `model` come from the driver factory metadata
+when active, or the manifest metadata while a bundled driver is still disabled
+(the cards, bug report and Home Assistant use them when a protocol does not
+report a vendor/model itself). The Add printer dialog's types, labels and
+access-code fields come from that list (refreshed when the dialog opens), so a
+plugin driver appears there as soon as it is running; bundled driver plugins
+that are still disabled are listed from their manifest metadata with
+`enabled: false` and `source: "bundled"` (no plugin code runs), and the dialog
+notes that the driver plugin will be enabled when the printer is added. Adding
+a printer with a disabled driver type enables only that driver plugin, waits
+for it to load and register its type, then saves the printer; if enabling
+fails, no printer is created. `GET /api/plugins` likewise lists
+disabled/available catalog entries with `source`, `enabled` and `driver`
+metadata.
 
 `examples/plugins/example-driver/` is a working simulated driver. Copy it into
 `DATA_DIR/plugins/example-driver/` and add a printer of type `example`.

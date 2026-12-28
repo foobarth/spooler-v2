@@ -32,12 +32,15 @@ type = "cc2"
 capabilities = [
     "canvas_records", "fan_aux", "fan_chamber", "fan_part",
     "file_info", "home", "layer", "level", "light", "move", "pid",
-    "read_back", "set_fan_aux", "set_fan_chamber", "set_fan_part",
+    "print_options", "read_back", "set_fan_aux", "set_fan_chamber", "set_fan_part",
     "set_temp_bed", "set_temp_nozzle", "shaper", "temp_bed",
     "temp_chamber", "temp_nozzle", "upload",
 ]
 label = "CC2 – Centauri Carbon 2 (MQTT)"
+manufacturer = "Elegoo"
+model = "Centauri Carbon 2 (CC2)"
 access_code_label = "MQTT password"
 access_code_required = true
 access_code_hint = "12345"
 model_hints = ["centauri carbon 2"]
+discovery = true

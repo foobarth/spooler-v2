@@ -273,14 +273,15 @@ def canonical_canvas(ci) -> dict | None:
         return None
     trays = []
     for c in ci.get("canvas_list") or []:
-        if not isinstance(c, dict):
+        if not isinstance(c, dict) or c.get("connected") == 0:
             continue
         for t in c.get("tray_list") or []:
             if not isinstance(t, dict) or "tray_id" not in t:
                 continue
             trays.append({
-                "id":       t.get("tray_id"),
-                "status":   t.get("status"),
+                "id":        t.get("tray_id"),
+                "canvas_id": c.get("canvas_id"),
+                "status":    t.get("status"),
                 "material": t.get("filament_type"),
                 "name":     t.get("filament_name"),
                 "brand":    t.get("brand"),

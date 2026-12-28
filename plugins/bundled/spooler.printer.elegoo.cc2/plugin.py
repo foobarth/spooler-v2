@@ -12,11 +12,13 @@ This is a bundled driver plugin: it imports only the standard library, the
 """
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import math
 import re
 import secrets
+import socket
 import time
 import uuid
 from typing import Any
@@ -35,6 +37,60 @@ try:
     AIOMQTT_AVAILABLE = True
 except ImportError:
     AIOMQTT_AVAILABLE = False
+
+MQTT_PORT = 1883
+
+
+def _get_local_ip() -> str | None:
+    """The LAN IP of this machine, from a dummy UDP route lookup."""
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        return str(s.getsockname()[0])
+    except Exception:
+        return None
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
+def _probe_mqtt(ip: str, timeout: float) -> bool:
+    try:
+        with socket.create_connection((ip, MQTT_PORT), timeout=timeout):
+            return True
+    except Exception:
+        return False
+
+
+def _scan_mqtt(known_ips: set[str], timeout: float = 3.0) -> list[str]:
+    """Scan the local /24 subnet for hosts with the CC2 MQTT port open."""
+    local_ip = _get_local_ip()
+    if not local_ip or local_ip.startswith("127."):
+        return []
+    prefix = ".".join(local_ip.split(".")[:3])
+    candidates = [
+        f"{prefix}.{i}" for i in range(1, 255)
+        if f"{prefix}.{i}" not in known_ips and f"{prefix}.{i}" != local_ip
+    ]
+    probe_timeout = max(0.2, min(0.4, timeout / 4))
+    found: list[str] = []
+    deadline = time.time() + timeout
+    with concurrent.futures.ThreadPoolExecutor(max_workers=64) as ex:
+        futures = {ex.submit(_probe_mqtt, ip, probe_timeout): ip for ip in candidates}
+        for fut in concurrent.futures.as_completed(futures):
+            ip = futures[fut]
+            try:
+                if fut.result():
+                    found.append(ip)
+            except Exception:
+                pass
+            if time.time() > deadline:
+                break
+    return found
 
 # Verified CC2 error code catalog, carried by the plugin itself. Sources:
 #  [screen] verified against a real CC2's touchscreen.
@@ -403,7 +459,8 @@ class CC2Driver(PrinterDriver):
                               "set_temp_nozzle", "set_temp_bed",
                               "set_fan_part", "set_fan_aux", "set_fan_chamber",
                               "move", "home", "level", "pid", "shaper",
-                              "upload", "light", "layer", "canvas_records", "file_info", "read_back"})
+                              "upload", "light", "layer", "canvas_records", "file_info",
+                              "print_options", "read_back"})
     settings: Any = None               # the plugin's settings, set in setup()
     tray_slots = 4
     limits = {"nozzle": {"max": 300, "assumed": True}, "bed": {"max": 100, "assumed": True},
@@ -1541,6 +1598,16 @@ class CC2Driver(PrinterDriver):
 
     def _idle(self) -> bool:
         return (self._cc2_state.get("machine_status") or {}).get("status") == 1
+
+    @classmethod
+    async def discover(cls, known_ips: set[str] | None = None) -> list[dict]:
+        """CC2 printers are found by an MQTT port scan of the local subnet."""
+        known = {str(ip) for ip in (known_ips or ()) if ip}
+        ips = await asyncio.to_thread(_scan_mqtt, known)
+        return [
+            {"ip": ip, "name": f"CC2 ({ip})"}
+            for ip in ips if ip and ip not in known
+        ]
 
     async def start_file(self, filename: str, print_opts: dict | None = None) -> bool:
         # The printer is busy while it sends a file, so a start waits for a

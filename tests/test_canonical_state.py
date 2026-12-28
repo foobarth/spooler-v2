@@ -307,10 +307,10 @@ def test_canvas_promoted_to_canonical_keys():
     c = _p({"canvas_info": CANVAS_INFO}).to_dict()["canvas"]
     assert c["active_tray"] == 2
     assert c["trays"] == [
-        {"id": 0, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
-        {"id": 1, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#000000",  "min_temp": 190, "max_temp": 230},
-        {"id": 2, "status": 2, "material": "PLA",  "name": "PLA Matte", "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
-        {"id": 3, "status": 0, "material": "PETG", "name": "PETG",      "brand": "ELEGOO", "color": "#BCBCBC",  "min_temp": 230, "max_temp": 260},
+        {"id": 0, "canvas_id": 0, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
+        {"id": 1, "canvas_id": 0, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#000000",  "min_temp": 190, "max_temp": 230},
+        {"id": 2, "canvas_id": 0, "status": 2, "material": "PLA",  "name": "PLA Matte", "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
+        {"id": 3, "canvas_id": 0, "status": 0, "material": "PETG", "name": "PETG",      "brand": "ELEGOO", "color": "#BCBCBC",  "min_temp": 230, "max_temp": 260},
     ]
 
 
@@ -339,14 +339,33 @@ def test_canvas_skips_malformed_tray_entries():
     ]}
     c = _p({"canvas_info": ci}).to_dict()["canvas"]
     assert c == {"active_tray": 1, "trays": [
-        {"id": 0, "status": 2, "material": "PLA", "name": None, "brand": None,
-         "color": None, "min_temp": None, "max_temp": None},
+        {"id": 0, "canvas_id": 0, "status": 2, "material": "PLA", "name": None,
+         "brand": None, "color": None, "min_temp": None, "max_temp": None},
     ]}
 
 
 def test_canvas_without_trays_is_none():
     ci = {"active_tray_id": -1, "canvas_list": [{"canvas_id": 0, "tray_list": []}]}
     assert _p({"canvas_info": ci}).to_dict()["canvas"] is None
+
+
+def test_canvas_skips_a_disconnected_unit():
+    ci = {"active_tray_id": -1, "canvas_list": [
+        {"canvas_id": 0, "connected": 0, "tray_list": [
+            {"tray_id": 0, "status": 1, "filament_type": "PLA"},
+        ]},
+        {"canvas_id": 1, "connected": 1, "tray_list": [
+            {"tray_id": 1, "status": 1, "filament_type": "PETG"},
+        ]},
+    ]}
+    c = _p({"canvas_info": ci}).to_dict()["canvas"]
+    assert c is not None and [t["id"] for t in c["trays"]] == [1]
+    only = {"active_tray_id": -1, "canvas_list": [
+        {"canvas_id": 0, "connected": 0, "tray_list": [
+            {"tray_id": 0, "status": 1, "filament_type": "PLA"},
+        ]},
+    ]}
+    assert _p({"canvas_info": only}).to_dict()["canvas"] is None
 
 
 def test_canonical_pauses_come_from_the_file_spooler_saw(monkeypatch):

@@ -106,6 +106,7 @@ class TraySpool(BaseModel):
 
 class CanvasTray(BaseModel):
     id: int
+    canvas_id: int | None = None
     status: int | None = None
     material: str | None = None
     name: str | None = None
@@ -256,6 +257,8 @@ class PrinterTypeInfo(BaseModel):
     builtin: bool
     plugin: str | None = None
     model_hints: list[str] = Field(default_factory=list)
+    manufacturer: str | None = None
+    model: str | None = None
     enabled: bool = True
     source: str | None = None
 
@@ -1079,6 +1082,8 @@ class PluginDriverInfo(BaseModel):
     access_code_required: bool = False
     access_code_hint: str | None = None
     model_hints: list[str] = Field(default_factory=list)
+    manufacturer: str | None = None
+    model: str | None = None
 
 
 class PluginView(BaseModel):

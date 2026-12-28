@@ -56,7 +56,8 @@ def test_cc1_is_a_bundled_plugin_driver_with_unchanged_metadata(cc1_plugin):
         "fan_part", "fan_aux", "fan_chamber",
         "set_temp_nozzle", "set_temp_bed",
         "set_fan_part", "set_fan_aux", "set_fan_chamber",
-        "move", "home", "home_axes", "upload", "light", "layer"})
+        "move", "home", "home_axes", "upload", "light", "layer",
+        "print_options", "thumbnail"})
     assert p.tray_slots == 4 and p.limits == CC1Driver.limits
     assert p.host is p.driver.host
 

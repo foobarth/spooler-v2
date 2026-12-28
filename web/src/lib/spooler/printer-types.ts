@@ -24,6 +24,8 @@ export function parsePrinterTypes(raw: unknown): PrinterTypeInfo[] {
 			builtin: item.builtin === true,
 			plugin: typeof item.plugin === 'string' ? item.plugin : null,
 			model_hints: strings(item.model_hints),
+			manufacturer: typeof item.manufacturer === 'string' ? item.manufacturer : null,
+			model: typeof item.model === 'string' ? item.model : null,
 			enabled: item.enabled !== false,
 			source: typeof item.source === 'string' ? item.source : null
 		});

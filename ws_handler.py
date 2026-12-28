@@ -77,7 +77,6 @@ ACTION_PERMISSIONS = {
     "cancel_auto_off": "buttons.trigger",
 }
 DEFAULT_ACTION_PERMISSION = "printer.control"
-from discovery import discover_cc2_printers, discover_printers
 from persistence import save_printers
 from printers import PRINTER_TYPES, make_printer
 from tray_links import set_tray_link
@@ -463,45 +462,45 @@ async def handle_browser_message(ws, raw: str) -> None:
 
     if action == "discover":
         await ws.send(json.dumps({"type": "info", "message": "Scanning network…"}))
-        known_ips = {p.ip for p in state.printers.values()}
-
-        # CC1 (UDP broadcast) and CC2 (MQTT port scan) run in parallel
-        cc1_found, cc2_ips = await asyncio.gather(
-            loop.run_in_executor(None, discover_printers),
-            loop.run_in_executor(None, discover_cc2_printers, known_ips),
-        )
-
-        new_count = 0
-        cc1_ready = "cc1" in PRINTER_TYPES
-        if not cc1_ready and any(
-                (dev.get("MainboardID") or dev.get("SerialNumber") or dev.get("_ip"))
-                not in state.printers for dev in cc1_found):
-            from plugins import host as plugin_host
-            try:
-                await plugin_host.host.enable_driver_type("cc1")
-            except Exception as e:
-                log.warning("[Plugins] could not enable the CC1 driver: %s", e)
-                await ws.send(json.dumps({
-                    "type": "error",
-                    "message": f"Could not enable the CC1 driver: {e}"}))
-            cc1_ready = "cc1" in PRINTER_TYPES
-        for dev in (cc1_found if cc1_ready else []):
-            pid = dev.get("MainboardID") or dev.get("SerialNumber") or dev.get("_ip")
-            if pid not in state.printers:
-                name = dev.get("Name") or dev.get("MachineName") or f"Printer {len(state.printers)+1}"
-                ip   = dev.get("MainboardIP") or dev.get("_ip")
-                pc   = make_printer("cc1", pid, ip, name, mainboard_id=pid)
-                state.printers[pid] = pc
-                pc._task = asyncio.create_task(pc.start())
-                new_count += 1
-        if new_count:
-            await loop.run_in_executor(None, save_printers, state.printers)
-            await _printers_changed()
-
-        total = len(cc1_found) + len(cc2_ips)
-        await ws.send(json.dumps({"type": "info", "message": f"Found {total} device(s)"}))
-        if cc2_ips:
-            await ws.send(json.dumps({"type": "cc2_discovered", "ips": cc2_ips}))
+        known_ips = {p.ip for p in state.printers.values() if getattr(p, "ip", "")}
+        existing_ids = {
+            str(value) for p in state.printers.values()
+            for value in (getattr(p, "id", ""), getattr(p, "mainboard_id", "")) if value
+        }
+        from plugins import host as plugin_host
+        try:
+            found = await plugin_host.host.discover_devices(known_ips)
+        except Exception as e:
+            log.warning("[Discovery] scan failed: %s: %s", type(e).__name__, e)
+            await ws.send(json.dumps({
+                "type": "error",
+                "message": f"Could not scan the network: {e}"}))
+            return
+        printers: list[dict] = []
+        seen: set[str] = set()
+        for dev in found if isinstance(found, list) else []:
+            if not isinstance(dev, dict):
+                continue
+            ip = str(dev.get("ip") or "").strip()
+            if (not ip or not _valid_ip_or_host(ip) or len(ip) > 253
+                    or ip in known_ips or ip in seen):
+                continue
+            did = dev.get("id")
+            if did is not None and str(did) in existing_ids:
+                continue
+            item: dict[str, str] = {
+                "type": str(dev.get("type") or ""),
+                "ip": ip,
+                "name": str(dev.get("name") or f"{ip}"),
+            }
+            if did is not None and str(did):
+                item["id"] = str(did)
+            printers.append(item)
+            seen.add(ip)
+        await ws.send(json.dumps({"type": "discovery_result", "printers": printers}))
+        await ws.send(json.dumps({
+            "type": "info",
+            "message": f"Found {len(printers)} device(s)"}))
         return
 
     if action == "add_printer":

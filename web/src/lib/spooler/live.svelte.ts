@@ -8,6 +8,7 @@ import { service } from './service.svelte';
 import { history } from './history.svelte';
 import { pluginUi } from './plugin-ui.svelte';
 import { parsePrinterTypes, type PrinterTypeInfo } from './printer-types';
+import { parseDiscovered, type DiscoveredPrinter } from './discovery';
 import type { HistoryMessage } from './stats';
 import type { LedgerItem } from './spools';
 import type { PowerMessage, Feature, FileInfo, Printer, PrinterFile, QueueJob, QuietHoursSummary, Spool, SpoolerButton } from './models';
@@ -38,9 +39,10 @@ class Live {
 	// The advanced-control dialog: the printer it is open for.
 	controlFor = $state<string | null>(null);
 	// The file browser: the printer it is open for, and what the printer answered.
-	// The Add printer dialog: open, and what to fill in (a CC2 found by a scan).
+	// The Add printer dialog: open, and what to fill in (a device found by a scan).
 	addPrinter = $state<{ ip?: string; name?: string; type?: string; scan?: boolean } | null>(null);
 	scanning = $state(false);
+	discovered = $state<DiscoveredPrinter[]>([]);
 	filesFor = $state<string | null>(null);
 	files = $state<{ list: PrinterFile[]; error: string | null; loading: boolean }>({ list: [], error: null, loading: false });
 	// The print dialog: a file on the printer the browser is open for.
@@ -75,6 +77,7 @@ class Live {
 	#ws: WebSocket | null = null;
 	#attempt = 0;
 	#timer: ReturnType<typeof setTimeout> | undefined;
+	#scanTimer: ReturnType<typeof setTimeout> | undefined;
 
 	start() {
 		this.connect();
@@ -217,16 +220,10 @@ class Live {
 				this.applyFeatures(msg.features as Feature[]);
 				this.loadOptional();
 				break;
-			case 'cc2_discovered':
-				// A CC2 needs its access code before it can be added: offer to.
-				if (!this.perms.includes('printers.manage')) break;
-				for (const ip of (msg.ips as string[]) ?? []) {
-					toast(`CC2 found at ${ip}`, {
-						description: 'Enter its access code to add it.',
-						duration: 12000,
-						action: { label: 'Add', onClick: () => (this.addPrinter = { ip, name: `CC2 (${ip})`, type: 'cc2' }) }
-					});
-				}
+			case 'discovery_result':
+				clearTimeout(this.#scanTimer);
+				this.discovered = parseDiscovered(msg.printers);
+				this.scanning = false;
 				break;
 			case 'file_list':
 				if (msg.printer_id === this.filesFor)
@@ -350,12 +347,14 @@ class Live {
 		this.printerTypes = parsePrinterTypes(await r.json().catch(() => []));
 	}
 
-	// CC1 by UDP broadcast, CC2 by an MQTT port scan; the server answers with
-	// "info" toasts, adds new CC1s itself, and sends cc2_discovered.
+	// Each enabled driver plugin may offer a network scan; the server returns
+	// one generic list and the Add printer dialog confirms the choice.
 	discover() {
+		this.discovered = [];
 		this.send({ action: 'discover' });
 		this.scanning = true;
-		setTimeout(() => (this.scanning = false), 7000);
+		clearTimeout(this.#scanTimer);
+		this.#scanTimer = setTimeout(() => (this.scanning = false), 7000);
 	}
 
 	openFiles(printerId: string) {

@@ -9,6 +9,7 @@
 	import { toast } from 'svelte-sonner';
 	import { live } from './live.svelte';
 	import { NEW_ISSUE_URL } from './project';
+	import { fullName } from './view';
 
 	let { open = $bindable(false), version }: { open: boolean; version: string } = $props();
 
@@ -34,8 +35,8 @@
 
 	function env() {
 		const list = printer === 'none' ? [] : printers.filter((p) => !printer || p.id === printer);
-		const attrs = (p: (typeof printers)[number]) => p.attrs as { Model?: string; FirmwareVersion?: string };
-		const lines = list.map((p) => `- ${p.printer_type}${attrs(p).Model ? ' ' + attrs(p).Model : ''}${attrs(p).FirmwareVersion ? ', firmware ' + attrs(p).FirmwareVersion : ''}`);
+		const attrs = (p: (typeof printers)[number]) => p.attrs as { FirmwareVersion?: string };
+		const lines = list.map((p) => `- ${p.printer_type} ${fullName(p, live.printerTypes)}${attrs(p).FirmwareVersion ? ', firmware ' + attrs(p).FirmwareVersion : ''}`);
 		return ['**Environment**', `- Spooler version: ${version}`, `- Browser: ${navigator.userAgent}`, '- Printer:', ...(lines.length ? lines : ['- (none)'])].join('\n');
 	}
 	// Title + body, trimming the oldest log lines until the URL fits.

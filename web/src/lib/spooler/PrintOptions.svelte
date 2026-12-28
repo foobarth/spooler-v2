@@ -16,6 +16,7 @@
 	import { queueCall } from './queue-api';
 	import { readySeconds, readyText, swatchInk } from './view';
 	import { overrunText, planTimes, plannedText, type When } from './planned';
+	import { typeHasCapability } from './printer-types';
 	import type { PrinterFile } from './models';
 
 	const job = $derived(live.printJob);
@@ -30,8 +31,9 @@
 	const printerId = $derived(job ? job.assigned_printer_id : live.filesFor);
 	const p = $derived(printerId ? live.printers[printerId] : undefined);
 	let sending = $state(false);
-	const type = $derived(p?.printer_type);
-	const httpPrinter = $derived(type === 'prusa' || type === 'moonraker');
+	const hasFileInfo = $derived(!!p && ((p.capabilities ?? []).includes('file_info') || typeHasCapability(live.printerTypes, p.printer_type, 'file_info')));
+	const hasThumbnail = $derived(!!p && ((p.capabilities ?? []).includes('thumbnail') || typeHasCapability(live.printerTypes, p.printer_type, 'thumbnail')));
+	const hasPrintOptions = $derived(!!p && ((p.capabilities ?? []).includes('print_options') || typeHasCapability(live.printerTypes, p.printer_type, 'print_options')));
 	const name = $derived(f ? f.name || f.path.split('/').pop() || f.path : '');
 
 	let smooth = $state(false);
@@ -63,9 +65,10 @@
 	// which shows the filament colours where they go on the print.
 	const thumb = $derived(
 		job ? (job.thumbnail ? `/api/queue/${encodeURIComponent(job.id)}/thumbnail` : null)
-		: !p || !f || httpPrinter ? null
-			: type === 'cc2' ? (info?.thumbnail_b64 ? `data:image/png;base64,${info.thumbnail_b64}` : null)
-			: `/api/thumbnail/${encodeURIComponent(p.id)}/${encodeURIComponent(name.endsWith('.png') ? name : name + '.png')}`
+		: !p || !f ? null
+			: hasFileInfo && info?.thumbnail_b64 ? `data:image/png;base64,${info.thumbnail_b64}`
+			: hasThumbnail ? `/api/thumbnail/${encodeURIComponent(p.id)}/${encodeURIComponent(name.endsWith('.png') ? name : name + '.png')}`
+			: null
 	);
 
 	$effect(() => {
@@ -76,8 +79,8 @@
 		clockAt = '';
 		thumbOk = true;
 		live.fileInfo = null;
-		// A CC2 sends the thumbnail (and colours, if the list had none) as file_info.
-		if (!live.printJob && live.filesFor && live.printers[live.filesFor]?.printer_type === 'cc2')
+		// A driver with file_info sends the thumbnail (and colours, if the list had none) there.
+		if (!live.printJob && live.filesFor && hasFileInfo)
 			live.send({ action: 'get_file_info', printer_id: live.filesFor, filename: file.name || file.path.split('/').pop() || file.path });
 	});
 
@@ -91,14 +94,11 @@
 	// ── Canvas mapping: tool in the G-code -> Canvas slot ──
 	type Tray = SlotTray & { label: string };
 	const trays = $derived.by<Tray[]>(() => {
-		if (type !== 'cc2') return [];
+		if (!p?.canvas) return [];
 		const out: Tray[] = [];
-		for (const c of p?.status?.canvas_info?.canvas_list ?? []) {
-			if (c.connected === 0) continue;
-			for (const t of c.tray_list ?? []) {
-				if (t.status === 0) continue; // empty slot
-				out.push({ canvas_id: c.canvas_id ?? 0, tray_id: t.tray_id, type: t.filament_type || '', color: t.filament_color || '', label: [t.brand, t.filament_name].filter(Boolean).join(' ') });
-			}
+		for (const t of p.canvas.trays ?? []) {
+			if (t.status === 0) continue; // empty slot
+			out.push({ canvas_id: t.canvas_id ?? 0, tray_id: t.id, type: t.material || '', color: t.color || '', label: [t.brand, t.name].filter(Boolean).join(' ') });
 		}
 		return out;
 	});
@@ -265,7 +265,7 @@
 			</div>
 		{/if}
 
-		{#if !httpPrinter}
+		{#if hasPrintOptions}
 			<div class="space-y-2">
 				<div class="text-muted-foreground text-xs font-medium uppercase tracking-wider">Build plate</div>
 				<div class="grid grid-cols-2 gap-2" role="group" aria-label="Build plate">
