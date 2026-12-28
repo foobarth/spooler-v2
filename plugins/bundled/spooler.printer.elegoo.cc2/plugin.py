@@ -533,6 +533,7 @@ class CC2Driver(PrinterDriver):
         # Files seen in the printer's list, so a new one can be read before it is
         # printed (#379). None: no list yet since the setting was turned on.
         self._seen_files: set[tuple] | None = None
+        self._listed_files: list[tuple] = []    # the same files, in the printer's order
         self._stored_files: list | None = None  # what storage holds of them,
         self._files_stored_once = False         # once this driver has looked or written
         self._next_file_check = 0.0
@@ -847,12 +848,20 @@ class CC2Driver(PrinterDriver):
 
             if isinstance(inner, dict) and "file_list" in inner:
                 self._file_list_asked = None
-                await self._note_files(inner.get("file_list") or [])
+                raw_list = [] if inner["file_list"] is None else inner["file_list"]
+                readable = isinstance(raw_list, list)
+                if readable:
+                    await self._note_files(raw_list)
+                else:   # not noted: with nothing seen, every old file would be new next time
+                    self._plog(f"The file list is a {type(raw_list).__name__}, not a list")
                 if not self._awaiting_file_list:   # our own check, nobody to show it to
                     return
                 self._awaiting_file_list = False
-                raw_list = inner.get("file_list") or []
-                if raw_list:
+                if not readable:
+                    await self.host.file_list(
+                        [], error="The printer sent a file list Spooler could not read.")
+                    return
+                if raw_list and isinstance(raw_list[0], dict):
                     log.debug(f"[CC2 file_list] first item keys: {list(raw_list[0].keys())}")
                     log.debug(f"[CC2 file_list] first item: {json.dumps(raw_list[0])[:400]}")
                 files = [
@@ -1395,14 +1404,20 @@ class CC2Driver(PrinterDriver):
         async with self._read_lock:
             return await self._learn_file(filename)
 
-    async def _learn_file(self, filename: str) -> bool:
+    async def _learn_printed_file(self, filename: str) -> None:
+        """Read a file back after its print. Once per print, so one that failed
+        shortly before is asked for again without waiting for READ_RETRY_S."""
+        async with self._read_lock:
+            await self._learn_file(filename, after_failure=True)
+
+    async def _learn_file(self, filename: str, after_failure: bool = False) -> bool:
         # Checked under the lock: a start that went first may have made the
         # printer busy, and a busy printer just stays silent until the timeout.
         if not filename or not filename.lower().endswith((".gcode", ".gco")):
             return False
         if self.host.cached_file_meta(filename) or not self._idle():
             return False
-        if self._cooling_down(filename):
+        if self._cooling_down(filename) and not after_failure:
             return False
         loop = asyncio.get_running_loop()
         dest = self.host.make_upload_temp_path(".read-back-", ".gcode")
@@ -1493,10 +1508,10 @@ class CC2Driver(PrinterDriver):
         files = [(f["filename"], f.get("size"), f.get("create_time")) for f in entries
                  if isinstance(f, dict) and isinstance(f.get("filename"), str) and f.get("type") != "dir"
                  and all(isinstance(f.get(k), (str, int, float, type(None))) for k in ("size", "create_time"))]
-        listed = files
+        self._listed_files = listed = files
         seen, self._seen_files = self._seen_files, set(files)
         if seen is None:
-            await self._store_files([list(f) for f in listed])
+            await self._store_listed()
             return
         if len(entries) >= FILE_LIST_PAGE["limit"]:
             # Only the first page is asked for. When a file is deleted an older
@@ -1511,20 +1526,25 @@ class CC2Driver(PrinterDriver):
             name, size, _created = file
             if file in seen:
                 continue
-            if isinstance(size, (int, float)) and size > self._read_new_files_max:
-                log.info(f"[Printer {self.name}] {name} is over the size limit for reading new files")
+            if (not isinstance(size, (int, float)) or isinstance(size, bool)
+                    or not 0 <= size <= self._read_new_files_max):
+                log.info(f"[Printer {self.name}] {name} is not read before its print: its size "
+                         f"({size!r}) is over the limit or unknown")
                 continue
             self._new_files[name] = None
         # One that is gone, or that 50 newer files pushed off the page, is not waited for.
         names = {f[0] for f in listed}
         for name in [n for n in self._new_files if n not in names]:
             del self._new_files[name]
-        # A file still to be read is left out, so it is new again after a restart.
-        await self._store_files([list(f) for f in listed if f[0] not in self._new_files])
+        await self._store_listed()
         if self._new_files and self._new_files_task is None:
             self._new_files_task = task = asyncio.get_running_loop().create_task(self._read_new())
             self._read_tasks.add(task)
             task.add_done_callback(self._new_files_done)
+
+    async def _store_listed(self) -> None:
+        # A file still to be read is left out, so it is new again after a restart.
+        await self._store_files([list(f) for f in self._listed_files if f[0] not in self._new_files])
 
     def _new_files_done(self, task: asyncio.Task) -> None:
         self._read_tasks.discard(task)
@@ -1537,15 +1557,20 @@ class CC2Driver(PrinterDriver):
         for name in list(self._new_files):
             if self._cooling_down(name):
                 continue
-            if not self._idle() or not await self._load_settings() or not self._read_new_files:
-                return
-            read = await self.learn_file(name)
+            async with self._read_lock:
+                # Under the lock: the wait for it (an upload) can be long, and
+                # the setting may be off by now.
+                if not self._idle() or not await self._load_settings() or not self._read_new_files:
+                    return
+                read = await self._learn_file(name)
             if self._cooling_down(name):
                 await self._store_failed()
                 continue
             if not read and not self._idle():
                 return   # it became busy before the read began
             self._new_files.pop(name, None)
+            if self._seen_files is not None:   # None: turned off during the read, nothing is kept
+                await self._store_listed()
 
     def _token(self) -> str:
         return self.access_code or "123456"   # the SDK's default when no code is set
@@ -1562,10 +1587,10 @@ class CC2Driver(PrinterDriver):
             return
         self._read_after_print = ""
         try:
-            task = asyncio.get_running_loop().create_task(self.learn_file(name))
+            task = asyncio.get_running_loop().create_task(self._learn_printed_file(name))
         except RuntimeError:
             # No running loop: a status applied outside the event loop (a test,
-            # or a replay). Nothing to read back then; learn_file logs its own
+            # or a replay). Nothing to read back then; _learn_file logs its own
             # failures, so nothing is lost by skipping it here.
             return
         self._read_tasks.add(task)
