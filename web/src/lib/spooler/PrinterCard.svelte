@@ -6,7 +6,7 @@
 	import Controls from './Controls.svelte';
 	import PluginItem from './PluginItem.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
-	import { Layers, Spool as SpoolIcon, Timer, VideoOff, FolderOpen, TriangleAlert, Wrench, Lightbulb, CalendarClock, Bug } from '@lucide/svelte';
+	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { Printer, Spool } from './models';
 	import { live } from './live.svelte';
@@ -18,8 +18,9 @@
 	import { ask } from './confirm.svelte';
 	import { queueCall } from './queue-api';
 	import { toast } from 'svelte-sonner';
-	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, shortName, singleSpool, slots, stateOf, tempView } from './view';
+	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, singleSpool, slots, stateOf, tempView } from './view';
 	import { cameraFeed } from './camera-feed.svelte';
+	import { cardPrefs, type TimeView } from './card-prefs.svelte';
 
 	// The picture carries the printer's name and the print; the controls sit right under it and keep
 	// that place in every state, so messages and planned events come below them. The card lays itself
@@ -59,8 +60,9 @@
 	// How the print keeps to the slicer's plan, when the finish comes from the file (#158).
 	const pace = $derived(done ? paceText(p) : null);
 	const pct = $derived(Math.round(p.progress ?? 0));
-	// The spools grow with the card, so a wide card's detail rail does not end in a large blank.
-	const reelSize = 'clamp(36px, 8cqi, 96px)';
+	// The spools grow with the card, so a wide card's detail rail does not end in a large blank;
+	// on a stacked (mobile-width) card the spool block raises the variable for larger reels.
+	const reelSize = 'var(--reel-size, clamp(36px, 8cqi, 96px))';
 	const pl = $derived(fileEvents(p));
 	const reason = $derived(p.state_reason ? reasonText(p.state_reason) : null);
 	const stale = $derived(isStale(p, live.serverNow()));
@@ -83,18 +85,56 @@
 	};
 	// A print on the card: a running one, or one that just ended and still names its file.
 	const shown = $derived(active || (!!p.filename && ['complete', 'cancelled', 'error'].includes(p.state)));
-	const printLine = $derived(
-		[`Layer ${layersText(p)}`, active && timeLeft(p) != null ? `${duration(timeLeft(p))} left` : null, done ? done.replace(/^Done /, 'done ') : null].filter(Boolean).join(' · ')
+	// The time in the corner of the picture cycles on click: finish time, elapsed, time left.
+	// The choice is remembered across printer cards and reloads on this device.
+	const left = $derived(timeLeft(p));
+	const timeText = $derived(
+		cardPrefs.timeView === 'eta'
+			? done ?? '—'
+			: cardPrefs.timeView === 'elapsed'
+				? `${duration(p.time_elapsed)} elapsed`
+				: active && left != null ? `${duration(left)} left` : '—'
 	);
-	const lastLine = $derived(last ? [last.result, last.when, last.elapsed].filter(Boolean).join(' · ') : '');
-	// The state on the picture is a solid pill: a 15 % tint would let a bright picture through.
-	const SOLID: Record<string, string> = { info: 'bg-info text-background', warning: 'bg-warning text-background', success: 'bg-success text-background', danger: 'bg-danger text-background' };
-	const pill = $derived(SOLID[/text-(\w+)$/.exec(st.tone)?.[1] ?? ''] ?? 'bg-black/70 text-foreground');
+	const timeHint = $derived(
+		cardPrefs.timeView === 'eta'
+			? 'Showing finish time · click for elapsed'
+			: cardPrefs.timeView === 'elapsed'
+				? 'Showing elapsed · click for time left'
+				: 'Showing time left · click for finish time'
+	);
+	const cycleTime = () => {
+		const next: TimeView = cardPrefs.timeView === 'eta' ? 'elapsed' : cardPrefs.timeView === 'elapsed' ? 'left' : 'eta';
+		cardPrefs.setTimeView(next);
+	};
+	// Every pill on the picture shares one shape and solid tone: a 15 % tint would let a bright picture through.
+	const PILL_TONE: Record<string, string> = {
+		info: 'bg-info text-background hover:bg-info/80',
+		warning: 'bg-warning text-background hover:bg-warning/80',
+		success: 'bg-success text-background hover:bg-success/80',
+		danger: 'bg-danger text-background hover:bg-danger/80'
+	};
+	const pill = $derived(PILL_TONE[/text-(\w+)$/.exec(st.tone)?.[1] ?? ''] ?? 'bg-black/70 text-foreground hover:bg-black/80');
 	const temps = $derived([
 		{ label: 'Nozzle', now: p.nozzle_temp, target: p.nozzle_target, tone: 'text-primary-ink' },
 		{ label: 'Bed', now: p.bed_temp, target: p.bed_target, tone: 'text-warning' },
 		{ label: 'Chamber', now: p.chamber_temp, target: p.chamber_target, tone: 'text-info' }
 	]);
+	const FAN_DEFS = [
+		{ key: 'fan_part', label: 'Part' },
+		{ key: 'fan_aux', label: 'Aux' },
+		{ key: 'fan_chamber', label: 'Chamber' }
+	] as const;
+	const fans = $derived(
+		FAN_DEFS.filter((f) => (p.capabilities ?? []).includes(f.key) || p[f.key] != null)
+			.map((f) => ({ label: f.label, now: p[f.key] ?? null }))
+	);
+	// The bar's icon carries the kind of planned event; the visible value stays short.
+	const shortEvent = (e: { kind: string; layer: number; eta: number | null; material: string }) => {
+		const when = e.eta == null ? '' : e.eta < 60 ? ' (any moment)' : ` (~${duration(e.eta)})`;
+		return e.kind === 'pause'
+			? `Layer ${e.layer}${when}`
+			: `${e.material || 'Filament change'} at layer ${e.layer}${when}`;
+	};
 	const heat = (t: (typeof temps)[number]) => {
 		const v = tempView(t.now, t.target, active);
 		const tone = !p.connected ? 'text-muted-foreground' : v.tone === 'own' ? t.tone : v.tone === 'hot' ? 'text-warning' : '';
@@ -129,28 +169,64 @@
 	{/if}
 
 	<!-- What is worth knowing now, one line each; a line shows only when it applies. -->
-	<ul class="lines space-y-1.5 border-t px-4 py-2.5 text-xs">
+	<ul class="lines space-y-1.5 border-t px-4 py-2 text-xs">
 		{#if stale && p.last_seen}
 			<li class="text-warning"><TriangleAlert />Last updated {ago(live.serverNow() - p.last_seen)}</li>
 		{/if}
 		{#if shown}
-			<li class="text-muted-foreground">
-				<Timer />
-				<span class="tabular-nums">{duration(p.time_elapsed)} elapsed{#if used}{' '}· {used}{/if}{#if pace}{' '}· <span title="Measured against the slicer's own time plan for this file">{pace}</span>{/if}{#if isPaused(p)}{' '}· finish time updates when the print resumes{/if}</span>
+			<li class="facts text-muted-foreground">
+				<div class="fact" title="Layer {layersText(p)}">
+					<Layers class="size-4" />
+					<span class="sr-only">Layer </span><span class="tabular-nums">{layersText(p)}</span>
+				</div>
+				{#if used}
+					<div class="fact" title="Filament used">
+						<SpoolIcon class="size-4" />
+						<span class="sr-only">Filament used: </span><span class="tabular-nums">{used}</span>
+					</div>
+				{/if}
+				{#if pace}
+					<div class="fact" title="Measured against the slicer's own time plan for this file">
+						<Gauge class="size-4" />
+						<span>{pace}</span>
+					</div>
+				{/if}
+				{#if active && pl.next}
+					<div class="fact" title={nextEventText(pl.next)}>
+						{#if pl.next.kind === 'pause'}<CirclePause class="size-4" />{:else}<Palette class="size-4" />{/if}
+						<span class="sr-only">{nextEventText(pl.next)}</span>
+						<span class="tabular-nums" aria-hidden="true">{shortEvent(pl.next)}</span>
+					</div>
+				{/if}
+				{#if isPaused(p)}
+					<div class="fact">finish time updates when the print resumes</div>
+				{/if}
 			</li>
-		{:else if last && (last.layers || last.filament)}
-			<li class="text-muted-foreground">
-				{#if last.layers}<Layers /><span class="tabular-nums">{last.layers}</span>{/if}
-				{#if last.filament}<SpoolIcon class={last.layers ? 'ml-2' : ''} /><span class="tabular-nums">{last.filament}</span>{/if}
+		{:else if last}
+			<li class="facts text-muted-foreground">
+				<div class="fact fact-file" title="Last: {last.filename}">
+					<CalendarClock class="size-4" />
+					<span class="sr-only">Last print: </span>
+					<span class="file-name">{last.filename}</span>
+				</div>
+				{#if last.result || last.when || last.elapsed}
+					<div class="fact">
+						<Clock class="size-4" />
+						<span>{[last.result, last.when, last.elapsed].filter(Boolean).join(', ')}</span>
+					</div>
+				{/if}
+				{#if last.layers}
+					<div class="fact" title="Layer {last.layers}">
+						<Layers class="size-4" /><span class="tabular-nums">{last.layers}</span>
+					</div>
+				{/if}
+				{#if last.filament}
+					<div class="fact" title="Filament used">
+						<SpoolIcon class="size-4" /><span class="tabular-nums">{last.filament}</span>
+					</div>
+				{/if}
 			</li>
 		{/if}
-		{#each active ? pl.upcoming : [] as e (`${e.kind}-${e.layer}`)}
-			<li>
-				{#if e.kind === 'pause'}<span class="mx-1.5 h-3.5 w-1 rounded-full bg-warning" aria-hidden="true"></span>
-				{:else}<span class="swatch mx-0.5 size-3" style:--swatch={e.color || null} aria-hidden="true"></span>{/if}
-				<span class="tabular-nums">{nextEventText(e)}</span>
-			</li>
-		{/each}
 		{#if planned}
 			<li>
 				<CalendarClock class="text-info" />
@@ -174,26 +250,10 @@
 				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'failed')}>Failing now</Button>
 			</li>
 		{/if}
-		{#if capturing}
-			<li><Badge variant="secondary" class="gap-1 bg-danger/15 text-danger" role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics."><Bug class="size-3" />Capturing</Badge></li>
-		{/if}
-		{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
-			<li><a href="{resolve('/service/printer')}?id={encodeURIComponent(p.id)}" class="inline-flex h-5 items-center gap-1 rounded-4xl bg-warning/15 px-2 font-medium whitespace-nowrap text-warning hover:bg-warning/25" title="A service reminder is due. Open this printer's service book."><Wrench class="size-3" />Service due</a></li>
-		{/if}
-		{#if p.firmware_tested === false && p.firmware_version}
-			<li>
-				<a href={ISSUES_URL} target="_blank" rel="noopener"
-					class="inline-flex h-5 items-center gap-1 rounded-4xl bg-warning/15 px-2 font-medium whitespace-nowrap text-warning hover:bg-warning/25"
-					aria-label="Firmware {p.firmware_version} has not been tested with this version of Spooler. Report it on GitHub."
-					title="Firmware {p.firmware_version} has not been tested with this version of Spooler. If something doesn't work as expected, it may be the firmware. Please report it on GitHub.">
-					<TriangleAlert class="size-3" /><span class="hidden sm:inline">fw {p.firmware_version} untested</span><span class="sm:hidden">Untested</span>
-				</a>
-			</li>
-		{/if}
 	</ul>
 
 	{#if pluginStatus.length}
-		<div class="space-y-1.5 border-t px-4 py-2.5">
+		<div class="space-y-1.5 border-t px-4 py-2">
 			{#each pluginStatus as item (item.plugin_id)}
 				<PluginItem {item} />
 			{/each}
@@ -209,16 +269,31 @@
 				{#if showsCamera}
 					<img src={camShown} alt="Camera of {p.name}" class="absolute inset-0 -z-10 size-full scale-[1.01] object-cover" onerror={() => (camFailed = true)} />
 				{/if}
-				<div class="flex items-center gap-2 bg-linear-to-b from-black/80 via-black/65 to-transparent px-4 pt-2.5 pb-6">
-					<div class="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
-						<Card.Title class="line-clamp-2 text-base! font-semibold break-words" title={p.name}>{p.name}</Card.Title>
-						<span class="text-foreground/85 text-xs break-words">
-							<span class="model-full">{fullName(p)}</span>
-							<span class="model-short">{shortName(p)}</span>
-						</span>
+				<div class="flex flex-wrap items-start gap-x-2 gap-y-1.5 bg-linear-to-b from-black/80 via-black/65 to-transparent px-4 pt-2.5 pb-6">
+					<div class="camera-title flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
+						{#if shown}
+							<Card.Title class="line-clamp-2 text-base! font-semibold break-words @max-[559px]:text-sm!" title={p.filename}>{p.filename || 'Print'}</Card.Title>
+							<div class="text-foreground/75 line-clamp-1 text-xs break-words" title={p.name}>{p.name}</div>
+						{:else}
+							<Card.Title class="line-clamp-2 text-base! font-semibold break-words @max-[559px]:text-sm!" title={p.name}>{p.name}</Card.Title>
+						{/if}
 					</div>
-					<Badge class={pill}>{badgeText(p)}</Badge>
-					<Button variant="ghost" size="icon" class="-mr-2 size-9 shrink-0 rounded-sm" disabled={!p.connected} title="Files" aria-label="Files" onclick={() => live.openFiles(p.id)}><FolderOpen class="size-4" /></Button>
+					<div class="mt-1 ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
+						<Badge variant="ghost" class={pill}>{badgeText(p)}</Badge>
+						{#if capturing}
+							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics."><Bug />Capturing</Badge>
+						{/if}
+						{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
+							<Badge href="{resolve('/service/printer')}?id={encodeURIComponent(p.id)}" variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>
+						{/if}
+						{#if p.firmware_tested === false && p.firmware_version}
+							<Badge href={ISSUES_URL} target="_blank" rel="noopener" variant="ghost" class={PILL_TONE.warning}
+								aria-label="Firmware {p.firmware_version} has not been tested with this version of Spooler. Report it on GitHub."
+								title="Firmware {p.firmware_version} has not been tested with this version of Spooler. If something doesn't work as expected, it may be the firmware. Please report it on GitHub.">
+								<TriangleAlert /><span class="hidden sm:inline">fw {p.firmware_version} untested</span><span class="sm:hidden">Untested</span>
+							</Badge>
+						{/if}
+					</div>
 				</div>
 
 				<div class="grid flex-1 place-items-center px-4 text-center">
@@ -237,31 +312,34 @@
 					{/if}
 				</div>
 
-				<div class="bg-linear-to-t from-black/85 via-black/75 to-transparent px-4 pt-8 pb-3">
-					{#if shown}
-						<div class="flex items-end gap-3">
-							<span class="line-clamp-2 min-w-0 flex-1 text-sm font-medium break-words" title={p.filename}>{p.filename || 'Print'}</span>
-							<span class="text-3xl leading-none font-semibold tabular-nums">{pct}%</span>
-						</div>
-						<div class="text-foreground/90 mt-0.5 mb-2 text-xs tabular-nums">{printLine}</div>
-						<div class="relative">
-							<Progress value={pct} class="h-1.5 bg-white/30" aria-label="Print progress" />
-							{#each pl.ticks as t, i (i)}
-								{#if t.kind === 'pause'}
-									<span class="tick left-(--at) bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
-								{:else}
-									<!-- A filament change, in the colour it changes to (#396). -->
-									<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
-								{/if}
-							{/each}
-						</div>
-					{:else if last}
-						<div class="line-clamp-2 text-sm break-words" title={last.filename}>Last: {last.filename}</div>
-						<div class="text-foreground/90 text-xs tabular-nums">{lastLine}</div>
-					{:else}
-						<div class="text-sm">No active print</div>
-					{/if}
-				</div>
+				{#if shown}
+					<div class="camera-readout flex items-center justify-between gap-3 px-4 pt-6 pb-1.5 text-base tabular-nums @max-[559px]:text-sm">
+						<span class="font-bold">{pct}%</span>
+						{#if active}
+							<button
+								type="button"
+								class="hover:text-foreground focus-visible:ring-foreground/50 text-foreground/90 rounded-sm font-medium focus-visible:ring-2 focus-visible:outline-none"
+								title={timeHint}
+								aria-label="Print time display: {timeHint}"
+								onclick={cycleTime}
+							>{timeText}</button>
+						{:else}
+							<span class="text-foreground/85 font-medium">{duration(p.time_elapsed)} elapsed</span>
+						{/if}
+					</div>
+					<!-- Full width on the picture's last edge, so it reads as the border to the controls. -->
+					<div class="relative shrink-0">
+						<Progress value={pct} class="h-1 rounded-none" aria-label="Print progress" />
+						{#each pl.ticks as t, i (i)}
+							{#if t.kind === 'pause'}
+								<span class="tick left-(--at) bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
+							{:else}
+								<!-- A filament change, in the colour it changes to (#396). -->
+								<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
+							{/if}
+						{/each}
+					</div>
+				{/if}
 			</div>
 
 			<Controls {p}>{@render notices()}</Controls>
@@ -269,31 +347,33 @@
 
 		<div class="detail-col">
 			{#if canvas.length || single || spoolman}
-				<Card.Content class="py-3">
-					<div class="text-muted-foreground mb-1.5 text-3xs font-medium uppercase tracking-wider">
+				<Card.Content class="spool-block gap-0 px-5 py-2.5">
+					<div class="text-muted-foreground mb-2 text-xs font-semibold tracking-wider uppercase">
 						{canvas.length ? `Canvas · ${canvas.length} slots` : 'Spool'}
 					</div>
 					{#if canvas.length}
 						<div class="slot-grid" class:two={canvas.length === 2}>
 							{#each canvas as s (s.n)}
 								<button
-									class="hover:bg-muted/70 flex min-w-0 flex-col items-center justify-center gap-1 rounded-sm border p-1.5 text-center disabled:pointer-events-none {s.active ? 'border-primary' : s.ask || (s.unlinked && spoolman) ? 'border-warning/40' : 'border-transparent'} {s.ask || (s.unlinked && spoolman) ? 'bg-warning/15' : ''} {s.empty ? 'opacity-50' : ''}"
+									class="flex min-w-0 flex-col items-center justify-center gap-1 rounded-sm border p-1.5 text-center transition-colors disabled:pointer-events-none {s.ask || (s.unlinked && spoolman) ? 'border-warning/40 bg-warning/15 hover:bg-warning/20' : 'border-transparent hover:bg-muted/70'} {s.empty ? 'opacity-50' : ''}"
 									disabled={!spoolman}
-									title={s.ask ? `Which spool is in slot ${s.n}? Pick it` : s.unlinked && spoolman ? `Slot ${s.n} is loaded, but no spool is linked: its filament isn't tracked` : `Link a spool to slot ${s.n}`}
+									aria-current={s.active ? 'true' : undefined}
+									title={s.active ? `Active slot ${s.n}${s.ask ? ' — choose which spool it is' : s.unlinked && spoolman ? ' — no spool is linked, so its filament is not tracked' : ''}` : s.ask ? `Which spool is in slot ${s.n}? Pick it` : s.unlinked && spoolman ? `Slot ${s.n} is loaded, but no spool is linked: its filament isn't tracked` : `Link a spool to slot ${s.n}`}
 									onclick={() => openPicker(s.n - 1)}
 								>
-									<Reel pct={s.empty ? 0 : s.grams != null ? s.pct : null} color={s.color} label={String(s.n)} size={reelSize} />
+									<Reel pct={s.empty ? 0 : s.grams != null ? s.pct : null} color={s.color} label={String(s.n)} size={reelSize} active={s.active} />
+									{#if s.active}<span class="sr-only">Active slot. </span>{/if}
 									<div class="w-full text-2xs font-semibold break-words">{s.material || '—'}{#if s.grams != null}{' '}{#if s.estimated}<span aria-hidden="true">≈</span><span class="sr-only">about </span>{/if}{s.grams}g{/if}</div>
 									<div class="w-full text-3xs break-words {s.ask || (s.unlinked && spoolman) ? 'text-warning font-semibold leading-tight' : 'text-muted-foreground'}">{s.name}</div>
 								</button>
 							{/each}
 						</div>
 					{:else if single}
-						<button class="border-primary hover:bg-muted/70 flex w-full items-center gap-2.5 rounded-sm border p-2 text-left disabled:pointer-events-none" disabled={!spoolman} title="Change the spool" onclick={() => openPicker(null)}>
+						<button class="hover:bg-muted/70 flex w-full items-center gap-2.5 rounded-sm p-2 text-left transition-colors disabled:pointer-events-none" disabled={!spoolman} title="Change the spool" onclick={() => openPicker(null)}>
 							<Reel pct={single.pct} color={single.color} label="1" size={reelSize} />
 							<div class="min-w-0 text-xs leading-tight">
 								<div class="font-semibold break-words">
-									{single.material} · {#if single.estimated}<span aria-hidden="true">≈ </span><span class="sr-only">about </span>{/if}{single.grams} g / {single.total} g
+									{single.material} · <span class="whitespace-nowrap">{#if single.estimated}<span aria-hidden="true">≈ </span><span class="sr-only">about </span>{/if}{single.grams} g / {single.total} g</span>
 									{#if single.none}<Badge variant="secondary" class="ml-1 h-4 bg-danger/20 px-1.5 text-3xs text-danger">Empty</Badge>
 									{:else if single.low}<Badge variant="secondary" class="ml-1 h-4 bg-warning/20 px-1.5 text-3xs text-warning">Low</Badge>{/if}
 								</div>
@@ -311,16 +391,33 @@
 				</Card.Content>
 			{/if}
 
-			<div class="temps-row grid grid-cols-3 gap-2 px-4 py-3">
-				{#each temps as t (t.label)}
-					{@const h = heat(t)}
-					<div>
-						<div class="text-muted-foreground text-xs">{t.label}</div>
-						<div class="text-lg font-semibold tabular-nums {h.tone}">{p.connected && t.now != null ? Math.round(t.now) : '—'}°</div>
-						<div class="text-muted-foreground text-2xs">{h.note}</div>
-					</div>
-				{/each}
+			<div class="temps-block px-5 py-2.5">
+				<div class="text-muted-foreground mb-2 text-xs font-semibold tracking-wider uppercase">Temperatures</div>
+				<div class="temps-row flex items-start justify-between gap-2">
+					{#each temps as t, i (t.label)}
+						{@const h = heat(t)}
+						<div class="min-w-0 {i === temps.length - 1 ? 'text-right' : ''}">
+							<div class="text-muted-foreground text-3xs font-medium tracking-wide uppercase">{t.label}</div>
+							<div class="text-lg leading-tight font-semibold tabular-nums {h.tone}">{p.connected && t.now != null ? `${Math.round(t.now)}°` : '—'}</div>
+							<div class="text-muted-foreground text-2xs">{h.note}</div>
+						</div>
+					{/each}
+				</div>
 			</div>
+
+			{#if fans.length}
+				<div class="fans-block px-5 py-2.5">
+					<div class="text-muted-foreground mb-2 text-xs font-semibold tracking-wider uppercase">Fans</div>
+					<div class="flex items-start justify-between gap-2">
+						{#each fans as f, i (f.label)}
+							<div class="min-w-0 {i === fans.length - 1 ? 'text-right' : ''}">
+								<div class="text-muted-foreground text-3xs font-medium tracking-wide uppercase">{f.label}</div>
+								<div class="text-foreground text-sm leading-tight font-medium tabular-nums">{p.connected && f.now != null ? `${Math.round(f.now)}%` : '—'}</div>
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
 		</div>
 	</div>
 </Card.Root>
@@ -338,7 +435,7 @@
 	}
 
 	.detail-col,
-	.detail-col > .temps-row {
+	.detail-col > .temps-block {
 		border-top: 1px solid var(--border);
 	}
 
@@ -353,12 +450,17 @@
 		aspect-ratio: 4 / 3;
 	}
 
+	.picture .camera-title,
+	.picture .camera-readout {
+		text-shadow: 0 1px 2px color-mix(in oklch, var(--background) 70%, transparent);
+	}
+
 	/* A planned event on the progress bar: taller than the bar, with a dark edge on any colour. */
 	.tick {
 		position: absolute;
-		top: -4px;
+		top: -6px;
 		width: 4px;
-		height: 14px;
+		height: 10px;
 		translate: -50% 0;
 		border-radius: 2px;
 		box-shadow: 0 0 0 1.5px var(--background);
@@ -389,31 +491,55 @@
 		height: 1rem;
 	}
 
+	/* Facts are whole segments: when the row runs out of room, each icon + value pair
+	   moves to the next line together rather than breaking between its parts. */
+	.lines > :global(li.facts) {
+		flex-wrap: wrap;
+		gap: 0.25rem 0.75rem;
+	}
+
+	.fact {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		white-space: nowrap;
+	}
+
+	.lines > :global(li > .fact-file) {
+		flex-shrink: 1;
+		min-width: 0;
+	}
+
+	.fact-file > :global(svg) {
+		flex-shrink: 0;
+	}
+
+	.fact-file .file-name {
+		overflow: hidden;
+		min-width: 0;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	:global(.spool-block) {
+		--reel-size: clamp(36px, 8cqi, 96px);
+	}
+
+	@container (max-width: 559px) {
+		:global(.spool-block) {
+			--reel-size: clamp(60px, 18cqi, 96px);
+		}
+	}
+
 	.lines:not(:has(> :global(li))) {
 		display: none;
-	}
-
-	/* The model follows the card's width like everything else: the short name on a phone-sized
-	   card, the vendor and full model once there is room beside the printer name. */
-	.model-full {
-		display: none;
-	}
-
-	@container (min-width: 420px) {
-		.model-full {
-			display: inline;
-		}
-
-		.model-short {
-			display: none;
-		}
 	}
 
 	/* Wide card: picture + controls on the left, spools and temperatures on the right. */
 	@container (min-width: 560px) {
 		.card-body {
 			display: grid;
-			grid-template-columns: minmax(0, 1.65fr) minmax(250px, 1fr);
+			grid-template-columns: minmax(0, 1fr) min(var(--rail-width, clamp(295px, 36%, 330px)), 42%);
 		}
 
 		.detail-col {
@@ -433,8 +559,11 @@
 			flex-direction: column;
 		}
 
-		.detail-col > .temps-row {
+		/* No rule over the temperatures here: the rail's own edge and the shared
+		   section heading separate them without a divider at an unrelated height. */
+		.detail-col > .temps-block {
 			margin-top: auto;
+			border-top: 0;
 		}
 	}
 
@@ -465,4 +594,5 @@
 	.slot-grid.two > :nth-child(2) {
 		grid-area: 1 / 2;
 	}
+
 </style>

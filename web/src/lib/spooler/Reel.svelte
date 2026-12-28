@@ -2,7 +2,7 @@
 	// The size may be a CSS length, so the card can scale a reel with its own width.
 	// pct null means the fill is unknown (a tray colour with no linked spool): a faint ring.
 	// pct 0 is a known empty reel: no arc at all.
-	let { pct, color, label, size = 44 }: { pct: number | null; color: string | null; label: string; size?: number | string } = $props();
+	let { pct, color, label, size = 44, active = false }: { pct: number | null; color: string | null; label: string; size?: number | string; active?: boolean } = $props();
 	const dim = $derived(typeof size === 'number' ? `${size}px` : size);
 	const r = 17, c = 2 * Math.PI * r;
 </script>
@@ -13,13 +13,16 @@
 	{#if pct === null}
 		<circle cx="22" cy="22" r={r} fill="none" stroke-width="8" class="reel opacity-40" style:--swatch={color} />
 	{:else if pct > 0}
-		<circle cx="22" cy="22" r={r} fill="none" stroke-width="8" stroke-linecap="round" class="reel" style:--swatch={color}
+		<circle cx="22" cy="22" r={r} fill="none" stroke-width="8" class="reel" style:--swatch={color}
 			stroke-dasharray={`${(c * pct) / 100} ${c}`} transform="rotate(-90 22 22)" />
 	{/if}
-	<!-- A thin edge on both sides, so a white or black spool shows on either background. -->
-	<circle cx="22" cy="22" r="21.5" fill="none" class="stroke-foreground/25" />
-	<circle cx="22" cy="22" r="12.5" class="fill-card stroke-foreground/25" />
-	<text x="22" y="26" text-anchor="middle" class="fill-foreground text-2xs font-semibold">{label}</text>
+	<!-- A soft edge on both sides, so a white or black spool shows on either background. -->
+	<circle cx="22" cy="22" r="21.5" fill="none" class="stroke-foreground/15" />
+	<circle cx="22" cy="22" r="12.5" class="fill-card stroke-foreground/15" />
+	{#if active}
+		<circle cx="22" cy="22" r="9" fill="none" stroke-width="1.5" class="stroke-primary" />
+	{/if}
+	<text x="22" y="26" text-anchor="middle" class="{active ? 'fill-primary-ink' : 'fill-foreground'} text-2xs font-semibold">{label}</text>
 </svg>
 
 <style>
