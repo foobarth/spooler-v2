@@ -329,18 +329,55 @@ async def test_ws_discover_returns_a_generic_list_without_auto_adding_printers(m
     assert "hunter2" not in json.dumps(ws.sent) and "secret" not in json.dumps(ws.sent)
 
 
+def cc1_reply(ip, **data):
+    """What a CC1 answers to the scan. Recorded on a real CC1, firmware V1.4.49, 2026-12-28."""
+    return {"Id": "0" * 32, "_ip": ip, "Data": {
+        "Name": "Centauri Carbon", "MachineName": "Centauri Carbon", "BrandName": "ELEGOO",
+        "MainboardIP": ip, "MainboardID": "MB40", "ProtocolVersion": "V3.0.0",
+        "FirmwareVersion": "V1.4.49", **data}}
+
+
 async def test_cc1_driver_discovery_maps_sdcp_replies(cc1_plugin, monkeypatch):
     loaded = cc1_plugin.plugins["spooler.printer.elegoo.cc1"]
     module = loaded.module
     monkeypatch.setattr(module, "_discover_udp", lambda timeout=3.0: [
-        {"_ip": "192.0.2.40", "Name": "Workshop", "MainboardID": "MB40"},
-        {"_ip": "192.0.2.41", "MachineName": "Garage"},
-        {"_ip": "192.0.2.42"},
+        cc1_reply("192.0.2.40", Name="Workshop"),
+        cc1_reply("192.0.2.41"),
+        cc1_reply("192.0.2.42", Name="", MainboardID="MB42"),
+        # the address that answered is the one that can be reached
+        cc1_reply("192.0.2.43", MainboardIP="198.51.100.7", MainboardID="MB43"),
+        {"_ip": "192.0.2.44", "Data": "odd"},
+        {"_ip": "192.0.2.45"},
     ])
     assert await loaded.driver_descriptor.factory.discover({"192.0.2.41"}) == [
         {"ip": "192.0.2.40", "name": "Workshop", "id": "MB40"},
-        {"ip": "192.0.2.42", "name": "CC1 (192.0.2.42)"},
+        {"ip": "192.0.2.42", "name": "Centauri Carbon", "id": "MB42"},
+        {"ip": "192.0.2.43", "name": "Centauri Carbon", "id": "MB43"},
+        {"ip": "192.0.2.44", "name": "CC1 (192.0.2.44)"},
+        {"ip": "192.0.2.45", "name": "CC1 (192.0.2.45)"},
     ]
+
+
+async def test_a_cc1_that_got_a_new_address_is_not_offered_as_a_new_printer(cc1_plugin, monkeypatch):
+    from types import SimpleNamespace
+
+    import plugins.host as plugin_host
+    import ws_handler
+    module = cc1_plugin.plugins["spooler.printer.elegoo.cc1"].module
+    monkeypatch.setattr(module, "_discover_udp", lambda timeout=3.0: [
+        cc1_reply("192.0.2.99"), cc1_reply("192.0.2.42", MainboardID="MB42")])
+    monkeypatch.setattr(plugin_host, "host", SimpleNamespace(
+        discover_devices=cc1_plugin.plugins["spooler.printer.elegoo.cc1"].driver_descriptor.factory.discover))
+    monkeypatch.setattr(state, "printers", {
+        "p1": SimpleNamespace(id="p1", ip="192.0.2.40", mainboard_id="MB40")})
+    sent = []
+
+    class WS:
+        async def send(self, raw):
+            sent.append(json.loads(raw))
+    await ws_handler.handle_browser_message(WS(), json.dumps({"action": "discover"}))
+    [found] = [m["printers"] for m in sent if m["type"] == "discovery_result"]
+    assert [d["ip"] for d in found] == ["192.0.2.42"]
 
 
 def test_cc1_udp_discovery_parses_replies_and_tolerates_errors(monkeypatch):
@@ -370,13 +407,13 @@ def test_cc1_udp_discovery_parses_replies_and_tolerates_errors(monkeypatch):
                 raise AssertionError("nothing sent")
             if Sock.sent and not getattr(self, "done", False):
                 self.done = True
-                return (b'{"Name": "Workshop", "MainboardID": "MB40"}',
+                return (b'{"Data": {"Name": "Workshop", "MainboardID": "MB40"}}',
                         ("192.0.2.40", 3000))
             raise TimeoutError()
 
     monkeypatch.setattr(module.socket, "socket", lambda *a, **kw: Sock(*a, **kw))
     found = module._discover_udp(timeout=0.1)
-    assert found == [{"Name": "Workshop", "MainboardID": "MB40", "_ip": "192.0.2.40"}]
+    assert found == [{"Data": {"Name": "Workshop", "MainboardID": "MB40"}, "_ip": "192.0.2.40"}]
     assert Sock.sent[0][0] == b"M99999"
 
     def broken(*args, **kwargs):

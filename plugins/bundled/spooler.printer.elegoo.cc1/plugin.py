@@ -539,17 +539,21 @@ class CC1Driver(PrinterDriver):
 
     @classmethod
     async def discover(cls, known_ips: set[str] | None = None) -> list[dict]:
-        """CC1 printers answer the SDCP UDP broadcast on port 3000."""
+        """CC1 printers answer the SDCP UDP broadcast on port 3000 with
+        {"Id": ..., "Data": {"Name": ..., "MainboardID": ..., ...}}
+        (recorded on a real CC1, firmware V1.4.49, 2026-12-28)."""
         known = {str(ip) for ip in (known_ips or ()) if ip}
         found = await asyncio.to_thread(_discover_udp)
         out: list[dict] = []
         for dev in found:
-            ip = str(dev.get("MainboardIP") or dev.get("_ip") or "").strip()
+            data = dev.get("Data")
+            info = data if isinstance(data, dict) else {}
+            ip = str(dev.get("_ip") or info.get("MainboardIP") or "").strip()
             if not ip or ip in known:
                 continue
-            name = dev.get("Name") or dev.get("MachineName") or f"CC1 ({ip})"
+            name = info.get("Name") or info.get("MachineName") or f"CC1 ({ip})"
             item: dict[str, Any] = {"ip": ip, "name": str(name)}
-            did = dev.get("MainboardID") or dev.get("SerialNumber")
+            did = info.get("MainboardID")
             if did:
                 item["id"] = str(did)
             out.append(item)
