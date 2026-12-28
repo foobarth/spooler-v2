@@ -124,10 +124,18 @@ _spool_index_cache: tuple = (0.0, {})
 SPOOL_INDEX_TTL = 60.0
 
 
+def _positive_float(value) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
 def fetch_spool_index() -> dict:
     """Fetch the spool index from Spoolman (blocking, raises on failure).
 
-    {spool id: {name, material, vendor, color_hex, multi_color_hexes,
+    {spool id: {name, material, vendor, density, color_hex, multi_color_hexes,
     remaining_g, total_g, location, archived}} for every spool (archived
     ones too). total_g is the spool's initial weight -- the denominator of
     the remaining percentage, the same value the browser and the spool_low
@@ -145,6 +153,7 @@ def fetch_spool_index() -> dict:
             "name": " ".join(x for x in ((f.get("vendor") or {}).get("name"), f.get("material"), f.get("name")) if x) or None,
             "material": f.get("material") or None,
             "vendor": (f.get("vendor") or {}).get("name") or None,
+            "density": _positive_float(f.get("density")),
             "color_hex": f.get("color_hex") or None,
             "multi_color_hexes": f.get("multi_color_hexes") or None,
             "remaining_g": sp.get("remaining_weight"),
@@ -357,21 +366,58 @@ def last_spool_info(printer_id: str) -> dict:
 
 
 def spool_filament_info(spool_id) -> dict:
-    """Last-known {"material", "vendor"} for one spool from the cached Spoolman
-    inventory (no network). {} when the spool or both fields are not cached.
+    """Last-known {"material", "vendor", "density"} for one spool from the
+    cached Spoolman inventory (no network). {} when the spool is not cached
+    with any of those fields.
 
-    Used for a finished print's material/vendor: a printer can clear its active
-    tray before it reports the print complete, so the live active-tray lookup
-    cannot always name the spool that fed the print."""
+    Used for a finished print's material/vendor/density: a printer can clear
+    its active tray before it reports the print complete, so the live
+    active-tray lookup cannot always name the spool that fed the print."""
     if not isinstance(spool_id, int) or isinstance(spool_id, bool):
         return {}
     for index in (_spool_snapshot, _spool_index_cache[1]):
         sp = index.get(spool_id) if isinstance(index, dict) else None
         if isinstance(sp, dict):
             material, vendor = sp.get("material") or None, sp.get("vendor") or None
-            if material or vendor:
-                return {"material": material, "vendor": vendor}
+            density = _positive_float(sp.get("density"))
+            if material or vendor or density is not None:
+                return {"material": material, "vendor": vendor, "density": density}
     return {}
+
+
+def fetch_spool_filament_info(spool_id) -> dict:
+    """Blocking single-spool Spoolman lookup for a spool not in the snapshot.
+    Returns {"material", "vendor", "density"} or {} when not found/unreachable."""
+    if not isinstance(spool_id, int) or isinstance(spool_id, bool):
+        return {}
+    try:
+        base = get_spoolman_url()
+        url = f"{base}/api/v1/spool/{spool_id}"
+        with urllib.request.urlopen(_spoolman_request(url), timeout=3) as resp:
+            sp = json.loads(resp.read())
+        if isinstance(sp, list):
+            sp = sp[0] if sp else None
+        if not isinstance(sp, dict) or not sp:
+            return {}
+        filament = sp.get("filament") or {}
+        return {
+            "material": filament.get("material") or None,
+            "vendor": (filament.get("vendor") or {}).get("name") or None,
+            "density": _positive_float(filament.get("density")),
+        }
+    except Exception:
+        return {}
+
+
+def lookup_spool_filament_info(spool_id) -> dict:
+    """Cached material/vendor/density for one spool, with one direct Spoolman
+    lookup when the inventory snapshot doesn't know it yet (cold start, a
+    spool added shortly before the print, or an outage at refresh time).
+    Blocking: call from an executor."""
+    cached = spool_filament_info(spool_id)
+    if cached.get("material") or cached.get("vendor") or cached.get("density") is not None:
+        return cached
+    return fetch_spool_filament_info(spool_id)
 
 
 def _tray_filament_target(printer_id: str) -> tuple[bool, int | None]:
