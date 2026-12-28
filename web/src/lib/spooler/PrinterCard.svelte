@@ -39,6 +39,7 @@
 	const estimating = $derived(canvas.some((s) => s.estimated) || !!single?.estimated);
 	const used = $derived(filament(p));
 	const spoolman = $derived(live.enabled('spoolman'));
+	const canPickSpool = $derived(spoolman && live.perms.includes('filament.manage'));
 	const openPicker = (trayId: number | null) => {
 		live.picker = { printerId: p.id, trayId };
 	};
@@ -356,9 +357,9 @@
 							{#each canvas as s (s.n)}
 								<button
 									class="flex min-w-0 flex-col items-center justify-center gap-1 rounded-sm border p-1.5 text-center transition-colors disabled:pointer-events-none {s.ask || (s.unlinked && spoolman) ? 'border-warning/40 bg-warning/15 hover:bg-warning/20' : 'border-transparent hover:bg-muted/70'} {s.empty ? 'opacity-50' : ''}"
-									disabled={!spoolman}
+									disabled={!canPickSpool}
 									aria-current={s.active ? 'true' : undefined}
-									title={s.active ? `Active slot ${s.n}${s.ask ? ' — choose which spool it is' : s.unlinked && spoolman ? ' — no spool is linked, so its filament is not tracked' : ''}` : s.ask ? `Which spool is in slot ${s.n}? Pick it` : s.unlinked && spoolman ? `Slot ${s.n} is loaded, but no spool is linked: its filament isn't tracked` : `Link a spool to slot ${s.n}`}
+									title={!canPickSpool ? undefined : s.active ? `Active slot ${s.n}${s.ask ? ' — choose which spool it is' : s.unlinked && spoolman ? ' — no spool is linked, so its filament is not tracked' : ''}` : s.ask ? `Which spool is in slot ${s.n}? Pick it` : s.unlinked && spoolman ? `Slot ${s.n} is loaded, but no spool is linked: its filament isn't tracked` : `Link a spool to slot ${s.n}`}
 									onclick={() => openPicker(s.n - 1)}
 								>
 									<Reel pct={s.empty ? 0 : s.grams != null ? s.pct : null} color={s.color} label={String(s.n)} size={reelSize} active={s.active} />
@@ -369,7 +370,7 @@
 							{/each}
 						</div>
 					{:else if single}
-						<button class="hover:bg-muted/70 flex w-full items-center gap-2.5 rounded-sm p-2 text-left transition-colors disabled:pointer-events-none" disabled={!spoolman} title="Change the spool" onclick={() => openPicker(null)}>
+						<button class="hover:bg-muted/70 flex w-full items-center gap-2.5 rounded-sm p-2 text-left transition-colors disabled:pointer-events-none" disabled={!canPickSpool} title={canPickSpool ? 'Change the spool' : undefined} onclick={() => openPicker(null)}>
 							<Reel pct={single.pct} color={single.color} label="1" size={reelSize} />
 							<div class="min-w-0 text-xs leading-tight">
 								<div class="font-semibold break-words">
@@ -381,8 +382,8 @@
 							</div>
 						</button>
 					{:else}
-						<button class="text-muted-foreground hover:bg-accent hover:text-foreground flex w-full items-center justify-center rounded-sm border border-dashed p-3 text-sm" onclick={() => openPicker(null)}>
-							No spool assigned · Assign
+						<button class="text-muted-foreground hover:bg-accent hover:text-foreground flex w-full items-center justify-center rounded-sm border border-dashed p-3 text-sm disabled:pointer-events-none" disabled={!canPickSpool} onclick={() => openPicker(null)}>
+							No spool assigned{canPickSpool ? ' · Assign' : ''}
 						</button>
 					{/if}
 					{#if estimating}

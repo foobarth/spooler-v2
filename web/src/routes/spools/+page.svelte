@@ -21,6 +21,7 @@
 
 	let spoolmanUrl = $state<string | null>(null);
 	let adding = $state(false);
+	const canManage = $derived(live.perms.includes('filament.manage'));
 
 	onMount(async () => {
 		live.loadSpools();
@@ -65,7 +66,7 @@
 		<p class="text-muted-foreground text-sm">Your filament in Spoolman: what is left, and which printer it is on.</p>
 	</div>
 	{#if spoolmanUrl}<Button variant="outline" href={spoolmanUrl} target="_blank" rel="noopener" title="Open Spoolman's own page">Spoolman<ExternalLink /></Button>{/if}
-	{#if live.enabled('spoolman')}<Button onclick={() => (adding = true)}><Plus />Add spool</Button>{/if}
+	{#if live.enabled('spoolman') && canManage}<Button onclick={() => (adding = true)}><Plus />Add spool</Button>{/if}
 </header>
 
 {#if !live.enabled('spoolman')}
@@ -92,15 +93,17 @@
 	{#if !spools.length}
 		<Card.Root class="items-center px-4 py-10 text-center">
 			<p class="font-medium">No spools yet</p>
-			<p class="text-muted-foreground text-sm">Add your first spool, or scan its barcode.</p>
-			<Button onclick={() => (adding = true)}><Plus />Add spool</Button>
+			{#if canManage}
+				<p class="text-muted-foreground text-sm">Add your first spool, or scan its barcode.</p>
+				<Button onclick={() => (adding = true)}><Plus />Add spool</Button>
+			{/if}
 		</Card.Root>
 	{:else}
 		<p class="text-muted-foreground mx-0.5 mb-2 text-xs">{spools.length} {spools.length === 1 ? 'spool' : 'spools'} · {groups.length} {groups.length === 1 ? 'type' : 'types'}</p>
 		<!-- as wide as a printer card on the Printers page; a row opened to show its reels grows alone -->
 		<div class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] items-start gap-2">
 			{#each groups as g (g.key)}
-				<SpoolGroup group={g} bind:open={() => ui.open.has(g.key), (v) => (v ? ui.open.add(g.key) : ui.open.delete(g.key))} onremove={remove} />
+				<SpoolGroup group={g} bind:open={() => ui.open.has(g.key), (v) => (v ? ui.open.add(g.key) : ui.open.delete(g.key))} onremove={canManage ? remove : undefined} />
 			{:else}
 				<Card.Root size="sm" class="text-muted-foreground py-6 text-center text-sm">No spools match.</Card.Root>
 			{/each}

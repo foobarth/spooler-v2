@@ -11,7 +11,7 @@
 	import { live } from './live.svelte';
 	import { colourHex, groupRank, groupTotals, pct, remaining, spoolSlot, spoolTag, total, type SpoolGroup } from './spools';
 
-	let { group: g, open = $bindable(false), onremove }: { group: SpoolGroup; open?: boolean; onremove: (id: number) => void } = $props();
+	let { group: g, open = $bindable(false), onremove }: { group: SpoolGroup; open?: boolean; onremove?: (id: number) => void } = $props();
 
 	const first = $derived(g.spools[0]);
 	const t = $derived(groupTotals(g));
@@ -56,7 +56,7 @@
 							{#if tag === 'empty'}<Badge class="bg-danger/15 text-danger">Empty</Badge>{:else if tag === 'low'}<Badge class="bg-warning/15 text-warning">Low</Badge>{/if}
 							{#if at}<Badge class="bg-info/15 text-info">{at}</Badge>{:else}<span class="text-muted-foreground text-xs">In stock</span>{/if}
 						</div>
-						<Button size="sm" variant="ghost" onclick={() => onremove(s.id)}>Remove</Button>
+						{#if onremove}<Button size="sm" variant="ghost" onclick={() => onremove(s.id)}>Remove</Button>{/if}
 						<Progress value={pct(s)} max={100} class="col-span-2 h-1 {tag ? BAR[tag] : ''}" aria-label="{pct(s)}% left" />
 					</div>
 				{/each}
