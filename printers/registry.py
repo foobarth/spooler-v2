@@ -85,6 +85,14 @@ class DriverDescriptor:
         return self.metadata.label
 
     @property
+    def manufacturer(self):
+        return self.metadata.manufacturer
+
+    @property
+    def model(self):
+        return self.metadata.model
+
+    @property
     def access_code_hint(self):
         return self.metadata.access_code_hint
 
@@ -362,6 +370,8 @@ def metadata_from_factory(factory: Any, capabilities: Iterable[str], *,
         levelling_statuses=levelling_set,
         upload_unsupported_reason=reason,
         label=text("label", label),
+        manufacturer=text("manufacturer"),
+        model=text("model"),
         firmware_tested=tuple(firmware_tested),
         firmware_notes=dict(firmware_notes),
         error_codes=tuple(dict(item) for item in error_codes),

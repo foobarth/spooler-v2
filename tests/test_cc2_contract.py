@@ -68,13 +68,14 @@ def test_cc2_is_a_bundled_plugin_driver_with_unchanged_metadata(cc2_plugin):
     assert d.access_code_required is True
     assert d.access_code_hint == "12345"
     assert d.model_hints == ("centauri carbon 2",)
+    assert d.manufacturer == "Elegoo"
+    assert d.model == "Centauri Carbon 2 (CC2)"
     # Hardware claims stay unchanged: tested firmware and the CC2 error table.
     assert d.firmware_tested == ("02.01.00.00", "02.01.01.07", "02.01.01.13", "02.02.00.03")
     assert d.firmware_notes == {
         "02.02.00.03": "Status, a full print and NFC tag reads/Canvas auto-linking tested 2026-12",
     }
-    from printers import error_codes
-    assert list(d.error_codes) == error_codes.reference_table("cc2")
+    assert d.error_codes == CC2Driver.error_codes
     # CC2 keeps its fixed 5 s reconnect cadence.
     assert d.retry_backoff is False
     assert [p._retry_delay(i) for i in range(5)] == [5.0] * 5

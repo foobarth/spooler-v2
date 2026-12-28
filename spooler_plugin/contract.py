@@ -316,6 +316,8 @@ class DriverMetadata:
     levelling_statuses: frozenset[int] = frozenset()
     upload_unsupported_reason: str = "File upload is not supported for this printer type."
     label: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
     firmware_tested: tuple[str, ...] = ()
     firmware_notes: dict[str, str] = field(default_factory=dict)
     error_codes: tuple[dict, ...] = ()
@@ -377,6 +379,8 @@ class PrinterDriver:
     levelling_statuses: frozenset[int] = frozenset()
     upload_unsupported_reason: str = "File upload is not supported for this printer type."
     label: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
     start_error: str = ""
     firmware_tested: tuple[str, ...] = ()
     firmware_notes: dict[str, str] = {}
@@ -399,6 +403,8 @@ class PrinterDriver:
             levelling_statuses=frozenset(cls.levelling_statuses),
             upload_unsupported_reason=cls.upload_unsupported_reason,
             label=cls.label,
+            manufacturer=cls.manufacturer,
+            model=cls.model,
             firmware_tested=tuple(cls.firmware_tested),
             firmware_notes=dict(cls.firmware_notes),
             error_codes=tuple(dict(item) for item in cls.error_codes),
@@ -446,6 +452,10 @@ class PrinterDriver:
         return None
 
     async def fetch_thumbnail(self, filename: str) -> None:
+        return None
+
+    async def fetch_thumbnail_data(self, filename: str) -> tuple[bytes, str] | None:
+        """Return (image bytes, content type) for a file's thumbnail, or None."""
         return None
 
     async def learn_file(self, filename: str) -> bool:

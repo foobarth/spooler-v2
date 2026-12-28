@@ -472,7 +472,7 @@ CC2 support would not have been possible without these projects:
 - [centauri-sentinel](https://github.com/LegalMarc/centauri-sentinel) by LegalMarc (MIT) — MQTT client details, topic structure, partial-status deep-merge, MJPEG grabber
 - [elegoo-homeassistant](https://github.com/danielcherubini/elegoo-homeassistant) by danielcherubini (MIT) — CC2 MQTT transport, access-code config, sub_status constants and method 1046 file metadata
 - [elegoo-link](https://github.com/ELEGOO-3D/elegoo-link) by ELEGOO-3D (Apache-2.0) — CC2 MQTT method reference (method 1045 thumbnail, method 1046 file detail)
-- [CentauriCarbon](https://github.com/elegooofficial/CentauriCarbon) by Elegoo (official, GPL-3.0) — CC1 firmware source; the error codes the printer shows on its screen (the English wording of those messages in `printers/error_codes.py` is taken from the firmware's `translation.csv`)
+- [CentauriCarbon](https://github.com/elegooofficial/CentauriCarbon) by Elegoo (official, GPL-3.0) — CC1 firmware source; the error codes the printer shows on its screen (the English wording of those messages in the bundled CC1 driver plugin's error table is taken from the firmware's `translation.csv`)
 - [sdcp-centauri-carbon](https://github.com/WalkerFrederick/sdcp-centauri-carbon) by WalkerFrederick — SDCP v3.0 protocol documentation (CC1)
 - [pycentauri](https://github.com/tholterhus/pycentauri) by tholterhus — notes on Centauri Carbon firmware behaviour (connection slots, quirks)
 - centauri-carbon-dashboard (open source) — CC1 print speed control reference (SDCP Cmd 403 / PrintSpeedPct)

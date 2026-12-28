@@ -11,10 +11,12 @@ This is a bundled driver plugin: it imports only the standard library, the
 """
 
 import asyncio
+import http.client
 import json
 import logging
 import re
 import time
+import urllib.parse
 from typing import Any
 
 from spooler_plugin import (
@@ -173,6 +175,8 @@ def _phase_for(status: dict, pi: dict) -> str:
 class CC1Driver(PrinterDriver):
     type = "cc1"
     label = "CC1 – Centauri Carbon 1 (WebSocket/SDCP)"
+    manufacturer = "Elegoo"
+    model = "Centauri Carbon (CC1)"
     # PrintInfo.Status 20 was seen on a real CC1 while it levelled (2026-10-07, with
     # nozzle 140 and bed 60 already at target; see _PHASE_BY_PRINT_STATUS). Elegoo's
     # SDK also names 15 and 19 levelling; unverified on a printer, so not counted (#325).
@@ -495,6 +499,31 @@ class CC1Driver(PrinterDriver):
 
     async def request_file_list(self) -> bool:
         return await self._send(CMD_LIST_FILES, {"Url": "/", "IsDir": True})
+
+    async def fetch_thumbnail_data(self, filename: str) -> tuple[bytes, str] | None:
+        """The CC1 web UI serves /thumbnail/<name> on port 80."""
+        loop = asyncio.get_running_loop()
+
+        def _fetch():
+            conn = None
+            try:
+                path = f"/thumbnail/{urllib.parse.quote(filename)}"
+                conn = http.client.HTTPConnection(self.ip, 80, timeout=5)
+                conn.request("GET", path, headers={})
+                resp = conn.getresponse()
+                log.debug(f"[thumb] {filename!r} → {resp.status}")
+                if resp.status == 200:
+                    return resp.read(2 * 1024 * 1024), resp.getheader("Content-Type", "image/png")
+            except Exception as e:
+                log.warning(f"[thumb] exception for {filename!r}: {e}")
+            finally:
+                if conn:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+            return None
+        return await loop.run_in_executor(None, _fetch)
 
     async def delete_files(self, names: list[str]) -> bool:
         return await self._send(CMD_DELETE_FILES, {"FileList": names})

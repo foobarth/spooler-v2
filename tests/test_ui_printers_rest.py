@@ -49,6 +49,13 @@ class _Printer:
         self.supports_upload = True
         self.upload_unsupported_reason = ""
         self.sent = []
+        self.thumbnail_result = (b"png-bytes", "image/png")
+        self.thumbnail_error = None
+
+    async def fetch_thumbnail_data(self, filename):
+        if self.thumbnail_error:
+            raise self.thumbnail_error
+        return self.thumbnail_result
 
     def to_dict(self):
         return {
@@ -468,29 +475,20 @@ class _ThumbResp:
         return self.ctype if name == "Content-Type" else default
 
 
-async def test_thumbnail_fetches_from_the_printer_and_sets_headers(
-        client, two_printers, monkeypatch):
+async def test_thumbnail_fetches_through_the_driver_and_sets_headers(client, two_printers):
     p1, _ = two_printers
     seen = []
 
-    class Conn:
-        def request(self, method, path, headers=None):
-            seen.append((method, path))
-
-        def getresponse(self):
-            return _ThumbResp(b"png-bytes")
-
-        def close(self):
-            pass
-    monkeypatch.setattr(http_ui_printers.http.client, "HTTPConnection",
-                        lambda *a, **k: Conn())
+    async def fetch(name):
+        seen.append(name)
+        return b"png-bytes", "image/png"
+    p1.fetch_thumbnail_data = fetch
     admin = _admin()
     r = await client.get("/api/thumbnail/p1/x%20y.png", headers={"Cookie": admin})
     assert r.status_code == 200 and r.content == b"png-bytes"
     assert r.headers["content-type"] == "image/png"
     assert r.headers["cache-control"] == "max-age=300"
-    assert seen == [("GET", "/thumbnail/x%20y.png")]
-    assert p1.ip == "192.0.2.10"
+    assert seen == ["x y.png"]
 
 
 async def test_thumbnail_gates_auth_feature_visibility_and_path(client, two_printers, monkeypatch):
@@ -505,7 +503,7 @@ async def test_thumbnail_gates_auth_feature_visibility_and_path(client, two_prin
     assert (await client.get("/api/thumbnail/p2/x.png",
                              headers={"Cookie": hidden})).status_code == 404
 
-    p2.printer_type = "cc2"
+    p2.thumbnail_result = None
     r = await client.get("/api/thumbnail/p2/x.png", headers={"Cookie": admin})
     assert r.status_code == 404 and r.json() == {"error": "Thumbnail unavailable"}
 
@@ -515,12 +513,9 @@ async def test_thumbnail_gates_auth_feature_visibility_and_path(client, two_prin
         "error": "feature_disabled", "feature": "camera"}
     features.set_enabled("camera", True)
 
-    def boom(*a, **k):
-        raise OSError("connection refused")
-    monkeypatch.setattr(http_ui_printers.http.client, "HTTPConnection", boom)
+    p1.thumbnail_error = OSError("connection refused")
     r = await client.get("/api/thumbnail/p1/x.png", headers={"Cookie": admin})
     assert r.status_code == 404 and r.json() == {"error": "Thumbnail unavailable"}
-    del p1
 
 
 # ── proxies ─────────────────────────────────────────────────────────────────

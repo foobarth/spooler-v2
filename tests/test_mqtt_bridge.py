@@ -255,6 +255,8 @@ async def test_connect_publishes_retained_discovery_with_device_info(broker, mon
     assert payload["device"]["identifiers"] == ["p1"]
     assert payload["device"]["name"] == "Spooler Workshop"
     assert payload["device"]["sw_version"] == "1.2.3"
+    assert payload["device"]["manufacturer"] == "Elegoo"
+    assert payload["device"]["model"] == "Centauri Carbon (CC1)"
     assert payload["availability_topic"] == "spooler/bridge/availability"
 
 

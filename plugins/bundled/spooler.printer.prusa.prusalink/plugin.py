@@ -61,6 +61,7 @@ def _int(value):
 class PrusaDriver(PrinterDriver):
     type = "prusa"
     label = "Prusa – PrusaLink HTTP API"
+    model = "Prusa (PrusaLink)"
     capabilities = frozenset({"upload", "temp_nozzle", "temp_bed"})
     model_hints = ("prusa",)
     access_code_label = "API key"

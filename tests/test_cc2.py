@@ -608,10 +608,10 @@ def test_standalone_fault_noticed_while_idle(printer, quiet_emit):
     printer._check_standalone_fault("idle")
     assert printer.standalone_fault["code"] == "704"
     assert printer.standalone_fault["message"] == "Leveling failed. Please try again."
-    from printers.error_codes import lookup
+    action = next(c["action"] for c in printer._driver_metadata.error_codes if c["code"] == 704)
     [(n)] = quiet_emit
     assert n.event == "printer_fault" and n.title == "Test CC2 — Printer fault"
-    assert n.body == ("Leveling failed. Please try again. (code 704) " + lookup(704)["action"])
+    assert n.body == ("Leveling failed. Please try again. (code 704) " + action)
     assert n.extra["reason"]["category"] == "leveling" and n.extra["reason"]["code"] == "704"
 
 

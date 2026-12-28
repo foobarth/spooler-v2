@@ -29,7 +29,9 @@ def _valid_entry(entry: Any) -> bool:
 
 def make_configured_printer(entry: dict):
     """Build one configured connection from a saved/printer config entry."""
-    printer_type = entry.get("printer_type") or "cc1"
+    printer_type = entry.get("printer_type")
+    if not isinstance(printer_type, str) or not printer_type:
+        raise ValueError("printer entry has no printer_type")
     pc = make_printer(printer_type, entry["id"], entry["ip"], entry["name"],
                       access_code=entry.get("access_code", ""))
     pc.auto_light = bool(entry.get("auto_light", False))
@@ -50,7 +52,7 @@ async def load_saved_printers(entries: list[dict] | None = None) -> list[str]:
         if not isinstance(entry, dict):
             log.warning("[Config] Skipping invalid saved printer entry")
             continue
-        ptype = entry.get("printer_type", "cc1")
+        ptype = entry.get("printer_type") or ""
         pid = entry.get("id")
         if not _valid_entry(entry):
             name = entry.get("name") or pid or "?"
@@ -78,7 +80,7 @@ def _config_from_live(printer) -> dict:
         "id": printer.id,
         "ip": getattr(printer, "ip", ""),
         "name": getattr(printer, "name", printer.id),
-        "printer_type": getattr(printer, "printer_type", "cc1"),
+        "printer_type": getattr(printer, "printer_type", ""),
         "access_code": getattr(printer, "access_code", ""),
         "auto_light": bool(getattr(printer, "auto_light", False)),
     }

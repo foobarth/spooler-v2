@@ -77,13 +77,6 @@ BRIDGE_AVAILABILITY = "spooler/bridge/availability"
 # takeover itself: the broker allows one session per client id, and two
 # instances sharing one id kick each other in a loop.
 
-TYPE_MODELS = {
-    "cc1": "Centauri Carbon (CC1)",
-    "cc2": "Centauri Carbon 2 (CC2)",
-    "prusa": "Prusa (PrusaLink)",
-    "moonraker": "Klipper (Moonraker)",
-}
-
 # (key, component, friendly name, unit, device_class, state_class, nullable, entity_category, icon)
 SENSORS = [
     ("state",            "sensor", "Status",             None, "enum",        None,          False, None,        "mdi:printer-3d"),
@@ -172,16 +165,31 @@ def _json_attributes_template(attrs: dict[str, str]) -> str:
     return "{{ {" + pairs + "} | tojson }}"
 
 
+def _driver_metadata(d: dict):
+    """The descriptor metadata for the printer that `d` describes, if any."""
+    pid = d.get("id")
+    printer = state.printers.get(pid) if pid else None
+    meta = getattr(printer, "_driver_metadata", None) if printer is not None else None
+    if meta is None:
+        printer_type = d.get("printer_type")
+        if printer_type:
+            from printers import registry as driver_registry
+            descriptor = driver_registry.get(printer_type)
+            if descriptor is not None:
+                meta = descriptor.metadata
+    return meta
+
+
 def _device(pid: str, d: dict) -> dict:
-    t = d.get("printer_type")
     # "Spooler <printer name>" so the device is findable in HA by both names —
     # a device named only like the printer is invisible to a "spooler" search.
     dev = {"identifiers": [pid], "name": f"Spooler {d.get('name') or pid}"}
-    model = TYPE_MODELS.get(t or "")
-    if model:
-        dev["model"] = model
-    if t in ("cc1", "cc2"):
-        dev["manufacturer"] = "Elegoo"
+    meta = _driver_metadata({**d, "id": pid})
+    if meta is not None:
+        if getattr(meta, "model", None):
+            dev["model"] = meta.model
+        if getattr(meta, "manufacturer", None):
+            dev["manufacturer"] = meta.manufacturer
     fw = d.get("firmware_version")
     if fw:
         dev["sw_version"] = str(fw)

@@ -1218,26 +1218,34 @@ def delete_job(job_id: str) -> None:
     state.publish("queue_changed")
 
 
-# What the slicer is believed to write into printer_model, per printer_type.
-# Not verified against a real exported file from either slicer -- a mismatch
-# here degrades to "can't tell" (see _model_matches), it never blocks a job.
-_MODEL_HINTS = {
-    "cc1": ("centauri carbon",),
-    "cc2": ("centauri carbon 2",),
-    "prusa": ("prusa",),
-    "moonraker": ("klipper", "voron", "ratrig"),  # Moonraker runs many different machines
-}
+# What the slicer is believed to write into printer_model is driver metadata:
+# each driver declares `model_hints` on its descriptor. Not verified against a
+# real exported file from either slicer -- a mismatch here degrades to "can't
+# tell" (see _model_matches), it never blocks a job.
+def _model_hints() -> dict[str, tuple[str, ...]]:
+    """The active drivers' model_hints, keyed by printer type."""
+    from printers import registry as driver_registry
+    return {d.type: tuple(d.metadata.model_hints) for d in driver_registry.descriptors()
+            if d.metadata.model_hints}
+
+
+def _model_matches_list(gcode_printer_model: str | None,
+                        printer_type: str | None = None) -> list[tuple[str, str]]:
+    if not gcode_printer_model:
+        return []
+    text = gcode_printer_model.lower()
+    return [(hint.lower(), family) for family, hints in _model_hints().items()
+            for hint in hints if hint.lower() in text]
 
 
 def family_of_model(gcode_printer_model: str | None) -> str | None:
     """The printer type a slicer's printer model points at ("Elegoo Centauri
     Carbon" -> cc1), by the longest matching hint; None when it can't tell."""
-    text = (gcode_printer_model or "").lower()
-    matches = [(hint, family) for family, hints in _MODEL_HINTS.items() for hint in hints if hint in text]
+    matches = _model_matches_list(gcode_printer_model)
     return max(matches, key=lambda hf: len(hf[0]))[1] if matches else None
 
 
-def _model_matches(gcode_printer_model: str | None, printer_type: str) -> bool:
+def _model_matches(gcode_printer_model: str | None, printer_type: str | None) -> bool:
     """True if the model string looks compatible, False if it looks like a
     real mismatch (e.g. "centauri carbon 2" on a cc1), and True (benefit of
     the doubt) if we can't tell -- a missing/unrecognised model never blocks
@@ -1247,8 +1255,7 @@ def _model_matches(gcode_printer_model: str | None, printer_type: str) -> bool:
     match for printer_type's own hints."""
     if not gcode_printer_model:
         return True
-    text = gcode_printer_model.lower()
-    matches = [(hint, family) for family, hints in _MODEL_HINTS.items() for hint in hints if hint in text]
+    matches = _model_matches_list(gcode_printer_model)
     if not matches:
         return True
     best_family = max(matches, key=lambda hf: len(hf[0]))[1]

@@ -507,7 +507,9 @@ async def handle_browser_message(ws, raw: str) -> None:
     if action == "add_printer":
         ip           = msg.get("ip", "").strip()
         name         = msg.get("name", f"Printer {len(state.printers)+1}").strip()
-        printer_type = msg.get("printer_type", "cc1")
+        printer_type = (msg.get("printer_type") or "").strip()
+        if not printer_type:
+            printer_type = next(iter(PRINTER_TYPES), "")
         access_code  = msg.get("access_code", "").strip()
         if not ip:
             await ws.send(json.dumps({"type": "error", "message": "IP address required"}))

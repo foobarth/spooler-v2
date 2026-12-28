@@ -215,7 +215,8 @@ Optional descriptor metadata is read from attributes on the factory: `label`
 `silence_timeout_s`, `retry_backoff`, `access_code_label`,
 `access_code_required`, `access_code_hint`, `model_hints`,
 `levelling_statuses`, `upload_unsupported_reason`, `firmware_tested`,
-`firmware_notes` and `error_codes`. `retry_backoff` defaults to `true`; set it
+`firmware_notes` and `error_codes`. Optional `manufacturer` and `model` describe
+the device for integrations such as Home Assistant. `retry_backoff` defaults to `true`; set it
 to `false` for a fixed 5-second reconnect delay (as the PrusaLink, Moonraker,
 CC1 and CC2 drivers do). Unknown metadata values are refused with the field
 named. If the factory declares `capabilities`, it must match the manifest.

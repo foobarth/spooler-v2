@@ -330,7 +330,7 @@ class PluginHost:
             for entry in saved:
                 if not isinstance(entry, dict):
                     continue
-                ptype = entry.get("printer_type") or "cc1"
+                ptype = entry.get("printer_type") or ""
                 if isinstance(ptype, str) and ptype:
                     used_types.add(ptype)
         if not used_types:
@@ -1385,7 +1385,7 @@ class PluginHost:
         for entry in persistence.load_printers():
             if not isinstance(entry, dict):
                 continue
-            ptype = entry.get("printer_type") or "cc1"
+            ptype = entry.get("printer_type") or ""
             if ptype != driver_type:
                 continue
             add(str(entry.get("id") or ""), str(entry.get("name") or ""))
