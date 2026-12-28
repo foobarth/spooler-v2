@@ -110,6 +110,66 @@ async def test_the_file_list_and_a_file_s_details_reach_the_browsers(rig):
     assert info["layers"] == 412 and info["thumbnail_b64"] and len(info["color_map"]) == 2
 
 
+async def test_a_file_sent_straight_to_the_printer_is_read_before_it_is_printed(
+        cc2_plugin, monkeypatch):
+    """The whole way: the setting, the status poller, the printer's list and the read (#379)."""
+    cc2_mod = cc2_plugin.plugins[CC2_PLUGIN_ID].module
+    read = []
+
+    def fake(host, port, filename, token, dest, **kw):
+        read.append(filename)
+        dest.write_bytes(b";LAYER:0\nM600\nG1 X1\n")
+        return 1
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", fake)
+    monkeypatch.setattr(cc2_mod, "POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(cc2_mod, "FILE_CHECK_S", 0)
+    cc2_plugin.patch_settings(CC2_PLUGIN_ID, {"read_new_files": True})
+    mock, server, p, sent = await _rig(monkeypatch, cc2_plugin)
+    task = asyncio.create_task(p.connect())
+    try:
+        await _until(lambda: p.driver._seen_files is not None)
+        mock.files.append(MockFile("fresh.gcode", size=11_600, layers=3, filament_mm=100,
+                                   created=1_766_000_100))
+        await _until(lambda: read)
+    finally:
+        task.cancel()
+        await _teardown(mock, server)
+    assert read == ["fresh.gcode"]
+    assert not any(m.get("type") == "file_list" for m in sent)
+
+
+async def test_the_list_is_checked_at_once_after_a_file_transfer(cc2_plugin, monkeypatch):
+    """Do not wait 30 s when a transfer (status 11) ends (#379). That an upload shows it is
+    read from the stock 02.01.01.13 and 02.02.00.03 program code, not seen on a printer."""
+    cc2_mod = cc2_plugin.plugins[CC2_PLUGIN_ID].module
+    read = []
+
+    def fake(host, port, filename, token, dest, **kw):
+        read.append(filename)
+        dest.write_bytes(b";LAYER:0\nM600\nG1 X1\n")
+        return 1
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", fake)
+    monkeypatch.setattr(cc2_mod, "POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(cc2_mod, "FILE_CHECK_S", 3600)
+    cc2_plugin.patch_settings(CC2_PLUGIN_ID, {"read_new_files": True})
+    mock, server, p, _ = await _rig(monkeypatch, cc2_plugin)
+    task = asyncio.create_task(p.connect())
+    try:
+        await _until(lambda: p.driver._seen_files is not None)
+        mock.files.append(MockFile("fresh.gcode", size=11_600, layers=3, filament_mm=100,
+                                   created=1_766_000_100))
+        await asyncio.sleep(0.3)
+        assert read == []
+        mock.state["machine_status"].update(status=11, sub_status=3000)
+        await _until(lambda: p.driver._cc2_state["machine_status"]["status"] == 11)
+        mock.state["machine_status"].update(status=1, sub_status=0)
+        await _until(lambda: read)
+    finally:
+        task.cancel()
+        await _teardown(mock, server)
+    assert read == ["fresh.gcode"]
+
+
 async def test_a_started_print_heats_prints_and_completes(rig):
     mock, p, _ = rig
     seen = set()

@@ -75,6 +75,12 @@ Uploading works for the CC1, CC2, Moonraker and PrusaLink. Files go through Spoo
 
 On a **CC2**, a file sent straight from the slicer to the printer is read back by Spooler when you open it, so its pauses and layer times are known before it starts, just as for a file uploaded through Spooler.
 
+To have such files read without opening them, turn on **Read new files before they are printed** under **Settings → Plugins → CC2**. It is off by default and applies to all your CC2s. While a CC2 is idle, Spooler then looks at its file list about every 30 seconds and reads files that have arrived since you turned it on, also while Spooler was not running, up to the size you set (64 MB is the default and the most). Three things to know:
+
+- The printer refuses a start sent over the network while it is sending a file, usually for a few seconds. A print you start from Spooler waits for the read instead.
+- A file it could not read is tried again after ten minutes.
+- If you start the print before Spooler has read the file, it is read after the print, as before.
+
 ## Advanced control *(off)* {#advanced-control}
 
 Direct control of the printer's heaters, fans and motors, on the CC1 and the CC2. Calibration is on the CC2 only.
