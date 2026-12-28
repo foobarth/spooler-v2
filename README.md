@@ -247,7 +247,7 @@ Settings → **Backup** lets you download a zip of what Spooler keeps, and resto
 - **Include plugin secrets** is on by default: the backup then carries `instance.key` beside the encrypted plugin secrets, so a restore on another machine still decrypts them. Unchecked, the key stays out; after restoring, every plugin secret must be entered again. Treat a backup with the key like the secrets themselves.
 - Restoring overwrites current data with the backup's contents. A safety copy of whatever was there before is taken automatically first, in case you need to undo it.
 - Spooler **restarts immediately** after a successful restore to apply it everywhere — your browser will reconnect on its own after a few seconds.
-- Automatic backups are taken daily and before version upgrades, kept in `DATA_DIR/backups/` (last 7 by default — see `.env.example` for `SPOOLER_AUTO_BACKUP_DAILY` / `SPOOLER_BACKUP_KEEP`), and listed in the same Settings page for download.
+- Automatic backups are taken daily and before version upgrades, kept in `DATA_DIR/backups/` (last 7 by default, plus, even when they are older, the newest pre-upgrade one and the newest pre-upgrade one from a release — see `.env.example` for `SPOOLER_AUTO_BACKUP_DAILY` / `SPOOLER_BACKUP_KEEP`), and listed in the same Settings page for download.
 
 ### Downgrading to 2.x
 
