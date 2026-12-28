@@ -134,6 +134,14 @@ _PHASE_BY_MS = {
 
 
 def _cc2_phase(ms_status, sub_status, status_code) -> str:
+    # While a print is running or paused, the machine's filament-change mode
+    # or a loading/unloading sub-phase means the print is changing filament,
+    # even when the nozzle is heating for the swap.
+    if status_code in (3, 5, 6):
+        if ms_status in (3, 4):
+            return "Filament change"
+        if _PHASE_BY_SUB.get(sub_status) in ("Loading filament", "Unloading filament"):
+            return "Filament change"
     # Only meaningful for pre-print/maintenance work and the odd modes that
     # have no print_status of their own; during plain printing it stays empty.
     # While printing/paused, only the sub_status phases are shown (e.g. a

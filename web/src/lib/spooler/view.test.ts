@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './models';
-import { ago, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, type LastPrintEntry } from './view';
+import { ago, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -94,6 +94,21 @@ describe('the power button', () => {
 		expect(powerButtonHint('on', 'cooling', true, 8, false)).toBe('on · switching off after the cooldown');
 		expect(powerButtonHint('on', 'switching_off', true, 8, false)).toBe('on · switching off now');
 		expect(powerButtonHint('on', null, true, 5, true)).toBe('on · stop the print before switching the power off');
+	});
+});
+
+describe('the status badge', () => {
+	it('shows a printer-reported filament change instead of printing or paused', () => {
+		expect(badgeText(printer({ state: 'printing', phase: 'Filament change' }))).toBe('Filament change');
+		expect(badgeText(printer({ state: 'printing', phase: 'Loading filament' }))).toBe('Filament change');
+		expect(badgeText(printer({ state: 'paused', phase: 'Filament change' }))).toBe('Filament change');
+		expect(badgeText(printer({ state: 'paused', phase: 'Unloading filament' }))).toBe('Filament change');
+	});
+
+	it('keeps other phases and the precise preparing label', () => {
+		expect(badgeText(printer({ state: 'printing', phase: 'Heating nozzle' }))).toBe('Heating nozzle');
+		expect(badgeText(printer({ state: 'preparing', phase: 'Loading filament' }))).toBe('Loading filament');
+		expect(badgeText(printer({ state: 'printing', phase: null }))).toBe('Printing');
 	});
 });
 
