@@ -262,3 +262,23 @@ test('at 360 px More opens the pages the tab bar has no room for', async ({ page
 	await expect(page).toHaveURL(/\/settings$/);
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 });
+
+// The service worker is blocked so page.route can answer /api/me.
+test.describe('the Me page on a phone', () => {
+	test.use({ serviceWorkers: 'block', viewport: { width: 360, height: 800 } });
+
+	test('keeps long file names inside their cards', async ({ page }) => {
+		await signIn(page, 'boss');
+		const me = await (await page.request.get('/api/me')).json();
+		const file = `${'a_long_file_name_'.repeat(5)}.gcode`;
+		me.stats = { ...me.stats, prints: 2, longest_s: 7200, longest_file: file, biggest_g: 120, biggest_file: file };
+		me.jobs = [{ id: 'j1', filename: file, status: 'queued', printer: 'Bench' }];
+		await page.route('**/api/me', (route) => route.fulfill({ json: me }));
+		await page.goto('/me');
+		await expect(page.getByText('My jobs in the queue')).toBeVisible();
+		const tooWide = await page
+			.locator('main [data-slot="card"]')
+			.evaluateAll((cards) => cards.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.querySelector('[data-slot="card-title"]')?.textContent));
+		expect(tooWide).toEqual([]);
+	});
+});

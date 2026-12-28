@@ -48,6 +48,19 @@ def test_profile_keeps_to_own_data():
     assert p["permissions"] == [{"key": "view", "label": "See"}]
 
 
+def test_queue_jobs_name_the_printer_they_wait_for():
+    jobs = [{"id": "assigned", "owner": "kari", "status": "assigned", "printer_id": None, "assigned_printer_id": "p2"},
+            {"id": "wanted", "owner": "kari", "status": "queued", "printer_id": "p1", "assigned_printer_id": None},
+            {"id": "any", "owner": "kari", "status": "queued", "printer_id": None, "assigned_printer_id": None},
+            {"id": "hidden", "owner": "kari", "status": "queued", "printer_id": "p3", "assigned_printer_id": None}]
+    p = me.profile("kari", role=None, permission_labels={}, permissions=set(),
+                   printers=[{"id": "p1", "name": "Bench"}, {"id": "p2", "name": "Shelf"}], all_printers=False,
+                   jobs=jobs, commands=[], subs=[], history=[], events_own=False, events_on=0, channels_on=0,
+                   sessions=1)
+    # A printer the user cannot see, or that is gone, shows no id: it can be an address.
+    assert {j["id"]: j["printer"] for j in p["jobs"]} == {"assigned": "Shelf", "wanted": "Bench", "any": "", "hidden": ""}
+
+
 def test_sign_out_other_sessions():
     a = auth._create_session("kari")
     b = auth._create_session("kari")

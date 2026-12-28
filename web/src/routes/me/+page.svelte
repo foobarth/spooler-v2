@@ -120,7 +120,7 @@
 							<div class="rounded-lg border p-3"><div class="text-muted-foreground text-xs">{label}</div><div class="text-xl font-semibold">{value}</div>{#if sub}<div class="text-muted-foreground text-xs">{sub}</div>{/if}</div>
 						{/each}
 					</div>
-					<div class="grid gap-2 md:grid-cols-3">
+					<div class="grid grid-cols-1 gap-2 md:grid-cols-3">
 						{#if s.longest_s}<div class="flex gap-3 rounded-lg border p-3"><Timer class="text-primary size-5 shrink-0" /><div class="min-w-0 text-sm"><div class="text-muted-foreground text-xs">Longest print</div><div class="font-semibold">{hours(s.longest_s)}</div><div class="text-muted-foreground truncate text-xs">{s.longest_file}</div></div></div>{/if}
 						{#if s.biggest_g}<div class="flex gap-3 rounded-lg border p-3"><Spool class="text-primary size-5 shrink-0" /><div class="min-w-0 text-sm"><div class="text-muted-foreground text-xs">Most filament in one print</div><div class="font-semibold">{grams(s.biggest_g)}</div><div class="text-muted-foreground truncate text-xs">{s.biggest_file}</div></div></div>{/if}
 						{#if s.favourite_printer}<div class="flex gap-3 rounded-lg border p-3"><Handshake class="text-primary size-5 shrink-0" /><div class="min-w-0 text-sm"><div class="text-muted-foreground text-xs">Printer buddy</div><div class="font-semibold">{s.favourite_printer}</div><div class="text-muted-foreground text-xs">{s.favourite_printer_prints} of your prints</div></div></div>{/if}
@@ -179,7 +179,7 @@
 				<Card.Header><Card.Title>My jobs in the queue</Card.Title></Card.Header>
 				<Card.Content class="divide-y rounded-lg text-sm">
 					{#each me.jobs as j, i (i)}
-						<div class="py-2"><div class="font-medium">{j.filename || '?'}</div><div class="text-muted-foreground text-xs">{[j.status, j.printer, j.via ? `via ${j.via}` : null].filter(Boolean).join(' · ')}</div></div>
+						<div class="py-2"><div class="font-medium wrap-anywhere">{j.filename || '?'}</div><div class="text-muted-foreground text-xs">{[j.status, j.printer, j.via ? `via ${j.via}` : null].filter(Boolean).join(' · ')}</div></div>
 					{/each}
 				</Card.Content>
 			</Card.Root>

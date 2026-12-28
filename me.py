@@ -126,6 +126,8 @@ def print_stats(history: list, owner: str) -> dict:
 def profile(user: str, *, role: dict | None, permission_labels: dict, permissions: set,
             printers: list, all_printers: bool, jobs: list, commands: list, subs: list,
             history: list, events_own: bool, events_on: int, channels_on: int, sessions: int) -> dict:
+    # Only the printers the user can see have a name here; an id is never shown, it can be an address.
+    names = {p["id"]: p["name"] for p in printers}
     return {
         "user": user,
         "role": {"name": (role or {}).get("name", ""), "label": (role or {}).get("label", "")},
@@ -135,7 +137,8 @@ def profile(user: str, *, role: dict | None, permission_labels: dict, permission
         "all_printers": all_printers,
         "jobs": [{"id": j.get("id"), "filename": j.get("filename"), "status": j.get("status"),
                   "via": j.get("via"),
-                  "printer": j.get("printer_name") or j.get("printer_id") or "", "added_at": j.get("added_at")}
+                  "printer": names.get(j.get("assigned_printer_id") or j.get("printer_id"), ""),
+                  "added_at": j.get("added_at")}
                  for j in jobs if j.get("owner") == user and j.get("status") not in ("done", "cancelled", "failed")],
         "commands": [c for c in commands if c.get("user") == user][:15],
         "devices": devices_for(subs, user),
