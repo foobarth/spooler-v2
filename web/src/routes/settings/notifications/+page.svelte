@@ -475,7 +475,7 @@
 
 						{#if !pluginCards.length && disabledPlugins.length}
 							<div class="space-y-1 px-4 py-3 text-xs">
-								<p class="text-muted-foreground">No notification channel plugins are enabled. Enable ntfy, Telegram, Discord, webhook or a third-party channel plugin under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
+								<p class="text-muted-foreground">No notification channel plugins are enabled. Enable ntfy, Telegram, Discord, Mattermost, webhook or a third-party channel plugin under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
 							</div>
 						{/if}
 					</div>
