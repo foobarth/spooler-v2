@@ -10,7 +10,7 @@
 	import { Search, Plus, LoaderCircle } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { live } from './live.svelte';
-	import type { DiscoveredPrinter } from './discovery';
+	import { autoPick, type DiscoveredPrinter } from './discovery';
 	import { accessCodeHint, accessCodeLabel, typeEnabled, typeLabel, typeShowsAccessCode } from './printer-types';
 
 	let name = $state('');
@@ -18,6 +18,7 @@
 	let type = $state('');
 	let code = $state('');
 	let picked = $state('');
+	let touched = $state(false);
 	const needsKey = $derived(typeShowsAccessCode(live.printerTypes, type));
 	const keyLabel = $derived(accessCodeLabel(live.printerTypes, type));
 	const keyHint = $derived(accessCodeHint(live.printerTypes, type));
@@ -28,6 +29,7 @@
 	const keyOf = (d: DiscoveredPrinter) => `${d.type}|${d.ip}`;
 
 	function choose(d: DiscoveredPrinter) {
+		touched = true;
 		picked = keyOf(d);
 		name = d.name;
 		ip = d.ip;
@@ -51,6 +53,7 @@
 		type = a.type ?? fallback;
 		code = '';
 		picked = '';
+		touched = !!(a.name || a.ip || a.type);
 		live.discovered = [];
 		if (a.scan) live.discover();
 		if (a.ip && untrack(() => typeShowsAccessCode(live.printerTypes, a.type ?? fallback))) {
@@ -68,8 +71,8 @@
 			picked = '';
 			return;
 		}
-		if (untrack(() => picked)) return;
-		untrack(() => choose(found[0]));
+		const pick = autoPick(found, untrack(() => picked), untrack(() => touched));
+		if (pick) untrack(() => choose(pick));
 	});
 
 	function add() {
@@ -115,11 +118,11 @@
 
 		<form class="space-y-3" onsubmit={(e) => { e.preventDefault(); add(); }}>
 			<div class="text-muted-foreground text-xs font-medium uppercase tracking-wider">Add manually</div>
-			<div class="space-y-1.5"><Label for="ap-name">Name</Label><Input id="ap-name" placeholder="Printer name" bind:value={name} /></div>
-			<div class="space-y-1.5"><Label for="ap-ip">IP address</Label><Input id="ap-ip" placeholder="192.168.1.100" bind:value={ip} /></div>
+			<div class="space-y-1.5"><Label for="ap-name">Name</Label><Input id="ap-name" placeholder="Printer name" bind:value={name} oninput={() => (touched = true)} /></div>
+			<div class="space-y-1.5"><Label for="ap-ip">IP address</Label><Input id="ap-ip" placeholder="192.168.1.100" bind:value={ip} oninput={() => (touched = true)} /></div>
 			<div class="space-y-1.5">
 				<Label for="ap-type">Printer type</Label>
-				<select id="ap-type" bind:value={type} class="border-input bg-background h-9 w-full rounded-md border px-3 text-sm">
+				<select id="ap-type" bind:value={type} onchange={() => (touched = true)} class="border-input bg-background h-9 w-full rounded-md border px-3 text-sm">
 					{#each live.printerTypes as t (t.type)}<option value={t.type}>{t.name}</option>{/each}
 				</select>
 				{#if driverDisabled}
@@ -127,7 +130,7 @@
 				{/if}
 			</div>
 			{#if needsKey}
-				<div class="space-y-1.5"><Label for="ap-code">{keyLabel}</Label><Input id="ap-code" type="password" maxlength={64} placeholder={keyHint} bind:value={code} bind:ref={codeInput} /></div>
+				<div class="space-y-1.5"><Label for="ap-code">{keyLabel}</Label><Input id="ap-code" type="password" maxlength={64} placeholder={keyHint} bind:value={code} bind:ref={codeInput} oninput={() => (touched = true)} /></div>
 			{/if}
 			<Dialog.Footer>
 				<Button type="submit"><Plus />Add printer</Button>

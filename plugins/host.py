@@ -234,6 +234,9 @@ class LoadedPlugin:
     #: A channel provider's send function (registered during setup).  It is
     #: active only while this plugin is STARTED (`loaded.running`).
     channel_send: Callable | None = None
+    #: Loaded for one discovery scan, to be unloaded when it ends unless the
+    #: user enables the plugin first (then it stays enabled).
+    discovery_temporary: bool = False
 
     @property
     def id(self) -> str:
@@ -1421,8 +1424,10 @@ class PluginHost:
         entry = self._catalog.get(plugin_id)
         if loaded is None and entry is None:
             raise PluginNotFound(plugin_id)
-        if loaded is not None and loaded.state in (STARTED, LOADED, SUSPENDED):
+        if (loaded is not None and not loaded.stopping
+                and loaded.state in (STARTED, LOADED, SUSPENDED)):
             catalog_mod.set_override(plugin_id, True)
+            loaded.discovery_temporary = False
             return loaded
         m: manifest_mod.Manifest | None = (
             entry[0] if entry is not None
@@ -1440,6 +1445,7 @@ class PluginHost:
             finally:
                 self.plugins.pop(plugin_id, None)
             raise
+        result.discovery_temporary = False
         return result
 
     async def _enable_manifest(self, m: manifest_mod.Manifest,
@@ -1593,25 +1599,25 @@ class PluginHost:
         entry = self.driver_plugin_entry(driver_type)
         if entry is None:
             return None
-        loaded = self.plugins.get(entry["id"])
-        if loaded is not None and loaded.state in (STARTED, LOADED, SUSPENDED):
-            return loaded
+        # enable() persists the choice and takes over a temporary scan load.
         return await self.enable(entry["id"])
 
     async def discover_devices(self, known_ips: set[str] | None = None) -> list[dict]:
         """Scan with every running driver plugin that declares discovery.
 
         A scan is an explicit request, so a bundled discovery driver that is
-        disabled only by its default is loaded (and stays enabled) for it; an
-        explicit disable choice is respected. Each provider sees ``known_ips``
-        and returns ``{ip, name, id?}``; core adds the driver type and validates
-        the list. One failing provider never hides another's devices."""
+        disabled only by its default is loaded for it and unloaded afterwards
+        without saving an enablement choice; enabling it during the scan takes
+        it over and keeps it active. An explicit disable choice is respected.
+        Each provider sees ``known_ips`` and returns ``{ip, name, id?}``; core
+        adds the driver type and validates the list. One failing provider never
+        hides another's devices."""
         if self._loop is None:
             self._loop = asyncio.get_running_loop()
         await self._ensure_catalog()
         known = {str(ip) for ip in (known_ips or ()) if ip}
         overrides = catalog_mod.load_overrides()
-        temporary: list[str] = []
+        temporary: list[tuple[str, LoadedPlugin]] = []
         for plugin_id, (m, source) in list(self._catalog.items()):
             if m.driver is None or not m.driver.discovery:
                 continue
@@ -1622,8 +1628,9 @@ class PluginHost:
             try:
                 # Load a default-disabled bundled discovery driver just for
                 # this scan, without persisting an enablement choice.
-                await self._enable_manifest(m, overrides, stack=set())
-                temporary.append(plugin_id)
+                temp_loaded = await self._enable_manifest(m, overrides, stack=set())
+                temp_loaded.discovery_temporary = True
+                temporary.append((plugin_id, temp_loaded))
             except Exception as e:
                 leftover = self.plugins.pop(plugin_id, None)
                 if leftover is not None:
@@ -1742,17 +1749,21 @@ class PluginHost:
                                 loaded.id, malformed)
             return sorted(out, key=lambda d: (d["type"], d["ip"]))
         finally:
-            for plugin_id in temporary:
-                temp_loaded = self.plugins.get(plugin_id)
-                if temp_loaded is None:
+            for plugin_id, temp_loaded in temporary:
+                # An enable during the scan took it over; leave it running.
+                if not temp_loaded.discovery_temporary:
                     continue
+                if self.plugins.get(plugin_id) is not temp_loaded:
+                    continue
+                temp_loaded.discovery_temporary = False
                 try:
                     await self._shutdown_disabled(temp_loaded, "discovery scan finished")
                 except Exception:
                     log.exception("[Plugins] %s: could not unload temporary discovery driver",
                                   plugin_id)
                 finally:
-                    self.plugins.pop(plugin_id, None)
+                    if self.plugins.get(plugin_id) is temp_loaded:
+                        self.plugins.pop(plugin_id, None)
 
     def is_bundled(self, plugin_id: str) -> bool:
         """Whether `plugin_id` belongs to the image's read-only bundled plugins."""

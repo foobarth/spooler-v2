@@ -1,5 +1,6 @@
 """Driver discovery hook (#183): manifest flag, host enforcement, bundled driver scans and WS."""
 
+import asyncio
 import json
 import textwrap
 
@@ -165,6 +166,58 @@ async def test_scanning_loads_bundled_discovery_drivers_without_persisting_enabl
     finally:
         await h.discard("spooler.printer.example")
         await h.discard("spooler.printer.other")
+
+
+async def test_enabling_a_driver_during_a_scan_keeps_it_enabled(tmp_path, monkeypatch):
+    bundled = tmp_path / "bundled"
+    user = tmp_path / "user"
+    bundled.mkdir()
+    user.mkdir()
+    slow_code = '''
+import asyncio
+import threading
+
+started = threading.Event()
+
+class SlowDiscoveryDriver:
+    label = "Slow discovery"
+
+    @classmethod
+    async def discover(cls, known_ips):
+        started.set()
+        await asyncio.sleep(0.5)
+        return [{"ip": "192.0.2.50", "name": "Workshop"}]
+
+def setup(core):
+    core.drivers.register(SlowDiscoveryDriver)
+'''
+    write_plugin(bundled, plugin_id="spooler.printer.slow", driver_type="slow",
+                 code=slow_code)
+    from plugins import catalog as catalog_mod
+    from printers import registry
+    monkeypatch.setattr(catalog_mod, "STATE_PATH", tmp_path / "plugin-state.json")
+    h = host_mod.PluginHost(user, bundled_directory=bundled,
+                            long_timeout=1.0, short_timeout=1.0)
+    try:
+        assert await h.load_all() == []
+        scan = asyncio.create_task(h.discover_devices())
+        loaded = h.plugins.get("spooler.printer.slow")
+        if loaded is None:
+            for _ in range(100):
+                await asyncio.sleep(0.005)
+                loaded = h.plugins.get("spooler.printer.slow")
+                if loaded is not None:
+                    break
+        assert loaded is not None
+        assert await asyncio.to_thread(loaded.module.started.wait, 2.0)
+        await h.enable_driver_type("slow")
+        await scan
+        assert "spooler.printer.slow" in h.plugins
+        assert registry.has("slow")
+        assert catalog_mod.load_overrides() == {"spooler.printer.slow": True}
+        assert h.catalog_entry("spooler.printer.slow")["enabled"] is True
+    finally:
+        await h.discard("spooler.printer.slow")
 
 
 async def test_a_failing_discovery_driver_load_is_recorded_and_does_not_hide_others(

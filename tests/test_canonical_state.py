@@ -349,6 +349,25 @@ def test_canvas_without_trays_is_none():
     assert _p({"canvas_info": ci}).to_dict()["canvas"] is None
 
 
+def test_canvas_skips_a_disconnected_unit():
+    ci = {"active_tray_id": -1, "canvas_list": [
+        {"canvas_id": 0, "connected": 0, "tray_list": [
+            {"tray_id": 0, "status": 1, "filament_type": "PLA"},
+        ]},
+        {"canvas_id": 1, "connected": 1, "tray_list": [
+            {"tray_id": 1, "status": 1, "filament_type": "PETG"},
+        ]},
+    ]}
+    c = _p({"canvas_info": ci}).to_dict()["canvas"]
+    assert c is not None and [t["id"] for t in c["trays"]] == [1]
+    only = {"active_tray_id": -1, "canvas_list": [
+        {"canvas_id": 0, "connected": 0, "tray_list": [
+            {"tray_id": 0, "status": 1, "filament_type": "PLA"},
+        ]},
+    ]}
+    assert _p({"canvas_info": only}).to_dict()["canvas"] is None
+
+
 def test_canonical_pauses_come_from_the_file_spooler_saw(monkeypatch):
     import gcode
     monkeypatch.setattr(gcode, "cached_meta", lambda name: {

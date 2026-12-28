@@ -26,3 +26,9 @@ export function parseDiscovered(raw: unknown): DiscoveredPrinter[] {
 	}
 	return out;
 }
+
+/** Only prefill the first hit while the dialog's fields are still untouched. */
+export function autoPick(found: DiscoveredPrinter[], picked: string, touched: boolean): DiscoveredPrinter | null {
+	if (touched || picked || !found.length) return null;
+	return found[0] ?? null;
+}

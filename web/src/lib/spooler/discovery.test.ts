@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseDiscovered } from './discovery';
+import { autoPick, parseDiscovered } from './discovery';
 
 describe('network discovery results', () => {
 	it('keeps valid devices, fills a missing name and drops malformed or duplicate entries', () => {
@@ -19,5 +19,13 @@ describe('network discovery results', () => {
 	it('returns an empty list for a malformed response', () => {
 		expect(parseDiscovered({ printers: [] })).toEqual([]);
 		expect(parseDiscovered(null)).toEqual([]);
+	});
+
+	it('picks the first result only while the form is untouched', () => {
+		const first = { type: 'cc1', ip: '192.0.2.5', name: 'Workshop', id: null };
+		expect(autoPick([first], '', false)).toEqual(first);
+		expect(autoPick([first], '', true)).toBeNull();
+		expect(autoPick([first], 'cc1|192.0.2.5', false)).toBeNull();
+		expect(autoPick([], '', false)).toBeNull();
 	});
 });
