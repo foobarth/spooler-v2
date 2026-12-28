@@ -1233,6 +1233,53 @@ async def test_orphaned_print_keeps_material_when_the_active_tray_is_not_known(m
 
 
 @pytest.mark.asyncio
+async def test_orphaned_print_fetches_material_and_density_when_the_inventory_is_cold(make_printer, monkeypatch):
+    a = PrintAccounting(current_spool=1, filename="a.gcode")
+    a.observe(10000.0)
+    printaccount.save_active("pid1", a)             # no pinned density: after a restart before parts
+    monkeypatch.setattr(spoolman, "_spool_snapshot", {})
+    monkeypatch.setattr(base, "get_spool_density", lambda pid: None)
+    monkeypatch.setattr(base, "last_spool_info", lambda pid: {"status": "none"})
+    fetched = []
+
+    def lookup(spool_id):
+        fetched.append(spool_id)
+        return {"material": "PETG", "vendor": "ELEGOO", "density": 1.27}
+    monkeypatch.setattr(base, "lookup_spool_filament_info", lookup, raising=False)
+
+    p = make_printer()
+    status(p, 0, tray=-1); await p._check_print_transition()
+    h = persistence.load_history()[0]
+    assert h["material"] == "PETG" and h["vendor"] == "ELEGOO"
+    assert h["filament_g"] == filament_g(10000, 1.27)
+    assert set(fetched) == {1}
+
+
+@pytest.mark.asyncio
+async def test_print_end_uses_direct_spool_density_when_the_active_tray_is_cleared(make_printer, monkeypatch):
+    config.set("spoolman.deduct_every_g", 0)        # no partial booking pins a fallback density first
+    monkeypatch.setattr(spoolman, "_spool_snapshot", {})
+    monkeypatch.setattr(base, "get_spool_density", lambda pid: None)
+    monkeypatch.setattr(base, "last_spool_info", lambda pid: {"status": "none"})
+    fetched = []
+
+    def lookup(spool_id):
+        fetched.append(spool_id)
+        return {"material": "PETG", "vendor": "ELEGOO", "density": 1.27}
+    monkeypatch.setattr(base, "lookup_spool_filament_info", lookup, raising=False)
+
+    p = make_printer()
+    status(p, 0, tray=0); await p._check_print_transition()
+    status(p, 13, 0, tray=0); await p._check_print_transition()
+    status(p, 13, 10000, tray=0); await p._check_print_transition()
+    status(p, 9, 10000, tray=-1); await p._check_print_transition()
+    h = persistence.load_history()[0]
+    assert h["material"] == "PETG" and h["vendor"] == "ELEGOO"
+    assert h["filament_g"] == filament_g(10000, 1.27)
+    assert set(fetched) == {1}
+
+
+@pytest.mark.asyncio
 async def test_each_spool_in_a_multicolour_print_is_weighed_with_its_own_density(make_printer, monkeypatch):
     config.set("spoolman.deduct_every_g", 50)
     info = {"status": "found", "spool_id": 1}
