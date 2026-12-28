@@ -324,6 +324,7 @@ def test_total_layer_falls_back_to_the_sliced_layer_count(printer):
     # flat 0. The sliced layer count from the file metadata (method 1046)
     # fills the gap; verified live: 357 layers at 56 % ≈ the 666-layer file.
     printer.driver._expected_total_layer = 666
+    printer.driver._prev_state_str = "printing"     # the print already started; 1046 filled this in
     printer.driver._cc2_state["print_status"] = {"state": "printing", "print_duration": 10,
                                           "remaining_time_sec": 100, "current_layer": 357}
     _apply(printer)
@@ -821,6 +822,110 @@ def test_filament_estimate_never_goes_back_when_time_left_is_raised(printer):
     before = at(6000, 4000)                         # 60 % of the time
     assert at(6060, 6000) == before                 # time left raised: 50 %, the figure holds
     assert at(9000, 3000) > before                  # 75 %: it climbs again
+
+
+def _meta_reply(method: int, filename: str | None = None, **fields) -> _FakeMessage:
+    result = {"id": 1, "method": method, "error_code": 0}
+    if filename is not None:
+        result["filename"] = filename
+    result.update(fields)
+    return _FakeMessage("elegoo/SN123/cli1/api_response", {"id": 1, "method": method, "result": result})
+
+
+def _meta_frame(printer, state, duration=0, remaining=0, filename="a.gcode"):
+    printer.driver._cc2_state["print_status"] = {
+        "state": state, "print_duration": duration, "remaining_time_sec": remaining,
+        "filename": filename,
+    }
+    printer.driver._cc2_state["machine_status"] = {
+        "status": 2 if state == "printing" else 1, "sub_status": 0,
+    }
+    _apply(printer)
+
+
+@pytest.mark.asyncio
+async def test_reprinting_the_same_file_requests_and_uses_its_metadata_again(printer, monkeypatch):
+    import asyncio
+    sent = []
+
+    async def send(cmd, data=None):
+        sent.append((cmd, data))
+        return True
+    monkeypatch.setattr(printer, "send_cmd", send)
+    d = printer.driver
+
+    _meta_frame(printer, "printing", 600, 400)
+    d.reset_per_print_extrusion()       # base print-start hook
+    await asyncio.sleep(0)
+    assert [c for c, _ in sent] == [1046]
+    await d._handle_mqtt_message(_meta_reply(1046, "a.gcode", total_filament_used=100.0,
+                                             print_time=1000, layer=100))
+    assert (d._expected_filament_g, d._expected_print_time_s, d._expected_total_layer) == (100.0, 1000, 100)
+
+    _meta_frame(printer, "complete", 600, 0)
+    _meta_frame(printer, "", 0, 0)
+    sent.clear()
+
+    _meta_frame(printer, "printing", 600, 400)   # reprint the same file
+    assert d._expected_total_layer == 0
+    d.reset_per_print_extrusion()
+    await asyncio.sleep(0)
+    assert [c for c, _ in sent] == [1046], "the reprint must request its metadata again"
+    await d._handle_mqtt_message(_meta_reply(1046, "a.gcode", total_filament_used=100.0,
+                                             print_time=1000, layer=100))
+    assert (d._expected_filament_g, d._expected_print_time_s, d._expected_total_layer) == (100.0, 1000, 100)
+
+
+@pytest.mark.asyncio
+async def test_a_1046_for_another_file_does_not_change_a_running_prints_expectations(printer):
+    d = printer.driver
+    d._current_filename = "a.gcode"
+    d._meta_fetch_filename = "a.gcode"
+    d._expected_filament_g, d._expected_print_time_s, d._expected_total_layer = 100.0, 1000, 100
+
+    await d._handle_mqtt_message(_meta_reply(1046, "b.gcode", total_filament_used=9.0,
+                                             print_time=90, layer=9))
+    assert (d._expected_filament_g, d._expected_print_time_s, d._expected_total_layer) == (100.0, 1000, 100)
+
+    _meta_frame(printer, "complete", 600, 0)
+    _meta_frame(printer, "printing", 600, 400, filename="b.gcode")   # next print started
+    await d._handle_mqtt_message(_meta_reply(1046, "a.gcode", total_filament_used=50.0,
+                                             print_time=500, layer=50))
+    assert (d._expected_filament_g, d._expected_print_time_s) == (0.0, 0)
+
+
+@pytest.mark.asyncio
+async def test_file_info_only_uses_its_own_1046_response(printer, monkeypatch):
+    import asyncio
+    sent = []
+
+    async def send(cmd, data=None):
+        sent.append((cmd, data))
+        return True
+    monkeypatch.setattr(printer, "send_cmd", send)
+    shown = []
+
+    async def file_info(data):
+        shown.append(data)
+    monkeypatch.setattr(printer.driver.host, "file_info", file_info)
+    d = printer.driver
+    task = asyncio.create_task(d.fetch_file_info("wanted.gcode"))
+    await asyncio.sleep(0)
+    assert [c for c, _ in sent] == [1045, 1046]
+
+    await d._handle_mqtt_message(_meta_reply(1046, "other.gcode", total_filament_used=9.0,
+                                             print_time=90, layer=9))
+    await d._handle_mqtt_message(_meta_reply(1045, thumbnail="thumb"))
+    await asyncio.sleep(0)
+    assert not task.done(), "the foreign 1046 must not resolve wanted.gcode's request"
+
+    await d._handle_mqtt_message(_meta_reply(1046, "wanted.gcode", total_filament_used=12.0,
+                                             print_time=120, layer=12))
+    await task
+    assert shown == [{
+        "filename": "wanted.gcode", "thumbnail_b64": "thumb",
+        "print_time": 120, "layers": 12, "filament_g": 12.0, "color_map": None,
+    }]
 
 
 def _merge_frame(printer, ps=None, ms=None):
