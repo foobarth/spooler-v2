@@ -57,6 +57,34 @@ describe('the live WebSocket URL', () => {
 	});
 });
 
+describe('generic network discovery', () => {
+	it('stores the discovered list and stops the scan', () => {
+		live.scanning = true;
+		live.discovered = [];
+		live.handle({
+			type: 'discovery_result',
+			printers: [
+				{ type: 'cc1', ip: '192.0.2.5', name: 'Workshop' },
+				{ type: 'cc2', ip: '192.0.2.6', name: 'Bench', id: 'MB6' },
+				{ type: 'cc1', ip: '192.0.2.5', name: 'Duplicate' }
+			]
+		});
+		expect(live.scanning).toBe(false);
+		expect(live.discovered).toEqual([
+			{ type: 'cc1', ip: '192.0.2.5', name: 'Workshop', id: null },
+			{ type: 'cc2', ip: '192.0.2.6', name: 'Bench', id: 'MB6' }
+		]);
+	});
+
+	it('ignores the old Elegoo-only discovery message', () => {
+		live.addPrinter = null;
+		live.discovered = [];
+		live.handle({ type: 'cc2_discovered', ips: ['192.0.2.7'] });
+		expect(live.addPrinter).toBeNull();
+		expect(live.discovered).toEqual([]);
+	});
+});
+
 describe('the queue reloads when the server announces a change', () => {
 	afterEach(() => vi.unstubAllGlobals());
 

@@ -284,6 +284,17 @@
             ],
             "title": "Brand"
           },
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
           "color": {
             "anyOf": [
               {
@@ -5211,6 +5222,28 @@
             "title": "Label",
             "type": "string"
           },
+          "manufacturer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manufacturer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "model_hints": {
             "items": {
               "type": "string"
@@ -7833,6 +7866,28 @@
             "default": true,
             "title": "Enabled",
             "type": "boolean"
+          },
+          "manufacturer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manufacturer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "model_hints": {
             "items": {

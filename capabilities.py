@@ -73,6 +73,9 @@ CAPABILITIES: dict[str, Capability] = {
                                    "status 0 while no spool is in it (Canvas auto-link)"),
         _printer("file_info", "Look up a file on the printer's storage: its size, print time "
                               "and filament, for the print dialog"),
+        _printer("thumbnail", "Serve a file preview thumbnail from the printer"),
+        _printer("print_options", "Accept the print start options (build plate, time-lapse, "
+                                  "heated-bed leveling) offered in the Print dialog"),
         _printer("read_back", "Read a file back from the printer's storage, so Spooler learns "
                               "the pauses and layer times of a file it never received"),
         _printer("storage_stats", "The printer reports total, used and free storage"),

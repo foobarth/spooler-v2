@@ -195,6 +195,8 @@ async def test_printer_types_requires_view_and_matches_the_model(client, cc2_plu
     for item in items:
         api_models.PrinterTypeInfo.model_validate(item)
     assert by_type["cc2"]["access_code_label"] == "MQTT password"
+    assert by_type["cc2"]["manufacturer"] == "Elegoo"
+    assert by_type["cc2"]["model"] == "Centauri Carbon 2 (CC2)"
 
 
 # ── advanced control ────────────────────────────────────────────────────────

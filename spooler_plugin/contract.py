@@ -279,8 +279,9 @@ def canonical_canvas(ci) -> dict | None:
             if not isinstance(t, dict) or "tray_id" not in t:
                 continue
             trays.append({
-                "id":       t.get("tray_id"),
-                "status":   t.get("status"),
+                "id":        t.get("tray_id"),
+                "canvas_id": c.get("canvas_id"),
+                "status":    t.get("status"),
                 "material": t.get("filament_type"),
                 "name":     t.get("filament_name"),
                 "brand":    t.get("brand"),

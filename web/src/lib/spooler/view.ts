@@ -2,6 +2,7 @@
 // so they can be unit-tested without a browser.
 
 import type { GcodeEvent, Printer, Reason, Spool } from './models';
+import type { PrinterTypeInfo } from './printer-types';
 
 export const STATE: Record<string, { label: string; tone: string; live: boolean }> = {
 	printing: { label: 'Printing', tone: 'bg-info/15 text-info', live: true },
@@ -40,9 +41,9 @@ export function offlineText(p: Printer): string {
 export const isPrinting = (p: Printer) => ['printing', 'preparing'].includes(p.state);
 export const isPaused = (p: Printer) => ['paused', 'pausing'].includes(p.state);
 
-/** The print speed in percent, where each printer type reports it; null when not reported. */
+/** The print speed in percent from the canonical field; null when not reported. */
 export function speed(p: Printer): number | null {
-	const raw = p.speed_factor ?? (p.printer_type === 'cc2' ? p.status?.SpeedFactor : p.status?.PrintInfo?.PrintSpeedPct);
+	const raw = p.speed_factor;
 	return typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : null;
 }
 
@@ -306,28 +307,31 @@ export function faultText(f: Omit<Reason, 'kind' | 'initiated_by'>): string {
 	return f.message || REASON_CATEGORY[f.category ?? 'unknown'] || REASON_CATEGORY.unknown;
 }
 
-export function model(p: Printer): string {
-	// The CC2 names its model in attrs.Model; the CC1 in MachineName.
-	return p.attrs?.MachineName || p.attrs?.Model || p.attrs?.Name || p.printer_type.toUpperCase();
+const typeInfo = (p: Printer, types: PrinterTypeInfo[] = []) =>
+	types.find((t) => t.type === p.printer_type);
+
+export function model(p: Printer, types: PrinterTypeInfo[] = []): string {
+	// A protocol may report its model in attrs; otherwise the driver metadata names it.
+	return p.attrs?.MachineName || p.attrs?.Model || p.attrs?.Name || typeInfo(p, types)?.model || p.printer_type.toUpperCase();
 }
 
-/** The vendor, when the printer reports one; the Elegoo protocols don't. */
-export function vendor(p: Printer): string {
-	return p.attrs?.BrandName || ({ cc1: 'Elegoo', cc2: 'Elegoo' } as Record<string, string>)[p.printer_type] || '';
+/** The vendor a protocol reports, or the driver metadata's manufacturer. */
+export function vendor(p: Printer, types: PrinterTypeInfo[] = []): string {
+	return p.attrs?.BrandName || typeInfo(p, types)?.manufacturer || '';
 }
 
 /** "Elegoo Centauri Carbon 2": the full vendor and model, for a wide header. */
-export function fullName(p: Printer): string {
-	const m = model(p);
-	const v = vendor(p);
+export function fullName(p: Printer, types: PrinterTypeInfo[] = []): string {
+	const m = model(p, types);
+	const v = vendor(p, types);
 	// A model that fell back to the type ("CC2") says nothing about the vendor.
 	if (!v || m === p.printer_type.toUpperCase() || m.toLowerCase().startsWith(v.toLowerCase())) return m;
 	return `${v} ${m}`;
 }
 
-/** "CC2": the short name a phone header has room for. */
-export function shortName(p: Printer): string {
-	return ({ cc1: 'CC1', cc2: 'CC2' } as Record<string, string>)[p.printer_type] ?? model(p);
+/** The short name a phone header has room for. */
+export function shortName(p: Printer, types: PrinterTypeInfo[] = []): string {
+	return model(p, types);
 }
 
 export function cameraSrc(p: Printer): string | null {

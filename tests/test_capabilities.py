@@ -104,6 +104,17 @@ def test_only_the_tested_canvas_declares_what_its_slot_records_mean(cc1_plugin, 
     assert "canvas_records" not in make_printer("cc1", "p1", "192.0.2.5", "Bench").capabilities
 
 
+def test_the_print_dialog_capabilities_are_declared_by_the_drivers_that_have_them(
+        cc1_plugin, cc2_plugin, prusa_plugin, moonraker_plugin):
+    cc1 = make_printer("cc1", "p1", "192.0.2.5", "Bench").capabilities
+    cc2 = make_printer("cc2", "p1", "192.0.2.5", "Bench").capabilities
+    assert {"print_options", "thumbnail"} <= cc1 and "file_info" not in cc1
+    assert {"print_options", "file_info"} <= cc2 and "thumbnail" not in cc2
+    for driver_type in ("prusa", "moonraker"):
+        caps = make_printer(driver_type, "p1", "192.0.2.5", "Bench").capabilities
+        assert not ({"print_options", "thumbnail", "file_info"} & caps)
+
+
 # ── reading files on the printer (#156 review) ───────────────────────────────
 
 class _Reader(PrinterConnection):

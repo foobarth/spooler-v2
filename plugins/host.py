@@ -57,6 +57,10 @@ SHORT_TIMEOUT_S = 5.0
 ACTION_TIMEOUT_S = 15.0
 #: A notification channel provider call gets a fixed 10 s deadline.
 CHANNEL_TIMEOUT_S = 10.0
+#: One driver's network scan may take at most this long; other drivers still answer.
+DISCOVERY_TIMEOUT_S = 6.0
+#: Discovered devices returned to the Add printer dialog are capped.
+MAX_DISCOVERY_DEVICES = 64
 #: Consecutive failures before a plugin is disabled (the breaker).
 FAILURE_LIMIT = 5
 #: `printers.on_change` is coalesced to at most one call per printer per second.
@@ -439,6 +443,8 @@ class PluginHost:
             "access_code_required": bool(spec.access_code_required),
             "access_code_hint": spec.access_code_hint,
             "model_hints": list(spec.model_hints),
+            "manufacturer": spec.manufacturer,
+            "model": spec.model,
         }
 
     def _channel_field_info(self, field: manifest_mod.SettingField) -> dict:
@@ -1592,6 +1598,162 @@ class PluginHost:
             return loaded
         return await self.enable(entry["id"])
 
+    async def discover_devices(self, known_ips: set[str] | None = None) -> list[dict]:
+        """Scan with every running driver plugin that declares discovery.
+
+        A scan is an explicit request, so a bundled discovery driver that is
+        disabled only by its default is loaded (and stays enabled) for it; an
+        explicit disable choice is respected. Each provider sees ``known_ips``
+        and returns ``{ip, name, id?}``; core adds the driver type and validates
+        the list. One failing provider never hides another's devices."""
+        if self._loop is None:
+            self._loop = asyncio.get_running_loop()
+        await self._ensure_catalog()
+        known = {str(ip) for ip in (known_ips or ()) if ip}
+        overrides = catalog_mod.load_overrides()
+        temporary: list[str] = []
+        for plugin_id, (m, source) in list(self._catalog.items()):
+            if m.driver is None or not m.driver.discovery:
+                continue
+            if plugin_id in self.plugins or source != "bundled":
+                continue
+            if plugin_id in overrides:
+                continue        # an explicit choice is respected
+            try:
+                # Load a default-disabled bundled discovery driver just for
+                # this scan, without persisting an enablement choice.
+                await self._enable_manifest(m, overrides, stack=set())
+                temporary.append(plugin_id)
+            except Exception as e:
+                leftover = self.plugins.pop(plugin_id, None)
+                if leftover is not None:
+                    try:
+                        await self._shutdown_disabled(leftover, "discovery load failed")
+                    except Exception:
+                        log.exception("[Plugins] %s: could not clean up failed discovery load",
+                                      plugin_id)
+                log.warning("[Plugins] could not load discovery driver %s: %s: %s",
+                            plugin_id, type(e).__name__, e)
+                diagnostics.record(
+                    "plugin", "discovery_failed",
+                    _without_path(f"{plugin_id}: could not load for discovery: "
+                                  f"{type(e).__name__}: {e}", m.directory))
+
+        try:
+            providers: list[tuple[LoadedPlugin, Callable, str]] = []
+            for loaded in sorted(self.plugins.values(), key=lambda p: p.id):
+                spec = loaded.manifest.driver
+                if spec is None or not spec.discovery or not loaded.running:
+                    continue
+                descriptor = loaded.driver_descriptor
+                factory = descriptor.factory if descriptor is not None else None
+                hook = getattr(factory, "discover", None)
+                if callable(hook):
+                    providers.append((loaded, hook, spec.type))
+
+            loop = asyncio.get_running_loop()
+
+            async def run(loaded: LoadedPlugin, hook: Callable) -> object:
+                try:
+                    if inspect.iscoroutinefunction(hook):
+                        value = hook(set(known))
+                    else:
+                        value = await loop.run_in_executor(
+                            PLUGIN_EXECUTOR, hook, set(known))
+                    if inspect.isawaitable(value):
+                        value = await value
+                    return value
+                except Exception as e:
+                    log.warning("[Plugins] %s: discovery failed: %s: %s",
+                                loaded.id, type(e).__name__, e)
+                    diagnostics.record(
+                        "plugin", "discovery_failed",
+                        _without_path(f"{loaded.id}: discovery failed: "
+                                      f"{type(e).__name__}: {e}", loaded.manifest.directory))
+                    return None
+
+            if not providers:
+                return []
+            results = await asyncio.gather(*(
+                asyncio.wait_for(run(loaded, hook), timeout=DISCOVERY_TIMEOUT_S)
+                for loaded, hook, _type in providers
+            ), return_exceptions=True)
+
+            out: list[dict] = []
+            seen_ips: set[str] = set()
+            for (loaded, _hook, driver_type), result in zip(providers, results):
+                if isinstance(result, BaseException):
+                    log.warning("[Plugins] %s: discovery timed out or failed: %s",
+                                loaded.id, type(result).__name__)
+                    diagnostics.record(
+                        "plugin", "discovery_failed",
+                        _without_path(f"{loaded.id}: discovery timed out or failed: "
+                                      f"{type(result).__name__}", loaded.manifest.directory))
+                    continue
+                if not isinstance(result, (list, tuple)):
+                    log.warning("[Plugins] %s: discovery returned %s instead of a list; ignored",
+                                loaded.id, type(result).__name__)
+                    diagnostics.record(
+                        "plugin", "discovery_failed",
+                        _without_path(f"{loaded.id}: discovery returned "
+                                      f"{type(result).__name__} instead of a list",
+                                      loaded.manifest.directory))
+                    continue
+                malformed = 0
+                for item in result:
+                    if len(out) >= MAX_DISCOVERY_DEVICES:
+                        log.warning("[Plugins] %s: discovery result capped at %d devices",
+                                    loaded.id, MAX_DISCOVERY_DEVICES)
+                        break
+                    if not isinstance(item, dict):
+                        malformed += 1
+                        continue
+                    raw_ip = item.get("ip")
+                    if not isinstance(raw_ip, str):
+                        malformed += 1
+                        continue
+                    ip = raw_ip.strip()
+                    if (not ip or len(ip) > 253 or any(c.isspace() for c in ip)
+                            or ip in known or ip in seen_ips):
+                        # Known or duplicate addresses are normal (re-scan).
+                        if not ip or len(ip) > 253 or any(c.isspace() for c in ip):
+                            malformed += 1
+                        continue
+                    raw_name = item.get("name")
+                    name = raw_name.strip() if isinstance(raw_name, str) else ""
+                    if len(name) > 120:
+                        name = name[:120]
+                    if not name:
+                        name = f"{loaded.manifest.name} ({ip})"
+                    device: dict[str, Any] = {
+                        "type": driver_type,
+                        "ip": ip,
+                        "name": name,
+                    }
+                    raw_id = item.get("id")
+                    if isinstance(raw_id, (str, int)) and not isinstance(raw_id, bool):
+                        did = str(raw_id).strip()
+                        if did and len(did) <= 128:
+                            device["id"] = did
+                    out.append(device)
+                    seen_ips.add(ip)
+                if malformed:
+                    log.warning("[Plugins] %s: ignored %d malformed discovery item(s)",
+                                loaded.id, malformed)
+            return sorted(out, key=lambda d: (d["type"], d["ip"]))
+        finally:
+            for plugin_id in temporary:
+                temp_loaded = self.plugins.get(plugin_id)
+                if temp_loaded is None:
+                    continue
+                try:
+                    await self._shutdown_disabled(temp_loaded, "discovery scan finished")
+                except Exception:
+                    log.exception("[Plugins] %s: could not unload temporary discovery driver",
+                                  plugin_id)
+                finally:
+                    self.plugins.pop(plugin_id, None)
+
     def is_bundled(self, plugin_id: str) -> bool:
         """Whether `plugin_id` belongs to the image's read-only bundled plugins."""
         if (not isinstance(plugin_id, str) or not plugin_id
@@ -1871,6 +2033,10 @@ class PluginHost:
             raise PluginLoadError(f"{loaded.id}: driver factory must be callable")
         from printers import registry as driver_registry
         spec = loaded.manifest.driver
+        if spec.discovery and not callable(getattr(factory, "discover", None)):
+            raise PluginLoadError(
+                f"{loaded.id}: manifest declares [driver] discovery = true, but "
+                "the driver factory has no discover(known_ips)")
         try:
             catalog_item = self._catalog.get(loaded.id)
             source = (catalog_item[1] if catalog_item is not None

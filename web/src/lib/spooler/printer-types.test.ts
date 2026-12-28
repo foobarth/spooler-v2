@@ -55,6 +55,16 @@ describe('printer types', () => {
 		expect(disabled).toMatchObject({ enabled: false, source: 'bundled', model_hints: ['example'] });
 	});
 
+	it('keeps the driver manufacturer and display model used by the printer header', () => {
+		const [item] = parsePrinterTypes([
+			{ type: 'cc2', name: 'CC2', capabilities: [], access_code_required: true, manufacturer: 'Elegoo', model: 'Centauri Carbon 2 (CC2)' },
+			{ type: 'bare', name: 'Bare', capabilities: [], access_code_required: false, manufacturer: 3, model: '' }
+		]);
+		expect(item).toMatchObject({ manufacturer: 'Elegoo', model: 'Centauri Carbon 2 (CC2)' });
+		const [bare] = parsePrinterTypes([{ type: 'bare', name: 'Bare', capabilities: [], access_code_required: false, manufacturer: 3 }]);
+		expect(bare).toMatchObject({ manufacturer: null, model: null });
+	});
+
 	it('reads labels, access-code fields and capabilities from the registry list', () => {
 		expect(typeLabel(types, 'cc1')).toBe('CC1 – Centauri Carbon 1 (WebSocket/SDCP)');
 		expect(typeLabel(types, 'unknown')).toBe('UNKNOWN');

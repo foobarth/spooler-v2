@@ -654,6 +654,8 @@ export interface components {
     CanvasTray: {
       /** Brand */
       brand?: string | null;
+      /** Canvas Id */
+      canvas_id?: number | null;
       /** Color */
       color?: string | null;
       /** Id */
@@ -2145,6 +2147,10 @@ export interface components {
       capabilities: string[];
       /** Label */
       label: string;
+      /** Manufacturer */
+      manufacturer?: string | null;
+      /** Model */
+      model?: string | null;
       /** Model Hints */
       model_hints?: string[];
       /** Type */
@@ -2803,6 +2809,10 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /** Manufacturer */
+      manufacturer?: string | null;
+      /** Model */
+      model?: string | null;
       /** Model Hints */
       model_hints?: string[];
       /** Name */

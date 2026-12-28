@@ -53,6 +53,8 @@ MIN_SECRET_LEN = 6
 MAX_DRIVER_LABEL = 120
 MAX_DRIVER_ACCESS_CODE_LABEL = 60
 MAX_DRIVER_HINT = 300
+MAX_DRIVER_MANUFACTURER = 80
+MAX_DRIVER_MODEL = 120
 MAX_DRIVER_MODEL_HINTS = 32
 MAX_DRIVER_MODEL_HINT = 80
 _UNSET = object()
@@ -163,6 +165,11 @@ class DriverSpec:
     access_code_required: bool = False
     access_code_hint: str | None = None
     model_hints: tuple[str, ...] = ()
+    manufacturer: str | None = None
+    model: str | None = None
+    #: The driver factory implements ``discover(known_ips)``; a scan may load
+    #: a bundled discovery driver to find devices of its type.
+    discovery: bool = False
 
 
 @dataclass(frozen=True)
@@ -412,7 +419,8 @@ def _driver(raw, directory: Path) -> DriverSpec:
     if not isinstance(raw, dict):
         raise PluginError(f"{where} must be a table")
     _only_keys(raw, {"type", "capabilities", "label", "access_code_label",
-                     "access_code_required", "access_code_hint", "model_hints"}, where)
+                     "access_code_required", "access_code_hint", "model_hints",
+                     "manufacturer", "model", "discovery"}, where)
     if "type" not in raw:
         raise PluginError(f"{where} needs type")
     dtype = raw["type"]
@@ -470,11 +478,22 @@ def _driver(raw, directory: Path) -> DriverSpec:
             if text in model_hints:
                 raise PluginError(f"{where}.model_hints lists {text!r} twice")
             model_hints.append(text)
+    manufacturer = (
+        _optional_driver_text(raw["manufacturer"], f"{where}.manufacturer",
+                              MAX_DRIVER_MANUFACTURER)
+        if "manufacturer" in raw else None)
+    model = (
+        _optional_driver_text(raw["model"], f"{where}.model", MAX_DRIVER_MODEL)
+        if "model" in raw else None)
+    discovery = raw.get("discovery", False)
+    if not isinstance(discovery, bool):
+        raise PluginError(f"{where}.discovery must be true or false")
     return DriverSpec(
         type=dtype, capabilities=tuple(caps), label=label,
         access_code_label=access_code_label,
         access_code_required=access_code_required,
-        access_code_hint=access_code_hint, model_hints=tuple(model_hints))
+        access_code_hint=access_code_hint, model_hints=tuple(model_hints),
+        manufacturer=manufacturer, model=model, discovery=discovery)
 
 
 # ── [channel] ───────────────────────────────────────────────────────────────

@@ -307,10 +307,10 @@ def test_canvas_promoted_to_canonical_keys():
     c = _p({"canvas_info": CANVAS_INFO}).to_dict()["canvas"]
     assert c["active_tray"] == 2
     assert c["trays"] == [
-        {"id": 0, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
-        {"id": 1, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#000000",  "min_temp": 190, "max_temp": 230},
-        {"id": 2, "status": 2, "material": "PLA",  "name": "PLA Matte", "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
-        {"id": 3, "status": 0, "material": "PETG", "name": "PETG",      "brand": "ELEGOO", "color": "#BCBCBC",  "min_temp": 230, "max_temp": 260},
+        {"id": 0, "canvas_id": 0, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
+        {"id": 1, "canvas_id": 0, "status": 1, "material": "PLA",  "name": "PLA+",      "brand": "ELEGOO", "color": "#000000",  "min_temp": 190, "max_temp": 230},
+        {"id": 2, "canvas_id": 0, "status": 2, "material": "PLA",  "name": "PLA Matte", "brand": "ELEGOO", "color": "#FFFFFF",  "min_temp": 190, "max_temp": 230},
+        {"id": 3, "canvas_id": 0, "status": 0, "material": "PETG", "name": "PETG",      "brand": "ELEGOO", "color": "#BCBCBC",  "min_temp": 230, "max_temp": 260},
     ]
 
 
@@ -339,8 +339,8 @@ def test_canvas_skips_malformed_tray_entries():
     ]}
     c = _p({"canvas_info": ci}).to_dict()["canvas"]
     assert c == {"active_tray": 1, "trays": [
-        {"id": 0, "status": 2, "material": "PLA", "name": None, "brand": None,
-         "color": None, "min_temp": None, "max_temp": None},
+        {"id": 0, "canvas_id": 0, "status": 2, "material": "PLA", "name": None,
+         "brand": None, "color": None, "min_temp": None, "max_temp": None},
     ]}
 
 

@@ -77,8 +77,8 @@ On a network where you don't want a password at all, create a `.env` file next t
 
 Go to **Settings → Printers** and press **Add printer**.
 
-- **Discover on network** finds Elegoo printers on your network. Pick one, give it a name and add it.
-- **Add manually** is for a printer that discovery doesn't find, or one of another make. Choose the **Printer type** and enter its IP address.
+- **Discover on network** asks the enabled driver plugins to find printers on your local network. Every printer found is shown in the dialog; pick one, give it a name and add it. Nothing is added without that confirmation.
+- **Add manually** is for a printer that discovery doesn't find, or one whose driver has no network scan. Choose the **Printer type** and enter its IP address.
 
 Some printers need one more thing:
 

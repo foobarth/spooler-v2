@@ -23,7 +23,6 @@ ROOT_MODULES = {
     "control.py",
     "dataset.py",
     "diagnostics.py",
-    "discovery.py",
     "eta.py",
     "export.py",
     "features.py",

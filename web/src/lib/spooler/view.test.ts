@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './models';
-import { ago, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, type LastPrintEntry } from './view';
+import type { PrinterTypeInfo } from './printer-types';
+import { ago, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, vendor, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -193,15 +194,31 @@ describe('the file-based time left (#158)', () => {
 });
 
 describe('model and camera', () => {
+	const types: PrinterTypeInfo[] = [
+		{
+			type: 'cc2', name: 'CC2 – Centauri Carbon 2 (MQTT)', capabilities: [],
+			access_code_required: true, builtin: false, manufacturer: 'Elegoo', model: 'Centauri Carbon 2 (CC2)'
+		}
+	];
+
 	it('names the machine and its firmware', () => {
 		expect(model(printer())).toBe('Centauri Carbon 2');   // the firmware only shows untested
 		expect(model(printer({ attrs: { Model: 'Centauri Carbon 2' } }))).toBe('Centauri Carbon 2');
-		expect(fullName(printer())).toBe('Elegoo Centauri Carbon 2');
+		expect(fullName(printer())).toBe('Centauri Carbon 2');
+		expect(fullName(printer(), types)).toBe('Elegoo Centauri Carbon 2');
 		expect(fullName(printer({ attrs: {} }))).toBe('CC2');   // no vendor on a bare type fallback
 		expect(fullName(printer({ attrs: { Model: 'Voron 2.4' }, printer_type: 'moonraker' }))).toBe('Voron 2.4');
-		expect(shortName(printer())).toBe('CC2');
+		expect(shortName(printer())).toBe('Centauri Carbon 2');
 		expect(shortName(printer({ attrs: { Model: 'Voron 2.4' }, printer_type: 'moonraker' }))).toBe('Voron 2.4');
 		expect(model(printer({ attrs: {}, firmware_version: null }))).toBe('CC2');
+	});
+
+	it('takes the vendor and model from driver metadata when the protocol has none', () => {
+		const bare = printer({ attrs: {} });
+		expect(model(bare, types)).toBe('Centauri Carbon 2 (CC2)');
+		expect(vendor(bare, types)).toBe('Elegoo');
+		expect(fullName(bare, types)).toBe('Elegoo Centauri Carbon 2 (CC2)');
+		expect(vendor(bare)).toBe('');
 	});
 
 	it('goes through Spooler for the camera, only while it can work', () => {
@@ -224,19 +241,21 @@ describe('filament and speed', () => {
 		expect(filament(printer({ filament_g: 14.94, filament_planned_g: 122.8, filament_mm: 4950, filament_estimated: true }))).toBe('~4.95 m, ~14.9 / 122.8 g');
 	});
 
-	it('reads the speed where each printer type reports it, and null when unknown', () => {
-		expect(speed(printer({ printer_type: 'cc2', status: { SpeedFactor: 130 } }))).toBe(130);
-		expect(speed(printer({ printer_type: 'cc1', status: { PrintInfo: { PrintSpeedPct: 50 } } }))).toBe(50);
-		expect(speed(printer({ speed_factor: 160 }))).toBe(160);
+	it('reads the canonical speed factor, and null when unknown', () => {
+		expect(speed(printer({ speed_factor: 130 }))).toBe(130);
+		expect(speed(printer({ speed_factor: 50.6 }))).toBe(51);
+		expect(speed(printer({ printer_type: 'cc2', status: { SpeedFactor: 130 } }))).toBeNull();
+		expect(speed(printer({ status: { PrintInfo: { PrintSpeedPct: 50 } } }))).toBeNull();
 		expect(speed(printer({ status: {} }))).toBeNull();
 	});
 
 	it('applies the speed factor to the move speed the printer reports', () => {
 		// The firmware's PrintSpeed is the move's feed before the factor: 80 mm/s at 160 % is 128.
-		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80, SpeedFactor: 160 } }))).toBe(128);
-		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80, SpeedFactor: 75 } }))).toBe(60);
-		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { SpeedFactor: 100 } }))).toBeNull();
-		expect(effectiveSpeed(printer({ printer_type: 'cc2', status: { PrintSpeed: 80 } }))).toBeNull();
+		expect(effectiveSpeed(printer({ speed_factor: 160, status: { PrintSpeed: 80 } }))).toBe(128);
+		expect(effectiveSpeed(printer({ speed_factor: 75, status: { PrintSpeed: 80 } }))).toBe(60);
+		expect(effectiveSpeed(printer({ status: { SpeedFactor: 100 } }))).toBeNull();
+		expect(effectiveSpeed(printer({ speed_factor: 100 }))).toBeNull();
+		expect(effectiveSpeed(printer({ status: { PrintSpeed: 80 } }))).toBeNull();
 	});
 
 });

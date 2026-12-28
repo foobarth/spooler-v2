@@ -46,7 +46,8 @@ def test_cc2_is_a_bundled_plugin_driver_with_unchanged_metadata(cc2_plugin):
         "set_temp_nozzle", "set_temp_bed",
         "set_fan_part", "set_fan_aux", "set_fan_chamber",
         "move", "home", "level", "pid", "shaper",
-        "upload", "light", "layer", "canvas_records", "file_info", "read_back"})
+        "upload", "light", "layer", "canvas_records", "file_info",
+        "print_options", "read_back"})
     assert p.tray_slots == 4 and p.limits == CC2Driver.limits
     assert p.controls_verified is True and p.estimated_filament is True
     assert CC2Driver.access_code_label == "MQTT password"

@@ -327,10 +327,14 @@ def test_printer_types_api_lists_bundled_and_plugin_drivers(plugins_root, monkey
         assert cc1["access_code_required"] is False and cc1["builtin"] is False
         assert cc1["plugin"] == "spooler.printer.elegoo.cc1"
         assert cc1["enabled"] is False and cc1["source"] == "bundled"
+        assert cc1["manufacturer"] == "Elegoo"
+        assert cc1["model"] == "Centauri Carbon (CC1)"
         cc2 = by_type["cc2"]
         assert cc2["builtin"] is False and cc2["enabled"] is False
         assert cc2["plugin"] == "spooler.printer.elegoo.cc2"
         assert cc2["source"] == "bundled"
+        assert cc2["manufacturer"] == "Elegoo"
+        assert cc2["model"] == "Centauri Carbon 2 (CC2)"
         assert cc2["access_code_label"] == "MQTT password"
         assert cc2["access_code_required"] is True
         assert cc2["access_code_hint"] == "12345"

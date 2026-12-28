@@ -93,7 +93,7 @@
 	let upload = $state<{ pct: number; text: string; failed: boolean } | null>(null);
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let dragOver = $state(false);
-	const TYPES: [string, string][] = [['', 'Any'], ['cc1', 'CC1'], ['cc2', 'CC2'], ['moonraker', 'Klipper/Moonraker'], ['prusa', 'Prusa']];
+	const TYPES = $derived<[string, string][]>([['', 'Any'], ...live.printerTypes.map((t): [string, string] => [t.type, t.name])]);
 	const GCODE = /\.(gcode|gco|bgcode)$/i;
 
 	function send(file: File) {
