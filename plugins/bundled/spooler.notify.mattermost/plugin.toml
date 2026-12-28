@@ -1,0 +1,26 @@
+# Bundled notification channel plugin: Mattermost incoming webhook.
+id = "spooler.notify.mattermost"
+name = "Mattermost"
+version = "1.0.0"
+api_version = 1
+entry = "plugin.py"
+
+[channel]
+key = "mattermost"
+label = "Mattermost"
+help = "Product menu → Integrations → Incoming Webhooks → add one for the channel and copy its address (https://…/hooks/…). Text only, no pictures."
+user_help = "Product menu → Integrations → Incoming Webhooks → add one for the channel and copy its address (https://…/hooks/…). Text only, no pictures."
+supports_image = false
+user_configuration = true
+
+[[channel.shared_fields]]
+key = "webhook"
+type = "password"
+label = "Mattermost webhook address"
+required = true
+
+[[channel.user_fields]]
+key = "webhook"
+type = "password"
+label = "Mattermost webhook address"
+required = true

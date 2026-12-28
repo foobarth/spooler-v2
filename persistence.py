@@ -317,9 +317,15 @@ def load_printers() -> list:
     if not PRINTERS_FILE.exists():
         return []
     try:
-        return json.loads(PRINTERS_FILE.read_text())
+        entries = json.loads(PRINTERS_FILE.read_text())
     except Exception:
         return []
+    # Saved before printer_type was written (2026-06-13): the old format was CC1-only.
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict) and not entry.get("printer_type"):
+                entry["printer_type"] = "cc1"
+    return entries
 
 
 _cached_store: store.Store | None = None

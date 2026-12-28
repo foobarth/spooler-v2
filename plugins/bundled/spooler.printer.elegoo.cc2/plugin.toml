@@ -5,6 +5,28 @@ version = "1.0.0"
 api_version = 1
 entry = "plugin.py"
 
+[settings]
+schema = 1
+
+[[settings.fields]]
+key = "read_new_files"
+type = "bool"
+label = "Read new files before they are printed"
+help = "While a CC2 is idle, look for files sent straight from the slicer and read them, so their pauses and layer times are known before the print. The printer refuses a start sent over the network while it sends a file, usually a few seconds."
+default = false
+
+# 10 MB per second: a 21 MB file took 2.2 s on a real CC2, firmware 02.02.00.03
+# (community build), 2026-12-28. Not measured on clean stock.
+[[settings.fields]]
+key = "read_new_files_max_mb"
+type = "int"
+label = "Largest file to read (MB)"
+help = "Larger files are read after the print instead. The printer sends about 10 MB per second."
+default = 64
+min = 1
+max = 64
+visible_if = [{ field = "read_new_files", equals = true }]
+
 [driver]
 type = "cc2"
 capabilities = [

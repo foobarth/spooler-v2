@@ -68,7 +68,8 @@ def test_density_still_uses_the_location_on_a_single_spool_printer(monkeypatch):
 def test_spool_filament_info_reads_the_cached_inventory(monkeypatch):
     monkeypatch.setattr(spoolman, "_spool_snapshot",
                         {6: {"material": "PETG", "vendor": "Elegoo"}})
-    assert spoolman.spool_filament_info(6) == {"material": "PETG", "vendor": "Elegoo"}
+    assert spoolman.spool_filament_info(6) == {
+        "material": "PETG", "vendor": "Elegoo", "density": None}
     assert spoolman.spool_filament_info(99) == {}
 
 
@@ -76,7 +77,71 @@ def test_spool_filament_info_falls_back_to_the_cached_index(monkeypatch):
     monkeypatch.setattr(spoolman, "_spool_snapshot", {})
     monkeypatch.setattr(spoolman, "_spool_index_cache",
                         (1.0, {6: {"material": "PLA", "vendor": "CaiLab"}}))
-    assert spoolman.spool_filament_info(6) == {"material": "PLA", "vendor": "CaiLab"}
+    assert spoolman.spool_filament_info(6) == {
+        "material": "PLA", "vendor": "CaiLab", "density": None}
+
+
+def test_spool_filament_info_carries_the_cached_density(monkeypatch):
+    monkeypatch.setattr(spoolman, "_spool_snapshot",
+                        {6: {"material": "PETG", "vendor": "Elegoo", "density": 1.27}})
+    assert spoolman.spool_filament_info(6) == {
+        "material": "PETG", "vendor": "Elegoo", "density": 1.27}
+
+
+def test_lookup_spool_filament_info_fetches_only_when_the_cache_misses(monkeypatch):
+    monkeypatch.setattr(spoolman, "_spool_snapshot", {})
+    monkeypatch.setattr(spoolman, "_spool_index_cache", (0.0, {}))
+    with patch("spoolman.urllib.request.urlopen") as urlopen:
+        urlopen.return_value = _response(
+            {"id": 6, "filament": {"material": "PETG", "vendor": {"name": "Elegoo"},
+                                   "density": 1.27}})
+        assert spoolman.lookup_spool_filament_info(6) == {
+            "material": "PETG", "vendor": "Elegoo", "density": 1.27}
+    assert "/api/v1/spool/6" in urlopen.call_args.args[0].full_url
+
+    monkeypatch.setattr(spoolman, "_spool_snapshot",
+                        {6: {"material": "PLA", "vendor": "ELEGOO", "density": 1.24}})
+    with patch("spoolman.urllib.request.urlopen") as urlopen:
+        assert spoolman.lookup_spool_filament_info(6) == {
+            "material": "PLA", "vendor": "ELEGOO", "density": 1.24}
+        urlopen.assert_not_called()
+
+
+def test_spool_probes_are_serialized_and_return_matching_info(monkeypatch):
+    import threading
+    import time
+
+    from printers import base
+    state = {"spool_id": None, "density": None}
+    lock = threading.Lock()
+    calls = []
+
+    def density(printer_id):
+        with lock:
+            n = len(calls) + 1
+            calls.append(printer_id)
+            state["spool_id"], state["density"] = n, 1.2 + n * 0.1
+        time.sleep(0.05)
+        return state["density"]
+
+    def info(printer_id):
+        with lock:
+            return {"status": "found", "spool_id": state["spool_id"]}
+
+    monkeypatch.setattr(base, "get_spool_density", density)
+    monkeypatch.setattr(base, "last_spool_info", info)
+    out = []
+
+    def probe():
+        out.append(base._probe_spool("p"))
+
+    threads = [threading.Thread(target=probe) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(out) == [(1.3, {"status": "found", "spool_id": 1}),
+                           (1.4, {"status": "found", "spool_id": 2})]
 
 
 # ── release: only when the spool is still at this printer ────────────────────

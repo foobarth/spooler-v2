@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import time
 
 import pytest
 
@@ -1209,6 +1210,7 @@ async def test_a_file_printed_straight_from_the_slicer_is_read_back_once_the_pri
 
 def test_asking_for_a_file_s_details_also_reads_it_back(printer, monkeypatch):
     import asyncio
+
     import printer_actions
     called = []
 
@@ -1338,6 +1340,415 @@ async def test_a_file_read_back_is_known_exactly_as_its_uploaded_copy(printer, c
     assert fetched["pauses"] and fetched["time_map"]
     assert {k: fetched.get(k) for k in ("pauses", "time_map", "estimated_time")} == \
            {k: uploaded.get(k) for k in ("pauses", "time_map", "estimated_time")}
+
+
+# ── reading new files before they are printed (#379) ─────────────────────────
+# The CC2 does not announce a file the slicer sends straight to it, but its file
+# list (method 1044) shows it, newest first, with a create_time. Recorded on a
+# real CC2, firmware 02.02.00.03 (community build), 2026-12-28.
+
+class FakeFiles:
+    """The printer's own storage: answers a file list request as the CC2 does."""
+
+    def __init__(self, printer):
+        self.printer = printer
+        self.files: list[dict] = []
+        self.asked = 0
+        printer.send_cmd = self._send
+
+    def add(self, name, created, size=11600):
+        self.files.append({"filename": name, "size": size, "create_time": created, "type": "file",
+                           "color_map": [], "last_print_time": 0, "layer": 0, "print_time": 0,
+                           "total_filament_used": 0.0, "total_print_times": 0})
+
+    def remove(self, name):
+        self.files = [f for f in self.files if f["filename"] != name]
+
+    async def _send(self, method, params=None):
+        if method == 1044:
+            self.asked += 1
+            page = sorted(self.files, key=lambda f: -f["create_time"])[:params["limit"]]
+            await self.printer.driver._handle_mqtt_message(_FakeMessage(
+                "elegoo/SN123/cli1/api_response",
+                {"id": 1, "method": 1044, "result": {
+                    "error_code": 0, "offset": 0, "total": len(self.files), "file_list": page}}))
+        return True
+
+
+@pytest.fixture
+def storage(printer):
+    idle(printer)
+    return FakeFiles(printer)
+
+
+@pytest.fixture
+def turn_on(cc2_plugin):
+    def go(**values):
+        cc2_plugin.patch_settings(CC2_PLUGIN_ID, {"read_new_files": True, **values})
+    return go
+
+
+async def check(printer):
+    await printer.driver.check_new_files()
+    await _await_read_back(printer)
+
+
+async def test_a_new_file_on_an_idle_printer_is_known_before_it_is_printed(
+        printer, storage, fetches, turn_on):
+    import gcode
+    turn_on()
+    storage.add("old.gcode", 100)
+    await check(printer)
+    assert fetches == []                       # there before the feature was on
+    storage.add("plate.gcode", 200)
+    await check(printer)
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+    assert gcode.cached_meta("plate.gcode")["pauses"]
+    await check(printer)
+    assert len(fetches) == 1
+
+
+async def test_nothing_is_asked_or_read_unless_the_setting_is_on(printer, storage, fetches):
+    storage.add("old.gcode", 100)
+    await check(printer)
+    storage.add("plate.gcode", 200)
+    await check(printer)
+    assert storage.asked == 0 and fetches == []
+
+
+async def test_turning_the_setting_on_again_leaves_the_files_already_there(
+        printer, storage, fetches, turn_on):
+    turn_on()
+    await check(printer)
+    turn_on(read_new_files=False)
+    await check(printer)
+    storage.add("while-off.gcode", 200)
+    turn_on()
+    await check(printer)
+    assert fetches == []
+
+
+async def test_a_busy_printer_is_not_asked_and_the_file_is_read_once_it_is_idle(
+        printer, storage, fetches, turn_on):
+    turn_on()
+    await check(printer)
+    storage.add("plate.gcode", 200)
+    printer.driver._cc2_state["machine_status"] = {"status": 2, "sub_status": 0}
+    await check(printer)
+    assert storage.asked == 1 and fetches == []
+    idle(printer)
+    await check(printer)
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+
+
+async def test_new_files_are_read_one_by_one_and_the_rest_wait_for_an_idle_printer(
+        printer, storage, cc2_mod, monkeypatch, turn_on):
+    """The printer reports a file transfer (status 11) after a read until its next status.
+    Seen on a real CC2, firmware 02.02.00.03 (community build)."""
+    read = []
+
+    def send_file(host, port, filename, token, dest, **kw):
+        read.append(filename)
+        printer.driver._cc2_state["machine_status"] = {"status": 11, "sub_status": 3000}
+        dest.write_bytes(b";LAYER:0\nM600\nG1 X1\n")
+        return 1
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", send_file)
+    turn_on()
+    await check(printer)
+    storage.add("a.gcode", 200)
+    storage.add("b.gcode", 201)
+    await check(printer)
+    assert len(read) == 1
+    idle(printer)
+    await check(printer)
+    assert sorted(read) == ["a.gcode", "b.gcode"]
+
+
+async def test_a_file_over_the_size_limit_is_left_alone(printer, storage, fetches, turn_on):
+    turn_on(read_new_files_max_mb=1)
+    await check(printer)
+    storage.add("huge.gcode", 200, size=1024 * 1024 + 1)
+    storage.add("small.gcode", 201, size=1024 * 1024)
+    await check(printer)
+    assert [f[2] for f in fetches] == ["small.gcode"]
+
+
+async def test_an_old_file_that_moves_up_into_the_first_page_is_not_new(
+        printer, storage, fetches, turn_on):
+    turn_on()
+    for i in range(60):
+        storage.add(f"old{i}.gcode", 100 + i)
+    await check(printer)
+    storage.remove("old59.gcode")
+    await check(printer)
+    assert fetches == []
+    storage.add("plate.gcode", 500)
+    await check(printer)
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+
+
+async def test_a_new_file_shown_first_in_the_browser_s_file_list_is_also_read(
+        printer, storage, fetches, turn_on, monkeypatch):
+    turn_on()
+    await check(printer)
+    storage.add("plate.gcode", 200)
+    shown = []
+
+    async def file_list(files, error=None):
+        shown.append([f["name"] for f in files])
+    monkeypatch.setattr(printer.driver.host, "file_list", file_list)
+    assert await printer.request_file_list()
+    await _await_read_back(printer)
+    assert shown == [["plate.gcode"]]
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+
+
+async def test_a_background_check_does_not_send_a_file_list_to_the_browsers(
+        printer, storage, turn_on, monkeypatch):
+    shown = []
+
+    async def file_list(files, error=None):
+        shown.append(files)
+    monkeypatch.setattr(printer.driver.host, "file_list", file_list)
+    turn_on()
+    storage.add("plate.gcode", 200)
+    await check(printer)
+    assert storage.asked == 1 and shown == []
+
+
+async def test_odd_entries_in_the_file_list_are_skipped(printer, storage, fetches, turn_on):
+    turn_on()
+    await check(printer)
+    for entry in ({"filename": None, "size": 1, "create_time": 1}, {"filename": ["x"], "create_time": 2},
+                  {"filename": "folder", "type": "dir", "size": 0, "create_time": 3}):
+        storage.files.append(entry)
+    storage.files.append({"filename": "plate.gcode", "type": "file", "size": "?", "create_time": 4})
+    await check(printer)
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+
+
+async def test_a_broken_settings_file_does_not_stop_the_status_poller(
+        printer, storage, caplog, monkeypatch):
+    class Broken:
+        def get(self, key):
+            raise OSError("disk full")
+    monkeypatch.setattr(printer.driver, "settings", Broken())
+    await check(printer)
+    assert storage.asked == 0 and "disk full" in caplog.text
+
+
+@pytest.fixture
+def flaky(cc2_mod, monkeypatch):
+    """Reads that fail for the names in `broken`; returns (names asked for, broken)."""
+    read, broken = [], set()
+
+    def fake(host, port, filename, token, dest, **kw):
+        read.append(filename)
+        if filename in broken:
+            raise OSError("connection reset")
+        dest.write_bytes(GCODE)
+        return len(GCODE)
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", fake)
+    return read, broken
+
+
+def later(monkeypatch, cc2_mod, seconds):
+    now = time.time() + seconds
+    monkeypatch.setattr(cc2_mod.time, "time", lambda: now)
+
+
+async def test_a_new_file_that_could_not_be_read_is_tried_again_after_the_cooldown(
+        printer, storage, flaky, turn_on, cc2_mod, monkeypatch):
+    read, broken = flaky
+    turn_on()
+    await check(printer)
+    broken.add("plate.gcode")
+    storage.add("plate.gcode", 200)
+    storage.add("other.gcode", 201)
+    await check(printer)
+    assert sorted(read) == ["other.gcode", "plate.gcode"]      # one failure does not hold up the rest
+    await check(printer)
+    assert read.count("plate.gcode") == 1                      # not at once
+    broken.clear()
+    later(monkeypatch, cc2_mod, printer.driver.READ_RETRY_S + 1)
+    await check(printer)
+    await check(printer)
+    assert read.count("plate.gcode") == 2 and len(read) == 3
+
+
+async def test_a_restart_does_not_shorten_the_cooldown_or_forget_the_file(
+        printer, storage, flaky, turn_on, cc2_plugin, cc2_mod, monkeypatch):
+    read, broken = flaky
+    turn_on()
+    await check(printer)
+    broken.add("plate.gcode")
+    storage.add("plate.gcode", 200)
+    await check(printer)
+    again = restarted(cc2_plugin)
+    FakeFiles(again).files = storage.files
+    await check(again)
+    assert read == ["plate.gcode"]
+    later(monkeypatch, cc2_mod, printer.driver.READ_RETRY_S + 1)
+    await check(again)
+    assert read == ["plate.gcode"] * 2
+
+
+async def test_a_file_that_failed_and_was_then_deleted_is_not_asked_for_again(
+        printer, storage, flaky, turn_on, cc2_mod, monkeypatch):
+    read, broken = flaky
+    turn_on()
+    await check(printer)
+    broken.add("plate.gcode")
+    storage.add("plate.gcode", 200)
+    await check(printer)
+    storage.remove("plate.gcode")
+    later(monkeypatch, cc2_mod, printer.driver.READ_RETRY_S + 1)
+    await check(printer)
+    assert read == ["plate.gcode"]
+
+
+async def test_turning_the_setting_off_stops_after_the_file_being_read(
+        printer, storage, cc2_mod, monkeypatch, turn_on):
+    read = []
+
+    def turned_off_meanwhile(host, port, filename, token, dest, **kw):
+        read.append(filename)
+        turn_on(read_new_files=False)
+        dest.write_bytes(GCODE)
+        return len(GCODE)
+    monkeypatch.setattr(cc2_mod, "get_file_from_cc2", turned_off_meanwhile)
+    turn_on()
+    await check(printer)
+    for i in range(3):
+        storage.add(f"new{i}.gcode", 200 + i)
+    await check(printer)
+    assert len(read) == 1
+    await check(printer)
+    assert len(read) == 1
+
+
+async def test_closing_the_driver_stops_reading_and_the_rest_is_read_after_reconnecting(
+        printer, storage, fetches, turn_on):
+    turn_on()
+    await check(printer)
+    storage.add("a.gcode", 200)
+    storage.add("b.gcode", 201)
+    async with printer.driver._read_lock:               # held up: the first read has not begun
+        await printer.driver.check_new_files()
+        await asyncio.sleep(0)
+        await printer.driver.close()
+    await asyncio.sleep(0)
+    assert printer.driver._read_tasks == set() and fetches == []
+    await check(printer)
+    assert sorted(f[2] for f in fetches) == ["a.gcode", "b.gcode"]
+
+
+async def test_a_whole_page_of_new_files_after_a_long_stop_is_read(
+        printer, storage, fetches, turn_on, cc2_plugin):
+    """None of the files seen before is on the first page any more."""
+    turn_on()
+    storage.add("old.gcode", 100)
+    await check(printer)
+    again = restarted(cc2_plugin)
+    after = FakeFiles(again)
+    after.files = storage.files
+    for i in range(55):
+        after.add(f"new{i}.gcode", 200 + i)
+    await check(again)
+    assert {f[2] for f in fetches} == {f"new{i}.gcode" for i in range(5, 55)}
+
+
+async def test_a_whole_page_of_older_files_is_not_new(printer, storage, fetches, turn_on):
+    """Every file on the page was deleted, and older ones moved up."""
+    turn_on()
+    for i in range(110):
+        storage.add(f"f{i}.gcode", 100 + i)
+    await check(printer)
+    for i in range(60, 110):
+        storage.remove(f"f{i}.gcode")
+    await check(printer)
+    assert fetches == []
+
+
+@pytest.mark.parametrize("first", ["background", "browser"])
+async def test_a_browser_and_a_background_check_share_one_file_list_request(
+        printer, storage, turn_on, monkeypatch, first):
+    """The answers don't say who asked, so only one request is on its way at a time."""
+    shown, held = [], []
+
+    async def file_list(files, error=None):
+        shown.append(([f["name"] for f in files], error))
+    monkeypatch.setattr(printer.driver.host, "file_list", file_list)
+    answer = storage._send
+
+    async def hold(method, params=None):
+        held.append((method, params))
+        return True
+    printer.send_cmd = hold
+    turn_on()
+    storage.add("plate.gcode", 200)
+    ask = {"background": printer.driver.check_new_files, "browser": printer.request_file_list}
+    await ask[first]()
+    await ask["browser" if first == "background" else "background"]()
+    assert len(held) == 1
+    await answer(*held[0])
+    assert shown == [(["plate.gcode"], None)]
+    assert printer.driver._seen_files
+    await printer.request_file_list()                    # answered: the next one is sent again
+    assert len(held) == 2
+
+
+def restarted(cc2_plugin):
+    """The same printer after a restart of Spooler: a new driver, the stored data kept."""
+    p = make_printer("cc2", "pid1", "10.0.0.5", "Test CC2")
+    p.connected = True
+    p.driver._mqtt_serial, p.driver._mqtt_client_id = "SN123", "cli1"
+    p.driver._mqtt_registered = True
+    idle(p)
+    return p
+
+
+async def test_a_file_that_arrived_while_spooler_was_down_is_read_after_the_restart(
+        printer, storage, fetches, turn_on, cc2_plugin):
+    turn_on()
+    storage.add("old.gcode", 100)
+    await check(printer)
+    again = restarted(cc2_plugin)
+    after = FakeFiles(again)
+    after.files = storage.files
+    after.add("plate.gcode", 200)
+    await check(again)
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+
+
+async def test_a_new_file_not_read_before_a_restart_is_still_new_after_it(
+        printer, storage, fetches, turn_on, cc2_plugin):
+    turn_on()
+    await check(printer)
+    storage.add("plate.gcode", 200)
+    async with printer.driver._read_lock:               # held up: a start or an upload goes first
+        await printer.driver.check_new_files()
+        for task in list(printer.driver._read_tasks):
+            task.cancel()
+    again = restarted(cc2_plugin)
+    FakeFiles(again).files = storage.files
+    await check(again)
+    assert [f[2] for f in fetches] == ["plate.gcode"]
+
+
+async def test_files_that_came_while_the_setting_was_off_are_not_new_after_a_restart(
+        printer, storage, fetches, turn_on, cc2_plugin):
+    turn_on()
+    await check(printer)
+    turn_on(read_new_files=False)
+    storage.add("while-off.gcode", 200)
+    again = restarted(cc2_plugin)
+    after = FakeFiles(again)
+    after.files = storage.files
+    await check(again)
+    turn_on()
+    await check(again)
+    assert fetches == []
 
 
 # ── missing vs zero readings at the driver layer (#190) ─────────────────────

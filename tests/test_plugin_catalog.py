@@ -194,6 +194,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     dirs = sorted(p.name for p in bundled.iterdir() if p.is_dir())
     assert dirs == [
         "spooler.notify.discord",
+        "spooler.notify.mattermost",
         "spooler.notify.ntfy",
         "spooler.notify.telegram",
         "spooler.notify.webhook",
@@ -259,6 +260,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     for key, plugin_id in (("ntfy", "spooler.notify.ntfy"),
                            ("telegram", "spooler.notify.telegram"),
                            ("discord", "spooler.notify.discord"),
+                           ("mattermost", "spooler.notify.mattermost"),
                            ("webhook", "spooler.notify.webhook")):
         cm = manifest_mod.load(bundled / plugin_id)
         assert cm.channel is not None and cm.channel.key == key
@@ -471,6 +473,30 @@ async def test_upgrade_auto_enables_only_bundled_cc1_for_saved_cc1_printer(tmp_p
         assert p.to_dict()["state"] == "printing"
         state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
         assert json.loads(state_file.read_text())["overrides"] == {plugin_id: True}
+    finally:
+        await h.discard(plugin_id)
+
+
+async def test_upgrade_auto_enables_cc1_for_a_legacy_printer_without_a_type(tmp_path):
+    import shutil
+
+    from printers import registry
+
+    plugin_id = "spooler.printer.elegoo.cc1"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    legacy = _saved_printer(ptype="cc1")
+    del legacy["printer_type"]
+    persistence.PRINTERS_FILE.write_text(json.dumps([legacy]))
+
+    h = make_host(user, bundled)
+    try:
+        assert await h.load_all() == [plugin_id]
+        assert registry.get("cc1") is not None
+        assert h.catalog_entry(plugin_id)["enabled"] is True
+        assert persistence.load_printers()[0]["printer_type"] == "cc1"
     finally:
         await h.discard(plugin_id)
 

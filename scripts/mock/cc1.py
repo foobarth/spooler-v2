@@ -40,6 +40,7 @@ class MockFile:
     size: int
     layers: int
     filament_mm: float
+    created: int = 1_766_000_000      # when it arrived on the printer (unix time)
 
     @property
     def seconds(self) -> int:

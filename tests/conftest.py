@@ -269,6 +269,7 @@ def logs_to_stdout():
 CHANNEL_PLUGIN_IDS = (
     "spooler.notify.ntfy", "spooler.notify.telegram",
     "spooler.notify.discord", "spooler.notify.webhook",
+    "spooler.notify.mattermost",
 )
 
 

@@ -431,6 +431,57 @@ def test_cleanup_old_backups_keeps_newest_by_mtime():
     assert remaining == {"daily-3.zip", "daily-4.zip"}
 
 
+def _backup_aged(name: str, age_days: float, version: str | None = None) -> None:
+    """A backup zip of that age; without a version its manifest can't be read."""
+    backup.BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    p = backup.BACKUP_DIR / name
+    if version is None:
+        p.write_text("x")
+    else:
+        with zipfile.ZipFile(p, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"spooler_version": version}))
+    then = time.time() - age_days * 86400
+    os.utime(p, (then, then))
+
+
+def _backups_left(keep: int) -> set[str]:
+    backup.cleanup_old_backups(keep=keep)
+    return {p.name for p in backup.BACKUP_DIR.glob("*.zip")}
+
+
+def test_cleanup_keeps_the_newest_pre_upgrade_backup_past_the_limit():
+    """It is the way back to the version before, so a week of daily backups must
+    not push it out. An older one still goes, and it takes no daily's place."""
+    _backup_aged("pre-upgrade-old.zip", 40, "2.4.1")
+    _backup_aged("pre-upgrade-new.zip", 30, "2.5.0")
+    for day in range(4):
+        _backup_aged(f"daily-{day}.zip", day)
+    assert _backups_left(keep=3) == {"pre-upgrade-new.zip", "daily-0.zip", "daily-1.zip", "daily-2.zip"}
+
+
+@pytest.mark.parametrize("beta", ["3.0.0-beta.1", "2.5.0+beta.1c564c2", "2.5.0+dev.1c564c2"])
+def test_cleanup_keeps_the_last_release_backup_through_a_chain_of_betas(beta):
+    """2.5.0 -> beta -> beta -> beta: the newest leads back one beta, and the one
+    from 2.5.0 leads out of the beta. The beta in between goes."""
+    _backup_aged("pre-upgrade-from-release.zip", 40, "2.5.0")
+    _backup_aged("pre-upgrade-from-beta-1.zip", 30, beta)
+    _backup_aged("pre-upgrade-from-beta-2.zip", 20, beta)
+    for day in range(3):
+        _backup_aged(f"daily-{day}.zip", day)
+    assert _backups_left(keep=2) == {"pre-upgrade-from-release.zip", "pre-upgrade-from-beta-2.zip",
+                                     "daily-0.zip", "daily-1.zip"}
+
+
+def test_cleanup_keeps_a_pre_upgrade_backup_it_cannot_read():
+    """Without its version nobody can tell that it isn't the way back."""
+    _backup_aged("pre-upgrade-unreadable.zip", 40)
+    _backup_aged("pre-upgrade-from-release.zip", 30, "2.5.0")
+    _backup_aged("pre-upgrade-from-beta.zip", 20, "3.0.0-beta.1")
+    _backup_aged("daily-0.zip", 0)
+    assert _backups_left(keep=1) == {"pre-upgrade-unreadable.zip", "pre-upgrade-from-release.zip",
+                                     "pre-upgrade-from-beta.zip", "daily-0.zip"}
+
+
 def test_make_automatic_backup_creates_a_file():
     _write("printers.json", [])
     path = backup.make_automatic_backup("daily")

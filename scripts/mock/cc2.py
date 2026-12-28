@@ -129,7 +129,10 @@ class MockCC2:
         if method == 2005:
             return {"canvas_info": self.canvas_info(), "error_code": 0}
         if method == 1044:
-            return {"file_list": [self._file_entry(f) for f in self.files], "error_code": 0}
+            newest_first = sorted(self.files, key=lambda f: -f.created)
+            offset, limit = params.get("offset", 0), params.get("limit", 50)
+            return {"file_list": [self._file_entry(f) for f in newest_first[offset:offset + limit]],
+                    "offset": offset, "total": len(self.files), "error_code": 0}
         if method in (1045, 1046):
             f = self._file(params.get("filename") or params.get("file_name"))
             if f is None:
@@ -164,7 +167,8 @@ class MockCC2:
 
     def _file_entry(self, f: MockFile) -> dict:
         used = [t for t in self.trays if t.material][:2]
-        return {"filename": f.name, "size": f.size, "type": "file", "print_time": f.seconds,
+        return {"filename": f.name, "size": f.size, "type": "file", "create_time": f.created,
+                "last_print_time": 0, "print_time": f.seconds,
                 "layer": f.layers, "total_filament_used": round(f.filament_mm * 0.00298, 1),
                 "color_map": [{"t": i, "color": t.color, "name": t.material} for i, t in enumerate(used)],
                 "total_print_times": 0}

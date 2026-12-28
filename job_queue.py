@@ -1223,10 +1223,34 @@ def delete_job(job_id: str) -> None:
 # real exported file from either slicer -- a mismatch here degrades to "can't
 # tell" (see _model_matches), it never blocks a job.
 def _model_hints() -> dict[str, tuple[str, ...]]:
-    """The active drivers' model_hints, keyed by printer type."""
+    """The drivers' model_hints, keyed by printer type.
+
+    Active descriptors win; disabled driver manifests in the plugin catalog
+    still contribute their hints, so turning a driver off does not make its
+    files match a shorter hint of an active driver."""
     from printers import registry as driver_registry
-    return {d.type: tuple(d.metadata.model_hints) for d in driver_registry.descriptors()
-            if d.metadata.model_hints}
+    hints: dict[str, tuple[str, ...]] = {
+        d.type: tuple(d.metadata.model_hints)
+        for d in driver_registry.descriptors() if d.metadata.model_hints
+    }
+    try:
+        from plugins import host as plugin_host
+        catalog = plugin_host.host.catalog()
+    except (OSError, ValueError, RuntimeError) as e:
+        log.warning("[Queue] could not read driver model hints from the plugin catalog: %s", e)
+        catalog = []
+    for entry in catalog if isinstance(catalog, list) else []:
+        driver = entry.get("driver") if isinstance(entry, dict) else None
+        if not isinstance(driver, dict):
+            continue
+        dtype = driver.get("type")
+        manifest_hints = driver.get("model_hints")
+        if (isinstance(dtype, str) and dtype and dtype not in hints
+                and isinstance(manifest_hints, (list, tuple))):
+            cleaned = tuple(h for h in manifest_hints if isinstance(h, str) and h)
+            if cleaned:
+                hints[dtype] = cleaned
+    return hints
 
 
 def _model_matches_list(gcode_printer_model: str | None,

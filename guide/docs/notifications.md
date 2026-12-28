@@ -10,7 +10,7 @@ Everything is under **Settings → Notifications**.
 
 ## Channels
 
-Notifications go to **browser push**, **MQTT** and to the enabled notification channel plugins. Browser push and MQTT are built in; ntfy, Telegram, Discord, webhook and third-party channels are bundled/installed plugins that are **disabled until you enable them** under **Settings → Plugins**. An upgrade enables only the channel plugins that were already configured and in use.
+Notifications go to **browser push**, **MQTT** and to the enabled notification channel plugins. Browser push and MQTT are built in; ntfy, Telegram, Discord, Mattermost, webhook and third-party channels are bundled/installed plugins that are **disabled until you enable them** under **Settings → Plugins**. An upgrade enables only the channel plugins that were already configured and in use.
 
 Under **Settings → Notifications → Shared channels** fill in the enabled channels' details. Each has a **Send test** button.
 
@@ -21,9 +21,10 @@ Under **Settings → Notifications → Shared channels** fill in the enabled cha
 | **ntfy** | Plugin `spooler.notify.ntfy` | A topic on ntfy.sh or your own ntfy server, and an access token if the topic needs one. |
 | **Telegram** | Plugin `spooler.notify.telegram` | Your own bot: its token and the chat ID. For a group with topics, also the topic number. |
 | **Discord** | Plugin `spooler.notify.discord` | A channel webhook. |
+| **Mattermost** | Plugin `spooler.notify.mattermost` | An incoming webhook for the channel (**Integrations → Incoming Webhooks**). Its address contains `/hooks/`. Text only: Mattermost webhooks take no pictures. |
 | **Webhook** | Plugin `spooler.notify.webhook` | An address. Every notification is sent there as JSON (`POST`). The [API page](api.md#webhook-payload) describes the payload. |
 
-Tokens and webhook addresses are stored encrypted in the channel plugin's data folder and never shown again in the interface. Channel plugins (ntfy, Telegram, Discord, webhook) are switched on/off under **Settings → Plugins**. Browser push and MQTT notifications remain core channels: their switches stay on the Shared channels cards under **Settings → Notifications**, and **Settings → Features** keeps the master **Notifications** switch. The old feature switches for ntfy, Telegram, Discord and webhook are retired and migrated into plugin enablement; the MQTT notification switch is not retired.
+Tokens and webhook addresses are stored encrypted in the channel plugin's data folder and never shown again in the interface. Channel plugins (ntfy, Telegram, Discord, Mattermost, webhook) are switched on/off under **Settings → Plugins**. Browser push and MQTT notifications remain core channels: their switches stay on the Shared channels cards under **Settings → Notifications**, and **Settings → Features** keeps the master **Notifications** switch. The old feature switches for ntfy, Telegram, Discord and webhook are retired and migrated into plugin enablement; the MQTT notification switch is not retired.
 
 ## Events
 
