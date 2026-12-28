@@ -11,6 +11,7 @@ import ledger
 import persistence
 import printers.base as base
 import printaccount
+import spoolman
 import state
 from printaccount import PrintAccounting
 from printers import make_printer as build_printer
@@ -1176,6 +1177,59 @@ async def test_slicer_density_is_used_when_spoolman_is_unavailable_at_start(make
     h = persistence.load_history()[0]
     assert h["filament_g"] == filament_g(10000, 1.3)
     assert h["spools"] == [{"id": 1, "g": filament_g(10000, 1.3)}]
+
+
+@pytest.mark.asyncio
+async def test_complete_print_keeps_material_when_printer_clears_active_tray(make_printer, monkeypatch):
+    """The CC2 clears canvas_info.active_tray_id before it reports the print
+    complete (#...). The history's material/vendor comes from the spool that
+    fed the print, not from what is active when the end frame arrives."""
+    monkeypatch.setattr(spoolman, "_spool_snapshot",
+                        {1: {"material": "PLA", "vendor": "ELEGOO"}})
+    monkeypatch.setattr(base, "get_spool_density", lambda pid: None)
+    monkeypatch.setattr(base, "last_spool_info", lambda pid: {"status": "none"})
+    p = make_printer()
+    status(p, 0, tray=0); await p._check_print_transition()
+    status(p, 13, 0, tray=0); await p._check_print_transition()
+    status(p, 13, 3300, tray=0); await p._check_print_transition()
+    status(p, 9, 9900, tray=-1); await p._check_print_transition()
+    h = persistence.load_history()[0]
+    assert h["material"] == "PLA" and h["vendor"] == "ELEGOO"
+
+
+@pytest.mark.asyncio
+async def test_history_material_comes_from_the_spool_that_fed_most_of_the_print(make_printer, monkeypatch):
+    monkeypatch.setattr(spoolman, "_spool_snapshot", {
+        1: {"material": "PETG", "vendor": "ELEGOO"},
+        2: {"material": "PLA", "vendor": "CaiLab"},
+    })
+    monkeypatch.setattr(base, "get_spool_density", lambda pid: 1.24)
+    monkeypatch.setattr(base, "last_spool_info", lambda pid: {"status": "none"})
+    p = make_printer()
+    status(p, 0, tray=0); await p._check_print_transition()
+    status(p, 13, 0, tray=0); await p._check_print_transition()
+    status(p, 13, 1000, tray=0); await p._check_print_transition()
+    status(p, 13, 1000, tray=1); p._on_tray_change(2)
+    status(p, 13, 6000, tray=1); await p._check_print_transition()
+    status(p, 9, 6000, tray=-1); await p._check_print_transition()
+    h = persistence.load_history()[0]
+    assert h["material"] == "PLA" and h["vendor"] == "CaiLab"
+
+
+@pytest.mark.asyncio
+async def test_orphaned_print_keeps_material_when_the_active_tray_is_not_known(make_printer, monkeypatch):
+    a = PrintAccounting(current_spool=1, filename="a.gcode")
+    a.observe(10000.0)
+    a.pin_density(1, 1.3)
+    printaccount.save_active("pid1", a)
+    monkeypatch.setattr(spoolman, "_spool_snapshot",
+                        {1: {"material": "PETG", "vendor": "ELEGOO"}})
+    monkeypatch.setattr(base, "get_spool_density", lambda pid: None)
+    monkeypatch.setattr(base, "last_spool_info", lambda pid: {"status": "none"})
+    p = make_printer()
+    status(p, 0, tray=-1); await p._check_print_transition()
+    h = persistence.load_history()[0]
+    assert h["material"] == "PETG" and h["vendor"] == "ELEGOO"
 
 
 @pytest.mark.asyncio

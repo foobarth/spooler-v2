@@ -356,6 +356,24 @@ def last_spool_info(printer_id: str) -> dict:
     return dict(_last_spool_info.get(printer_id) or {})
 
 
+def spool_filament_info(spool_id) -> dict:
+    """Last-known {"material", "vendor"} for one spool from the cached Spoolman
+    inventory (no network). {} when the spool or both fields are not cached.
+
+    Used for a finished print's material/vendor: a printer can clear its active
+    tray before it reports the print complete, so the live active-tray lookup
+    cannot always name the spool that fed the print."""
+    if not isinstance(spool_id, int) or isinstance(spool_id, bool):
+        return {}
+    for index in (_spool_snapshot, _spool_index_cache[1]):
+        sp = index.get(spool_id) if isinstance(index, dict) else None
+        if isinstance(sp, dict):
+            material, vendor = sp.get("material") or None, sp.get("vendor") or None
+            if material or vendor:
+                return {"material": material, "vendor": vendor}
+    return {}
+
+
 def _tray_filament_target(printer_id: str) -> tuple[bool, int | None]:
     """(is a tray printer, the active tray's linked spool id).
 
