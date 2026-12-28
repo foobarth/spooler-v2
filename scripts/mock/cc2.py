@@ -3,8 +3,9 @@
 Spooler's own CC2 driver connects to it as to a real one: it learns the serial
 from the status stream, registers, and then sends method requests that this
 printer answers on the same topics a CC2 uses (elegoo/<sn>/...). Methods and
-field names follow printers/cc2.py; when the driver learns a new one, so
-should this.
+field names follow the bundled CC2 driver plugin
+(plugins/bundled/spooler.printer.elegoo.cc2/plugin.py); when the driver learns
+a new one, so should this.
 
 Answered: attributes (1001), full state (1002), machine status (1003), camera
 URL (1042, none), files (1044), thumbnail (1045), file details (1046), delete

@@ -162,11 +162,11 @@ authoritative.
 
 - `type` is the persisted `printer_type` (and the value saved in
   `printers.json`). It must be unique. The legacy type names (`cc1`, `cc2`,
-  `prusa`, `moonraker`) are reserved for bundled first-party driver plugins
-  (CC2 is still built in; CC1, PrusaLink and Moonraker ship as the bundled
-  plugins `spooler.printer.elegoo.cc1`,
+  `prusa`, `moonraker`) are reserved for bundled first-party driver plugins:
+  CC1, CC2, PrusaLink and Moonraker ship as the bundled plugins
+  `spooler.printer.elegoo.cc1`, `spooler.printer.elegoo.cc2`,
   `spooler.printer.prusa.prusalink` and
-  `spooler.printer.klipper.moonraker`). The type is reserved and checked
+  `spooler.printer.klipper.moonraker`. The type is reserved and checked
   before an install/upgrade replaces a plugin. A duplicate id or driver type
   declared by both a bundled and a user plugin is refused for both copies.
 - `capabilities` are printer capability names from `capabilities.py` (the
@@ -195,11 +195,19 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
   (capture the class in `setup(core)` if the driver class needs it). The core
   shows that message to the user; any other exception raised by a plugin
   driver operation is passed on with its message too. Operations a driver
-  leaves undefined return `False` (unsupported).
+  leaves undefined return `False` (unsupported). A driver refusing a start
+  can also set `self.start_error` to the reason shown by the card and queue.
 - The core owns connect/reconnect/backoff, the silence watchdog, the state
   machine, accounting, history, notifications and browser broadcasts. A
   plugin driver never imports Spooler modules and never opens a browser
   connection itself.
+- The host also exposes generic slicer/file services so a driver needs no
+  core imports: `host.cached_file_meta(filename)`,
+  `host.parse_file_meta(path, filename)`, `host.filament_tools(meta)` and
+  `host.make_upload_temp_path(prefix, suffix)`. Optional lifecycle hooks
+  `reset_per_print_extrusion()` and `forget_stale_temperatures()` let a
+  driver clear its own per-print or pre-outage state when the core resets
+  accounting or drops stale readings.
 
 Optional descriptor metadata is read from attributes on the factory: `label`
 (the type-list display name),
@@ -208,8 +216,8 @@ Optional descriptor metadata is read from attributes on the factory: `label`
 `access_code_required`, `access_code_hint`, `model_hints`,
 `levelling_statuses`, `upload_unsupported_reason`, `firmware_tested`,
 `firmware_notes` and `error_codes`. `retry_backoff` defaults to `true`; set it
-to `false` for a fixed 5-second reconnect delay (as the PrusaLink, Moonraker
-and CC1 drivers do). Unknown metadata values are refused with the field
+to `false` for a fixed 5-second reconnect delay (as the PrusaLink, Moonraker,
+CC1 and CC2 drivers do). Unknown metadata values are refused with the field
 named. If the factory declares `capabilities`, it must match the manifest.
 
 ### The public driver SDK (`spooler_plugin`)
@@ -218,8 +226,9 @@ Driver plugins may import the standard-library-only `spooler_plugin` package
 instead of Spooler's core modules (which remain forbidden). The bundled
 PrusaLink plugin in `plugins/bundled/spooler.printer.prusa.prusalink/` is the
 reference implementation; the bundled Moonraker plugin in
-`plugins/bundled/spooler.printer.klipper.moonraker/` and the bundled CC1
-plugin in `plugins/bundled/spooler.printer.elegoo.cc1/` use the same SDK.
+`plugins/bundled/spooler.printer.klipper.moonraker/`, the bundled CC1 plugin
+in `plugins/bundled/spooler.printer.elegoo.cc1/` and the bundled CC2 plugin
+in `plugins/bundled/spooler.printer.elegoo.cc2/` use the same SDK.
 
 ```python
 import asyncio
@@ -330,8 +339,8 @@ with a readable message.
 **Upgrades preserve configured printers.** When Spooler starts and a bundled
 driver plugin is still disabled with no explicit enablement choice, it enables
 that plugin if a saved printer already uses its driver type — for example a
-CC1, Prusa or Moonraker printer configured before those drivers moved out of
-core. Only the matching plugin is enabled; an explicit `false` in `plugin-state.json`
+CC1, CC2, Prusa or Moonraker printer configured before those drivers moved out
+of core. Only the matching plugin is enabled; an explicit `false` in `plugin-state.json`
 is respected, and no other bundled plugin is turned on. A fresh install keeps
 bundled plugins disabled until Add printer (or Settings → Plugins) enables one.
 

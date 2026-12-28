@@ -346,6 +346,13 @@ class DriverHost(Protocol):
     def file_learned(self, filename: str, meta: dict) -> None: ...
     def forensic_record(self, kind: str, name: str, payload: Any) -> None: ...
 
+    # Slicer/file services owned by the core: a driver asks by host callback
+    # rather than importing core gcode/uploads modules.
+    def cached_file_meta(self, filename: str) -> dict: ...
+    def parse_file_meta(self, path: Any, filename: str) -> dict: ...
+    def filament_tools(self, meta: dict) -> list[dict]: ...
+    def make_upload_temp_path(self, prefix: str = "", suffix: str = "") -> Any: ...
+
     # storage: get/set/delete (implemented by the core's Storage object)
     storage: Any
 
@@ -370,6 +377,7 @@ class PrinterDriver:
     levelling_statuses: frozenset[int] = frozenset()
     upload_unsupported_reason: str = "File upload is not supported for this printer type."
     label: str | None = None
+    start_error: str = ""
     firmware_tested: tuple[str, ...] = ()
     firmware_notes: dict[str, str] = {}
     error_codes: tuple[dict, ...] = ()
@@ -486,6 +494,14 @@ class PrinterDriver:
     async def heaters_off(self, heaters: list) -> bool:
         results = [await self.set_temperature(h, 0.0) for h in heaters]
         return bool(results) and all(results)
+
+    # Optional core lifecycle hooks for drivers with per-print or raw-state
+    # bookkeeping.  The default implementation does nothing.
+    def reset_per_print_extrusion(self) -> None:
+        """Called when the core starts a fresh print's accounting."""
+
+    def forget_stale_temperatures(self) -> None:
+        """Called after a long outage before reconnecting/broadcasting."""
 
 
 # Short alias for callers that say "driver" rather than "printer driver".

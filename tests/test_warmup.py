@@ -16,7 +16,6 @@ import state
 import warmup
 from printers.base import PrinterConnection
 from printers import make_printer
-from printers.cc2 import CC2Connection
 
 
 @pytest.fixture
@@ -148,13 +147,13 @@ async def test_a_print_adopted_after_a_restart_has_no_start_time(printer, clock)
 
 # ── what the drivers say levelling is ────────────────────────────────────────
 
-def test_the_drivers_name_their_levelling_status(cc1_plugin):
+def test_the_drivers_name_their_levelling_status(cc1_plugin, cc2_plugin):
     # CC1: PrintInfo.Status 20 was seen on a real CC1 while it levelled (2026-10-07);
     # Elegoo's SDK labels 15 and 19 as levelling too, unverified, so they are not used.
     assert {20} == make_printer("cc1", "pid1", "10.0.0.5", "Test").LEVELLING_STATUSES
     # CC2: the driver itself turns the printer's auto-levelling (sub_status 2901/2902,
     # machine status 5) into 20, so 20 is the CC2 driver's own word for it.
-    assert {20} == CC2Connection.LEVELLING_STATUSES
+    assert {20} == make_printer("cc2", "pid1", "10.0.0.5", "Test").LEVELLING_STATUSES
     assert not PrinterConnection.LEVELLING_STATUSES
 
 

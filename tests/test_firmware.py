@@ -7,7 +7,6 @@ import pytest
 
 import firmware
 from printers import make_printer
-from printers.cc2 import CC2Connection
 
 
 @pytest.fixture
@@ -67,14 +66,23 @@ def test_the_shipped_list_has_what_was_confirmed_as_tested():
 
 # ── on the printer ───────────────────────────────────────────────────────────
 
-def test_to_dict_flags_follow_the_list_removing_a_version_turns_the_notice_on(tested):
-    p = CC2Connection("a", "10.0.0.1", "A")
+def test_cc2_plugin_bundles_its_firmware_claims(tested, cc2_plugin):
+    p = make_printer("cc2", "a", "10.0.0.1", "A")
     p.attrs = {"FirmwareVersion": "02.01.00.00"}
     d = p.to_dict()
-    assert d["firmware_version"] == "02.01.00.00" and d["firmware_tested"] is True
-    tested({"cc1": {"tested": [], "notes": {}}, "cc2": {"tested": [], "notes": {}}})
+    assert (d["firmware_version"], d["firmware_tested"], d["firmware_note"]) == (
+        "02.01.00.00", True, None)
+    p.attrs = {"FirmwareVersion": "02.02.00.03"}
     d = p.to_dict()
-    assert d["firmware_tested"] is False and d["firmware_note"] is None
+    assert d["firmware_tested"] is True and "Canvas auto-linking" in d["firmware_note"]
+    p.attrs = {"FirmwareVersion": "99.99.99.99"}
+    assert p.to_dict()["firmware_tested"] is False
+    # The plugin's metadata is authoritative; a runtime list edit does not
+    # silently change the claims shipped with this image.
+    tested({"cc1": {"tested": [], "notes": {}}, "cc2": {"tested": [], "notes": {}}})
+    assert p.to_dict()["firmware_tested"] is False
+    p.attrs = {"FirmwareVersion": "02.01.00.00"}
+    assert p.to_dict()["firmware_tested"] is True
 
 
 def test_cc1_plugin_bundles_its_firmware_claims(tested, cc1_plugin):
@@ -97,24 +105,26 @@ def test_cc1_plugin_bundles_its_firmware_claims(tested, cc1_plugin):
 
 
 def test_no_version_means_no_verdict_on_the_card(
-        tested, cc1_plugin, prusa_plugin):
-    for kind in ("cc1", "prusa"):
+        tested, cc1_plugin, cc2_plugin, prusa_plugin):
+    for kind in ("cc1", "cc2", "prusa"):
         p = make_printer(kind, "a", "10.0.0.1", "A")
         d = p.to_dict()
         assert d["firmware_version"] is None and d["firmware_tested"] is None
 
 
-def test_each_printer_type_reports_its_version(tested, cc1_plugin):
+def test_each_printer_type_reports_its_version(tested, cc1_plugin, cc2_plugin):
     c1 = make_printer("cc1", "a", "10.0.0.1", "A")
     c1.attrs = {"FirmwareVersion": "V0.4.0-o"}
-    c2 = CC2Connection("b", "10.0.0.2", "B"); c2.attrs = {"FirmwareVersion": "02.01.00.00"}
+    c2 = make_printer("cc2", "b", "10.0.0.2", "B")
+    c2.attrs = {"FirmwareVersion": "02.01.00.00"}
     assert (c1.firmware_version, c2.firmware_version) == ("V0.4.0-o", "02.01.00.00")
 
 
-def test_cc2_takes_the_version_from_method_1001_status(tested):
-    p = CC2Connection("b", "10.0.0.2", "B")
-    p._cc2_state["software_version"] = {"ota_version": "02.01.00.00"}
-    p._apply_cc2_status()
+def test_cc2_takes_the_version_from_method_1001_status(tested, cc2_plugin):
+    p = make_printer("cc2", "b", "10.0.0.2", "B")
+    p.driver._cc2_state["software_version"] = {"ota_version": "02.01.00.00"}
+    p.driver._apply_cc2_status()
+    p.attrs = p.driver.attrs
     assert p.firmware_version == "02.01.00.00" and p.to_dict()["firmware_tested"] is True
 
 

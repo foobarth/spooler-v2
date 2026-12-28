@@ -14,6 +14,7 @@ import logging
 import sqlite3
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -228,8 +229,8 @@ class _DriverHost:
         await self.printer._broadcast_state()
 
     async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
-        # Connection-level send_cmd entry point (core printers such as CC2 and
-        # tests patch it); driver -> host -> connection -> driver send.
+        # Connection-level send_cmd entry point (tests patch it); driver ->
+        # host -> connection -> driver send.
         return await self.printer.send_cmd(cmd, data if data is not None else {})
 
     def connected(self) -> None:
@@ -312,6 +313,19 @@ class _DriverHost:
         self.printer._meta_memo = None
         self.printer._fill_last_estimate(filename, meta)
 
+    def cached_file_meta(self, filename: str) -> dict:
+        return gcode.cached_meta(filename)
+
+    def parse_file_meta(self, path, filename: str) -> dict:
+        return gcode.meta_for_file(path, filename)
+
+    def filament_tools(self, meta: dict) -> list[dict]:
+        return gcode.filament_tools(meta)
+
+    def make_upload_temp_path(self, prefix: str = "", suffix: str = ""):
+        import uploads
+        return uploads.UPLOAD_DIR / f"{prefix}{uuid.uuid4().hex}{suffix}"
+
     def forensic_record(self, kind: str, name: str, payload) -> None:
         p = self.printer
         forensics.record(f"printer.{p.printer_type}", kind, name, payload,
@@ -328,6 +342,16 @@ class PrinterConnection:
     # rather than a counter: a stopped print then keeps only what was seen while
     # it ran, not the closing figure.
     estimated_filament: bool = False
+    @property
+    def start_error(self) -> str:
+        """Why the driver refused the last start, exposed for actions/queue."""
+        return str(getattr(self.driver, "start_error", "") or "")
+
+    @start_error.setter
+    def start_error(self, value) -> None:
+        if self.driver is not None:
+            self.driver.start_error = value
+
     # Read-only aliases for the "upload" and "light" capabilities, kept for
     # 2.x consumers until 3.0. The capability set is the only declaration.
     @property
@@ -1107,6 +1131,10 @@ class PrinterConnection:
         if self._snapshot is not None:
             temps = self._snapshot.get("temps") or {}
             self._snapshot = {**self._snapshot, "temps": {**temps, "nozzle": None, "bed": None}}
+        driver = self.driver
+        forget = getattr(driver, "forget_stale_temperatures", None) if driver is not None else None
+        if callable(forget):
+            forget()
 
     # ── Subclass contract ──────────────────────────────────────────────────────
 
@@ -1164,8 +1192,12 @@ class PrinterConnection:
             with contextlib.suppress(Exception):
                 await self._broadcast_state()
 
-    async def send_cmd(self, cmd: int, data: dict) -> bool:
-        raise NotImplementedError
+    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
+        driver = self.driver
+        fn = getattr(driver, "send_cmd", None) if driver is not None else None
+        if not callable(fn):
+            raise NotImplementedError
+        return await fn(cmd, data if data is not None else {})
 
     def _remember_density(self, spool_id, density) -> None:
         """Remember a density learned from Spoolman, but never replace a known
@@ -1500,10 +1532,13 @@ class PrinterConnection:
 
     def _reset_per_print_extrusion(self) -> None:
         """Called when a genuinely new print starts (the moment the accounting
-        is created). Drivers that keep per-print filament bookkeeping reset it
-        here; the default is nothing, because protocols whose filament figure
-        comes straight from the printer's status have no per-print state to
-        leak."""
+        is created). A driver that keeps per-print filament bookkeeping resets
+        it through its reset_per_print_extrusion hook; protocols whose figure
+        comes straight from the printer's status have no state to leak."""
+        driver = self.driver
+        reset = getattr(driver, "reset_per_print_extrusion", None) if driver is not None else None
+        if callable(reset):
+            reset()
 
     PLANNED_MEMO_TTL_S = 60.0
 

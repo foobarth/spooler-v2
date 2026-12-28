@@ -4,14 +4,16 @@ import pytest
 
 import control
 import printer_actions as pa
-from printers.cc2 import CC2Connection
 from printers import make_printer
+
+CC2_PLUGIN_ID = "spooler.printer.elegoo.cc2"
 
 
 @pytest.fixture
-def cc2():
-    p = CC2Connection("a", "10.0.0.1", "A")
+def cc2(cc2_plugin):
+    p = make_printer("cc2", "a", "10.0.0.1", "A")
     p.connected = True
+    p._test_cc2_module = cc2_plugin.plugins[CC2_PLUGIN_ID].module
     return p
 
 
@@ -79,7 +81,7 @@ async def test_cc2_home_sends_method_1026(cc2, monkeypatch, tmp_path):
         sent.append((cmd, data))
         return True
     monkeypatch.setattr(cc2, "send_cmd", fake_send)
-    cc2._cc2_state["extruder"] = {"target": 200}   # nozzle on: no post-homing watcher
+    cc2.driver._cc2_state["extruder"] = {"target": 200}   # nozzle on: no post-homing watcher
     assert await pa.home(cc2, "XYZ") is None
     assert sent == [(1026, {"homed_axes": "xyz"})]
 
@@ -96,10 +98,10 @@ async def _run_home_cleanup(cc2, monkeypatch, steps, target):
 
     async def fake_sleep(_):
         sub = next(it, steps[-1])
-        cc2._cc2_state["machine_status"] = {"sub_status": sub}
-        cc2._cc2_state["extruder"] = {"target": target}
-    monkeypatch.setattr("printers.cc2.asyncio.sleep", fake_sleep)
-    await cc2._nozzle_off_after_homing(timeout_s=60)
+        cc2.driver._cc2_state["machine_status"] = {"sub_status": sub}
+        cc2.driver._cc2_state["extruder"] = {"target": target}
+    monkeypatch.setattr(cc2._test_cc2_module.asyncio, "sleep", fake_sleep)
+    await cc2.driver._nozzle_off_after_homing(timeout_s=60)
     return sent
 
 
@@ -123,12 +125,12 @@ async def test_stale_status_before_homing_does_not_end_the_wait(cc2, monkeypatch
 
     async def fake_sleep(_):
         sub = next(it, 1045)
-        cc2._cc2_state["machine_status"] = {"sub_status": sub}
-        cc2._cc2_state["extruder"] = {"target": 140}
+        cc2.driver._cc2_state["machine_status"] = {"sub_status": sub}
+        cc2.driver._cc2_state["extruder"] = {"target": 140}
         if sub == 1045:
-            cc2._cc2_state["extruder"] = {"target": 210}   # user preheats while waiting
-    monkeypatch.setattr("printers.cc2.asyncio.sleep", fake_sleep)
-    await cc2._nozzle_off_after_homing(timeout_s=0.05)
+            cc2.driver._cc2_state["extruder"] = {"target": 210}   # user preheats while waiting
+    monkeypatch.setattr(cc2._test_cc2_module.asyncio, "sleep", fake_sleep)
+    await cc2.driver._nozzle_off_after_homing(timeout_s=0.05)
     assert sent == []
 
 

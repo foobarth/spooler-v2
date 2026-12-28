@@ -6,33 +6,30 @@ from pathlib import Path
 import pytest
 
 from printers import PRINTER_TYPES, make_printer, registry
-from printers.cc2 import CC2Connection, CC2Driver
+from printers.base import PluginDriverConnection
 from printers.contract import DriverMetadata, PrinterDriver
 
-
-def test_builtin_types_are_registered_descriptors():
-    assert set(PRINTER_TYPES) == {"cc2"}
-    assert set(registry.types()) == set(PRINTER_TYPES)
-    for driver_type in PRINTER_TYPES:
-        d = registry.get(driver_type)
-        assert d is not None and d.type == driver_type and d.builtin is True
-        assert d.capabilities
-    assert PRINTER_TYPES["cc2"] is CC2Connection
-    assert registry.get("cc2").connection_cls is CC2Connection
-    # CC1, PrusaLink and Moonraker are bundled plugin drivers, not built-in types.
-    assert registry.get("cc1") is None
-    assert registry.get("prusa") is None
-    assert registry.get("moonraker") is None
+CC2_PLUGIN_ID = "spooler.printer.elegoo.cc2"
 
 
-def test_builtin_drivers_on_the_contract():
+def test_no_protocol_is_built_into_core():
+    assert set(PRINTER_TYPES) == set()
+    assert set(registry.types()) == set()
+    # All four protocols are bundled plugin drivers, not built-in types.
+    for driver_type in ("cc1", "cc2", "prusa", "moonraker"):
+        assert registry.get(driver_type) is None
+
+
+def test_bundled_cc2_plugin_registers_its_driver_on_the_contract(cc2_plugin):
+    CC2Driver = cc2_plugin.plugins[CC2_PLUGIN_ID].module.CC2Driver
     cc2 = registry.descriptor("cc2")
+    assert cc2.builtin is False and cc2.plugin == CC2_PLUGIN_ID
     assert cc2.silence_timeout_s == CC2Driver.silence_timeout_s == 15
-    assert cc2.capabilities == CC2Connection.capabilities
+    assert cc2.capabilities == make_printer("cc2", "p1", "192.0.2.1", "Bench").capabilities
     assert cc2.tray_slots == 4
     assert cc2.access_code_label == "MQTT password" and cc2.access_code_required is True
     obj2 = make_printer("cc2", "p1", "192.0.2.1", "Bench")
-    assert isinstance(obj2, CC2Connection)
+    assert isinstance(obj2, PluginDriverConnection)
     assert isinstance(obj2.driver, CC2Driver)
 
 
@@ -67,15 +64,22 @@ def test_registry_refuses_duplicate_reserved_and_invalid_drivers():
         reg.make_printer("dummy")
 
 
-def test_builtin_driver_cannot_be_unregistered_or_shadowed_by_a_plugin():
+def test_builtin_flag_is_still_protected_and_legacy_types_stay_reserved():
+    reg = registry.DriverRegistry()
+    meta = registry.DriverMetadata(capabilities=frozenset({"temp_nozzle"}))
+    reg.register_descriptor(registry.DriverDescriptor(
+        type="core", factory=lambda *a, **k: None, metadata=meta, builtin=True))
     with pytest.raises(registry.DriverRegistryError, match="built-in"):
-        registry.unregister("cc2")
+        reg.unregister("core")
+    with pytest.raises(registry.DriverRegistryError, match="built-in"):
+        reg.register_descriptor(registry.DriverDescriptor(
+            type="core", factory=lambda *a, **k: None, metadata=meta,
+            plugin="shadow", source="bundled"))
     with pytest.raises(registry.DriverRegistryError, match="reserved"):
-        registry.register_descriptor(registry.DriverDescriptor(
-            type="cc2", factory=lambda *a, **k: None, metadata=CC2Driver.metadata(),
-            plugin="shadow",
-        ))
-    assert registry.has("cc2")
+        reg.register_descriptor(registry.DriverDescriptor(
+            type="cc2", factory=lambda *a, **k: None, metadata=meta,
+            plugin="shadow", source="user"))
+    assert reg.has("core")
 
 
 def test_the_temporary_compat_layer_is_gone():

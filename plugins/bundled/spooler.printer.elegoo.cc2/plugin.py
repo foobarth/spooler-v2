@@ -1,5 +1,14 @@
 """
-CC2 printer connection via MQTT (Klipper-based firmware).
+Elegoo Centauri Carbon 2 (CC2) driver via MQTT (Klipper-based firmware).
+
+The driver owns the CC2 protocol: MQTT session/registration and request ids,
+serial cache, status/phase/error translation, Canvas slot mapping, file list
+and upload/delete/read-back, thumbnails/metadata and commands.  The core
+(printers/base.py) owns reconnect/backoff, the silence watchdog, the state
+machine, accounting and the canonical browser payload.
+
+This is a bundled driver plugin: it imports only the standard library, the
+``aiomqtt`` runtime and the public ``spooler_plugin`` SDK.
 """
 
 import asyncio
@@ -12,15 +21,11 @@ import time
 import uuid
 from typing import Any
 
-from printers.base import PrinterConnection
-from printers.contract import (
-    DriverError, PrinterDriver, canonical_canvas, first_num,
-    print_state_from_status_code, progress_percent, speed_factor,
-    state_from_status_code,
-)
-from printers.error_codes import is_api_result_code, lookup as lookup_error_code
-from printers.protocol import (
-    CMD_LIGHT, CMD_PAUSE, CMD_RESUME, CMD_STOP, decode_printinfo, deep_merge,
+from spooler_plugin import (
+    CMD_LIGHT, CMD_PAUSE, CMD_RESUME, CMD_STOP, DriverError, PrinterDriver,
+    UploadError, canonical_canvas, decode_printinfo, deep_merge, first_num,
+    forward_timeout, get_file_from_cc2, print_state_from_status_code,
+    progress_percent, put_file_chunked, speed_factor, state_from_status_code,
 )
 
 log = logging.getLogger(__name__)
@@ -30,6 +35,184 @@ try:
     AIOMQTT_AVAILABLE = True
 except ImportError:
     AIOMQTT_AVAILABLE = False
+
+# Verified CC2 error code catalog, carried by the plugin itself. Sources:
+#  [screen] verified against a real CC2's touchscreen.
+#  [fw]     Elegoo's open-source CentauriCarbon2 firmware ErrorCode namespace.
+#  [sdk]    Elegoo's elegoo-link SDK (the library ElegooSlicer uses).
+#  [bin]    the CC2's own elegoo_printer binary (firmware 02.01.01.07) + logs.
+#  [gui]    Elegoo's own CC2 firmware 02.01.01.13 touchscreen UI binary.
+_CC2_ERROR_CODES = {
+    # ── Heaters and temperature sensors ──────────────────────────────────────
+    101: {"category": "thermal", "message": "Heated bed isn't heating as expected (heater or thermistor fault)."},      # [fw]
+    102: {"category": "thermal", "message": "Heated bed temperature sensor fault."},                                   # [fw]
+    103: {"category": "thermal", "message": "Hotend isn't heating as expected (heater fault)."},                       # [fw]
+    104: {"category": "thermal", "message": "Hotend temperature sensor fault."},                                       # [fw]
+    108: {"category": "thermal", "message": "Heated bed over-temperature."},                                           # [fw]
+    902: {"category": "thermal", "message": "Chamber over-temperature."},                                              # [fw]
+    # ── Motion and sensors ───────────────────────────────────────────────────
+    304: {"category": "motion",  "message": "Z-axis homing failed."},                                                  # [fw]
+    401: {"category": "sensor",  "message": "Accelerometer (input-shaper sensor) fault."},                             # [fw]
+    # ── Fans ─────────────────────────────────────────────────────────────────
+    701: {"category": "fan",     "message": "Mainboard fan fault."},                                                   # [fw]
+    702: {"category": "fan",     "message": "Heatbreak (throat) fan fault."},                                          # [fw]
+    703: {"category": "fan",     "message": "Model cooling fan fault."},                                               # [fw]
+    705: {"category": "fan",     "message": "Auxiliary fan fault."},                                                   # [fw]
+    706: {"category": "fan",     "message": "Chamber fan fault."},                                                     # [fw]
+    # ── Leveling ─────────────────────────────────────────────────────────────
+    # Verified 2026-10-02 against a real CC2's touchscreen (Tharje); the
+    # constant is BED_MESH_FAIL in [fw].
+    #
+    # 704 is a catch-all [bin]: BedMeshCalibrate::cmd_BED_MESH_CALIBRATE wraps
+    # the probing in try/catch and on any exception calls
+    # ProbeManager::notify_failed() and respond_ecode("", 704, level 1). The real
+    # cause is the error logged just before it in /opt/usr/logs/elegoo.log.
+    # Seen on a real CC2 (2026-11-09): the load cell under the bed drifted
+    # (tare std up to 17,500 counts against static_std 1000, baseline jump of
+    # about 1.2 M counts = ~48 kg at counts_per_gram 25). The firmware tares
+    # before every tap (LoadCellEndstop::pause_and_tare) and arms a window of
+    # tare ± safety_limit (1200 g = 30,000 counts, _set_endstop_range); the
+    # drift left that window before the nozzle touched (803
+    # LOAD_CELL_ERROR_SAFETY_LIMIT), tap analysis failed, and after 20 retries
+    # "Probe samples exceed samples_tolerance" ended in 704. The same file
+    # leveled fine 20 minutes later. Likely causes, not yet confirmed: something
+    # touching the bed or its frame (e.g. a PETG string from the nozzle wipe),
+    # a poor contact in the load-cell cable that flexes as the bed moves in Z,
+    # or thermal drift right after heating the bed from cold.
+    704: {"category": "leveling", "message": "Leveling failed. Please try again.",
+          "action": "The bed's force sensor gave unstable readings. Check that nothing touches the bed "
+                    "or its frame (e.g. filament strings from the nozzle wipe at the back), check the "
+                    "sensor cable under the bed, and let the bed warm up a few minutes before retrying."},  # [screen] [fw] [bin]
+    # ── Hardware connections / covers ────────────────────────────────────────
+    707: {"category": "hardware", "message": "Toolhead front cover (fan cover) has come off."},                        # [fw]
+    801: {"category": "connection", "message": "Lost communication with the extruder/toolhead board."},               # [fw]
+    802: {"category": "connection", "message": "Lost communication with the bed/leveling sensor board."},             # [fw]
+    803: {"category": "system",  "message": "System error."},                                                         # [fw]
+    # ── Filament runout ──────────────────────────────────────────────────────
+    109:  {"category": "filament_runout", "message": "Filament ran out."},                                             # [sdk]
+    1211: {"category": "filament_runout", "message": "Canvas: filament used up."},                                    # [fw]
+    1260: {"category": "filament_runout", "message": "Filament break / runout detected during print."},               # [fw]
+    # ── Canvas and filament feed ─────────────────────────────────────────────
+    1101: {"category": "hardware", "message": "Canvas: exhaust vent grille failed to open."},                         # [fw]
+    1103: {"category": "hardware", "message": "Canvas: exhaust vent grille failed to close."},                        # [fw]
+    1210: {"category": "connection", "message": "Canvas: communication lost."},                                       # [fw]
+    1220: {"category": "filament_feed", "message": "Abnormal filament detected in the extruder.",
+           "action": "Remove the filament from the extruder by hand."},                                              # [fw]
+    1231: {"category": "hardware", "message": "Canvas: cutter wasn't pressed in when cutting the filament."},         # [fw]
+    1232: {"category": "hardware", "message": "Canvas: cutter didn't release normally after cutting."},               # [fw]
+    1241: {"category": "filament_feed", "message": "Feed self-check: filament sensor not triggered.",
+           "action": "Check that the PTFE tube of the Canvas channel is plugged in."},                               # [fw]
+    1242: {"category": "filament_feed", "message": "Feed self-check timed out.",
+           "action": "Filament may be slipping in the channel, or the extruder is blocked."},                        # [fw]
+    1243: {"category": "filament_feed", "message": "Feed self-check failed.",
+           "action": "The extruder mechanism is probably blocked."},                                                 # [fw]
+    1251: {"category": "filament_feed", "message": "Unload self-check failed.",
+           "action": "Filament may have broken off inside the extruder."},                                           # [fw]
+    1252: {"category": "filament_feed", "message": "Unload self-check timed out.",
+           "action": "Filament may be slipping in the channel."},                                                   # [fw]
+    1262: {"category": "hardware", "message": "Canvas: cutter fault."},                                               # [fw]
+    1263: {"category": "filament_tangle", "message": "Filament tangled (wrap) detected."},                            # [fw]
+    1264: {"category": "filament_feed", "message": "External filament holder fault (plug/blockage)."},                # [fw]
+
+    # ── Added 2026-11-10 from the .13 touchscreen binary (see [gui] above). ───
+    # These are every remaining code the screen's own error table carries that
+    # wasn't already listed; the message is the exact on-screen English text,
+    # condensed only where that text bundles a cause and an instruction.
+    # ── Heaters / temperature sensors (more) ─────────────────────────────────
+    105: {"category": "thermal", "message": "Nozzle temperature sensor shorted.",
+          "action": "Check the hotend thermistor and its wiring (power off first)."},                                # [gui]
+    106: {"category": "thermal", "message": "Heated bed temperature sensor shorted.",
+          "action": "Check the heated-bed thermistor and its wiring (power off first)."},                            # [gui]
+    107: {"category": "thermal", "message": "Toolhead over-temperature protection tripped.",
+          "action": "Restart the printer."},                                                                         # [gui]
+    205: {"category": "thermal", "message": "Chamber temperature sensor disconnected.",
+          "action": "Check the chamber thermistor and its wiring."},                                                 # [gui]
+    206: {"category": "thermal", "message": "Chamber temperature sensor shorted.",
+          "action": "Check the chamber thermistor and its wiring."},                                                 # [gui]
+    901: {"category": "thermal", "message": "Chamber temperature too high; filament may soften inside the toolhead."}, # [gui]
+    903: {"category": "thermal", "message": "Mainboard stepper-driver over-temperature protection."},                # [gui]
+    907: {"category": "thermal", "message": "Chamber temperature too high -- printing paused.",
+          "action": "Ambient may be too warm; check whether the top cover and front door are open."},                # [gui]
+    # ── Motion / sensors (more) ──────────────────────────────────────────────
+    # The .13 screen DOES carry X/Y homing codes for CC2 (302/303), unlike CC1's
+    # per-axis-only assumption the CC1 note below used to describe.
+    302: {"category": "motion", "message": "X-axis homing failed. Please try again.",
+          "action": "Check the X-axis motor, limit switch and wiring."},                                             # [gui]
+    303: {"category": "motion", "message": "Y-axis homing failed. Please try again.",
+          "action": "Check the Y-axis motor, limit switch and wiring."},                                             # [gui]
+    502: {"category": "leveling", "message": "Leveling sensor problem "
+          "(excessive platform tilt, sensor failure, or environmental interference)."},                             # [gui]
+    605: {"category": "sensor", "message": "Pressure/strain sensor data error.",
+          "action": "Check the sensor wiring."},                                                                     # [gui]
+    # ── Cutter ───────────────────────────────────────────────────────────────
+    708: {"category": "hardware", "message": "Cutter handle didn't release (handle or blade may be jammed)."},       # [gui]
+    709: {"category": "hardware", "message": "Filament cut failed.",
+          "action": "Check whether the cutter block has been removed."},                                             # [gui]
+    # ── Air filtration / storage / update ────────────────────────────────────
+    110: {"category": "maintenance", "message": "Air filtration system is nearly expired.",
+          "action": "Replace the active-carbon filter to keep filtration effective."},                              # [gui]
+    904: {"category": "storage", "message": "USB storage full.",
+          "action": "Free up space on the USB drive."},                                                              # [gui]
+    905: {"category": "storage", "message": "USB read error. Please try again.",
+          "action": "Re-seat the USB drive."},                                                                       # [gui]
+    906: {"category": "system", "message": "Update failed. Please try again."},                                      # [gui]
+    1303: {"category": "system", "message": "Settings failed. Please try again later."},                             # [gui]
+    1304: {"category": "system", "message": "Reset failed. Please try again later."},                                # [gui]
+    # ── Canvas vent (close) ──────────────────────────────────────────────────
+    1102: {"category": "hardware", "message": "Canvas: exhaust vent failed to close (may be jammed)."},              # [gui]
+    # ── Canvas feed / extrusion / unload (the 12xx two-button prompts) ───────
+    1202: {"category": "filament_runout", "message": "Canvas: filament ran out.",
+           "action": "Insert filament into the same Canvas slot and tap Continue."},                                # [gui]
+    1203: {"category": "filament_feed", "message": "Canvas: feeding filament to the extruder failed "
+           "(filament tangled or spool jammed)."},                                                                  # [gui]
+    1204: {"category": "filament_feed", "message": "Canvas: feeding filament to the extruder failed "
+           "(PTFE tube may not be connected)."},                                                                    # [gui]
+    1205: {"category": "filament_feed", "message": "Extrusion at the toolhead failed (toolhead may be clogged)."},   # [gui]
+    1206: {"category": "filament_feed", "message": "Extrusion at the toolhead failed "
+           "(filament tangled or spool jammed)."},                                                                  # [gui]
+    1207: {"category": "filament_feed", "message": "Extrusion at the toolhead failed "
+           "(filament tangled, spool jammed, or nozzle clogged)."},                                                 # [gui]
+    1208: {"category": "filament_feed", "message": "Filament unload at the toolhead failed "
+           "(nozzle clogged or filament stuck in the extruder)."},                                                  # [gui]
+    1209: {"category": "filament_feed", "message": "Filament unload at the toolhead failed "
+           "(filament slipped or jammed inside Canvas)."},                                                          # [gui]
+    1244: {"category": "filament_feed", "message": "Extrusion at the toolhead failed "
+           "(filament tangled or spool jammed)."},                                                                  # [gui]
+    1261: {"category": "hardware", "message": "Toolhead front cover detached (check if loose or abnormal)."},        # [gui]
+    1265: {"category": "filament_feed", "message": "Filament detection at the toolhead failed (may be jammed).",
+           "action": "Try removing the filament by hand."},                                                         # [gui]
+    1266: {"category": "filament_feed", "message": "Filament detection error at the toolhead.",
+           "action": "Clear any filament in the toolhead and PTFE tube before resuming; contact support if it persists."}, # [gui]
+    1267: {"category": "filament_runout", "message": "No filament detected at the toolhead "
+           "(may be broken inside the PTFE tube).",
+           "action": "Check before resuming the print."},                                                           # [gui]
+    # ── AI detection / cloud ─────────────────────────────────────────────────
+    1301: {"category": "detection", "message": "AI: print-failure (spaghetti) detected.",
+           "action": "Check the print and handle accordingly."},                                                    # [gui]
+    1302: {"category": "detection", "message": "AI: foreign object detected on the build plate."},                  # [gui]
+    2001: {"category": "detection", "message": "AI: print-failure (spaghetti) detected.",
+           "action": "Check the print and handle accordingly."},                                                    # [gui]
+    2002: {"category": "cloud", "message": "Cloud access failed (service may be updating or temporarily unavailable)."}, # [gui]
+    2003: {"category": "cloud", "message": "Failed to retrieve initialization data from the cloud."},               # [gui]
+    2004: {"category": "cloud", "message": "Failed to retrieve account information from the cloud."},                # [gui]
+}
+
+_API_RESULT_RANGES = ((1000, 1013), (1021, 1021), (1026, 1026), (9000, 9999))
+
+
+def _is_api_result_code(code) -> bool:
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        return False
+    return any(lo <= code <= hi for lo, hi in _API_RESULT_RANGES)
+
+
+def _lookup_error_code(error_code) -> dict | None:
+    try:
+        return _CC2_ERROR_CODES.get(int(error_code))
+    except (TypeError, ValueError):
+        return None
 
 
 # Official CC2 method codes (elegooofficial/CentauriCarbon2 method.h)
@@ -89,6 +272,39 @@ def _parse_print_time(filename: str) -> int | None:
 _HOMING_SUBS = {2801, 1045, 1066}
 # Spooler fan name → key under the status "fans" object
 _FAN_KEYS = {"part": "fan", "aux": "aux_fan", "chamber": "box_fan"}
+
+# Color/material matching for Canvas slot auto-selection; the same pure
+# helpers canvas_autolink uses, carried here so the plugin needs no core import.
+_HEX = re.compile(r"^[0-9A-F]{6}([0-9A-F]{2})?$")
+
+
+def _norm_color(value) -> str | None:
+    if not value:
+        return None
+    h = str(value).strip().lstrip("#").upper()
+    return f"#{h[:6]}" if _HEX.match(h) else None
+
+
+def _lab(color: str) -> tuple:
+    rgb = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    r, g, b = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+    xyz = ((r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047,
+           r * 0.2126 + g * 0.7152 + b * 0.0722,
+           (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883)
+    fx, fy, fz = [t ** (1 / 3) if t > 0.008856 else 7.787 * t + 16 / 116 for t in xyz]
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def _color_distance(a: str, b: str) -> float:
+    return sum((x - y) ** 2 for x, y in zip(_lab(a), _lab(b))) ** 0.5
+
+
+def _material_matches(slot_material, spool_material) -> bool:
+    def words(value):
+        return re.findall(r"[A-Z0-9]+", str(value or "").upper())
+    slot, spool = words(slot_material), words(spool_material)
+    n = len(slot)
+    return n > 0 and any(spool[i:i + n] == slot for i in range(len(spool) - n + 1))
 
 
 def _fan_percents(fans: dict) -> dict:
@@ -192,10 +408,19 @@ class CC2Driver(PrinterDriver):
     silence_timeout_s = STATUS_SILENCE_S
     # CC2 keeps its fixed 5 s reconnect cadence.
     retry_backoff = False
+    label = "CC2 – Centauri Carbon 2 (MQTT)"
     access_code_label = "MQTT password"
     access_code_required = True
     access_code_hint = "12345"
     model_hints = ("centauri carbon 2",)
+    # Hardware claims bundled with the plugin (same evidence as the core
+    # descriptor's former registration): tested firmware and the error table.
+    firmware_tested = ("02.01.00.00", "02.01.01.07", "02.01.01.13", "02.02.00.03")
+    firmware_notes = {
+        "02.02.00.03": "Status, a full print and NFC tag reads/Canvas auto-linking tested 2026-12",
+    }
+    error_codes = tuple({"code": code, **info}
+                        for code, info in sorted(_CC2_ERROR_CODES.items()))
 
     def __init__(self, config: dict, host=None) -> None:
         super().__init__(config, host)
@@ -302,7 +527,7 @@ class CC2Driver(PrinterDriver):
             },
             "speed_factor": speed_factor(st, pi),
             "canvas": canonical_canvas(st.get("canvas_info")),
-            "reason": self._protocol_reason_hint(),
+            "reason": self.reason_hint(),
             "firmware_version": str(firmware) if firmware else None,
             "camera_url": self.camera_url,
             "camera_connected": self.camera_connected,
@@ -744,7 +969,7 @@ class CC2Driver(PrinterDriver):
         ms = self._cc2_state.get("machine_status") or {}
         listed = ms.get("exception_status")
         for c in [scalar] + (listed if isinstance(listed, list) else []):
-            if not c or isinstance(c, bool) or is_api_result_code(c) or c in codes:
+            if not c or isinstance(c, bool) or _is_api_result_code(c) or c in codes:
                 continue
             codes.append(c)
         return codes
@@ -762,8 +987,8 @@ class CC2Driver(PrinterDriver):
             "error_code": self._cc2_state.get("error_code"),
         }
 
-    def _protocol_reason_hint(self) -> dict | None:
-        # Only codes present in printers/error_codes.py have a confirmed
+    def reason_hint(self) -> dict | None:
+        # Only codes present in this plugin's catalog have a confirmed
         # category/message; everything else surfaces raw with "unknown"
         # rather than guessing.
         codes = self._active_error_codes()
@@ -771,8 +996,8 @@ class CC2Driver(PrinterDriver):
             return None
         ms = self._cc2_state.get("machine_status") or {}
         # Prefer the first code we can explain; otherwise show the first raw one.
-        error_code = next((c for c in codes if lookup_error_code(c)), codes[0])
-        known = lookup_error_code(error_code)
+        error_code = next((c for c in codes if _lookup_error_code(c)), codes[0])
+        known = _lookup_error_code(error_code)
         raw = {"error_code": self._cc2_state.get("error_code"), "sub_status": ms.get("sub_status")}
         if ms.get("exception_status"):
             raw["exception_status"] = ms["exception_status"]
@@ -790,6 +1015,9 @@ class CC2Driver(PrinterDriver):
             "action":   known.get("action", "") if known else "",
             "raw":      raw,
         }
+
+    def _protocol_reason_hint(self) -> dict | None:
+        return self.reason_hint()
 
     async def _file_list_timeout(self) -> None:
         await asyncio.sleep(10)
@@ -833,7 +1061,6 @@ class CC2Driver(PrinterDriver):
         return await self._send(CMD_LIGHT, {"LightStatus": {"SecondLight": bool(on)}})
 
     async def upload_file(self, local_path, remote_name: str, start_after: bool = False) -> bool:
-        from uploads import UploadError, forward_timeout, put_file_chunked
         size = local_path.stat().st_size
         loop = asyncio.get_running_loop()
         token = self._token()
@@ -841,7 +1068,7 @@ class CC2Driver(PrinterDriver):
         def _send():
             # One whole-file PUT, not 1 MB chunks. The upload still uses the same
             # endpoint Elegoo's elegoo-link SDK uses (PUT /upload on port 80, see
-            # uploads.put_file_chunked and spooler-cc2-research.md), but with
+            # spooler_plugin.put_file_chunked and spooler-cc2-research.md), but with
             # chunk_size == the file size so it is sent in a single request.
             # Verified on firmware 02.02.00.03 (upload-only live test, 2026-12):
             # the resumable-chunk upload there intermittently rejects a
@@ -866,7 +1093,6 @@ class CC2Driver(PrinterDriver):
 
     def _loaded_canvas_trays(self) -> list[dict]:
         """Loaded Canvas trays (status 1 or 2), with their material and colour."""
-        from canvas_autolink import norm_color
         out = []
         for c in (self._cc2_state.get("canvas_info") or {}).get("canvas_list") or []:
             if not isinstance(c, dict) or not c.get("connected", 1):
@@ -881,7 +1107,7 @@ class CC2Driver(PrinterDriver):
                     "canvas_id": c.get("canvas_id", 0),
                     "tray_id": tid,
                     "material": str(t.get("filament_type") or ""),
-                    "color": norm_color(t.get("filament_color")) or "",
+                    "color": _norm_color(t.get("filament_color")) or "",
                 })
         return out
 
@@ -896,22 +1122,20 @@ class CC2Driver(PrinterDriver):
         trays = self._loaded_canvas_trays()
         if not trays:
             return []
-        import gcode
-        meta = gcode.cached_meta(filename) or {}
-        tools = gcode.filament_tools(meta)
+        meta = self.host.cached_file_meta(filename) or {}
+        tools = self.host.filament_tools(meta)
         if not tools:
             if len(trays) == 1:
                 tools = [{"t": 0, "color": "", "name": ""}]
             else:
                 return None
-        from canvas_autolink import color_distance, material_matches, norm_color
 
         def matches(tool: dict, tray: dict) -> bool:
             name, material = str(tool.get("name") or ""), tray["material"]
-            if name and material and not material_matches(material, name):
+            if name and material and not _material_matches(material, name):
                 return False
-            want, have = norm_color(tool.get("color")), tray["color"]
-            return not (want and have and color_distance(want, have) > 20.0)
+            want, have = _norm_color(tool.get("color")), tray["color"]
+            return not (want and have and _color_distance(want, have) > 20.0)
 
         if len(trays) == 1 and len(tools) == 1:
             chosen = [trays[0]]
@@ -1061,23 +1285,21 @@ class CC2Driver(PrinterDriver):
             return await self._learn_file(filename)
 
     async def _learn_file(self, filename: str) -> bool:
-        import gcode
-        import uploads
         # Checked under the lock: a start that went first may have made the
         # printer busy, and a busy printer just stays silent until the timeout.
         if not filename or not filename.lower().endswith((".gcode", ".gco")):
             return False
-        if gcode.cached_meta(filename) or not self._idle():
+        if self.host.cached_file_meta(filename) or not self._idle():
             return False
         if time.monotonic() - self._read_failed.get(filename, -1e9) < self.READ_RETRY_S:
             return False
         loop = asyncio.get_running_loop()
-        dest = uploads.UPLOAD_DIR / f".read-back-{uuid.uuid4().hex}.gcode"
+        dest = self.host.make_upload_temp_path(".read-back-", ".gcode")
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            await loop.run_in_executor(None, lambda: uploads.get_file_from_cc2(
+            await loop.run_in_executor(None, lambda: get_file_from_cc2(
                 self.ip, 80, filename, self._token(), dest))
-            meta = await loop.run_in_executor(None, gcode.meta_for_file, dest, filename)
+            meta = await loop.run_in_executor(None, self.host.parse_file_meta, dest, filename)
         except Exception as e:  # a read back is optional: any failure keeps today's behaviour, logged
             self._read_failed[filename] = time.monotonic()
             log.info(f"[Printer {self.name}] Could not read {filename} back from the printer: {e!r}")
@@ -1170,8 +1392,7 @@ class CC2Driver(PrinterDriver):
                                  config: dict) -> None:
         """Record what the dialog asked for and what Spooler actually decided/sent (#160)."""
         try:
-            import gcode
-            meta = gcode.cached_meta(filename) or {}
+            meta = self.host.cached_file_meta(filename) or {}
             file_meta = {k: meta.get(k) for k in (
                 "filament_colour", "filament_type", "filament_used_g_tools",
                 "filament_used_g", "layers", "time_s") if meta.get(k) is not None}
@@ -1200,7 +1421,7 @@ class CC2Driver(PrinterDriver):
             "canvas_active_tray": canvas.get("active_tray_id"),
         })
 
-    def _reset_per_print_extrusion(self) -> None:
+    def reset_per_print_extrusion(self) -> None:
         """A new print starts at the base level (the accounting is created).
         Mirror the reset _apply_cc2_status does on a state:"printing"
         transition — a print whose pre-heat is cancelled never gets there,
@@ -1211,6 +1432,12 @@ class CC2Driver(PrinterDriver):
         self._expected_filament_g     = 0.0
         self._expected_print_time_s   = 0
         self._last_active_filament_mm = 0.0
+
+    def forget_stale_temperatures(self) -> None:
+        """After a long outage, drop the raw readings inside the deep-merged
+        state so the next small update cannot rebuild stale hot values."""
+        self._cc2_state.pop("extruder", None)
+        self._cc2_state.pop("heater_bed", None)
 
     def _apply_cc2_status(self) -> None:
         s     = self._cc2_state
@@ -1504,85 +1731,6 @@ class CC2Driver(PrinterDriver):
             self.status["canvas_info"] = ci
 
 
-_CC2_DRIVER_ATTRS = frozenset({
-    "_cc2_state", "_mqtt_client", "_mqtt_serial", "_mqtt_client_id",
-    "_mqtt_request_id", "_mqtt_registered", "_unanswered", "_current_filename",
-    "_prev_state_str", "_extruded_this_print", "_expected_filament_g",
-    "_expected_print_time_s", "_expected_total_layer", "_last_active_filament_mm",
-    "_filament_mm_max", "_extruder_offset", "_last_extruder", "_meta_fetch_filename",
-    "_print_status_seen", "_awaiting_file_list", "_pending_thumb_fut",
-    "_pending_meta_fut", "_read_failed", "_read_after_print", "_read_tasks",
-    "_printer_reported_remaining", "start_error",
-})
 
-
-class CC2Connection(PrinterConnection):
-    """Core printer configured with the first-party CC2 driver.
-
-    Kept as the public class for existing callers and tests; the protocol lives
-    in CC2Driver."""
-
-    driver_cls = CC2Driver
-    LEVELLING_STATUSES = CC2Driver.levelling_statuses
-    estimated_filament = CC2Driver.estimated_filament
-    capabilities = CC2Driver.capabilities
-    tray_slots = CC2Driver.tray_slots
-    limits = CC2Driver.limits
-    controls_verified = CC2Driver.controls_verified
-    silence_timeout_s = CC2Driver.silence_timeout_s
-    # CC2 keeps its fixed 5 s reconnect cadence.
-    retry_backoff = False
-
-    def __init__(self, printer_id: str, ip: str, name: str,
-                 mainboard_id: str = "", access_code: str = "") -> None:
-        super().__init__(printer_id, ip, name, mainboard_id,
-                         printer_type="cc2", access_code=access_code)
-
-    def __getattr__(self, name: str):
-        driver = self.__dict__.get("driver")
-        if driver is not None and not name.startswith("__"):
-            return getattr(driver, name)
-        raise AttributeError(name)
-
-    def __setattr__(self, name: str, value) -> None:
-        driver = self.__dict__.get("driver")
-        if driver is not None and name in _CC2_DRIVER_ATTRS:
-            setattr(driver, name, value)
-            return
-        if driver is not None and name in ("ip", "name", "access_code", "mainboard_id"):
-            object.__setattr__(self, name, value)
-            setattr(driver, name, value)
-            driver.config = {**getattr(driver, "config", {}), name: value}
-            return
-        object.__setattr__(self, name, value)
-
-    async def send_cmd(self, cmd: int, data: dict | None = None) -> bool:
-        return await self.driver.send_cmd(cmd, data)
-
-    def _protocol_reason_hint(self) -> dict | None:
-        return self.driver._protocol_reason_hint()
-
-    def diagnostic_capture_fields(self, probe_id: str) -> dict:
-        return self.driver.diagnostic_capture_fields(probe_id)
-
-    def _reset_per_print_extrusion(self) -> None:
-        self.driver._reset_per_print_extrusion()
-
-    def _drop_stale_temperatures(self) -> None:
-        super()._drop_stale_temperatures()
-        # A small update deep-merges into _cc2_state; drop the old readings
-        # there too or _apply_cc2_status would rebuild them from the stale dict.
-        self.driver._cc2_state.pop("extruder", None)
-        self.driver._cc2_state.pop("heater_bed", None)
-
-    def _apply_cc2_status(self) -> None:
-        self.driver._apply_cc2_status()
-        self.status = self.driver.status
-        self.attrs = self.driver.attrs
-        self.phase = self.driver.phase
-        self.camera_url = self.driver.camera_url
-        self.camera_connected = self.driver.camera_connected
-        self._snapshot = None
-        pi = self.driver.decoded_printinfo(self.status)
-        if pi.get("RemainTime") is not None:
-            self._note_remaining_estimate(pi.get("RemainTime"), pi.get("CurrentLayer"))
+def setup(core):
+    core.drivers.register(CC2Driver)

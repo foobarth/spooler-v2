@@ -196,6 +196,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
         "spooler.notify.telegram",
         "spooler.notify.webhook",
         "spooler.printer.elegoo.cc1",
+        "spooler.printer.elegoo.cc2",
         "spooler.printer.klipper.moonraker",
         "spooler.printer.prusa.prusalink",
     ]
@@ -215,6 +216,23 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert cc1.driver.access_code_required is False
     assert cc1.driver.access_code_hint is None
     assert cc1.driver.model_hints == ("centauri carbon",)
+    cc2 = manifest_mod.load(bundled / "spooler.printer.elegoo.cc2")
+    assert cc2.id == "spooler.printer.elegoo.cc2"
+    assert cc2.name == "CC2"
+    assert cc2.version == "1.0.0" and cc2.api_version == 1
+    assert cc2.driver is not None
+    assert cc2.driver.type == "cc2"
+    assert cc2.driver.capabilities == (
+        "canvas_records", "fan_aux", "fan_chamber", "fan_part",
+        "file_info", "home", "layer", "level", "light", "move", "pid",
+        "read_back", "set_fan_aux", "set_fan_chamber", "set_fan_part",
+        "set_temp_bed", "set_temp_nozzle", "shaper", "temp_bed",
+        "temp_chamber", "temp_nozzle", "upload")
+    assert cc2.driver.label == "CC2 – Centauri Carbon 2 (MQTT)"
+    assert cc2.driver.access_code_label == "MQTT password"
+    assert cc2.driver.access_code_required is True
+    assert cc2.driver.access_code_hint == "12345"
+    assert cc2.driver.model_hints == ("centauri carbon 2",)
     prusa = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
     assert prusa.id == "spooler.printer.prusa.prusalink"
     assert prusa.driver is not None and prusa.driver.type == "prusa"
@@ -243,6 +261,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert await h.load_all() == []
     for plugin_id, driver_type in (
             ("spooler.printer.elegoo.cc1", "cc1"),
+            ("spooler.printer.elegoo.cc2", "cc2"),
             ("spooler.printer.prusa.prusalink", "prusa"),
             ("spooler.printer.klipper.moonraker", "moonraker")):
         entry = h.catalog_entry(plugin_id)
@@ -251,6 +270,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
         assert entry["driver"]["type"] == driver_type
     from printers import registry
     assert registry.get("cc1") is None
+    assert registry.get("cc2") is None
     assert registry.get("prusa") is None
     assert registry.get("moonraker") is None
 
@@ -465,6 +485,85 @@ async def test_saved_cc1_printer_respects_explicitly_disabled_cc1_plugin(tmp_pat
     assert plugin_id not in h.plugins
     assert h.catalog_entry(plugin_id)["enabled"] is False
     assert registry.get("cc1") is None
+    assert json.loads(state_file.read_text())["overrides"] == {plugin_id: False}
+
+
+async def test_upgrade_auto_enables_only_bundled_cc2_for_saved_cc2_printer(tmp_path):
+    import shutil
+
+    from printers import make_printer, registry
+
+    plugin_id = "spooler.printer.elegoo.cc2"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="cc2")]))
+
+    h = make_host(user, bundled)
+    try:
+        assert await h.load_all() == [plugin_id]
+        descriptor = registry.get("cc2")
+        assert descriptor is not None
+        assert descriptor.plugin == plugin_id
+        assert descriptor.source == "bundled" and descriptor.builtin is False
+        assert descriptor.capabilities == frozenset({
+            "canvas_records", "fan_aux", "fan_chamber", "fan_part",
+            "file_info", "home", "layer", "level", "light", "move", "pid",
+            "read_back", "set_fan_aux", "set_fan_chamber", "set_fan_part",
+            "set_temp_bed", "set_temp_nozzle", "shaper", "temp_bed",
+            "temp_chamber", "temp_nozzle", "upload"})
+        assert descriptor.firmware_tested == (
+            "02.01.00.00", "02.01.01.07", "02.01.01.13", "02.02.00.03")
+        assert 704 in [c["code"] for c in descriptor.error_codes]
+        assert len(descriptor.error_codes) >= 70
+        assert h.catalog_entry(plugin_id)["enabled"] is True
+        for other_id, other_type in (
+                ("spooler.printer.elegoo.cc1", "cc1"),
+                ("spooler.printer.prusa.prusalink", "prusa"),
+                ("spooler.printer.klipper.moonraker", "moonraker")):
+            other = h.catalog_entry(other_id)
+            assert other is not None and other["enabled"] is False
+            assert other_id not in h.plugins
+            assert registry.get(other_type) is None
+        p = make_printer("cc2", "p1", "192.0.2.5", "Saved printer")
+        assert p.printer_type == "cc2" and p.driver.type == "cc2"
+        assert p.driver.label == "CC2 – Centauri Carbon 2 (MQTT)"
+        p.connected = True
+        p.driver._cc2_state = {
+            "print_status": {"state": "printing", "print_duration": 10,
+                             "remaining_time_sec": 100, "filename": "box.gcode"},
+            "machine_status": {"status": 2, "sub_status": 2075},
+        }
+        p.driver._apply_cc2_status()
+        p.status = p.driver.status
+        p._snapshot = None
+        assert p.to_dict()["state"] == "printing"
+        state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+        assert json.loads(state_file.read_text())["overrides"] == {plugin_id: True}
+    finally:
+        await h.discard(plugin_id)
+
+
+async def test_saved_cc2_printer_respects_explicitly_disabled_cc2_plugin(tmp_path):
+    import shutil
+
+    from printers import registry
+
+    plugin_id = "spooler.printer.elegoo.cc2"
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
+    persistence.PRINTERS_FILE.write_text(json.dumps([_saved_printer(ptype="cc2")]))
+    state_file = Path(persistence.DATA_DIR) / catalog_mod.STATE_FILE_NAME
+    state_file.write_text(json.dumps({"version": 1, "overrides": {plugin_id: False}}))
+
+    h = make_host(user, bundled)
+    assert await h.load_all() == []
+    assert plugin_id not in h.plugins
+    assert h.catalog_entry(plugin_id)["enabled"] is False
+    assert registry.get("cc2") is None
     assert json.loads(state_file.read_text())["overrides"] == {plugin_id: False}
 
 
@@ -872,10 +971,7 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
     assert disabled["model_hints"] == ["manifest-m1"]
     assert disabled["builtin"] is False and disabled["plugin"] == "bundled-driver"
     assert disabled["enabled"] is False and disabled["source"] == "bundled"
-    # Built-ins keep their existing shape and metadata.
-    cc2 = by_type["cc2"]
-    assert cc2["builtin"] is True and cc2["enabled"] is True
-    assert cc2["plugin"] is None and cc2["source"] is None
+    assert set(by_type) == {"example"}
 
     await h.enable("bundled-driver")
     loaded = h.plugins["bundled-driver"]
@@ -904,8 +1000,10 @@ async def test_printer_types_survives_catalog_failure_and_records_it(
 
     bundled, user = make_roots(tmp_path)
     write_plugin(bundled, "bundled-driver", driver=driver_block())
+    write_plugin(user, "active-driver", driver=driver_block(driver_type="active"),
+                 entry=DRIVER_CODE)
     h = make_host(user, bundled)
-    await h.load_all()
+    assert await h.load_all() == ["active-driver"]
     monkeypatch.setattr(host_mod, "host", h)
 
     def broken_catalog():
@@ -917,7 +1015,7 @@ async def test_printer_types_survives_catalog_failure_and_records_it(
     status, data = await _http_call("GET", "/api/printer-types")
     assert status == 200, data
     types = {item["type"] for item in data}
-    assert "cc2" in types and "example" not in types
+    assert "active" in types and "example" not in types
     records = [r for r in diagnostics.recent_records()
                if r["subsystem"] == "plugin" and r["code"] == "catalog_failed"]
     assert len(records) == 1 and "catalog exploded" in records[0]["message"]
@@ -1260,11 +1358,18 @@ async def test_add_printer_keeps_existing_manual_type_behavior(
     import ws_handler
     from printers import registry
 
-    bundled, user = make_roots(tmp_path)
+    import shutil
+    bundled = tmp_path / "bundled"
+    shutil.copytree(host_mod.bundled_plugins_dir(), bundled)
+    user = tmp_path / "user-plugins"
+    user.mkdir()
     write_plugin(bundled, "unused", name="Unused",
                  driver=driver_block("unused"), entry=DRIVER_CODE)
     h = make_host(user, bundled)
     assert await h.load_all() == []
+    plugin_id = "spooler.printer.elegoo.cc2"
+    await h.enable(plugin_id)
+    assert registry.get("cc2") is not None
     monkeypatch.setattr(host_mod, "host", h)
     monkeypatch.setattr(auth, "AUTH_ENABLED", False)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
@@ -1317,3 +1422,4 @@ async def test_add_printer_keeps_existing_manual_type_behavior(
         assert persistence.load_printers() == []
     finally:
         await _cleanup_printers()
+        await h.discard(plugin_id)

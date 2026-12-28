@@ -4,12 +4,14 @@ from pathlib import Path
 import diagnostics
 import features
 import state
-from printers.cc2 import CC2Connection
+from printers import make_printer
+
+CC2_PLUGIN_ID = "spooler.printer.elegoo.cc2"
 
 
-def _printer():
-    p = CC2Connection("pid", "192.0.2.10", "My Secret Printer", mainboard_id="F013B3B8WZZ9K11",
-                      access_code="hunter2code")
+def _printer(cc2_plugin):
+    p = make_printer("cc2", "pid", "192.0.2.10", "My Secret Printer",
+                     mainboard_id="F013B3B8WZZ9K11", access_code="hunter2code")
     p.attrs = {"Model": "Centauri Carbon 2", "FirmwareVersion": "1.2.3",
                "Hostname": "elegoo-abcd", "MainboardID": "F013B3B8WZZ9K11"}
     p.status = {"note": "talks to 192.0.2.10 as hunter2code", "mac": "aa:bb:cc:dd:ee:ff"}
@@ -23,8 +25,8 @@ def test_redact_patterns():
     assert "s3cret" not in out and "cookie: <redacted>" in out
 
 
-def test_report_has_no_known_secrets(monkeypatch):
-    monkeypatch.setattr(state, "printers", {"pid": _printer()})
+def test_report_has_no_known_secrets(monkeypatch, cc2_plugin):
+    monkeypatch.setattr(state, "printers", {"pid": _printer(cc2_plugin)})
     diagnostics._buffer.clear()
     diagnostics._buffer.append("12:00:00 [Printer My Secret Printer] connected to 192.0.2.10 code hunter2code SN F013B3B8WZZ9K11")
     report = diagnostics.build_report()

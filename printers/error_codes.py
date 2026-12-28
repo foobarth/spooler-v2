@@ -3,8 +3,8 @@ Known CC2 error code meanings.
 
 Every entry here comes from an authoritative source named below -- never guessed
 from the numeric value alone. A code missing from this table is surfaced raw
-with category "unknown" and no message, per printers/cc2.py's
-_protocol_reason_hint(); that is the correct, honest behavior for anything
+with category "unknown" and no message, as the bundled CC2 driver
+plugin's reason_hint() does; that is the correct, honest behavior for anything
 not yet verified, not a gap to "fill in" with a plausible-sounding guess.
 
 Sources:
