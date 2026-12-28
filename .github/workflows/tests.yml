@@ -3,7 +3,7 @@ name: Tests
 on:
   pull_request:
   push:
-    branches: [dev, main]
+    branches: [dev, main, v3]
 
 jobs:
   test:
