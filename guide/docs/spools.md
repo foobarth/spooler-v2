@@ -65,7 +65,7 @@ Spooler deducts filament from Spoolman:
 - **when a spool stops feeding**, for example at a colour change on a Canvas, what that spool used is deducted from it straight away;
 - **at the end of the print**, the rest. Cancelled and failed prints count too, because that filament was extruded.
 
-Change the step under **Settings → Spoolman**, in the Spoolman section: **Deduct during a print every N grams**. 0 deducts only when a spool stops feeding and at the end.
+Change the step under **Settings → Spoolman**, in the **Connection** section: **Deduct during a print every N grams**. 0 deducts only when a spool stops feeding and at the end.
 
 ### The ledger
 

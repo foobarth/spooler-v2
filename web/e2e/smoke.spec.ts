@@ -6,7 +6,7 @@ const PAGES = [
 	'/settings/account', '/settings/api', '/settings/appearance', '/settings/backup', '/settings/buttons',
 	'/settings/camera', '/settings/features', '/settings/integrations', '/settings/mqtt',
 	'/settings/notifications', '/settings/password', '/settings/printers',
-	'/settings/slicer', '/settings/spoolman', '/settings/users'
+	'/settings/server', '/settings/slicer', '/settings/spoolman', '/settings/users'
 ];
 
 for (const user of ['boss', 'emma']) {
@@ -110,7 +110,7 @@ test.describe('plugin slots', () => {
 
 test('a user without the permission gets "no access" on admin pages and does not see them in Settings', async ({ page }) => {
 	await signIn(page, 'emma');
-	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features']) {
+	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server']) {
 		await page.goto(path);
 		await expect(page.getByText("You don't have access to this page")).toBeVisible();
 	}
@@ -147,7 +147,8 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 		['/settings/spoolman', ['Spoolman integration', 'Canvas auto-link'], ['Spoolman URL'], ['Slicer URL']],
 		['/settings/slicer', ['Print queue', 'Upload from slicer', 'Print requests'], ['Slicer URL', 'Queue starts only inside quiet hours'], ['Spoolman URL']],
 		['/settings/camera', ['Camera', 'Print pictures', 'Spaghetti detection', 'Picture collection'], ['Detector address (Obico ML API)', 'Folder for the pictures (full path, empty = off)'], ['MQTT broker address']],
-		['/settings/features', ['Statistics', 'Service logbook', 'New version notice'], [], ['Slicer URL']]
+		['/settings/features', ['Statistics', 'Service logbook'], [], ['New version notice']],
+		['/settings/server', ['New version notice'], [], ['Slicer URL']]
 	];
 	for (const [path, switches, fields, absent] of pages) {
 		await page.goto(path);
@@ -155,6 +156,34 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 		for (const name of switches) await expect(page.getByRole('switch', { name, exact: true }), `${path}: ${name}`).toBeVisible();
 		for (const label of fields) await expect(page.getByLabel(label, { exact: true }), `${path}: ${label}`).toBeVisible();
 		for (const label of absent) await expect(page.getByLabel(label, { exact: true }), `${path}: ${label}`).toHaveCount(0);
+		await expect(page.locator('main details'), path).toHaveCount(0);
+	}
+});
+
+test('Notifications lays out destinations and events flat, without accordions', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(page.getByText('Shared channels', { exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
+	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test('Notifications hides an empty Devices section', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	await page.request.patch('/api/features', { data: { key: 'notify_webpush', enabled: false } });
+	const emma = await (await browser.newContext()).newPage();
+	try {
+		await signIn(emma, 'emma');
+		await emma.goto('/settings/notifications');
+		await emma.waitForLoadState('networkidle');
+		await expect(emma.getByRole('heading', { name: 'Devices', exact: true })).toHaveCount(0);
+		await expect(emma.getByText('No devices get push notifications for you yet.')).toHaveCount(0);
+	} finally {
+		await emma.context().close();
+		await page.request.patch('/api/features', { data: { key: 'notify_webpush', enabled: true } }).catch(() => {});
 	}
 });
 
@@ -205,12 +234,24 @@ test('a risky feature asks before it is enabled', async ({ page }) => {
 	}
 });
 
+test('the Server page holds the env settings, update notice and setup helper', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/server');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Server', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Environment (.env)' })).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'New version notice', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Run setup again' })).toBeVisible();
+	await page.goto('/settings/features');
+	await expect(page.getByRole('button', { name: 'Run setup again' })).toHaveCount(0);
+});
+
 test.describe('settings pages that call the API', () => {
 	test.use({ serviceWorkers: 'block' });
 
 	test('a failed feature save says why', async ({ page }) => {
 		await signIn(page, 'boss');
-		await page.goto('/settings/features');
+		await page.goto('/settings/server');
 		await page.waitForLoadState('networkidle');
 		await page.route('**/api/features', (route) =>
 			route.request().method() === 'PATCH'
@@ -224,10 +265,32 @@ test.describe('settings pages that call the API', () => {
 		await expect(sw).toBeChecked({ checked: before });
 	});
 
-	test('Optional modules says when server settings cannot load', async ({ page }) => {
+	test('the login-off warning shows once on Camera & monitoring', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/security-status', (route) => route.fulfill({ json: { auth_enabled: false } }));
+		await page.goto('/settings/camera');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText(/Login is switched off/)).toHaveCount(1);
+	});
+
+	test('integration fields show where a value comes from', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/integrations', async (route) => {
+			const response = await route.fetch();
+			const data = await response.json();
+			const field = data.fields.find((f: { key: string }) => f.key === 'mqtt.url');
+			if (field) field.source = 'env';
+			await route.fulfill({ response, json: data });
+		});
+		await page.goto('/settings/mqtt');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('From .env', { exact: true })).toBeVisible();
+	});
+
+	test('Server says when environment settings cannot load', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.route('**/api/integrations', (route) => route.fulfill({ status: 500, json: { error: 'nope' } }));
-		await page.goto('/settings/features');
+		await page.goto('/settings/server');
 		await expect(page.getByText('Could not load server settings.')).toBeVisible();
 	});
 });
@@ -255,7 +318,7 @@ test('changing your password requires the current password', async ({ page }) =>
 	await page.getByLabel('Current password', { exact: true }).fill('wrong-password');
 	await page.getByLabel('New password', { exact: true }).fill('newsecret1');
 	await page.getByLabel('Confirm new password', { exact: true }).fill('newsecret1');
-	await page.getByRole('button', { name: 'Save password' }).click();
+	await page.getByRole('button', { name: 'Change password' }).click();
 	await expect(page.getByText('Current password is incorrect')).toBeVisible();
 	await page.goto('/settings/account');
 	await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
@@ -309,13 +372,25 @@ test.describe('at 360 px no control is cut off', () => {
 		expect(await cutOff(page)).toEqual([]);
 	});
 
-	test('on the integration pages and Optional modules', async ({ page }) => {
+	test('on the integration pages, Optional modules and Server', async ({ page }) => {
 		await signIn(page, 'boss');
-		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features']) {
+		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/server']) {
 			await page.goto(path);
 			await page.waitForLoadState('networkidle');
 			for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
 			expect(await cutOff(page), path).toEqual([]);
+		}
+	});
+
+	test('on Notifications event rows, the text keeps its width', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const desc = page.getByText('When a printer has been unreachable for a while, and when it comes back');
+		for (const width of [360, 390, 430]) {
+			await page.setViewportSize({ width, height: 800 });
+			const box = await desc.evaluate((el) => el.getBoundingClientRect().width);
+			expect(box, `${width} px`).toBeGreaterThan(200);
 		}
 	});
 
@@ -336,7 +411,7 @@ test.describe('at 360 px no control is cut off', () => {
 
 test('every switch in Settings has a name', async ({ page }) => {
 	await signIn(page, 'boss');
-	for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/printers', '/settings/buttons', '/settings/backup']) {
+	for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/server', '/settings/printers', '/settings/buttons', '/settings/backup']) {
 		await page.goto(path);
 		await page.waitForLoadState('networkidle');
 		for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));

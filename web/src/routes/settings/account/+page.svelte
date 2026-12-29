@@ -57,25 +57,32 @@
 
 <SettingsHeader title="Account" description="Your sign-in and sessions on this Spooler." />
 
-<div class="max-w-md space-y-6">
+<div class="max-w-2xl space-y-6">
 	<section class="space-y-2">
 		<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Password</h2>
-		<Card.Root>
-			<Card.Content>
-				<form class="space-y-4" onsubmit={save}>
+		<Card.Root class="gap-0 py-0">
+			<form onsubmit={save}>
+				<Card.Content class="space-y-4 py-4">
 					<div class="space-y-1.5"><Label for="current-pw">Current password</Label><Input id="current-pw" type="password" autocomplete="current-password" bind:value={current} /><p class="text-muted-foreground text-xs">Required to confirm it is you.</p></div>
-					<div class="space-y-1.5"><Label for="pw">New password</Label><Input id="pw" type="password" autocomplete="new-password" minlength={8} bind:value={pw} /><p class="text-muted-foreground text-xs">At least 8 characters.</p></div>
-					<div class="space-y-1.5"><Label for="pw2">Confirm new password</Label><Input id="pw2" type="password" autocomplete="new-password" bind:value={pw2} /></div>
-					<Button type="submit" disabled={saving}>Save password</Button>
-				</form>
-			</Card.Content>
+					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+						<div class="space-y-1.5"><Label for="pw">New password</Label><Input id="pw" type="password" autocomplete="new-password" minlength={8} bind:value={pw} /><p class="text-muted-foreground text-xs">At least 8 characters.</p></div>
+						<div class="space-y-1.5"><Label for="pw2">Confirm new password</Label><Input id="pw2" type="password" autocomplete="new-password" bind:value={pw2} /></div>
+					</div>
+				</Card.Content>
+				<Card.Footer class="border-t px-4 py-3">
+					<Button type="submit" size="sm" disabled={saving}>Change password</Button>
+				</Card.Footer>
+			</form>
 		</Card.Root>
 	</section>
 
 	<section class="space-y-2">
-		<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Signed in</h2>
-		<Card.Root>
-			<Card.Content class="flex items-center gap-3 text-sm">
+		<div class="flex items-baseline justify-between gap-3 px-1">
+			<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Signed in</h2>
+			{#if me?.sessions && me.sessions > 1}<span class="text-muted-foreground text-xs">{me.sessions} sessions</span>{/if}
+		</div>
+		<Card.Root class="gap-0 py-0">
+			<Card.Content class="flex items-center gap-3 py-3 text-sm">
 				{#if loadError}
 					<span class="text-danger">Could not load your sessions.</span>
 				{:else if !me}

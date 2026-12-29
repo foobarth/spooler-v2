@@ -12,11 +12,8 @@
 
 <div class="max-w-2xl space-y-6">
 	<section class="space-y-2">
-		<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Integration</h2>
-		<FeaturePanel keys={['mqtt_integration']} />
-	</section>
-	<section class="space-y-2">
 		<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Connection</h2>
+		<FeaturePanel keys={['mqtt_integration']} />
 		<IntegrationSettings groups={GROUPS} />
 	</section>
 </div>

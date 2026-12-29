@@ -27,13 +27,14 @@ describe('pills and badges use sentence case', () => {
 			'../../routes/settings/mqtt/+page.svelte',
 			'../../routes/settings/spoolman/+page.svelte',
 			'../../routes/settings/slicer/+page.svelte',
-			'../../routes/settings/camera/+page.svelte'
+			'../../routes/settings/camera/+page.svelte',
+			'../../routes/settings/server/+page.svelte'
 		];
 		const source = files.map((path) => read(path)).join('\n');
 		for (const old of [
 			'Badge variant="secondary">full access', 'Badge variant="secondary">built-in',
 			": 'none on'", ": 'power' : name(b.placement)", ": 'on' : 'off'",
-			": 'recording' : 'saved'", "from environment variable", "ui: 'custom'"
+			": 'recording' : 'saved'"
 		]) {
 			expect(source).not.toContain(old);
 		}
@@ -43,7 +44,5 @@ describe('pills and badges use sentence case', () => {
 		expect(source).toContain("'Power' : name(b.placement)");
 		expect(source).toContain("'On' : 'Off'");
 		expect(source).toContain("'Recording' : 'Saved'");
-		expect(source).toContain('From environment variable');
-		expect(source).toContain("ui: 'Custom'");
 	});
 });

@@ -1,6 +1,6 @@
 // The one definition of the Settings sections: used by the desktop sidebar,
 // the phone/tablet list, and the page-access guard.
-import { Archive, Bell, Camera, Code, Disc3, FileSearch, HardDrive, KeyRound, ListOrdered, Plug, Printer, Puzzle, Sun, ToggleLeft, Users, Zap } from '@lucide/svelte';
+import { Archive, Bell, Camera, Code, Disc3, FileSearch, HardDrive, KeyRound, ListOrdered, Plug, Printer, Puzzle, Server, Sun, ToggleLeft, Users, Zap } from '@lucide/svelte';
 
 export type SettingsGroupId = 'personal' | 'printers' | 'integrations' | 'access' | 'system';
 
@@ -20,7 +20,8 @@ export type SettingsPath =
 	| '/settings/features'
 	| '/settings/backup'
 	| '/settings/storage'
-	| '/settings/forensics';
+	| '/settings/forensics'
+	| '/settings/server';
 
 export type SettingsItem = {
 	id: string;
@@ -58,7 +59,8 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 	{ id: 'features', group: 'system', label: 'Optional modules', path: '/settings/features', icon: ToggleLeft, permission: 'settings.manage' },
 	{ id: 'backup', group: 'system', label: 'Backup', path: '/settings/backup', icon: Archive, permission: 'backup.manage', feature: 'backup' },
 	{ id: 'storage', group: 'system', label: 'Storage', path: '/settings/storage', icon: HardDrive, permission: 'maintenance' },
-	{ id: 'forensics', group: 'system', label: 'Forensics & diagnostics', path: '/settings/forensics', icon: FileSearch, permission: 'maintenance' }
+	{ id: 'forensics', group: 'system', label: 'Forensics & diagnostics', path: '/settings/forensics', icon: FileSearch, permission: 'maintenance' },
+	{ id: 'server', group: 'system', label: 'Server', path: '/settings/server', icon: Server, permission: 'settings.manage' }
 ];
 
 export function settingsGroupsFor(perms: readonly string[], featureOn: (key: string) => boolean): SettingsGroup[] {

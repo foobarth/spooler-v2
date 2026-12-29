@@ -15,7 +15,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Camera, ChevronRight, LoaderCircle } from '@lucide/svelte';
+	import { Camera, LoaderCircle } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
@@ -40,21 +40,21 @@
 	type FieldDraft = Record<string, string | boolean>;
 
 	const t = (name: string, label: string, def: number, max: number): Param => ({ name, label, def, min: 1, max });
-	const GROUPS: { key: string; title: string; sub: string; events: Ev[] }[] = [
-		{ key: 'progress', title: 'Print progress', sub: 'Started, complete, paused, layer checkpoint', events: [
+	const GROUPS: { key: string; title: string; events: Ev[] }[] = [
+		{ key: 'progress', title: 'Print progress', events: [
 			{ key: 'finished', label: 'Print complete', desc: 'When a print finishes or is cancelled', image: true },
 			{ key: 'layer', label: 'Layer checkpoint', desc: 'When a specific layer number is reached', image: true, param: { name: 'layer', label: 'Notify at layer', def: 1, min: 1, max: 100000 } },
 			{ key: 'started', label: 'Print started', desc: 'When a print begins', image: true },
 			{ key: 'paused', label: 'Print paused', desc: "When a print pauses, with the cause (pauses you start from Spooler aren't announced)", image: true }
 		] },
-		{ key: 'problems', title: 'Problems', sub: 'Errors, filament runout, possible failure, overheat, offline', events: [
+		{ key: 'problems', title: 'Problems', events: [
 			{ key: 'nozzle_printing', label: 'Nozzle overheat', desc: 'When the nozzle exceeds a temperature during printing', param: t('threshold', 'Temperature (°C)', 260, 400) },
 			{ key: 'error', label: 'Print error', desc: 'When the printer reports an error, with the cause and code when known -- during a print, or a standalone run (e.g. a failed bed levelling/calibration)', image: true },
 			{ key: 'filament_runout', label: 'Filament runout', desc: 'When the printer stops because filament ran out', image: true },
 			{ key: 'spaghetti', label: 'Possible print failure', desc: 'When the spaghetti detector thinks a print is failing (set up under Settings → Camera & monitoring)', image: true },
 			{ key: 'offline', label: 'Printer offline', desc: 'When a printer has been unreachable for a while, and when it comes back', param: { name: 'minutes', label: 'Minutes offline before notifying', def: 5, min: 1, max: 1440 } }
 		] },
-		{ key: 'status', title: 'Reminders and status', sub: 'Nozzle hot or cooled, bed cooled, spool low, firmware, service', events: [
+		{ key: 'status', title: 'Reminders and status', events: [
 			{ key: 'nozzle_idle', label: 'Nozzle still hot', desc: 'When the nozzle is above a set temperature while idle', param: t('threshold', 'Temperature (°C)', 50, 400) },
 			{ key: 'nozzle_cooled', label: 'Nozzle cooled down', desc: 'When the nozzle was hot while idle and has cooled below a set temperature — for power-off automations', param: t('threshold', 'Temperature (°C)', 50, 400) },
 			{ key: 'bed_cooled', label: 'Bed cooled down', desc: 'When the print bed has cooled below a set temperature — for power-off automations and safe part removal', param: t('threshold', 'Temperature (°C)', 40, 120) },
@@ -217,6 +217,10 @@
 		const on = evs.filter((e) => s[e.key]?.enabled).length;
 		return on ? `${on} of ${evs.length} on` : 'None on';
 	};
+	const allEvents = $derived(GROUPS.flatMap((g) => g.events.filter(allowed)));
+	const totalEvents = $derived(allEvents.length);
+	const totalOn = $derived(allEvents.filter((e) => s[e.key]?.enabled).length);
+	const myOn = $derived(devices.length + Object.values(myChans).filter((c) => c.enabled && c.configured).length);
 
 	async function setChannel(feature: string, enabled: boolean) {
 		const r = await fetch('/api/features', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: feature, enabled }) }).catch(() => null);
@@ -383,14 +387,17 @@
 	}
 </script>
 
-{#snippet channelField(id: string, f: NotificationChannelField, values: FieldDraft, onClear: (key: string) => void)}
-	<div class="space-y-1.5">
-		{#if f.type === 'bool'}
-			<div class="flex items-center justify-between gap-3">
+{#snippet channelField(id: string, f: NotificationChannelField, values: FieldDraft, onClear: (key: string) => void, single = false)}
+	{#if f.type === 'bool'}
+		<div class="flex items-center justify-between gap-4 sm:col-span-2">
+			<div class="min-w-0 flex-1">
 				<Label for={id} class="font-normal">{f.label}</Label>
-				<Switch id={id} checked={!!values[f.key]} onCheckedChange={(v) => (values[f.key] = v)} />
+				{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}
 			</div>
-		{:else}
+			<Switch id={id} checked={!!values[f.key]} onCheckedChange={(v) => (values[f.key] = v)} />
+		</div>
+	{:else}
+		<div class="space-y-1.5 {single ? 'sm:col-span-2' : ''}">
 			<Label for={id} class="font-normal">{f.label}{f.required ? ' *' : ''}</Label>
 			<div class="flex gap-2">
 				{#if f.type === 'choice'}
@@ -402,7 +409,7 @@
 						</Select.Content>
 					</Select.Root>
 				{:else}
-					<Input {id} autocomplete="off"
+					<Input {id} autocomplete="off" class="min-w-0 flex-1"
 						type={isSecretField(f) ? 'password' : f.type === 'int' || f.type === 'float' ? 'number' : f.type === 'url' ? 'url' : 'text'}
 						min={f.min ?? undefined} max={f.max ?? undefined} step={f.type === 'float' ? 'any' : undefined}
 						placeholder={isSecretField(f) ? (f.set ? '•••• (leave blank to keep)' : 'Not set') : (f.placeholder || '')}
@@ -414,9 +421,9 @@
 			</div>
 			{#if isSecretField(f) && f.error}<p class="text-danger text-xs">{f.error}</p>{/if}
 			{#if f.fallback_shared && f.fallback_set}<p class="text-muted-foreground text-xs">Blank uses the shared setting.</p>{/if}
-		{/if}
-		{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}
-	</div>
+			{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}
+		</div>
+	{/if}
 {/snippet}
 
 <SettingsHeader title="Notifications" description={admin ? 'Where notifications go, and which events send one.' : 'Which events reach your own devices and channels.'} />
@@ -424,231 +431,244 @@
 {#if loading}
 	<p class="text-muted-foreground flex items-center gap-2 text-sm"><LoaderCircle class="size-4 animate-spin" />Loading…</p>
 {:else}
-	<div class="max-w-2xl space-y-3">
+	<div class="max-w-2xl space-y-6">
 		<FeaturePanel keys={['notifications']} />
-		{#if live.enabled('notify_webpush') || devices.length}
+
+		{#if admin}
 			<section class="space-y-2">
-				<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Browser push devices</h2>
-				<Card.Root class="gap-0 py-0">
-					{#if devices.length}
-						<div class="divide-y">
-							{#each devices as dev (dev.id)}
-								<div class="flex items-center gap-3 px-4 py-3 text-sm">
+				<div class="flex items-baseline justify-between gap-3 px-1">
+					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Shared channels</h2>
+					<span class="text-muted-foreground text-xs">{sharedOn ? `${sharedOn} on` : 'None on'}</span>
+				</div>
+				<p class="text-muted-foreground px-1 text-xs">Used for Spooler's own notifications. Each keeps its own connection settings.</p>
+				<div class="space-y-3">
+					{#each CORE_CHANNELS as c (c.key)}
+						{@const f = feat[c.feature]}
+						{@const meta = c.key === 'mqtt' ? coreMqtt : channels.find((x) => x.core && x.key === c.key)}
+						{#if f}
+							<Card.Root class="gap-0 py-0">
+								<div class="flex items-center gap-3 px-4 py-3">
 									<div class="min-w-0 flex-1">
-										<div class="font-medium">{dev.name}{dev.id === thisDevice ? ' · this device' : ''}</div>
-										{#if dev.added}<div class="text-muted-foreground text-xs">Added {addedDate(dev.added)}</div>{/if}
+										<div class="flex flex-wrap items-center gap-2">
+											<span class="text-sm font-medium">{c.title}</span>
+											{#if f.missing}<span class="text-warning text-xs">Not set up</span>
+											{:else if f.enabled}<span class="text-xs {meta?.active ?? f.enabled ? 'text-success' : 'text-muted-foreground'}">{meta?.active ?? f.enabled ? 'On' : 'Off'}</span>
+											{:else}<span class="text-muted-foreground text-xs">Off</span>{/if}
+										</div>
+										<p class="text-muted-foreground text-xs">{c.help}</p>
 									</div>
-									<Button size="sm" variant="secondary" onclick={() => removeDevice(dev)}>Remove</Button>
+									<Switch checked={f.enabled} disabled={f.locked} aria-label="{c.title} on" onCheckedChange={(v) => setChannel(c.feature, v)} />
 								</div>
-							{/each}
+								{#if c.key === 'mqtt' && mqttFields.length}
+									<div class="grid grid-cols-1 gap-x-4 gap-y-3 border-t px-4 py-4 sm:grid-cols-2">
+										{#each mqttFields as fl (fl.key)}
+											{#if fl.type === 'bool'}
+												<div class="flex items-center justify-between gap-4 sm:col-span-2">
+													<div class="min-w-0 flex-1">
+														<Label for="f-{fl.key}" class="font-normal">{fl.label}</Label>
+														{#if fl.locked}<div class="text-warning text-xs">Locked by server configuration</div>{/if}
+													</div>
+													<Switch id="f-{fl.key}" checked={!!mqttDraft[fl.key]} disabled={fl.locked} onCheckedChange={(v) => (mqttDraft[fl.key] = v)} />
+												</div>
+											{:else}
+												<div class="space-y-1.5">
+													<Label for="f-{fl.key}" class="font-normal">{fl.label}</Label>
+													<Input id="f-{fl.key}" class="min-w-0"
+														type={fl.type === 'secret' ? 'password' : fl.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={fl.locked}
+														placeholder={fl.type === 'secret' ? (fl.set ? '•••• (leave blank to keep)' : 'Not set') : ''}
+														value={mqttDraft[fl.key] as string} oninput={(e) => (mqttDraft[fl.key] = e.currentTarget.value)} />
+													{#if fl.locked}<span class="text-warning text-xs">Locked by server configuration</span>{/if}
+												</div>
+											{/if}
+										{/each}
+									</div>
+								{/if}
+								<div class="flex flex-wrap items-center gap-3 border-t px-4 py-3">
+									<Button size="sm" variant="secondary" disabled={testing === c.key} onclick={() => testChannel(c.key)}>{testing === c.key ? 'Sending…' : 'Send test'}</Button>
+									{#if tests[c.key]}<span class="text-xs {tests[c.key]?.ok ? 'text-success' : 'text-danger'}">{tests[c.key]?.message}</span>{/if}
+								</div>
+							</Card.Root>
+						{/if}
+					{/each}
+
+					{#each pluginCards as ch (ch.key)}
+						{@const values = channelDrafts[ch.key] ?? {}}
+						{@const visible = visibleChannelFields(ch.fields ?? [], values)}
+						<Card.Root class="gap-0 py-0">
+							<div class="flex items-center gap-3 px-4 py-3">
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="text-sm font-medium">{ch.label}</span>
+										<span class="text-xs {channelDisplayState(ch) === 'unconfigured' ? 'text-warning' : 'text-muted-foreground'}">{channelStatusLabel(ch)}</span>
+									</div>
+									{#if ch.help}<p class="text-muted-foreground text-xs">{ch.help}</p>{/if}
+								</div>
+							</div>
+							<div class="grid grid-cols-1 gap-x-4 gap-y-3 border-t px-4 py-4 sm:grid-cols-2">
+								{#each visible as f (f.key)}
+									{@render channelField(`pl-${ch.key}-${f.key}`, f, values, (key) => clearSharedSecret(ch.key, key), visible.length === 1)}
+								{/each}
+							</div>
+							<div class="flex flex-wrap items-center gap-3 border-t px-4 py-3">
+								<Button size="sm" variant="secondary" disabled={testing === ch.key} onclick={() => testChannel(ch.key)}>{testing === ch.key ? 'Sending…' : 'Send test'}</Button>
+								{#if tests[ch.key]}<span class="text-xs {tests[ch.key]?.ok ? 'text-success' : 'text-danger'}">{tests[ch.key]?.message}</span>{/if}
+							</div>
+						</Card.Root>
+					{/each}
+
+					{#if !pluginCards.length && disabledPlugins.length}
+						<p class="text-muted-foreground px-1 text-xs">No notification channel plugins are enabled. Enable ntfy, Telegram, Discord, Mattermost, Webhook or another transport under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
+					{/if}
+				</div>
+			</section>
+		{/if}
+
+		{#if ownChannels || live.enabled('notify_webpush') || devices.length}
+			<section class="space-y-2">
+			<div class="flex items-baseline justify-between gap-3 px-1">
+				<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">{ownChannels ? 'My destinations' : 'Devices'}</h2>
+				<span class="text-muted-foreground text-xs">{myOn ? `${myOn} on` : 'None on'}</span>
+			</div>
+			{#if live.enabled('notify_webpush') || devices.length}
+				<Card.Root class="gap-0 divide-y py-0">
+					{#each devices as dev (dev.id)}
+						<div class="flex items-center gap-3 px-4 py-3 text-sm">
+							<div class="min-w-0 flex-1">
+								<div class="font-medium">{dev.name}{dev.id === thisDevice ? ' · this device' : ''}</div>
+								{#if dev.added}<div class="text-muted-foreground text-xs">Added {addedDate(dev.added)}</div>{/if}
+							</div>
+							<Button size="sm" variant="secondary" onclick={() => removeDevice(dev)}>Remove</Button>
 						</div>
 					{:else}
 						<p class="text-muted-foreground px-4 py-3 text-sm">No devices get push notifications for you yet.</p>
-					{/if}
+					{/each}
 				</Card.Root>
-			</section>
-		{/if}
-		{#if admin}
-			<Card.Root class="gap-0 py-0">
-				<details class="group/g">
-					<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-						<div class="flex-1"><div class="font-medium">Shared channels</div><div class="text-muted-foreground text-xs">Browser push, MQTT and enabled channel plugins</div></div>
-						<Badge variant="secondary">{sharedOn ? `${sharedOn} on` : 'None on'}</Badge>
-						<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/g:rotate-90" />
-					</summary>
-					<div class="divide-y border-t">
-						{#each CORE_CHANNELS as c (c.key)}
-							{@const f = feat[c.feature]}
-							{@const meta = c.key === 'mqtt' ? coreMqtt : channels.find((x) => x.core && x.key === c.key)}
-							{#if f}
-								<details class="group/c">
-									<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
-										<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
-										<span class="flex-1 text-sm font-medium">{c.title}</span>
-										<span class="text-xs {f.missing ? 'text-warning' : 'text-muted-foreground'}">{f.missing ? 'Not set up' : f.enabled ? (meta?.active ?? f.enabled ? 'On' : 'Off') : 'Off'}</span>
-										<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-										<span onclick={(e) => e.stopPropagation()}><Switch checked={f.enabled} disabled={f.locked} aria-label="{c.title} on" onCheckedChange={(v) => setChannel(c.feature, v)} /></span>
-									</summary>
-									<div class="space-y-3 px-4 pb-4 pl-11">
-										<p class="text-muted-foreground text-xs">{c.help}</p>
-										{#if c.key === 'mqtt'}
-											{#each mqttFields as fl (fl.key)}
-												{#if fl.type === 'bool'}
-													<div class="flex items-center justify-between gap-3"><Label for="f-{fl.key}" class="font-normal">{fl.label}</Label><Switch id="f-{fl.key}" checked={!!mqttDraft[fl.key]} disabled={fl.locked} onCheckedChange={(v) => (mqttDraft[fl.key] = v)} /></div>
-												{:else}
-													<div class="space-y-1.5">
-														<Label for="f-{fl.key}" class="font-normal">{fl.label}</Label>
-														<div class="flex gap-2">
-															<Input id="f-{fl.key}" type={fl.type === 'secret' ? 'password' : fl.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={fl.locked}
-																placeholder={fl.type === 'secret' ? (fl.set ? '•••• (leave blank to keep)' : 'Not set') : ''}
-																value={mqttDraft[fl.key] as string} oninput={(e) => (mqttDraft[fl.key] = e.currentTarget.value)} />
-														</div>
-													</div>
-												{/if}
-											{/each}
-										{/if}
-										<div class="flex items-center gap-3">
-											<Button size="sm" variant="secondary" disabled={testing === c.key} onclick={() => testChannel(c.key)}>{testing === c.key ? 'Sending…' : 'Send test'}</Button>
-											{#if tests[c.key]}<span class="text-xs {tests[c.key]?.ok ? 'text-success' : 'text-danger'}">{tests[c.key]?.message}</span>{/if}
-										</div>
+			{/if}
+
+			{#if ownChannels && Object.keys(myChans).length}
+				<div class="space-y-3">
+					{#each Object.entries(myChans) as [key, ch] (key)}
+						{@const values = myDrafts[key] ?? {}}
+						{@const visible = visibleChannelFields((ch.fields ?? []) as unknown as NotificationChannelField[], values)}
+						<Card.Root class="gap-0 py-0">
+							<div class="flex items-center gap-3 px-4 py-3">
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="text-sm font-medium">{ch.label || key}</span>
+										<span class="text-xs {channelDisplayState(ch) === 'unconfigured' ? 'text-warning' : 'text-muted-foreground'}">{channelStatusLabel(ch)}</span>
 									</div>
-								</details>
-							{/if}
-						{/each}
-
-						{#each pluginCards as ch (ch.key)}
-							{@const values = channelDrafts[ch.key] ?? {}}
-							{@const visible = visibleChannelFields(ch.fields ?? [], values)}
-							<details class="group/c">
-								<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
-									<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
-									<span class="flex-1 text-sm font-medium">{ch.label}</span>
-									<span class="text-xs {channelDisplayState(ch) === 'unconfigured' ? 'text-warning' : 'text-muted-foreground'}">{channelStatusLabel(ch)}</span>
-								</summary>
-								<div class="space-y-3 px-4 pb-4 pl-11">
-									{#if ch.help}<p class="text-muted-foreground text-xs">{ch.help}</p>{/if}
-									{#each visible as f (f.key)}
-										{@render channelField(`pl-${ch.key}-${f.key}`, f, values, (key) => clearSharedSecret(ch.key, key))}
-									{/each}
-									<div class="flex items-center gap-3">
-										<Button size="sm" variant="secondary" disabled={testing === ch.key} onclick={() => testChannel(ch.key)}>{testing === ch.key ? 'Sending…' : 'Send test'}</Button>
-										{#if tests[ch.key]}<span class="text-xs {tests[ch.key]?.ok ? 'text-success' : 'text-danger'}">{tests[ch.key]?.message}</span>{/if}
-									</div>
-								</div>
-							</details>
-						{/each}
-
-						{#if !pluginCards.length && disabledPlugins.length}
-							<div class="space-y-1 px-4 py-3 text-xs">
-								<p class="text-muted-foreground">No notification channel plugins are enabled. Enable ntfy, Telegram, Discord, Mattermost, webhook or a third-party channel plugin under <a class="underline" href={resolve('/settings/plugins')}>Settings → Plugins</a>.</p>
-							</div>
-						{/if}
-					</div>
-				</details>
-			</Card.Root>
-		{/if}
-
-		{#if ownChannels && Object.keys(myChans).length}
-			{@const on = Object.values(myChans).filter((c) => c.enabled && c.configured).length}
-			<Card.Root class="gap-0 py-0">
-				<details class="group/g">
-					<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-						<div class="flex-1"><div class="font-medium">My channels</div><div class="text-muted-foreground text-xs">Your own notification destinations</div></div>
-						<Badge variant="secondary">{on ? `${on} on` : 'None on'}</Badge>
-						<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/g:rotate-90" />
-					</summary>
-					<div class="divide-y border-t">
-						{#each Object.entries(myChans) as [key, ch] (key)}
-							{@const values = myDrafts[key] ?? {}}
-							{@const visible = visibleChannelFields((ch.fields ?? []) as unknown as NotificationChannelField[], values)}
-							<details class="group/c">
-								<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 px-4 py-3">
-									<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/c:rotate-90" />
-									<span class="flex-1 text-sm font-medium">{ch.label || key}</span>
-									<span class="text-xs {channelDisplayState(ch) === 'unconfigured' ? 'text-warning' : 'text-muted-foreground'}">{channelStatusLabel(ch)}</span>
-									<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-									<span onclick={(e) => e.stopPropagation()}><Switch bind:checked={myChans[key].enabled} aria-label="My {ch.label || key} on" /></span>
-								</summary>
-								<div class="space-y-3 px-4 pb-4 pl-11">
 									{#if ch.user_help || ch.help}<p class="text-muted-foreground text-xs">{ch.user_help || ch.help}</p>{/if}
-									{#each visible as f (f.key)}
-										{@render channelField(`my-${key}-${f.key}`, f, values, (field) => clearMine(key, field))}
-									{/each}
-									<Button size="sm" variant="secondary" disabled={testing === 'my-' + key} onclick={() => testMine(key)}>{testing === 'my-' + key ? 'Sending…' : 'Send test'}</Button>
 								</div>
-							</details>
-						{/each}
-					</div>
-				</details>
-			</Card.Root>
-		{:else if ownChannels}
-			<p class="text-muted-foreground px-1 text-xs">No channel plugins are enabled for your own channels yet. Ask an admin to enable one under Settings → Plugins.</p>
+								<Switch bind:checked={myChans[key].enabled} aria-label="My {ch.label || key} on" />
+							</div>
+							{#if visible.length}
+								<div class="grid grid-cols-1 gap-x-4 gap-y-3 border-t px-4 py-4 sm:grid-cols-2">
+									{#each visible as f (f.key)}
+										{@render channelField(`my-${key}-${f.key}`, f, values, (field) => clearMine(key, field), visible.length === 1)}
+									{/each}
+								</div>
+							{/if}
+							<div class="flex flex-wrap items-center gap-3 border-t px-4 py-3">
+								<Button size="sm" variant="secondary" disabled={testing === 'my-' + key} onclick={() => testMine(key)}>{testing === 'my-' + key ? 'Sending…' : 'Send test'}</Button>
+							</div>
+						</Card.Root>
+					{/each}
+				</div>
+			{:else if ownChannels}
+				<p class="text-muted-foreground px-1 text-xs">No channel plugins are enabled for your own channels yet. Ask an admin to enable one under Settings → Plugins.</p>
+			{/if}
+			</section>
 		{/if}
 
 		{#if pluginNotifications.length}
-			<Card.Root class="gap-0 py-0">
-				<details class="group/g" open>
-					<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-						<div class="flex-1"><div class="font-medium">Plugins</div><div class="text-muted-foreground text-xs">{admin ? 'Plugin notifications, consent and their events' : 'Events from installed plugins'}</div></div>
-						<Badge variant="secondary">{consentCount ? `${consentCount} on` : 'None on'}</Badge>
-						<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/g:rotate-90" />
-					</summary>
-					<div class="divide-y border-t">
-						{#if admin}
-							<div class="space-y-2 px-4 py-3">
-								<p class="text-muted-foreground text-xs">Plugins ask Spooler to notify people; consent is off by default. Enabling a plugin seeds its templates as events (on), which you can switch off below or people can change for their own devices. Plugin notifications may include a camera picture or an attached image.</p>
-								<div class="flex flex-wrap items-center gap-2">
-									<Label for="plugin-ceiling" class="text-xs font-normal">Maximum per plugin per hour</Label>
-									<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" value={ceiling} oninput={(e) => (ceiling = e.currentTarget.value)} />
-									<span class="text-muted-foreground text-xs">default 60</span>
-								</div>
+			<section class="space-y-2">
+				<div class="flex items-baseline justify-between gap-3 px-1">
+					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Plugins</h2>
+					<span class="text-muted-foreground text-xs">{consentCount ? `${consentCount} on` : 'None on'}</span>
+				</div>
+				<p class="text-muted-foreground px-1 text-xs">{admin ? 'Plugins ask Spooler to notify people; consent is off by default. Enabling a plugin seeds its templates as events (on), which you can switch off below or people can change for their own devices.' : 'Events from installed plugins.'}</p>
+				{#if admin}
+					<Card.Root class="gap-0 py-0">
+						<div class="flex flex-wrap items-center gap-3 px-4 py-3">
+							<div class="min-w-0 flex-1">
+								<Label for="plugin-ceiling" class="text-sm font-medium">Maximum per plugin per hour</Label>
+								<div class="text-muted-foreground text-xs">Caps notifications from any one plugin. Default 60.</div>
 							</div>
-						{/if}
-						{#each pluginNotifications as p (p.id)}
-							<div class="space-y-3 px-4 py-3">
-								<div class="flex flex-wrap items-center gap-3">
-									<div class="min-w-0 flex-1">
-										<div class="text-sm font-medium break-words">{p.name} <span class="text-muted-foreground text-xs font-normal">{p.version}</span></div>
-										<div class="text-muted-foreground text-xs">At most {p.burst} at once, {p.per_hour} per hour · pictures may be attached</div>
-										{#if p.over_ceiling}<div class="text-warning text-xs">Above the admin limit of {p.ceiling}/h — notifications are muted until the ceiling is raised.</div>{/if}
-									</div>
-									{#if admin}
-										<Switch checked={p.consent} aria-label="{p.name} notifications on" onCheckedChange={(v) => setConsent(p, v)} />
-									{:else if !p.consent}
-										<Badge variant="secondary">Not enabled by an admin</Badge>
-									{/if}
+							<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" value={ceiling} oninput={(e) => (ceiling = e.currentTarget.value)} />
+						</div>
+					</Card.Root>
+				{/if}
+				<div class="space-y-3">
+					{#each pluginNotifications as p (p.id)}
+						<Card.Root class="gap-0 py-0">
+							<div class="flex flex-wrap items-center gap-3 px-4 py-3">
+								<div class="min-w-0 flex-1">
+									<div class="text-sm font-medium break-words">{p.name} <span class="text-muted-foreground text-xs font-normal">{p.version}</span></div>
+									<div class="text-muted-foreground text-xs">At most {p.burst} at once, {p.per_hour} per hour · pictures may be attached</div>
+									{#if p.over_ceiling}<div class="text-warning text-xs">Above the admin limit of {p.ceiling}/h — notifications are muted until the ceiling is raised.</div>{/if}
 								</div>
-								{#each p.templates as t (t.event)}
-									<div class="flex items-start gap-4 pl-1">
-										<div class="min-w-0 flex-1">
-											<div class="text-sm">{t.label}</div>
-											{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
+								{#if admin}
+									<Switch checked={p.consent} aria-label="{p.name} notifications on" onCheckedChange={(v) => setConsent(p, v)} />
+								{:else if !p.consent}
+									<Badge variant="secondary">Not enabled by an admin</Badge>
+								{/if}
+							</div>
+							{#if p.templates.length}
+								<div class="divide-y border-t">
+									{#each p.templates as t (t.event)}
+										<div class="flex items-center gap-4 px-4 py-2.5">
+											<div class="min-w-0 flex-1">
+												<div class="text-sm">{t.label}</div>
+												{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
+											</div>
+											<Switch bind:checked={t.enabled} aria-label={t.label} />
 										</div>
-										<Switch bind:checked={t.enabled} aria-label={t.label} />
-									</div>
-								{/each}
-							</div>
-						{/each}
-					</div>
-				</details>
-			</Card.Root>
+									{/each}
+								</div>
+							{/if}
+						</Card.Root>
+					{/each}
+				</div>
+			</section>
 		{/if}
 
-		{#each GROUPS as g (g.key)}
-			<Card.Root class="gap-0 py-0">
-				<details class="group/g">
-					<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-						<div class="flex-1"><div class="font-medium">{g.title}</div><div class="text-muted-foreground text-xs">{g.sub}</div></div>
-						<Badge variant="secondary">{onCount(g)}</Badge>
-						<ChevronRight class="text-muted-foreground size-4 transition-transform group-open/g:rotate-90" />
-					</summary>
-					<div class="divide-y border-t">
+		<section class="space-y-4">
+			<div class="flex items-baseline justify-between gap-3 px-1">
+				<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Events</h2>
+				<span class="text-muted-foreground text-xs">{totalOn} of {totalEvents} on</span>
+			</div>
+			{#each GROUPS as g (g.key)}
+				<div class="space-y-1.5">
+					<div class="flex items-baseline justify-between gap-3 px-1">
+						<h3 class="text-sm font-semibold">{g.title}</h3>
+						<span class="text-muted-foreground text-xs">{onCount(g)}</span>
+					</div>
+					<Card.Root class="gap-0 divide-y py-0">
 						{#each g.events.filter(allowed) as e (e.key)}
 							{#if s[e.key]}
-								<div class="space-y-2 px-4 py-3">
-									<div class="flex items-center gap-4">
-										<div class="min-w-0 flex-1"><div class="text-sm font-medium">{e.label}</div><div class="text-muted-foreground text-xs">{e.desc}</div></div>
+								<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-2">
+									<div class="min-w-0 flex-1">
+										<div class="text-sm font-medium">{e.label}</div>
+										<div class="text-muted-foreground text-xs">{e.desc}</div>
+									</div>
+									<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+										{#if admin && e.param}
+											<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
+												<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
+													oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
+										{/if}
+										{#if admin && e.image}
+											<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
+										{/if}
 										<Switch bind:checked={s[e.key].enabled} aria-label={e.label} />
 									</div>
-									{#if admin && s[e.key].enabled && (e.param || e.image)}
-										<div class="flex flex-wrap items-center gap-4 pl-1">
-											{#if e.param}
-												<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
-													<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
-														oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
-											{/if}
-											{#if e.image}
-												<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
-											{/if}
-										</div>
-									{/if}
 								</div>
 							{/if}
 						{/each}
-					</div>
-				</details>
-			</Card.Root>
-		{/each}
+					</Card.Root>
+				</div>
+			{/each}
+		</section>
 
 		<p class="text-muted-foreground px-1 text-xs">
 			{admin ? 'Events are sent to the shared channels above, and to your own devices and channels.' : 'These choices are for your own devices and channels. Thresholds and the shared channels are set by an admin. You only hear about printers you have access to.'}

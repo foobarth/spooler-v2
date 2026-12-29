@@ -57,7 +57,7 @@ This starts only the `ml_api` service, not the whole Obico server. To require an
 ### 2. Set it up in Spooler
 
 1. Under **Settings → Camera & monitoring**, switch on **Spaghetti detection**.
-2. Under **Settings → Camera & monitoring → Spaghetti detection (Obico)**, fill in:
+2. Under **Settings → Camera & monitoring → Failure detection**, fill in:
    - **Detector address**, for example `http://192.0.2.10:3333`.
    - **Detector access token**, only if you set `ML_API_TOKEN`.
    - **Spooler's address as the detector sees it**, for example `http://192.0.2.10:8080`. The detector fetches each picture from Spooler itself, so this must be an address its container can reach. Don't use `localhost` unless both run in the same network namespace.

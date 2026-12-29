@@ -60,9 +60,9 @@ With several users, each person chooses their own events under **Settings → No
 
 - **Browser push** goes only to that person's own devices, and only about printers they may see.
 - The **shared channels** are set up by someone allowed to change settings. They send the events chosen there.
-- People with the permission to set up their own channels also get **My channels**: their own destinations for each enabled channel plugin. A field marked as falling back to the shared setting (for example the Telegram bot token) only needs a personal value to override the shared one.
+- People with the permission to set up their own channels also get **My destinations**: their own destinations for each enabled channel plugin. A field marked as falling back to the shared setting (for example the Telegram bot token) only needs a personal value to override the shared one.
 
-Under **Settings → Notifications**, **Browser push devices** lists the devices that get push notifications for you, each with **Remove**.
+Under **Settings → Notifications**, **My destinations** (or **Devices** for people without own channels) lists the browser devices that get push notifications for you, each with **Remove**.
 
 ## Plugins
 

@@ -12,7 +12,7 @@ describe('settingsGroupsFor', () => {
 		expect(groups.find((g) => g.title === 'Personal')?.items.map((i) => i.label)).toEqual(['Account', 'Appearance', 'Notifications']);
 		expect(groups.find((g) => g.title === 'Printers')?.items.map((i) => i.label)).toEqual(['Printers', 'Buttons']);
 		expect(groups.find((g) => g.title === 'Integrations')?.items.map((i) => i.label)).toEqual(['MQTT', 'Spoolman', 'Slicer & print requests', 'Camera & monitoring']);
-		expect(groups.find((g) => g.title === 'System')?.items.map((i) => i.label)).toEqual(['Plugins', 'Optional modules', 'Backup', 'Storage', 'Forensics & diagnostics']);
+		expect(groups.find((g) => g.title === 'System')?.items.map((i) => i.label)).toEqual(['Plugins', 'Optional modules', 'Backup', 'Storage', 'Forensics & diagnostics', 'Server']);
 	});
 
 	it('hides admin sections from a family user', () => {

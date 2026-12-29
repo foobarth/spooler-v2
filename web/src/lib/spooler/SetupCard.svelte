@@ -58,7 +58,7 @@
 		saving = true;
 		try {
 			status = await setOnboardingDone(true);
-			toast.success(how === 'done' ? 'Setup finished' : 'Setup hidden. Settings → Run setup again brings it back.');
+			toast.success(how === 'done' ? 'Setup finished' : 'Setup hidden. Settings → Server → Run setup again brings it back.');
 		} catch (e) {
 			toast.error((e as Error).message);
 		} finally {

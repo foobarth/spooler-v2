@@ -11,6 +11,7 @@ describe('settingsNeeds', () => {
 		expect(settingsNeeds('/settings/slicer')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/camera')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/features')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/server')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/buttons')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/forensics')).toBe('maintenance');
 		expect(settingsNeeds('/settings/storage')).toBe('maintenance');

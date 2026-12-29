@@ -1,16 +1,14 @@
 <script lang="ts">
-	// Editable config fields for a set of integration groups, where each value
-	// comes from, Test connection, Clear and Save. Used by the MQTT, Spoolman,
-	// Slicer and Camera settings pages.
+	// Editable config fields for an integration group: a flat card with compact
+	// two-column fields, switch rows, Test connection and Save in its footer.
 	import { onMount } from 'svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { toast } from 'svelte-sonner';
-	import { ChevronRight, LoaderCircle } from '@lucide/svelte';
+	import { LoaderCircle } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { loadFilamentMeta } from './filament-meta.js';
 	import type { IntegrationGroup } from './integration-groups';
@@ -18,13 +16,14 @@
 
 	let { groups }: { groups: IntegrationGroup[] } = $props();
 
-	const SOURCE: Record<string, string> = { env: 'From environment variable', ui: 'Custom', default: 'Default' };
+	const SOURCE: Record<string, string> = { env: 'From .env', ui: 'Set in Spooler' };
+	const sourceLabel = (f: Field) => SOURCE[f.source ?? ''] ?? '';
 
 	let fields = $state<Field[]>([]);
 	let tests = $state<Record<string, Test>>({});
 	let draft = $state<Record<string, string | number | boolean>>({});
 	let loaded = $state(false);
-	let saving = $state(false);
+	let saving = $state<string | null>(null);
 	let testing = $state<string | null>(null);
 
 	// keep: what has been typed survives a reload (after Remove), instead of resetting to the saved values.
@@ -91,13 +90,13 @@
 		await live.loadFeatures();
 		toast('Cleared');
 	}
-	async function save() {
-		saving = true;
-		// Every field on the page; a blank secret means "unchanged" on the server.
-		const values = Object.fromEntries(fields.filter((f) => groups.some((g) => f.key.startsWith(g.prefix)) && !f.locked).map((f) => [f.key, draft[f.key]]));
+	async function save(g: IntegrationGroup) {
+		saving = g.prefix;
+		// This card's fields only; a blank secret means "unchanged" on the server.
+		const values = Object.fromEntries(fields.filter((f) => f.key.startsWith(g.prefix) && !f.locked).map((f) => [f.key, draft[f.key]]));
 		const r = await fetch('/api/integrations', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) }).catch(() => null);
 		const d = await r?.json().catch(() => ({}));
-		saving = false;
+		saving = null;
 		if (!r?.ok) return toast.error(d?.error || 'Could not save');
 		toast('Saved');
 		await Promise.all([load(), live.loadFeatures()]);
@@ -112,59 +111,64 @@
 			{@const gf = fields.filter((f) => f.key.startsWith(g.prefix))}
 			{#if gf.length}
 				<Card.Root class="gap-0 py-0">
-					<details class="group" open>
-						<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
-							<span class="flex-1 font-medium">{g.title}</span>
-							{#if g.test && tests[g.test]}<span class="text-xs {tests[g.test]?.ok ? 'text-success' : 'text-danger'}">{tests[g.test]?.ok ? 'Connected' : 'Failed'}</span>{/if}
-							<ChevronRight class="text-muted-foreground size-4 transition-transform group-open:rotate-90" />
-						</summary>
-						<div class="space-y-4 border-t px-4 py-4">
-							{#if g.help}<p class="text-muted-foreground text-xs">{g.help}</p>{/if}
-							{#each gf as f (f.key)}
-								<div class="space-y-1.5">
-									{#if f.type === 'bool'}
-										<div class="flex items-center justify-between gap-3"><Label for="i-{f.key}" class="font-normal">{f.label}</Label><Switch id="i-{f.key}" checked={!!draft[f.key]} disabled={f.locked} onCheckedChange={(v) => (draft[f.key] = v)} /></div>
-									{:else}
-										<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
-										<div class="flex gap-2">
-											<Input id="i-{f.key}" type={f.type === 'secret' ? 'password' : f.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={f.locked}
-												placeholder={f.type === 'secret' ? (f.set ? '•••• (leave blank to keep)' : 'Not set') : ''}
-												value={draft[f.key] as string} oninput={(e) => (draft[f.key] = e.currentTarget.value)} />
-											{#if f.type === 'secret' && f.set}<Button size="sm" variant="secondary" onclick={() => clear(f.key)}>Remove</Button>{/if}
+					{#if g.help}
+						<Card.Header class="px-4 pt-3 pb-0">
+							<p class="text-muted-foreground text-xs leading-relaxed">{g.help}</p>
+						</Card.Header>
+					{/if}
+					<Card.Content class="grid grid-cols-1 gap-x-4 gap-y-3 px-4 py-4 sm:grid-cols-2">
+						{#each gf as f (f.key)}
+							{#if f.type === 'bool'}
+								<div class="flex items-center justify-between gap-4 sm:col-span-2">
+									<div class="min-w-0 flex-1">
+										<div class="flex flex-wrap items-baseline gap-x-2">
+											<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
+											{#if sourceLabel(f)}<span class="text-muted-foreground text-3xs">{sourceLabel(f)}</span>{/if}
 										</div>
-									{/if}
-									<div class="flex flex-wrap items-center gap-2">
-										<Badge variant="outline" class="text-3xs">{SOURCE[f.source ?? 'default'] ?? 'Default'}</Badge>
-										{#if f.locked}<span class="text-xs text-warning">Locked by server configuration</span>{/if}
+										{#if f.locked}<div class="text-warning mt-0.5 text-xs">Locked by server configuration</div>{/if}
 									</div>
+									<Switch id="i-{f.key}" checked={!!draft[f.key]} disabled={f.locked} onCheckedChange={(v) => (draft[f.key] = v)} />
 								</div>
-							{/each}
-							{#if g.test}
-								<div class="flex flex-wrap items-center gap-3">
-									<Button size="sm" variant="secondary" disabled={testing === g.test} onclick={() => test(g.test!)}>{testing === g.test ? 'Testing…' : 'Test connection'}</Button>
-									{#if tests[g.test]}<span class="text-xs {tests[g.test]?.ok ? 'text-success' : 'text-danger'}">{tests[g.test]?.message}</span>{/if}
+							{:else}
+								<div class="space-y-1.5 {f.type === 'path' ? 'sm:col-span-2' : ''}">
+									<div class="flex flex-wrap items-baseline gap-x-2">
+										<Label for="i-{f.key}" class="font-normal">{f.label}</Label>
+										{#if sourceLabel(f)}<span class="text-muted-foreground text-3xs">{sourceLabel(f)}</span>{/if}
+									</div>
+									<div class="flex gap-2">
+										<Input id="i-{f.key}" class="min-w-0 flex-1" type={f.type === 'secret' ? 'password' : f.type === 'int' ? 'number' : 'text'} autocomplete="off" disabled={f.locked}
+											placeholder={f.type === 'secret' ? (f.set ? '•••• (leave blank to keep)' : 'Not set') : ''}
+											value={draft[f.key] as string} oninput={(e) => (draft[f.key] = e.currentTarget.value)} />
+										{#if f.type === 'secret' && f.set}<Button size="sm" variant="secondary" onclick={() => clear(f.key)}>Remove</Button>{/if}
+									</div>
+									{#if f.locked}<span class="text-warning text-xs">Locked by server configuration</span>{/if}
 								</div>
 							{/if}
-							{#if g.prefix === 'spoolman.'}
-								<div class="space-y-2 rounded-lg border p-3">
-									<div class="text-sm font-medium">Spoolman filament catalogue</div>
-									<p class="text-muted-foreground text-xs">Adds a brand's filament types (material, colour, weight) from the open SpoolmanDB to Spoolman so you can pick them when adding a spool. It creates filament types only, not spools, and skips any that already exist. Needs Spoolman running and internet access.</p>
-									<div class="flex flex-wrap items-center gap-2">
-										<select bind:value={brand} class="border-input bg-background h-8 rounded-md border px-2 text-sm" aria-label="Brand">
-											{#if brands === null}<option value="">Loading brands…</option>
-											{:else if !brands.length}<option value="">Could not load brands</option>
-											{:else}{#each brands as b (b)}<option value={b}>{b}</option>{/each}{/if}
-										</select>
-										<Button size="sm" variant="secondary" disabled={importing || !brand} title="Import this brand's filaments from SpoolmanDB" onclick={importBrand}>{importing ? 'Importing…' : 'Import'}</Button>
-									</div>
+						{/each}
+						{#if g.prefix === 'spoolman.'}
+							<div class="space-y-2 rounded-lg border p-3 sm:col-span-2">
+								<div class="text-sm font-medium">Spoolman filament catalogue</div>
+								<p class="text-muted-foreground text-xs">Adds a brand's filament types (material, colour, weight) from the open SpoolmanDB to Spoolman so you can pick them when adding a spool. It creates filament types only, not spools, and skips any that already exist. Needs Spoolman running and internet access.</p>
+								<div class="flex flex-wrap items-center gap-2">
+									<select bind:value={brand} class="border-input bg-background h-8 rounded-md border px-2 text-sm" aria-label="Brand">
+										{#if brands === null}<option value="">Loading brands…</option>
+										{:else if !brands.length}<option value="">Could not load brands</option>
+										{:else}{#each brands as b (b)}<option value={b}>{b}</option>{/each}{/if}
+									</select>
+									<Button size="sm" variant="secondary" disabled={importing || !brand} title="Import this brand's filaments from SpoolmanDB" onclick={importBrand}>{importing ? 'Importing…' : 'Import'}</Button>
 								</div>
-							{/if}
-						</div>
-					</details>
+							</div>
+						{/if}
+					</Card.Content>
+					<Card.Footer class="flex flex-wrap items-center gap-3 border-t px-4 py-3">
+						{#if g.test}
+							<Button size="sm" variant="secondary" disabled={testing === g.test} onclick={() => test(g.test!)}>{testing === g.test ? 'Testing…' : 'Test connection'}</Button>
+							{#if tests[g.test]}<span class="text-xs {tests[g.test]?.ok ? 'text-success' : 'text-danger'}">{tests[g.test]?.message}</span>{/if}
+						{/if}
+						<Button size="sm" class="ml-auto" onclick={() => save(g)} disabled={saving === g.prefix}>{saving === g.prefix ? 'Saving…' : 'Save'}</Button>
+					</Card.Footer>
 				</Card.Root>
 			{/if}
 		{/each}
-
-		<Button onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
 	</div>
 {/if}

@@ -174,9 +174,6 @@ test('features toggle persists; an integration value saves and clears', async ({
 		await page.request.patch('/api/features', { data: { key: 'print_requests', enabled: true } }).catch(() => {});
 		await page.request.patch('/api/integrations', { data: { values: { 'slicer.url': '' } } }).catch(() => {});
 	};
-	const group = (title: string) =>
-		page.locator('details').filter({ has: page.locator('summary', { hasText: title }) });
-
 	try {
 		await page.goto('/settings/slicer');
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
@@ -195,15 +192,16 @@ test('features toggle persists; an integration value saves and clears', async ({
 		await expect(page.getByRole('switch', { name: 'Print requests' })).toBeChecked();
 
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
+		const slicerCard = page.locator('[data-slot="card"]').filter({ has: page.getByLabel('Slicer URL') });
 		await page.getByLabel('Slicer URL').fill('https://example.com/slicer');
-		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await slicerCard.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('https://example.com/slicer');
 		await page.getByLabel('Slicer URL').fill('');
-		await page.getByRole('button', { name: 'Save', exact: true }).click();
+		await slicerCard.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 		await page.reload();

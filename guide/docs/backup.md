@@ -75,4 +75,4 @@ docker compose pull && docker compose up -d
 
 On the first start of the new version, Spooler makes a backup before it changes anything, named `pre-upgrade-…`. It's marked with the version it came from. So if the new version doesn't work for you, go back to the previous image and restore that backup there.
 
-To hear when a new version is out, switch on **New version notice** under **Settings → Optional modules** (see [Getting started](getting-started.md#updating)).
+To hear when a new version is out, switch on **New version notice** under **Settings → Server** (see [Getting started](getting-started.md#updating)).

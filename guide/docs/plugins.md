@@ -665,7 +665,7 @@ the plugin API version stays `1`):
 key = "org.example.chat"          # global channel key; unique and reserved rules below
 label = "Example chat"
 help = "Shown on the shared channel settings page."
-user_help = "Shown on My channels."
+user_help = "Shown on My destinations."
 supports_image = true             # default true; false skips image delivery
 user_configuration = true         # default true; whether users may set their own
 

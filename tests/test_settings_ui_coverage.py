@@ -1,7 +1,8 @@
 """Every feature and config field that exists server-side must be reachable in the UI.
 
 Each settings page lists its own feature switches through FeaturePanel keys={[...]};
-features without a page live in Optional modules, API access owns external_api, and
+features without a page live in Optional modules, Server owns update_check, API
+access owns external_api, and
 notification channel features stay on Notifications. Config-field groups live in
 web/src/lib/spooler/integration-groups.ts and are rendered by IntegrationSettings.
 A feature or config field that no list claims simply never shows up, which bit us
