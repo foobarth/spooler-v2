@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import ledger
 import persistence
@@ -102,6 +103,59 @@ def test_msvcrt_fallback_locks_and_waits_while_busy(tmp_path, monkeypatch):
     finally:
         persistence.release_instance_lock()
     assert fake.locked == set()
+
+
+def test_new_instance_lock_matches_data_dir_owner_when_run_as_root(tmp_path, monkeypatch):
+    st = tmp_path.stat()
+    lock = persistence.instance_lock_path()
+    real_stat = Path.stat
+
+    def mismatched(self, *args, **kwargs):
+        if self == lock:
+            return SimpleNamespace(st_uid=-1, st_gid=-1)
+        return real_stat(self, *args, **kwargs)
+
+    chowned = []
+    monkeypatch.setattr(Path, "stat", mismatched)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p), uid, gid)))
+    try:
+        assert persistence.try_acquire_instance_lock() is True
+        assert (lock, st.st_uid, st.st_gid) in chowned
+    finally:
+        persistence.release_instance_lock()
+
+
+def test_new_instance_lock_continues_when_chown_is_not_permitted(tmp_path, monkeypatch, caplog):
+    lock = persistence.instance_lock_path()
+    real_stat = Path.stat
+
+    def mismatched(self, *args, **kwargs):
+        if self == lock:
+            return SimpleNamespace(st_uid=-1, st_gid=-1)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", mismatched)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    try:
+        with caplog.at_level(logging.WARNING, logger="persistence"):
+            assert persistence.try_acquire_instance_lock() is True
+        assert ".spooler.lock" in caplog.text and "Operation not permitted" in caplog.text
+    finally:
+        persistence.release_instance_lock()
+
+
+def test_existing_instance_lock_owner_is_left_alone_when_run_as_root(tmp_path, monkeypatch):
+    persistence.instance_lock_path().write_text("")
+    chowned = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(os, "chown", lambda p, uid, gid: chowned.append((Path(p), uid, gid)))
+    try:
+        assert persistence.try_acquire_instance_lock() is True
+        assert chowned == []
+    finally:
+        persistence.release_instance_lock()
 
 
 def test_only_one_process_can_hold_the_instance_lock(tmp_path):

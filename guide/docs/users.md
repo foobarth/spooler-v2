@@ -86,6 +86,18 @@ SPOOLER_PW_HASH=$2b$12$...
 
 On first start, that login becomes the first Admin.
 
+### Lost the admin password?
+
+If every admin account loses its password, stop Spooler and reset an admin from the machine that holds its data folder:
+
+```bash
+docker compose stop spooler
+docker compose run --rm spooler python3 server.py --reset-admin admin
+docker compose start spooler
+```
+
+Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spooler folder, as the same user Spooler runs as (for example, not with `sudo` when Spooler runs as a normal user). It asks for the new password twice. If the username is an existing admin, its password is replaced; if it does not exist yet, a new admin account is created. It refuses to run while Spooler is running, and refuses to promote an existing non-admin account. Access to the data folder is the proof of ownership; no network password is involved.
+
 ## API keys
 
 Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. Switch on **Allow API access** first.

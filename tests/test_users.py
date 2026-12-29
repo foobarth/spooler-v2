@@ -1,6 +1,9 @@
 """Tests for the users/roles/permissions (RBAC) model."""
 
+import io
 import json
+import logging
+import os
 
 import pytest
 
@@ -72,6 +75,192 @@ def test_create_user_validation():
     users.create_user("ok", "secret1", "viewer")
     with pytest.raises(ValueError):
         users.create_user("ok", "secret1", "viewer")      # duplicate
+
+
+def test_reset_admin_password_resets_existing_admin_and_keeps_its_details():
+    users.ensure_initialised()
+    users.create_user("boss", "oldsecret1", "admin", printers=["p1"])
+    assert users.reset_admin_password("boss", "newsecret1") is False
+    assert users.authenticate("boss", "newsecret1") is True
+    assert users.authenticate("boss", "oldsecret1") is False
+    u = users.get_user("boss")
+    assert u and u["role"] == "admin" and u["printers"] == ["p1"]
+
+
+def test_reset_admin_password_creates_an_admin_when_the_username_is_new():
+    users.ensure_initialised()
+    users.create_user("kid", "secret12", "viewer")
+    assert users.reset_admin_password("rescuer", "newsecret1") is True
+    u = users.get_user("rescuer")
+    assert u and u["role"] == "admin"
+    assert users.authenticate("rescuer", "newsecret1") is True
+
+
+def test_reset_admin_password_refuses_an_existing_non_admin():
+    users.ensure_initialised()
+    users.create_user("kid", "secret12", "viewer")
+    with pytest.raises(ValueError, match="not an admin"):
+        users.reset_admin_password("kid", "newsecret1")
+    assert users.authenticate("kid", "secret12") is True
+    assert users.authenticate("kid", "newsecret1") is False
+
+
+def test_reset_admin_password_validates_username_and_password():
+    users.ensure_initialised()
+    with pytest.raises(ValueError, match="at least 8"):
+        users.reset_admin_password("boss", "short")
+    with pytest.raises(ValueError, match="Username"):
+        users.reset_admin_password("bad name", "newsecret1")
+    assert users.get_user("boss") is None
+
+
+def test_reset_admin_password_migrates_legacy_admin_before_adding_the_new_one(monkeypatch):
+    monkeypatch.setenv("SPOOLER_USERNAME", "legacy")
+    monkeypatch.setenv("SPOOLER_PW_HASH", users.hash_password("legacy12"))
+    assert users.reset_admin_password("rescuer", "newsecret1") is True
+    assert users.get_user("legacy")["role"] == "admin"
+    assert users.authenticate("legacy", "legacy12") is True
+    assert users.get_user("rescuer")["role"] == "admin"
+
+
+def test_reset_admin_password_refuses_a_corrupt_users_file_without_overwriting_it():
+    path = persistence.DATA_DIR / "users.json"
+    path.write_text("{not json")
+    with pytest.raises(ValueError, match="not valid JSON"):
+        users.reset_admin_password("admin", "newsecret1")
+    assert path.read_text() == "{not json"
+
+
+def _run_cli(argv, passwords=(), *, lock_ok=True):
+    out, err = io.StringIO(), io.StringIO()
+    calls = {"acquired": 0, "released": 0}
+    words = iter(passwords)
+
+    def read_password(_prompt):
+        return next(words)
+
+    def acquire_lock():
+        calls["acquired"] += 1
+        return lock_ok
+
+    def release_lock():
+        calls["released"] += 1
+
+    rc = users.reset_admin_cli(
+        argv, read_password=read_password, acquire_lock=acquire_lock,
+        release_lock=release_lock, out=out, err=err)
+    return rc, out.getvalue(), err.getvalue(), calls
+
+
+def test_reset_admin_cli_resets_an_admin_and_logs_it(caplog):
+    users.ensure_initialised()
+    users.create_user("boss", "oldsecret1", "admin")
+    with caplog.at_level(logging.INFO, logger="users"):
+        rc, out, err, calls = _run_cli(["--reset-admin", "boss"], ["newsecret1", "newsecret1"])
+    assert rc == 0 and out == "Password reset for admin account 'boss'.\n" and err == ""
+    assert calls == {"acquired": 1, "released": 1}
+    assert users.authenticate("boss", "newsecret1") is True
+    assert any("reset via CLI" in record.message for record in caplog.records)
+
+
+def test_reset_admin_cli_creates_a_new_admin():
+    users.ensure_initialised()
+    rc, out, err, calls = _run_cli(["--reset-admin", "rescuer"], ["newsecret1", "newsecret1"])
+    assert rc == 0 and out == "Created admin account 'rescuer'.\n" and err == ""
+    assert calls == {"acquired": 1, "released": 1}
+    assert users.get_user("rescuer")["role"] == "admin"
+    assert users.authenticate("rescuer", "newsecret1") is True
+
+
+def test_reset_admin_cli_refuses_while_spooler_is_running():
+    users.ensure_initialised()
+    rc, out, err, calls = _run_cli(["--reset-admin", "boss"], [], lock_ok=False)
+    assert rc == 1 and out == ""
+    assert err == "Error: Spooler is running for this data folder. Stop it first.\n"
+    assert calls == {"acquired": 1, "released": 0}
+    assert users.get_user("boss") is None
+
+
+def test_reset_admin_cli_rejects_a_password_mismatch_and_releases_the_lock():
+    users.ensure_initialised()
+    rc, out, err, calls = _run_cli(["--reset-admin", "boss"], ["newsecret1", "different1"])
+    assert rc == 1 and out == "" and err == "Passwords do not match.\n"
+    assert calls == {"acquired": 1, "released": 1}
+    assert users.get_user("boss") is None
+
+
+@pytest.mark.parametrize("failure", [KeyboardInterrupt, EOFError])
+def test_reset_admin_cli_cancels_cleanly_when_the_prompt_aborts(failure):
+    users.ensure_initialised()
+    users.create_user("boss", "oldsecret1", "admin")
+    out, err = io.StringIO(), io.StringIO()
+    calls = {"acquired": 0, "released": 0}
+
+    def read_password(_prompt):
+        raise failure()
+
+    def acquire_lock():
+        calls["acquired"] += 1
+        return True
+
+    def release_lock():
+        calls["released"] += 1
+
+    try:
+        rc = users.reset_admin_cli(
+            ["--reset-admin", "boss"], read_password=read_password,
+            acquire_lock=acquire_lock, release_lock=release_lock, out=out, err=err)
+    except BaseException as e:
+        pytest.fail(f"CLI raised {type(e).__name__} instead of cancelling cleanly")
+    assert rc != 0
+    assert out.getvalue() == ""
+    assert err.getvalue() == "Cancelled, nothing was changed.\n"
+    assert calls == {"acquired": 1, "released": 1}
+    assert users.authenticate("boss", "oldsecret1") is True
+
+
+def test_reset_admin_save_continues_when_chown_is_not_permitted(monkeypatch, caplog):
+    path = persistence.DATA_DIR / "users.json"
+    monkeypatch.setattr(users, "_write_owner", lambda _p: (4242, 4242))
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    with caplog.at_level(logging.WARNING, logger="persistence"):
+        users.ensure_initialised()
+    assert path.exists()
+    assert str(path) in caplog.text and "Operation not permitted" in caplog.text
+
+
+def test_reset_admin_cli_warns_but_succeeds_when_chown_is_not_permitted(monkeypatch, caplog):
+    users.ensure_initialised()
+    users.create_user("boss", "oldsecret1", "admin")
+    monkeypatch.setattr(users, "_write_owner", lambda _p: (4242, 4242))
+    monkeypatch.setattr(os, "chown", lambda *a, **k: (_ for _ in ()).throw(PermissionError(1, "Operation not permitted")))
+    with caplog.at_level(logging.WARNING, logger="persistence"):
+        rc, out, err, calls = _run_cli(["--reset-admin", "boss"], ["newsecret1", "newsecret1"])
+    assert rc == 0 and out == "Password reset for admin account 'boss'.\n"
+    assert "Warning:" in err and "users.json" in err
+    assert users.authenticate("boss", "newsecret1") is True
+    assert str(users._file()) in caplog.text
+
+
+def test_write_owner_uses_existing_file_or_data_folder_when_run_as_root(monkeypatch):
+    users.ensure_initialised()
+    st = users._file().stat()
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert users._write_owner(users._file()) == (st.st_uid, st.st_gid)
+    users._file().unlink()
+    dst = persistence.DATA_DIR.stat()
+    assert users._write_owner(users._file()) == (dst.st_uid, dst.st_gid)
+
+
+@pytest.mark.parametrize("argv", [
+    ["--reset-admin"],
+    ["--reset-admin", "boss", "extra"],
+    ["--reset-admin", "--help"],
+])
+def test_reset_admin_cli_rejects_bad_arguments(argv):
+    rc, out, err, calls = _run_cli(argv, [])
+    assert rc == 2 and out == "" and "Usage:" in err
+    assert calls == {"acquired": 0, "released": 0}
 
 
 def test_cannot_delete_or_demote_last_admin():

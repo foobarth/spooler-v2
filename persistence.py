@@ -208,6 +208,34 @@ def instance_lock_path() -> Path:
     return DATA_DIR / ".spooler.lock"
 
 
+def _chown_best_effort(path: Path, owner: tuple[int, int], *, watch: Path | None = None) -> bool:
+    """Give a file an owner when running as root; skip if it matches, warn on failure."""
+    if not hasattr(os, "chown"):
+        return True
+    try:
+        st = path.stat()
+    except OSError:
+        st = None
+    if st is not None and (st.st_uid, st.st_gid) == owner:
+        return True
+    try:
+        os.chown(path, owner[0], owner[1])
+        return True
+    except OSError as e:
+        log.warning("[Persistence] Could not set the owner of %s to %s:%s (%s); "
+                    "continuing anyway. Check the data folder owner or run Spooler as that user.",
+                    watch or path, owner[0], owner[1], e)
+        return False
+
+
+def _match_data_dir_owner(path: Path) -> None:
+    """When root creates a lock in the data folder, give it the folder's owner/group."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0 or not hasattr(os, "chown"):
+        return
+    st = path.parent.stat()
+    _chown_best_effort(path, (st.st_uid, st.st_gid))
+
+
 def try_acquire_instance_lock() -> bool:
     """Take the one-instance lock for this DATA_DIR, without waiting. The
     descriptor stays open for the process lifetime, so the kernel releases it
@@ -217,15 +245,27 @@ def try_acquire_instance_lock() -> bool:
         return True
     path = instance_lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    created = False
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        created = True
+    except FileExistsError:
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     try:
         _restrict_lock_file(fd)
+        if created:
+            _match_data_dir_owner(path)
         held = _acquire_os_lock(fd, blocking=False)
         if held is False:
             os.close(fd)
             return False
     except BaseException:
         os.close(fd)
+        if created:
+            try:
+                path.unlink()
+            except OSError:
+                pass
         raise
     _instance_lock_fd = fd
     _instance_lock_held = held
@@ -266,13 +306,16 @@ def filament_mm_to_grams(mm: float, density: float = FILAMENT_DENSITY) -> float:
 log = logging.getLogger(__name__)
 
 
-def _atomic_write(path: Path, text: "str | bytes", mode: int | None = None) -> None:
+def _atomic_write(path: Path, text: "str | bytes", mode: int | None = None,
+                  owner: tuple[int, int] | None = None) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb" if isinstance(text, (bytes, bytearray)) else "w") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        if owner is not None:
+            _chown_best_effort(Path(tmp_name), owner, watch=path)
         os.replace(tmp_name, path)
         if mode is not None:
             os.chmod(path, mode)

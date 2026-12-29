@@ -22,11 +22,16 @@ Jobs carry an owner (the user who queued them). "job.cancel_own" lets a user
 cancel their own jobs; "job.cancel_any" lets a higher role cancel anyone's.
 """
 
+import getpass
 import json
+import logging
 import os
+import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TextIO
 
 try:
     import bcrypt as _bcrypt
@@ -100,6 +105,7 @@ MAX_USERNAME_LEN = 40
 MAX_ROLE_LEN = 40
 
 _lock = threading.RLock()
+log = logging.getLogger(__name__)
 
 
 # ── Storage ─────────────────────────────────────────────────────────────────
@@ -125,8 +131,20 @@ def _load() -> dict:
         return _blank()
 
 
+def _write_owner(path: Path) -> tuple[int, int] | None:
+    """Keep the owner/group when root writes users.json (existing file or data folder)."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0 or not hasattr(os, "chown"):
+        return None
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        st = path.parent.stat()
+    return st.st_uid, st.st_gid
+
+
 def _save(data: dict) -> None:
-    _atomic_write(_file(), json.dumps(data, indent=2), mode=0o600)
+    path = _file()
+    _atomic_write(path, json.dumps(data, indent=2), mode=0o600, owner=_write_owner(path))
 
 
 # ── Migration from the legacy single-user model ─────────────────────────────
@@ -387,6 +405,126 @@ def set_password(username: str, password: str) -> None:
             raise ValueError("No such user.")
         data["users"][username]["pw_hash"] = hash_password(password)
         _save(data)
+
+
+def _load_for_recovery() -> dict:
+    """Read users.json strictly so recovery never overwrites a corrupt file."""
+    path = _file()
+    try:
+        raw = path.read_text()
+    except OSError as e:
+        raise ValueError(f"Could not read users.json: {e}") from e
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise ValueError("users.json is not valid JSON; not changing it.") from e
+    if not isinstance(data, dict) or not isinstance(data.get("users"), dict) or not isinstance(data.get("roles"), dict):
+        raise ValueError("users.json is not in the expected format; not changing it.")
+    return data
+
+
+def reset_admin_password(username: str, password: str) -> bool:
+    """Set a new password for an existing admin, or create a new admin.
+
+    Offline recovery helper for the CLI; returns True when the account was
+    created and False when an existing admin was updated. A non-admin account
+    with the same name is refused rather than silently promoted.
+    """
+    username = _valid_username(username)
+    if not password or len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+    with _lock:
+        ensure_initialised()
+        data = _load_for_recovery()
+        if ADMIN_ROLE not in data["roles"]:
+            data["roles"][ADMIN_ROLE] = dict(DEFAULT_ROLES[ADMIN_ROLE])
+        existing = data["users"].get(username)
+        if existing is not None:
+            if existing.get("role") != ADMIN_ROLE:
+                raise ValueError(f"User '{username}' exists but is not an admin. Choose another username.")
+            existing["pw_hash"] = hash_password(password)
+            created = False
+        else:
+            if len(data["users"]) >= MAX_USERS:
+                raise ValueError(f"At most {MAX_USERS} users.")
+            data["users"][username] = {
+                "pw_hash": hash_password(password),
+                "role": ADMIN_ROLE,
+                "printers": None,
+                "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }
+            created = True
+        _save(data)
+        return created
+
+
+def reset_admin_cli(
+    argv: list[str],
+    *,
+    read_password: Callable[[str], str] | None = None,
+    acquire_lock: Callable[[], bool] | None = None,
+    release_lock: Callable[[], None] | None = None,
+    out: TextIO | None = None,
+    err: TextIO | None = None,
+) -> int:
+    """Run `server.py --reset-admin <username>`; returns the process exit code."""
+    out = out if out is not None else sys.stdout
+    err = err if err is not None else sys.stderr
+    read_password = read_password or getpass.getpass
+    acquire_lock = acquire_lock or persistence.try_acquire_instance_lock
+    release_lock = release_lock or persistence.release_instance_lock
+    usage = "Usage: python3 server.py --reset-admin <username>"
+    if not BCRYPT_AVAILABLE:
+        print("Error: bcrypt is not installed on server", file=err)
+        return 1
+    if "--reset-admin" not in argv:
+        print(usage, file=err)
+        return 2
+    rest = argv[argv.index("--reset-admin") + 1:]
+    if len(rest) != 1 or rest[0].startswith("-") or not rest[0].strip():
+        print(usage, file=err)
+        return 2
+    username = rest[0].strip()
+    try:
+        acquired = acquire_lock()
+    except OSError as e:
+        print(f"Error: {e}", file=err)
+        return 1
+    if not acquired:
+        print("Error: Spooler is running for this data folder. Stop it first.", file=err)
+        return 1
+    try:
+        pw = read_password("New password: ")
+        pw2 = read_password("Confirm:     ")
+        if pw != pw2:
+            print("Passwords do not match.", file=err)
+            return 1
+        expected_owner = _write_owner(_file())
+        created = reset_admin_password(username, pw)
+        verb = "Created" if created else "Password reset for"
+        print(f"{verb} admin account '{username}'.", file=out)
+        log.info("[Auth] Admin password reset via CLI for user '%s'", username)
+        if expected_owner is not None:
+            try:
+                st = _file().stat()
+            except OSError:
+                st = None
+            if st is not None and (st.st_uid, st.st_gid) != expected_owner:
+                print(f"Warning: {_file()} is owned by {st.st_uid}:{st.st_gid}, not "
+                      f"{expected_owner[0]}:{expected_owner[1]}; Spooler may not be able to read it. "
+                      "Run this as the user Spooler runs as, or fix the file's owner.", file=err)
+        return 0
+    except KeyboardInterrupt:
+        print("Cancelled, nothing was changed.", file=err)
+        return 130
+    except EOFError:
+        print("Cancelled, nothing was changed.", file=err)
+        return 1
+    except (ValueError, OSError) as e:
+        print(f"Error: {e}", file=err)
+        return 1
+    finally:
+        release_lock()
 
 
 def set_role(username: str, role: str) -> None:

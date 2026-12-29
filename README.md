@@ -194,6 +194,18 @@ SPOOLER_USERNAME=admin
 
 See [`.env.example`](.env.example) for all options.
 
+### Lost the admin password?
+
+Stop Spooler and reset an admin offline (it prompts for the new password twice):
+
+```bash
+docker compose stop spooler
+docker compose run --rm spooler python3 server.py --reset-admin admin
+docker compose start spooler
+```
+
+If the username is an existing admin its password is replaced; if it does not exist a new admin is created. Run it as the user Spooler runs as (not with `sudo` for a normal-user install). It refuses while Spooler is running or if the name belongs to a non-admin account. See [Users and roles](guide/docs/users.md#lost-the-admin-password).
+
 ---
 
 ## Users and roles

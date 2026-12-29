@@ -320,6 +320,10 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    if "--reset-admin" in sys.argv:
+        logs.setup()
+        sys.exit(users.reset_admin_cli(sys.argv[1:]))
+
     if "--hash-password" in sys.argv:
         if not BCRYPT_AVAILABLE:
             print("Error: bcrypt is not installed. Run: pip install bcrypt")
