@@ -10,7 +10,7 @@ Connect Spooler to the rest of your home: an MQTT broker and Home Assistant, you
 
 Spooler can publish what your printers are doing to your own MQTT broker. Home Assistant then finds them by itself.
 
-Under **Settings → Services and data → MQTT**, fill in:
+Under **Settings → MQTT**, fill in:
 
 - **MQTT broker address**: `mqtt://<broker>:1883`, or `mqtts://<broker>:8883` for TLS;
 - **MQTT username** and **MQTT password**, if your broker needs them;
@@ -28,7 +28,7 @@ What Spooler publishes:
 | `spooler/bridge/availability` | Whether Spooler is connected. |
 | `homeassistant/…/config` | The discovery entries Home Assistant reads. |
 
-Spooler only reads from the printers for this; nothing on MQTT can control a printer. When you switch the integration off (**Settings → Features → MQTT integration**) or change the broker, Spooler removes what it published, so the entities disappear from Home Assistant instead of going stale.
+Spooler only reads from the printers for this; nothing on MQTT can control a printer. When you switch the integration off (**Settings → MQTT**) or change the broker, Spooler removes what it published, so the entities disappear from Home Assistant instead of going stale.
 
 For a camera in Home Assistant with a live picture, see [Camera](camera.md#a-camera-for-home-assistant).
 
@@ -56,11 +56,11 @@ A power button can switch a **Home Assistant** switch or a **Shelly** plug direc
 
 **Switch off after the print** turns the plug off by itself once a print is over and the nozzle has cooled below the **Nozzle cooled down** temperature from [Notifications](notifications.md). Then it waits the **Wait after cooling** minutes (5 by default). It waits for the nozzle, not the bed: switching off stops the hotend fan, and a hot nozzle can clog. If switching off fails, Spooler tries twice more, a minute apart. Choose **Switched off after cooldown** under Notifications to hear when it happened.
 
-Under **Switch off**, choose **Always** (the behaviour above) or **Only during quiet hours**. In quiet-hours mode Spooler arms auto-off only when a print ends inside the quiet-hours window (set under **Settings → Services and data → Quiet hours**); if the window ends before the switch-off is due, the pending switch-off is cancelled and the printer stays on instead of waiting for the next night.
+Under **Switch off**, choose **Always** (the behaviour above) or **Only during quiet hours**. In quiet-hours mode Spooler arms auto-off only when a print ends inside the quiet-hours window (set under **Settings → Slicer & print requests → Quiet hours**); if the window ends before the switch-off is due, the pending switch-off is cancelled and the printer stays on instead of waiting for the next night.
 
 ## Spoolman connection {#spoolman-connection}
 
-The Docker install connects Spooler and Spoolman for you. To use another Spoolman, or one behind a reverse proxy, go to **Settings → Services and data → Spoolman**:
+The Docker install connects Spooler and Spoolman for you. To use another Spoolman, or one behind a reverse proxy, go to **Settings → Spoolman**:
 
 - the **Spoolman URL** Spooler talks to;
 - a **basic-auth** username and password, for a Spoolman behind a proxy that asks for one;
@@ -70,7 +70,7 @@ The Docker install connects Spooler and Spoolman for you. To use another Spoolma
 **Test connection** checks it at once. The same settings can come from `.env` (`SPOOLMAN_URL`, `PROXY_SPOOLMAN`, `SPOOLMAN_EXTERNAL_URL`). They're the default until something is changed in the interface.
 
 :::note[Hosting Spooler for others]
-Set `SPOOLER_LOCK_CONFIG=1` in `.env` to make the environment win every time. The fields under Services and data are then read-only.
+Set `SPOOLER_LOCK_CONFIG=1` in `.env` to make the environment win every time. The fields on the integration pages are then read-only.
 :::
 
 Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder.

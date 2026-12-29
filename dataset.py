@@ -110,7 +110,7 @@ def label_now(p, label: str) -> None:
     if label not in LABELS:
         raise DatasetError("The label must be ok or failed.")
     if dataset_dir() is None:
-        raise DatasetError("Choose a picture folder under Integrations first.")
+        raise DatasetError("Choose a picture folder under Settings → Camera & monitoring first.")
     info = p._decoded_printinfo()
     if info.get("Status") not in PRINTING:
         raise DatasetError("The printer is not printing.")

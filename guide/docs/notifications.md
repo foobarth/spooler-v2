@@ -24,7 +24,7 @@ Under **Settings → Notifications → Shared channels** fill in the enabled cha
 | **Mattermost** | Plugin `spooler.notify.mattermost` | An incoming webhook for the channel (**Integrations → Incoming Webhooks**). Its address contains `/hooks/`. Text only: Mattermost webhooks take no pictures. |
 | **Webhook** | Plugin `spooler.notify.webhook` | An address. Every notification is sent there as JSON (`POST`). The [API page](api.md#webhook-payload) describes the payload. |
 
-Tokens and webhook addresses are stored encrypted in the channel plugin's data folder and never shown again in the interface. Channel plugins (ntfy, Telegram, Discord, Mattermost, webhook) are switched on/off under **Settings → Plugins**. Browser push and MQTT notifications remain core channels: their switches stay on the Shared channels cards under **Settings → Notifications**, and **Settings → Features** keeps the master **Notifications** switch. The old feature switches for ntfy, Telegram, Discord and webhook are retired and migrated into plugin enablement; the MQTT notification switch is not retired.
+Tokens and webhook addresses are stored encrypted in the channel plugin's data folder and never shown again in the interface. Channel plugins (ntfy, Telegram, Discord, Mattermost, webhook) are switched on/off under **Settings → Plugins**. Browser push and MQTT notifications remain core channels: their switches stay on the Shared channels cards under **Settings → Notifications**, and **Settings → Notifications** keeps the master **Notifications** switch. The old feature switches for ntfy, Telegram, Discord and webhook are retired and migrated into plugin enablement; the MQTT notification switch is not retired.
 
 ## Events
 

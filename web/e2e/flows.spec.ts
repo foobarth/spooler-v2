@@ -178,43 +178,36 @@ test('features toggle persists; an integration value saves and clears', async ({
 		page.locator('details').filter({ has: page.locator('summary', { hasText: title }) });
 
 	try {
-		await page.goto('/settings/features');
-		await expect(page.getByRole('heading', { name: 'Features', exact: true })).toBeVisible();
-		await group('Printing').locator('summary').click();
+		await page.goto('/settings/slicer');
+		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		const sw = page.getByRole('switch', { name: 'Print requests' });
 		await expect(sw).toBeChecked();
 		await sw.click();
 		await expect(sw).not.toBeChecked();
 
 		await page.reload();
-		await expect(page.getByRole('heading', { name: 'Features', exact: true })).toBeVisible();
-		await group('Printing').locator('summary').click();
+		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		const swAfterReload = page.getByRole('switch', { name: 'Print requests' });
 		await expect(swAfterReload).not.toBeChecked();
 		await swAfterReload.click();
 		await expect(swAfterReload).toBeChecked();
 		await page.reload();
-		await group('Printing').locator('summary').click();
 		await expect(page.getByRole('switch', { name: 'Print requests' })).toBeChecked();
 
-		await page.goto('/settings/integrations');
-		await expect(page.getByRole('heading', { name: 'Services and data', exact: true })).toBeVisible();
-		await group('Slicer').locator('summary').click();
+		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		await page.getByLabel('Slicer URL').fill('https://example.com/slicer');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 		await page.reload();
-		await expect(page.getByRole('heading', { name: 'Services and data', exact: true })).toBeVisible();
-		await group('Slicer').locator('summary').click();
+		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('https://example.com/slicer');
 		await page.getByLabel('Slicer URL').fill('');
 		await page.getByRole('button', { name: 'Save', exact: true }).click();
 		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
 
 		await page.reload();
-		await expect(page.getByRole('heading', { name: 'Services and data', exact: true })).toBeVisible();
-		await group('Slicer').locator('summary').click();
+		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('');
 	} finally {
 		await restore();

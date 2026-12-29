@@ -8,6 +8,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { ChevronRight, Plus } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
+	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
 	import ButtonEditor from '#lib/spooler/ButtonEditor.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import type { PowerMessage } from '#lib/spooler/models.js';
@@ -56,7 +57,9 @@
 	{#snippet actions()}<Button onclick={() => (adding = true)} disabled={adding}><Plus />Add button</Button>{/snippet}
 </SettingsHeader>
 
-<div class="max-w-2xl space-y-3">
+<FeaturePanel keys={['webhook_buttons']} />
+
+<div class="mt-4 max-w-2xl space-y-3">
 	{#if adding}
 		<Card.Root class="border-primary/50"><Card.Header><Card.Title class="text-base">New button</Card.Title></Card.Header>
 			<Card.Content><ButtonEditor b={null} {targets} oncancel={() => (adding = false)} /></Card.Content></Card.Root>

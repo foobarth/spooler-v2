@@ -35,7 +35,7 @@ SPOOLMAN_DB_URL = "https://donkie.github.io/SpoolmanDB/filaments.json"
 
 def get_spoolman_url() -> str:
     # Read live every call (not a module constant) so a change made in
-    # Settings -> Integrations takes effect immediately, no restart needed --
+    # Settings -> Spoolman takes effect immediately, no restart needed --
     # every one of this module's Spoolman calls already funnels through here.
     return config.get("spoolman.url")
 

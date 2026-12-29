@@ -8,9 +8,9 @@ Spooler keeps track of your filament with [Spoolman](https://github.com/Donkie/S
 
 ## Spoolman
 
-The Docker install starts Spoolman next to Spooler, on port 7912, and connects them. Nothing more to set up. If you run Spoolman yourself, enter its address under **Settings → Services and data** (see [Integrations](integrations.md#spoolman-connection)).
+The Docker install starts Spoolman next to Spooler, on port 7912, and connects them. Nothing more to set up. If you run Spoolman yourself, enter its address under **Settings → Spoolman** (see [Integrations](integrations.md#spoolman-connection)).
 
-You can switch the whole integration off under **Settings → Features → Spoolman integration**.
+You can switch the whole integration off under **Settings → Spoolman**.
 
 ## The Spools page
 
@@ -23,7 +23,7 @@ You can switch the whole integration off under **Settings → Features → Spool
 
 Everyone who can sign in sees the spools. Adding, removing and linking spools, and handling [the ledger](#the-ledger), need the permission **Manage filament / Spoolman ledger**. Of the built-in roles only Admin has it by default; an Admin can tick it for the others (see [Users and roles](users.md)).
 
-**Filament catalogue import** (under **Settings → Services and data**) imports a brand's filament types from SpoolmanDB, so you don't have to type them. Elegoo is preselected.
+**Filament catalogue import** (under **Settings → Spoolman**) imports a brand's filament types from SpoolmanDB, so you don't have to type them. Elegoo is preselected.
 
 ![The Spools page: spools stacked by brand, material and colour, with search, filters and where each spool is](/img/spools.png)
 
@@ -45,7 +45,7 @@ If you change a slot's link while a print is running in that slot, Spooler asks 
 
 ## Canvas auto-link *(off)* {#canvas-auto-link}
 
-On a CC2, a Canvas slot's record changes when you scan a spool's RFID tag or set the slot on the printer's screen. With **Canvas auto-link** switched on (under **Settings → Features**), Spooler uses that moment to link the spool for you:
+On a CC2, a Canvas slot's record changes when you scan a spool's RFID tag or set the slot on the printer's screen. With **Canvas auto-link** switched on (under **Settings → Spoolman**), Spooler uses that moment to link the spool for you:
 
 - One spool in Spoolman has that material and a close colour: Spooler links it, and unlinks it from any other slot.
 - Several match: nothing is linked, and the slot on the card asks you which one it is.
@@ -65,7 +65,7 @@ Spooler deducts filament from Spoolman:
 - **when a spool stops feeding**, for example at a colour change on a Canvas, what that spool used is deducted from it straight away;
 - **at the end of the print**, the rest. Cancelled and failed prints count too, because that filament was extruded.
 
-Change the step under **Settings → Services and data**, in the Spoolman section: **Deduct during a print every N grams**. 0 deducts only when a spool stops feeding and at the end.
+Change the step under **Settings → Spoolman**, in the Spoolman section: **Deduct during a print every N grams**. 0 deducts only when a spool stops feeding and at the end.
 
 ### The ledger
 

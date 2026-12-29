@@ -60,7 +60,7 @@
 </div>
 
 {#if !on}
-	<Card.Root class="mt-4"><Card.Content class="text-muted-foreground text-sm">Statistics are turned off. An admin can turn them on in Settings → Features.</Card.Content></Card.Root>
+	<Card.Root class="mt-4"><Card.Content class="text-muted-foreground text-sm">Statistics are turned off. An admin can turn them on under Settings → Optional modules.</Card.Content></Card.Root>
 {:else}
 	<Tabs.Root bind:value={stats.tab} class="mt-4">
 		<Tabs.List>

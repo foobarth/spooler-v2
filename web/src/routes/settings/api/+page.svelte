@@ -68,9 +68,9 @@
 		tokens = [...tokens, d.token];
 		// The key works only once the part it opens is switched on.
 		const needs: Record<string, [string, string]> = {
-			upload: ['slicer_upload', 'Upload from slicer is still switched off under Features'],
-			'print.start': ['slicer_upload', 'Upload from slicer is still switched off under Features'],
-			requests: ['print_requests', 'Print requests are still switched off under Features']
+			upload: ['slicer_upload', 'Upload from slicer is still switched off under Settings → Slicer & print requests'],
+			'print.start': ['slicer_upload', 'Upload from slicer is still switched off under Settings → Slicer & print requests'],
+			requests: ['print_requests', 'Print requests are still switched off under Settings → Slicer & print requests']
 		};
 		const [feature, why] = needs[scope] ?? ['external_api', 'API access is still switched off above'];
 		if (!live.enabled(feature)) toast.error(`The key is created, but ${why}`);

@@ -103,7 +103,7 @@
 <Button variant="ghost" size="sm" href={resolve('/service')} class="mb-2 -ml-2 self-start"><ChevronLeft />Service</Button>
 
 {#if !on}
-	<Card.Root><Card.Content class="text-muted-foreground text-sm">The service logbook is turned off. An admin can turn it on in Settings → Features.</Card.Content></Card.Root>
+	<Card.Root><Card.Content class="text-muted-foreground text-sm">The service logbook is turned off. An admin can turn it on under Settings → Optional modules.</Card.Content></Card.Root>
 {:else if !p}
 	<p class="text-muted-foreground text-sm" role="status" aria-live="polite">
 		{!d ? (service.failed ?? 'Loading…') : 'This printer is not in the service book.'}

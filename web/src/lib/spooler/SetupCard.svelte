@@ -31,7 +31,7 @@
 		users: { title: 'Invite the people who print', body: 'Give family or colleagues their own sign-in and role. You can do this any time.' }
 	};
 	const LINKS: Record<Exclude<StepKey, 'printer'>, { label: string; href: string }> = {
-		spoolman: { label: 'Connect Spoolman', href: resolve('/settings/integrations') },
+		spoolman: { label: 'Connect Spoolman', href: resolve('/settings/spoolman') },
 		notifications: { label: 'Choose a channel', href: resolve('/settings/notifications') },
 		users: { label: 'Invite someone', href: resolve('/settings/users') }
 	};
@@ -46,7 +46,7 @@
 		{ icon: Archive, title: 'Backups', body: 'Download or schedule a backup of everything.', href: resolve('/settings/backup') },
 		{ icon: Puzzle, title: 'Plugins', body: 'Add features without changing Spooler.', href: resolve('/settings/plugins') },
 		{ icon: FileSearch, title: 'Forensics', body: 'Find out what went wrong with a print.', href: resolve('/settings/forensics') },
-		{ icon: House, title: 'Home Assistant', body: 'Your printers as devices over MQTT.', href: resolve('/settings/integrations') }
+		{ icon: House, title: 'Home Assistant', body: 'Your printers as devices over MQTT.', href: resolve('/settings/mqtt') }
 	];
 
 	function toggle(key: StepKey) {

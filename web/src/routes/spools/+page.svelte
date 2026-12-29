@@ -71,7 +71,7 @@
 
 {#if !live.enabled('spoolman')}
 	<Card.Root size="sm" class="text-muted-foreground px-4 py-3 text-sm">
-		<p>Spoolman is turned off. An admin can turn it on under <a class="text-foreground underline-offset-2 hover:underline" href={resolve('/settings/features')}>Settings → Features</a>.</p>
+		<p>Spoolman is turned off. An admin can turn it on under <a class="text-foreground underline-offset-2 hover:underline" href={resolve('/settings/spoolman')}>Settings → Spoolman</a>.</p>
 	</Card.Root>
 {:else}
 	<LedgerCard />

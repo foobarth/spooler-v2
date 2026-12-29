@@ -22,7 +22,7 @@ These steps follow each platform's own documentation, but not every one has been
   | 8765, 8766 | the old WebSocket ports, for older clients (removed in 3.1) |
   | 7912 | Spoolman |
 
-  If another app already uses one of Spooler's ports, set another in a `.env` file next to `docker-compose.yml`, for example `HTTP_PORT=8090`. The other settings are `HTTPS_PORT`, `WS_PORT` and `WSS_PORT`. For Spoolman, change `SPOOLMAN_PORT` in the compose file, and enter the new address under **Settings → Services and data**.
+  If another app already uses one of Spooler's ports, set another in a `.env` file next to `docker-compose.yml`, for example `HTTP_PORT=8090`. The other settings are `HTTPS_PORT`, `WS_PORT` and `WSS_PORT`. For Spoolman, change `SPOOLMAN_PORT` in the compose file, and enter the new address under **Settings → Spoolman**.
 - **A place for the data.** The compose file keeps the data in two Docker volumes, `spooler_data` and `spoolman_data`. They survive updates and restarts, and they work the same everywhere. A [backup](backup.md) is the easy way to move the data elsewhere.
 
 ## Raspberry Pi

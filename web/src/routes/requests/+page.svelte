@@ -179,7 +179,7 @@
 
 {#if !live.enabled('print_requests')}
 	<Card.Root size="sm" class="text-muted-foreground mb-3 px-4 py-3 text-sm">
-		<p>Print requests are turned off. An admin can turn them on under <a class="text-foreground underline-offset-2 hover:underline" href={resolve('/settings/features')}>Settings → Features</a>.</p>
+		<p>Print requests are turned off. An admin can turn them on under <a class="text-foreground underline-offset-2 hover:underline" href={resolve('/settings/slicer')}>Settings → Slicer &amp; print requests</a>.</p>
 	</Card.Root>
 {:else if live.perms.length && !requests.allowed}
 	<Card.Root size="sm" class="text-muted-foreground mb-3 px-4 py-3 text-sm"><p>Your role can't ask for prints. Ask an admin if you should.</p></Card.Root>

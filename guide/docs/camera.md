@@ -12,13 +12,13 @@ Each printer card shows the printer's camera as a live picture. Spooler fetches 
 
 Spooler keeps **one connection per camera**, however many people are watching. Pictures for notifications and spaghetti detection come from that same connection. This matters for the CC2: its camera serves at most four streams at once, and opening and closing many can stop it until the printer is power cycled. When nobody has watched for a while, Spooler closes the connection. If the camera stops answering, Spooler tries again once a minute instead of hammering it.
 
-Switch cameras off for everyone under **Settings → Features → Camera**.
+Switch cameras off for everyone under **Settings → Camera & monitoring → Camera**.
 
 ## Print pictures
 
 When a print ends, completes, is cancelled or fails, Spooler saves a picture from the camera with the print. You see it on the finished queue job, and on the print in [Statistics and history](history.md). A picture is about 50–150 KB, and it's removed together with its history entry.
 
-Switch print pictures off under **Settings → Features → Print pictures**.
+Switch print pictures off under **Settings → Camera & monitoring → Print pictures**.
 
 With **Automatic light** on (see [Printers](printers.md#automatic-light)), the light stays on until the end picture has been taken.
 
@@ -56,8 +56,8 @@ This starts only the `ml_api` service, not the whole Obico server. To require an
 
 ### 2. Set it up in Spooler
 
-1. Under **Settings → Features**, switch on **Spaghetti detection**.
-2. Under **Settings → Services and data → Spaghetti detection (Obico)**, fill in:
+1. Under **Settings → Camera & monitoring**, switch on **Spaghetti detection**.
+2. Under **Settings → Camera & monitoring → Spaghetti detection (Obico)**, fill in:
    - **Detector address**, for example `http://192.0.2.10:3333`.
    - **Detector access token**, only if you set `ML_API_TOKEN`.
    - **Spooler's address as the detector sees it**, for example `http://192.0.2.10:8080`. The detector fetches each picture from Spooler itself, so this must be an address its container can reach. Don't use `localhost` unless both run in the same network namespace.
@@ -74,8 +74,8 @@ Each picture is handed to the detector on a one-time address that works once, fo
 
 For building your own failure-detection data, Spooler can save a camera picture every 30 seconds while a print runs (adjustable from 10 to 600).
 
-1. Under **Settings → Features**, switch on **Picture collection**.
-2. Under **Settings → Services and data → Picture collection**, choose a folder. Nothing is saved until you do.
+1. Under **Settings → Camera & monitoring**, switch on **Picture collection**.
+2. Under **Settings → Camera & monitoring → Picture collection**, choose a folder. Nothing is saved until you do.
 
 In Docker, mount that folder from the host, or the pictures are lost when the container is rebuilt. For example, add `- /home/you/print-dataset:/dataset` under `volumes` in `docker-compose.yml`, and enter `/dataset`.
 

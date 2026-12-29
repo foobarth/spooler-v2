@@ -26,7 +26,7 @@
 <p class="text-muted-foreground text-sm">Parts to look after, by print hours or days, and what was done.</p>
 
 {#if !on}
-	<Card.Root class="mt-4"><Card.Content class="text-muted-foreground text-sm">The service logbook is turned off. An admin can turn it on in Settings → Features.</Card.Content></Card.Root>
+	<Card.Root class="mt-4"><Card.Content class="text-muted-foreground text-sm">The service logbook is turned off. An admin can turn it on under Settings → Optional modules.</Card.Content></Card.Root>
 {:else if !d}
 	<p class="text-muted-foreground mt-4 text-sm" role="status" aria-live="polite">{service.failed ?? 'Loading…'}</p>
 	{#if service.failed}<Button variant="outline" size="sm" class="mt-2" onclick={() => service.load()}>Try again</Button>{/if}

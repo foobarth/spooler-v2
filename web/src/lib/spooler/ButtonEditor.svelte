@@ -196,7 +196,7 @@
 						<option value="always">Always</option>
 						<option value="quiet_hours">Only during quiet hours</option>
 					</select>
-					<p class="text-muted-foreground text-xs">Only during quiet hours arms after a print that ends inside the window (set it under Settings → Services and data → Quiet hours) and cancels if the switch-off would fall after the window ends.</p>
+					<p class="text-muted-foreground text-xs">Only during quiet hours arms after a print that ends inside the window (set it under Settings → Slicer &amp; print requests → Quiet hours) and cancels if the switch-off would fall after the window ends.</p>
 				</div>
 			{/if}
 			<div class="space-y-1.5"><Label>Wait after cooling (minutes)</Label><Input type="number" min="1" max="240" class="w-28" bind:value={delay} /></div>

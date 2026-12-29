@@ -163,7 +163,7 @@
 
 {#if !live.enabled('job_queue')}
 	<Card.Root size="sm" class="text-muted-foreground mb-3 px-4 py-3 text-sm">
-		<p>The print queue is turned off. An admin can turn it on under <a class="text-foreground underline-offset-2 hover:underline" href={resolve('/settings/features')}>Settings → Features</a>.</p>
+		<p>The print queue is turned off. An admin can turn it on under <a class="text-foreground underline-offset-2 hover:underline" href={resolve('/settings/slicer')}>Settings → Slicer &amp; print requests</a>.</p>
 	</Card.Root>
 {:else}
 <datalist id="queue-projects">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>

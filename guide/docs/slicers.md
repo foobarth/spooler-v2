@@ -13,7 +13,7 @@ Send files from your slicer straight into Spooler, without saving them first. Sp
 
 Works with OrcaSlicer, Elegoo Slicer, PrusaSlicer, and Cura through its OctoPrint connection plugin.
 
-1. Switch on **Upload from slicer** under **Settings → Features**. It needs the [print queue](printing.md#the-print-queue) on.
+1. Switch on **Upload from slicer** under **Settings → Slicer & print requests**. It needs the [print queue](printing.md#the-print-queue) on.
 2. Under **Settings → API access**, create a key with the scope **Upload to the queue**.
 3. In the slicer, add Spooler as a physical printer:
    - **Host type**: Octo/Klipper (OctoPrint)
@@ -54,4 +54,4 @@ This works for every printer that reports its slots and can take files, whicheve
 
 ## A slicer in the browser
 
-If you run a browser-based slicer (for example a self-hosted [OrcaSlicer](https://github.com/linuxserver/docker-orcaslicer)), paste its address under **Settings → Services and data → Slicer URL**. A **Slicer** link then appears in the side menu and opens it in a new tab.
+If you run a browser-based slicer (for example a self-hosted [OrcaSlicer](https://github.com/linuxserver/docker-orcaslicer)), paste its address under **Settings → Slicer & print requests → Slicer URL**. A **Slicer** link then appears in the side menu and opens it in a new tab.

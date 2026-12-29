@@ -6,7 +6,7 @@ sidebar_position: 12
 
 Spooler records every print: when it ran, how long it took, the filament it used and how it ended, with a camera picture of the result. **Stats** in the side menu shows what your printers made, and every print on its own.
 
-Switch statistics off under **Settings → Features → Statistics**.
+Switch statistics off under **Settings → Optional modules → Statistics**.
 
 ![The Stats page: prints, success rate, print time and filament per day, by material and printer, results and why prints stopped](/img/stats.png)
 
@@ -52,6 +52,6 @@ Your **Me** page shows the prints you started from Spooler, with records such as
 
 Spooler keeps the newest 1000 prints. When a print falls off the end, its picture goes with it. A picture is about 50–150 KB.
 
-Turn off **Print pictures** under **Settings → Features** if you'd rather not keep pictures at all (see [Camera](camera.md#print-pictures)).
+Turn off **Print pictures** under **Settings → Camera & monitoring** if you'd rather not keep pictures at all (see [Camera](camera.md#print-pictures)).
 
 The history is part of every [backup](backup.md).

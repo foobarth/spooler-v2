@@ -20,7 +20,7 @@ describe('the setup card', () => {
 		expect(body).toContain('Track filament with Spoolman<span class="sr-only">, not done yet</span>');
 		// The next open step links to the page that sets it up.
 		expect(body).toMatch(/aria-expanded="true"[^>]*aria-controls="setup-spoolman"/);
-		expect(body).toContain('/settings/integrations');
+		expect(body).toContain('/settings/spoolman');
 		expect(body).not.toContain('Finish setup');
 	});
 

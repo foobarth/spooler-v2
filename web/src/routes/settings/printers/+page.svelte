@@ -12,6 +12,7 @@
 	import { resolve } from '$app/paths';
 	import { Plus, Search, Pencil, Zap } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
+	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
 	import AddPrinterDialog from '#lib/spooler/AddPrinterDialog.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
@@ -69,6 +70,8 @@
 		{/if}
 	{/snippet}
 </SettingsHeader>
+
+<div class="mb-4"><FeaturePanel keys={['advanced_control']} /></div>
 
 <Card.Root class="max-w-2xl gap-0 divide-y py-0">
 	{#each printers as x (x.id)}

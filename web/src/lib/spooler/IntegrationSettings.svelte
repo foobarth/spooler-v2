@@ -1,8 +1,7 @@
 <script lang="ts">
-	// Services and data, as the previous settings page:
-	// MQTT, Spoolman (with the filament catalogue), the slicer, Obico and the
-	// picture collection, where each value comes from, Test connection, Save,
-	// and the server setup that only .env can change.
+	// Editable config fields for a set of integration groups, where each value
+	// comes from, Test connection, Clear and Save. Used by the MQTT, Spoolman,
+	// Slicer and Camera settings pages.
 	import { onMount } from 'svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -12,28 +11,17 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { toast } from 'svelte-sonner';
 	import { ChevronRight, LoaderCircle } from '@lucide/svelte';
-	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
-	import { live } from '#lib/spooler/live.svelte.js';
-	import { loadFilamentMeta } from '#lib/spooler/filament-meta.js';
-	import type { IntegrationField as Field, IntegrationTestResult as Test } from '#lib/spooler/api-types.js';
+	import { live } from './live.svelte';
+	import { loadFilamentMeta } from './filament-meta.js';
+	import type { IntegrationGroup } from './integration-groups';
+	import type { IntegrationField as Field, IntegrationTestResult as Test } from './api-types.js';
 
-	const GROUPS = [
-		{ title: 'MQTT', prefix: 'mqtt.', test: null,
-			help: 'Publishes your printers to your own MQTT broker (mqtt:// for plain connections, mqtts:// for TLS — for example mqtts://mosquitto:8883) — status, temperatures, progress, filament and the snapshot camera, readable by any MQTT consumer. The camera takes a picture on every status change (rapid bursts coalesce into one picture), refreshes at a configurable cadence while a print is running, and rests between prints. Home Assistant discovery is optional (toggle below); notifications can also ride this connection (Notifications → MQTT).' },
-		{ title: 'Spoolman', prefix: 'spoolman.', test: 'spoolman', help: '' },
-		{ title: 'Slicer', prefix: 'slicer.', test: null, help: '' },
-		{ title: 'Quiet hours', prefix: 'quiet_hours.', test: null,
-			help: 'One shared wall-clock window for the queue and auto power-off. Turn on "Queue starts only inside quiet hours" to make the print queue start a job only inside the window and only when its estimated time including warm-up and the usual overrun fits before the end; a print already running is never paused or stopped. Power buttons with auto-off set to "Only during quiet hours" arm only when a print ends inside the window, and cancel if the switch-off would fall after it ends. Set start after end for a window that crosses midnight; leave the time zone empty to use the server\'s own local zone.' },
-		{ title: 'Spaghetti detection (Obico)', prefix: 'spaghetti.', test: 'spaghetti',
-			help: "Run Obico's ML API as its own container, give its address here, and the address Spooler has as seen from that container (for example http://spooler:8080 in the same Docker network). Then turn on Spaghetti detection under Features and 'Possible print failure' under Notifications." },
-		{ title: 'Picture collection', prefix: 'dataset.', test: null,
-			help: "Saves camera pictures during prints to a folder you choose. Spooler's developer is considering building a print-failure (spaghetti) detector made specifically for Elegoo Centauri printers, and these pictures could help train it. Nothing is ever sent automatically: the pictures stay on your own machine, and you decide whether to share some. If you would like to, open an issue on Spooler's GitHub page and we will work out how. Turn it on under Features. While a print runs, each printer card gets two buttons (Looks OK / Failing now) to mark what you see; marked pictures are the most useful. In Docker, choose a folder that is mounted from the host (for example add - /home/you/print-dataset:/dataset under volumes and enter /dataset here), otherwise the pictures are lost when the container is rebuilt." }
-	];
+	let { groups }: { groups: IntegrationGroup[] } = $props();
+
 	const SOURCE: Record<string, string> = { env: 'From environment variable', ui: 'Custom', default: 'Default' };
 
 	let fields = $state<Field[]>([]);
 	let tests = $state<Record<string, Test>>({});
-	let server = $state<Record<string, string | number | boolean>>({});
 	let draft = $state<Record<string, string | number | boolean>>({});
 	let loaded = $state(false);
 	let saving = $state(false);
@@ -51,7 +39,6 @@
 		const d = await r.json();
 		apply(d.fields);
 		tests = d.tests ?? {};
-		server = d.server_settings ?? {};
 		loaded = true;
 	}
 
@@ -63,6 +50,7 @@
 	// The features arrive after the page does, and with Spoolman off the catalogue answers 403.
 	let catalogueAsked = false;
 	$effect(() => {
+		if (!groups.some((g) => g.prefix === 'spoolman.')) return;
 		if (!live.spoolmanOn()) {
 			if (live.features.spoolman) brands = []; // known to be off: no catalogue, say so instead of "Loading"
 			return;
@@ -100,32 +88,31 @@
 		if (!r?.ok) return toast.error(d?.error || 'Could not clear field');
 		apply(d.fields, true);
 		draft[key] = '';
+		await live.loadFeatures();
 		toast('Cleared');
 	}
 	async function save() {
 		saving = true;
 		// Every field on the page; a blank secret means "unchanged" on the server.
-		const values = Object.fromEntries(fields.filter((f) => GROUPS.some((g) => f.key.startsWith(g.prefix)) && !f.locked).map((f) => [f.key, draft[f.key]]));
+		const values = Object.fromEntries(fields.filter((f) => groups.some((g) => f.key.startsWith(g.prefix)) && !f.locked).map((f) => [f.key, draft[f.key]]));
 		const r = await fetch('/api/integrations', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values }) }).catch(() => null);
 		const d = await r?.json().catch(() => ({}));
 		saving = false;
 		if (!r?.ok) return toast.error(d?.error || 'Could not save');
 		toast('Saved');
-		load();
+		await Promise.all([load(), live.loadFeatures()]);
 	}
 </script>
-
-<SettingsHeader title="Services and data" description="Spoolman, MQTT, the slicer, failure detection and the picture collection." />
 
 {#if !loaded}
 	<p class="text-muted-foreground flex items-center gap-2 text-sm"><LoaderCircle class="size-4 animate-spin" />Loading…</p>
 {:else}
 	<div class="max-w-2xl space-y-3">
-		{#each GROUPS as g (g.title)}
+		{#each groups as g (g.title)}
 			{@const gf = fields.filter((f) => f.key.startsWith(g.prefix))}
 			{#if gf.length}
 				<Card.Root class="gap-0 py-0">
-					<details class="group">
+					<details class="group" open>
 						<summary class="hover:bg-accent flex cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-3">
 							<span class="flex-1 font-medium">{g.title}</span>
 							{#if g.test && tests[g.test]}<span class="text-xs {tests[g.test]?.ok ? 'text-success' : 'text-danger'}">{tests[g.test]?.ok ? 'Connected' : 'Failed'}</span>{/if}
@@ -179,16 +166,5 @@
 		{/each}
 
 		<Button onclick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
-
-		{#if Object.keys(server).length}
-			<Card.Root size="sm">
-				<Card.Header><Card.Title class="text-sm">Server setup (change in .env)</Card.Title></Card.Header>
-				<Card.Content>
-					<dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-xs">
-						{#each Object.entries(server) as [k, v] (k)}<dt class="text-muted-foreground">{k}</dt><dd class="font-mono">{String(v)}</dd>{/each}
-					</dl>
-				</Card.Content>
-			</Card.Root>
-		{/if}
 	</div>
 {/if}

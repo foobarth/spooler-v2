@@ -10,6 +10,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Download, Upload, TriangleAlert, LoaderCircle } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
+	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
 	import type { BackupFile as Auto, IntegrationField } from '#lib/spooler/api-types.js';
 
@@ -69,6 +70,7 @@
 <SettingsHeader title="Backup" description="Download, restore, and the automatic backups." />
 
 <div class="max-w-2xl space-y-4">
+	<FeaturePanel keys={['backup']} />
 	<Card.Root>
 		<Card.Header>
 			<Card.Title class="text-base">Download backup</Card.Title>

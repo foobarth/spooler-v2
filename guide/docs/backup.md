@@ -6,7 +6,7 @@ sidebar_position: 13
 
 Spooler keeps everything in its data folder. A backup is one zip of that folder's contents. Spooler makes them by itself every day and before every upgrade, and you can download one at any time.
 
-Everything is under **Settings → Backup**. The whole feature can be switched off under **Settings → Features → Backup & restore**.
+Everything is under **Settings → Backup**. The whole feature can be switched off under **Settings → Backup**.
 
 ## What a backup holds
 
@@ -75,4 +75,4 @@ docker compose pull && docker compose up -d
 
 On the first start of the new version, Spooler makes a backup before it changes anything, named `pre-upgrade-…`. It's marked with the version it came from. So if the new version doesn't work for you, go back to the previous image and restore that backup there.
 
-To hear when a new version is out, switch on **New version notice** under **Settings → Features** (see [Getting started](getting-started.md#updating)).
+To hear when a new version is out, switch on **New version notice** under **Settings → Optional modules** (see [Getting started](getting-started.md#updating)).

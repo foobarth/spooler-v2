@@ -16,12 +16,18 @@ describe('pills and badges use sentence case', () => {
 
 	it('has no lowercase static badge labels in settings', () => {
 		const files = [
+			'./FeaturePanel.svelte',
+			'./IntegrationSettings.svelte',
 			'../../routes/settings/users/+page.svelte',
 			'../../routes/settings/notifications/+page.svelte',
 			'../../routes/settings/features/+page.svelte',
 			'../../routes/settings/buttons/+page.svelte',
 			'../../routes/settings/forensics/+page.svelte',
-			'../../routes/settings/integrations/+page.svelte'
+			'../../routes/settings/backup/+page.svelte',
+			'../../routes/settings/mqtt/+page.svelte',
+			'../../routes/settings/spoolman/+page.svelte',
+			'../../routes/settings/slicer/+page.svelte',
+			'../../routes/settings/camera/+page.svelte'
 		];
 		const source = files.map((path) => read(path)).join('\n');
 		for (const old of [

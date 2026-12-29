@@ -108,7 +108,7 @@ def _first(params: dict[str, list[str]], key: str, default: str = "") -> str:
 
 
 def proxy_spoolman_enabled() -> bool:
-    # Read live (not a module constant) so a change in Settings -> Integrations
+    # Read live (not a module constant) so a change in the integration settings
     # takes effect immediately -- every call site calls this function rather
     # than checking a cached value.
     return config.get("spoolman.proxy")

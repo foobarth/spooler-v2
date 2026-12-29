@@ -50,7 +50,7 @@ cd spooler-v2
 
 `setup.sh` creates a Python environment and installs what Spooler needs. For a release (`git checkout v3.0.0`), it downloads that release's ready-built pages, so you don't need Node. Between releases it builds the pages with `npm` if Node is installed.
 
-With Python, Spoolman isn't started for you. Run it separately as its [documentation](https://github.com/Donkie/Spoolman) describes, and enter its address under **Settings → Services and data**.
+With Python, Spoolman isn't started for you. Run it separately as its [documentation](https://github.com/Donkie/Spoolman) describes, and enter its address under **Settings → Spoolman**.
 
 ## Your first login
 
@@ -108,11 +108,11 @@ Without switching anything on, Spooler gives you:
 - [webhook buttons](integrations.md#webhook-buttons) and the [MQTT integration](integrations.md#mqtt-and-home-assistant);
 - [backup and restore](backup.md), and the **Report bug** button.
 
-Each of these can be switched off under **Settings → Features**.
+Each of these can be switched off on its own page in Settings.
 
 ## What you can switch on
 
-These are off until you switch them on under **Settings → Features**:
+These are off until you switch them on on their settings page:
 
 - the [print queue](printing.md#the-print-queue), and [upload from slicer](slicers.md) on top of it;
 - [print requests](printing.md#print-requests) from family, friends or a web shop;
@@ -143,7 +143,7 @@ For a full-screen app and browser push notifications, open Spooler over HTTPS:
 docker compose pull && docker compose up -d
 ```
 
-Spooler makes a backup before it starts on a new version (see [Backup, restore and updating](backup.md)). To hear when a release is out, switch on **New version notice** under **Settings → Features**. Once a day it asks GitHub whether a newer release exists and shows a small notice in the footer. Nothing about you or your printers is sent, and nothing updates by itself.
+Spooler makes a backup before it starts on a new version (see [Backup, restore and updating](backup.md)). To hear when a release is out, switch on **New version notice** under **Settings → Optional modules**. Once a day it asks GitHub whether a newer release exists and shows a small notice in the footer. Nothing about you or your printers is sent, and nothing updates by itself.
 
 ## Something doesn't work
 

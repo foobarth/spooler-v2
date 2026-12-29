@@ -105,7 +105,7 @@ Open **`http://<server-ip>:8080`** in your browser. On first visit you will be p
 - **Webhook buttons** – your own buttons that call a webhook, with an optional bearer token for authenticated APIs (for example Home Assistant's REST API). A power button can also be a **Home Assistant** or **Shelly** switch: enter its address, press **Detect**, and pick the plug. The power button shows a timer badge when auto-off is enabled and is disabled while a print is active (stop the print first); auto-off can run always or only during the shared quiet-hours window, which can also limit print-queue starts to that window, typically at night.
 - **[Backup & restore](#backup--restore)** – one zip with everything, automatic daily backups
 - **[New version notice](#new-version-notice)** (optional) – a small notice when a newer release is out; nothing about you is sent
-- **Feature switches** – turn camera, notifications, backups, Spoolman, upload, statistics and more on or off under Settings → Features
+- **Feature switches** – turn camera, notifications, backups, Spoolman, upload, statistics and more on or off on their settings page or under Settings → **Optional modules**
 
 > Some of this is new and still in testing on real hardware — notably the notification channels, Centauri Carbon 2 file upload, the status details for the Centauri Carbon 1, and the print pictures. If something misbehaves, use **Report bug** in the footer.
 
@@ -276,11 +276,11 @@ The export covers history only. The Spoolman retry ledger also lives in `spooler
 
 ## File upload
 
-Open a printer's file browser and use **Upload** (or drop a `.gcode`/`.gco`/`.bgcode` file on the box) to send a file to the printer, optionally starting the print right away. Supported on Elegoo CC1 and CC2, Moonraker and PrusaLink printers (CC2 upload uses the same `PUT /upload` endpoint on port 80 Elegoo's own slicer uses, sent as one whole-file PUT — verified on a real CC2, firmware `02.02.00.03`, which rejects the resumable multi-chunk variant; Moonraker/PrusaLink are not yet verified on real printers). The browser upload is streamed to `DATA_DIR/uploads/` (never held in memory) and deleted once sent; leftovers older than 24 h are removed at startup. The CC2 driver then reads that staged file into memory for its single PUT (fine for G-code); CC1/Moonraker/PrusaLink stream it to the printer. The size limit is `SPOOLER_MAX_UPLOAD_MB` (default 500). Can be switched off under Settings → Features (`file_upload`).
+Open a printer's file browser and use **Upload** (or drop a `.gcode`/`.gco`/`.bgcode` file on the box) to send a file to the printer, optionally starting the print right away. Supported on Elegoo CC1 and CC2, Moonraker and PrusaLink printers (CC2 upload uses the same `PUT /upload` endpoint on port 80 Elegoo's own slicer uses, sent as one whole-file PUT — verified on a real CC2, firmware `02.02.00.03`, which rejects the resumable multi-chunk variant; Moonraker/PrusaLink are not yet verified on real printers). The browser upload is streamed to `DATA_DIR/uploads/` (never held in memory) and deleted once sent; leftovers older than 24 h are removed at startup. The CC2 driver then reads that staged file into memory for its single PUT (fine for G-code); CC1/Moonraker/PrusaLink stream it to the printer. The size limit is `SPOOLER_MAX_UPLOAD_MB` (default 500). Can be switched off with the `file_upload` feature flag.
 
 ## Print queue
 
-Switch it on under Settings → **Features** → *Print queue*, then open **Queue** in the side menu. Add g-code files there (pick or drop them), [from your slicer](#upload-from-slicer), or from a file already on a printer.
+Switch it on under Settings → **Slicer & print requests** → *Print queue*, then open **Queue** in the side menu. Add g-code files there (pick or drop them), [from your slicer](#upload-from-slicer), or from a file already on a printer.
 
 - **Jobs** – queue a file for a printer type or for one printer. Each job shows the slicer's preview picture and what the file says about it: print time, grams and metres of filament, filament type and colour, layers and layer height. A multicolour print lists each filament with its colour and grams.
 - **Order** – the next job is at the top; ▲▼ change the order. A job has a priority, **Urgent**, **High**, **Normal** or **Low**, set when you add it or under **Details**, which puts it ahead of or behind the others and shows as a badge (Normal shows none).
@@ -294,7 +294,7 @@ Switch it on under Settings → **Features** → *Print queue*, then open **Queu
 
 ## Upload from slicer
 
-Off by default (Settings → **Features** → *Upload from slicer*). Send files from OrcaSlicer, Elegoo Slicer, PrusaSlicer, or Cura (through its OctoPrint connection plugin) straight into the queue:
+Off by default (Settings → **Slicer & print requests** → *Upload from slicer*). Send files from OrcaSlicer, Elegoo Slicer, PrusaSlicer, or Cura (through its OctoPrint connection plugin) straight into the queue:
 
 1. Create an API key with the scope **Upload to the queue** under Settings → **API access**.
 2. In the slicer, add Spooler as a physical printer with Host Type **Octo/Klipper** (OctoPrint), the URL `http://<spooler>:8080/octoprint` and that API key.
@@ -312,7 +312,7 @@ Make one key, and one printer in Orca, per printer and per choice. With a queue 
 
 ## Print requests
 
-Off by default (Settings → **Features** → *Print requests*). People ask for a print with a link (Printables, MakerWorld, Thingiverse …), model files or pictures, the colour and material, how many, and when they need it by.
+Off by default (Settings → **Slicer & print requests** → *Print requests*). People ask for a print with a link (Printables, MakerWorld, Thingiverse …), model files or pictures, the colour and material, how many, and when they need it by.
 
 - **From inside Spooler** – give family and friends a login with the **Family** role. They ask under **Requests** in the side menu and see where each request is.
 - **From outside, without a login** – the request page at `/ask` (for example `http://<spooler>:8080/ask`). Create an API key with the scope **Ask for prints** under Settings → **API access**; Spooler then shows a link with the key in it to share, or lets you download the page with the key filled in to put on another web server. Whoever asks gets a link to follow their request. A web shop can use the same API: `POST /api/external/v1/requests` with that key (see the [API page of the guide](guide/docs/api.md)).
@@ -328,7 +328,7 @@ The **Stats** button in the side menu opens two tabs:
 
 **Export CSV** downloads the history for the chosen period (semicolon-separated, UTF-8 with a byte-order mark so it opens in Excel).
 
-A camera picture is saved with each finished, cancelled or failed print (about 50–150 KB each) and removed together with its history entry; switch pictures off under Settings → Features (`print_snapshot`).
+A camera picture is saved with each finished, cancelled or failed print (about 50–150 KB each) and removed together with its history entry; switch pictures off under Settings → **Camera & monitoring** → Print pictures.
 
 ## Notifications
 
@@ -354,7 +354,7 @@ Settings → **Printers** → pick a Centauri Carbon → **Options** → *Automa
 
 ## Advanced control
 
-Off by default. Turn it on under Settings → **Features** → *Advanced control*, and give the roles that should use it the *Advanced control* permission (Admin has it). Printers that support it then get an *Advanced control* button (sliders icon) on their card. For now that is the Centauri Carbon 2.
+Off by default. Turn it on under Settings → **Printers** → *Advanced control*, and give the roles that should use it the *Advanced control* permission (Admin has it). Printers that support it then get an *Advanced control* button (sliders icon) on their card. For now that is the Centauri Carbon 2.
 
 The first time, Spooler warns that you are controlling the printer directly; tick *Don't show this again* to skip it on that device. The panel shows the nozzle and bed temperature at the top, with these tabs:
 
@@ -370,13 +370,13 @@ PID and resonance results are used by the printer right away, but Spooler can't 
 
 ## Picture collection
 
-Off by default. It saves a camera picture every 30 seconds (adjustable, 10–600) while a print runs, for building your own failure-detection data. Turn it on under Settings → **Features** and choose a folder under Settings → **Services and data** → *Picture collection*; nothing is saved until a folder is chosen. In Docker the folder must be mounted from the host (for example add `- /home/you/print-dataset:/dataset` under `volumes` and enter `/dataset`), otherwise the pictures are lost when the container is rebuilt.
+Off by default. It saves a camera picture every 30 seconds (adjustable, 10–600) while a print runs, for building your own failure-detection data. Turn it on under Settings → **Camera & monitoring** → Picture collection and choose a folder there; nothing is saved until a folder is chosen. In Docker the folder must be mounted from the host (for example add `- /home/you/print-dataset:/dataset` under `volumes` and enter `/dataset`), otherwise the pictures are lost when the container is rebuilt.
 
 Each print gets its own folder with its pictures, a `pictures.jsonl` (progress and layer per picture) and a `job.json` (file name, start, end and how the print ended). While a print runs, the printer card has two buttons, *Looks OK* and *Failing now*, that take a picture on the spot and keep it with that label. Nothing is sent anywhere; whether to share any pictures is your choice.
 
 ## New version notice
 
-Off by default (Settings → **Features** → *New version notice*). When on, Spooler asks GitHub once a day whether a newer release exists and shows a small notice in the footer, with a *Skip* button. Only a plain request is made; nothing about you or your printers is sent, and nothing updates itself.
+Off by default (Settings → **Optional modules** → *New version notice*). When on, Spooler asks GitHub once a day whether a newer release exists and shows a small notice in the footer, with a *Skip* button. Only a plain request is made; nothing about you or your printers is sent, and nothing updates itself.
 
 ## External API
 
@@ -384,7 +384,7 @@ Other programs can read the print history, pictures and statistics and change re
 
 ## Reporting problems
 
-The **Report bug** button in the footer (next to the version number) shows a diagnostics report — Spooler version, printer types and firmware, feature states and recent log lines — with IP addresses, serial numbers, printer names, MAC addresses and access codes removed. You can read it, copy or download it, and open a prefilled GitHub issue. Nothing is sent automatically. Pick the printer, describe the problem and it opens a prefilled GitHub issue. Can be switched off under Settings → Features (`report_problem`).
+The **Report bug** button in the footer (next to the version number) shows a diagnostics report — Spooler version, printer types and firmware, feature states and recent log lines — with IP addresses, serial numbers, printer names, MAC addresses and access codes removed. You can read it, copy or download it, and open a prefilled GitHub issue. Nothing is sent automatically. Pick the printer, describe the problem and it opens a prefilled GitHub issue. Can be switched off with the `report_problem` feature flag.
 
 ## Spoolman
 
@@ -393,18 +393,18 @@ Spooler integrates with **[Spoolman](https://github.com/Donkie/Spoolman)**, an o
 - Runs on **port 7912** alongside Spooler (started automatically by Docker Compose)
 - Open **Spoolman UI** directly from the Spools panel
 - Add spools manually
-- **Filament catalogue import** (Settings → Services and data) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
+- **Filament catalogue import** (Settings → Spoolman) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
 - Spool **location** in Spoolman is set automatically to the printer's name (e.g. `CC2`) whenever a spool is linked to a slot or the printer connects — no manual setup needed
 
 By default, Spooler proxies the Spoolman UI through itself (so one port covers everything). To redirect the browser directly to Spoolman instead — useful if you run a separate reverse proxy or need better WebSocket support — set `PROXY_SPOOLMAN=false` in your `.env` file.
 
-If the Spoolman address is only reachable from the same network/cluster as Spooler itself (a container-internal hostname, for example), set `SPOOLMAN_EXTERNAL_URL` to the address the *browser* should use: the Spoolman button opens that, while the Spooler server keeps talking to `SPOOLMAN_URL`. The same field is in Settings → Services and data.
+If the Spoolman address is only reachable from the same network/cluster as Spooler itself (a container-internal hostname, for example), set `SPOOLMAN_EXTERNAL_URL` to the address the *browser* should use: the Spoolman button opens that, while the Spooler server keeps talking to `SPOOLMAN_URL`. The same field is in Settings → **Spoolman**.
 
 ### Configuring the connection
 
-Settings → **Services and data** lets you change the Spoolman URL, the proxy toggle, and an optional basic-auth username/password (for a Spoolman sitting behind a reverse proxy that requires it) — all without touching `.env` or restarting. **Test connection** checks it immediately. Values set via `.env` still work as the default if nothing's been changed in the UI; set `SPOOLER_LOCK_CONFIG=1` to make environment variables win unconditionally and the fields read-only (for someone hosting Spooler for other people).
+Settings → **Spoolman** lets you change the Spoolman URL, the proxy toggle, and an optional basic-auth username/password (for a Spoolman sitting behind a reverse proxy that requires it) — all without touching `.env` or restarting. **Test connection** checks it immediately. Values set via `.env` still work as the default if nothing's been changed in the UI; set `SPOOLER_LOCK_CONFIG=1` to make environment variables win unconditionally and the fields read-only (for someone hosting Spooler for other people).
 
-The same page also has a **Slicer** field — paste the URL of a browser-based slicer (e.g. a self-hosted [Orca Slicer](https://github.com/linuxserver/docker-orcaslicer)) and a **Slicer** link appears in the sidebar that opens it in a new tab.
+Settings → **Slicer & print requests** also has a **Slicer URL** field — paste the URL of a browser-based slicer (e.g. a self-hosted [Orca Slicer](https://github.com/linuxserver/docker-orcaslicer)) and a **Slicer** link appears in the sidebar that opens it in a new tab.
 
 **Note:** integration values (including the optional Spoolman password) are stored unencrypted in `DATA_DIR/integrations.json`. Make sure that directory isn't readable by anyone you don't trust.
 

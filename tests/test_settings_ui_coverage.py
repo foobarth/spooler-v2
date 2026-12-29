@@ -1,9 +1,11 @@
 """Every feature and config field that exists server-side must be reachable in the UI.
 
-The Features page renders groups from a fixed key list (web/src/routes/settings/features),
-the Integrations page from GROUPS (…/integrations), and the notification channels from
-CHANNELS (…/notifications). A feature or config field that no list claims simply never shows
-up, which bit us twice in practice (the bridge config, then the bridge's own feature flag).
+Each settings page lists its own feature switches through FeaturePanel keys={[...]};
+features without a page live in Optional modules, API access owns external_api, and
+notification channel features stay on Notifications. Config-field groups live in
+web/src/lib/spooler/integration-groups.ts and are rendered by IntegrationSettings.
+A feature or config field that no list claims simply never shows up, which bit us
+twice in practice (the bridge config, then the bridge's own feature flag).
 These tests pin the coupling.
 """
 import re
@@ -13,13 +15,14 @@ import config
 import features
 
 _SETTINGS = Path(__file__).parent.parent / "web" / "src" / "routes" / "settings"
+_LIB = Path(__file__).parent.parent / "web" / "src" / "lib" / "spooler"
 
-# Features managed elsewhere in the UI, deliberately not on the Features page:
-# external_api lives on the API-keys page; file_upload and report_problem are
-# preconditions consumed by other features.
-_NOT_ON_FEATURES_PAGE = {"external_api", "file_upload", "report_problem"}
+# Features managed outside a FeaturePanel row:
+# external_api has its own switch on API access; file_upload is a precondition
+# consumed by other features; report_problem is the footer diagnostics button.
+_NOT_ON_FEATURE_PANEL = {"external_api", "file_upload", "report_problem"}
 
-# Config-field prefixes managed on their own pages, not the Integrations page:
+# Config-field prefixes managed on their own pages, not Integrations:
 # the backup interval on Backup, the advanced-control log on the printer
 # controls, the plugin notification ceiling on Notifications.
 _NOT_INTEGRATIONS_PREFIXES = {"backup.", "control.", "notify."}
@@ -29,19 +32,18 @@ def _page(name: str) -> str:
     return (_SETTINGS / name / "+page.svelte").read_text()
 
 
-def _block(source: str, const_name: str) -> str:
-    start = source.index(f"const {const_name}")
-    return source[start:source.index("];", start)]
 
-
-def test_every_feature_is_listed_on_the_features_page():
-    listed = set(re.findall(r"'([a-z_0-9]+)'", _block(_page("features"), "GROUPS")))
+def test_every_feature_is_listed_in_a_feature_panel_or_allowed():
+    listed: set[str] = set()
+    for path in sorted(_SETTINGS.glob("**/+page.svelte")):
+        for block in re.findall(r"FeaturePanel\s+keys=\{\[([^\]]*)\]", path.read_text(), re.S):
+            listed.update(re.findall(r"'([a-z_0-9]+)'", block))
     missing = [k for k in features.FEATURES
-               if k not in listed and k not in _NOT_ON_FEATURES_PAGE
+               if k not in listed and k not in _NOT_ON_FEATURE_PANEL
                and not k.startswith("notify_")]   # channels: pinned separately
     assert not missing, (
-        f"features with no row on the Features page: {missing}. Add them to GROUPS in "
-        f"web/src/routes/settings/features/+page.svelte or to the allowlist here")
+        f"features with no FeaturePanel row on any settings page: {missing}. Add them to a "
+        f"page's FeaturePanel keys or to the allowlist here")
 
 
 def test_every_notification_feature_is_a_channel_on_the_notifications_page():
@@ -53,12 +55,13 @@ def test_every_notification_feature_is_a_channel_on_the_notifications_page():
         f"Plugin channels come generically from their [channel] manifests, not a hardcoded UI list")
 
 
-def test_every_config_field_has_an_integrations_group():
-    claimed = set(re.findall(r"prefix: '([a-z_0-9]+\.)'", _block(_page("integrations"), "GROUPS")))
+def test_every_config_field_has_an_integration_group():
+    groups = (_LIB / "integration-groups.ts").read_text()
+    claimed = set(re.findall(r"prefix: '([a-z_0-9]+\.)'", groups))
     unclaimed = sorted({k.split(".", 1)[0] + "." for k in config.FIELDS} - claimed - _NOT_INTEGRATIONS_PREFIXES)
     assert not unclaimed, (
-        f"config field prefixes belonging to no settings page: {unclaimed}. Add a prefix group "
-        f"in GROUPS (integrations), or to the allowlist here")
+        f"config field prefixes belonging to no settings page: {unclaimed}. Add a group "
+        f"to web/src/lib/spooler/integration-groups.ts, or to the allowlist here")
 
 
 # ── Config field TYPES must reach an operable control ────────────────────────
@@ -77,9 +80,10 @@ def test_every_config_field_type_has_a_control_branch():
     assert not unknown, (
         f"new config field type(s) {unknown}: give the renderers a control branch (and add the "
         f"type to _BRANCHED_TYPES), or declare it text-on-purpose in _TEXT_TYPES")
-    for name in ("integrations", "notifications"):
-        source = _page(name)
+    for name, path in (("IntegrationSettings", _LIB / "IntegrationSettings.svelte"),
+                       ("notifications", _SETTINGS / "notifications" / "+page.svelte")):
+        source = path.read_text()
         for typ, pattern in _BRANCHED_TYPES.items():
             assert re.search(pattern, source), (
-                f"settings/{name}: the field renderer has no working `{typ}` branch "
+                f"{name}: the field renderer has no working `{typ}` branch "
                 f"(expected `{pattern}`); a {typ} field would show as the wrong control")

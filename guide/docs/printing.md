@@ -49,7 +49,7 @@ Each printer has at most one plan, at most a week ahead.
 
 ## The print queue *(off)* {#the-print-queue}
 
-The queue holds g-code files waiting for a printer, and starts each one when you say the plate is clear. Switch it on under **Settings → Features → Print queue**, then open **Queue** in the side menu.
+The queue holds g-code files waiting for a printer, and starts each one when you say the plate is clear. Switch it on under **Settings → Slicer & print requests → Print queue**, then open **Queue** in the side menu.
 
 ### Adding jobs
 
@@ -100,7 +100,7 @@ With Spoolman on, a waiting job gets a yellow warning when the spool in its prin
 
 ### Quiet hours
 
-Under **Settings → Services and data → Quiet hours**, one shared wall-clock window (start, end and time zone) can limit queue starts to a window, typically at night. The window is off by default; turn on **Queue starts only inside quiet hours** to apply it to the queue (the same window can also limit auto power-off per button). While both are on:
+Under **Settings → Slicer & print requests → Quiet hours**, one shared wall-clock window (start, end and time zone) can limit queue starts to a window, typically at night. The window is off by default; turn on **Queue starts only inside quiet hours** to apply it to the queue (the same window can also limit auto power-off per button). While both are on:
 
 - a queued job starts only inside the window, and only when its estimated time (the slicer's print time plus the printer's usual overrun and learned warm-up, times the quantity) finishes before the window ends;
 - a job with no print-time estimate waits too, because Spooler can't check it;
@@ -132,7 +132,7 @@ Drag a waiting job to another place, or onto a printer to start it there: the st
 
 ## Print requests *(off)* {#print-requests}
 
-Family and friends ask for a print, and follow it until it's done. Switch it on under **Settings → Features → Print requests** (it needs logins to be on).
+Family and friends ask for a print, and follow it until it's done. Switch it on under **Settings → Slicer & print requests → Print requests** (it needs logins to be on).
 
 A request has a link to the model (Printables, MakerWorld, Thingiverse …), model files or pictures, the colour and material, how many, and when it's needed by.
 

@@ -17,6 +17,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Camera, ChevronRight, LoaderCircle } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
+	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { subscribePush, unsubscribePush, currentDeviceId } from '#lib/spooler/push.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
@@ -50,7 +51,7 @@
 			{ key: 'nozzle_printing', label: 'Nozzle overheat', desc: 'When the nozzle exceeds a temperature during printing', param: t('threshold', 'Temperature (°C)', 260, 400) },
 			{ key: 'error', label: 'Print error', desc: 'When the printer reports an error, with the cause and code when known -- during a print, or a standalone run (e.g. a failed bed levelling/calibration)', image: true },
 			{ key: 'filament_runout', label: 'Filament runout', desc: 'When the printer stops because filament ran out', image: true },
-			{ key: 'spaghetti', label: 'Possible print failure', desc: 'When the spaghetti detector thinks a print is failing (set up under Services and data)', image: true },
+			{ key: 'spaghetti', label: 'Possible print failure', desc: 'When the spaghetti detector thinks a print is failing (set up under Settings → Camera & monitoring)', image: true },
 			{ key: 'offline', label: 'Printer offline', desc: 'When a printer has been unreachable for a while, and when it comes back', param: { name: 'minutes', label: 'Minutes offline before notifying', def: 5, min: 1, max: 1440 } }
 		] },
 		{ key: 'status', title: 'Reminders and status', sub: 'Nozzle hot or cooled, bed cooled, spool low, firmware, service', events: [
@@ -66,7 +67,7 @@
 	];
 
 	const CORE_CHANNELS = [
-		{ key: 'mqtt', feature: 'notify_mqtt', title: 'MQTT', help: 'Publishes each notification as JSON to a topic on your MQTT broker (spooler/notification), with the picture on spooler/notification/image. Uses the broker set under Services and data → MQTT; automations on your broker (Home Assistant among them) can act on it.' },
+		{ key: 'mqtt', feature: 'notify_mqtt', title: 'MQTT', help: 'Publishes each notification as JSON to a topic on your MQTT broker (spooler/notification), with the picture on spooler/notification/image. Uses the broker set under Settings → MQTT; automations on your broker (Home Assistant among them) can act on it.' },
 		{ key: 'webpush', feature: 'notify_webpush', title: 'Browser push', help: 'Notifications on this device, even when the app is closed. Allow notifications in your browser when asked.' }
 	];
 
@@ -424,6 +425,7 @@
 	<p class="text-muted-foreground flex items-center gap-2 text-sm"><LoaderCircle class="size-4 animate-spin" />Loading…</p>
 {:else}
 	<div class="max-w-2xl space-y-3">
+		<FeaturePanel keys={['notifications']} />
 		{#if live.enabled('notify_webpush') || devices.length}
 			<section class="space-y-2">
 				<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Browser push devices</h2>

@@ -6,7 +6,11 @@ describe('settingsNeeds', () => {
 		expect(settingsNeeds('/settings/users')).toBe('users.manage');
 		expect(settingsNeeds('/settings/api')).toBe('apitokens.manage');
 		expect(settingsNeeds('/settings/backup')).toBe('backup.manage');
-		expect(settingsNeeds('/settings/integrations')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/mqtt')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/spoolman')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/slicer')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/camera')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/features')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/buttons')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/forensics')).toBe('maintenance');
 		expect(settingsNeeds('/settings/storage')).toBe('maintenance');

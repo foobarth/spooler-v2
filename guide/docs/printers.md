@@ -85,7 +85,7 @@ To have such files read without opening them, turn on **Read new files before th
 
 Direct control of the printer's heaters, fans and motors, on the CC1 and the CC2. Calibration is on the CC2 only.
 
-To use it, switch on **Advanced control** under **Settings → Features**, and give the roles that need it the **Advanced control** permission (Admin has it). Printers that support it then get an **Advanced control** button (a sliders icon) on their card.
+To use it, switch on **Advanced control** under **Settings → Printers**, and give the roles that need it the **Advanced control** permission (Admin has it). Printers that support it then get an **Advanced control** button (a sliders icon) on their card.
 
 ![The advanced control panel of a CC2: live temperatures, and tabs for heat, fans, move, calibration and log](/img/advanced-control.png)
 

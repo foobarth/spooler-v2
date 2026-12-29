@@ -89,7 +89,7 @@ def _core_meta(key: str) -> dict:
             "label": "MQTT",
             "help": "Publishes each notification as JSON to a topic on your MQTT broker "
                     "(spooler/notification), with the picture on spooler/notification/image. "
-                    "Uses the broker set under Services and data → MQTT; automations on "
+                    "Uses the broker set under Settings → MQTT; automations on "
                     "your broker (Home Assistant among them) can act on it.",
             "user_help": "",
             "supports_image": True, "user_configuration": False,
@@ -179,7 +179,7 @@ def describe_shared_channel(key: str, host_obj=None) -> dict | None:
 
 def update_shared_channel(key: str, values: dict, clear=(), host_obj=None) -> list[str]:
     if key in CORE_CHANNELS:
-        raise ChannelSettingsError(f"Channel {key!r} is configured in Services and data.")
+        raise ChannelSettingsError(f"Channel {key!r} is configured on its own settings page.")
     entry = find_channel(key, host_obj)
     if entry is None:
         raise ChannelSettingsError(f"Unknown channel {key!r}.")

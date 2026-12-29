@@ -258,7 +258,7 @@ def _token_printer_scope_sync(view: _AuthRequest):
 
 
 def _server_settings_readonly() -> dict:
-    """Server network/auth settings, shown read-only in Settings -> Integrations."""
+    """Server network/auth settings, shown read-only in the settings UI."""
     return {
         "HTTP_PORT":     os.getenv("HTTP_PORT", "8080"),
         "HTTPS_PORT":    os.getenv("HTTPS_PORT", "8443"),

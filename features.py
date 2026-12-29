@@ -112,12 +112,12 @@ FEATURES: dict = {
     ),
     "spaghetti_detection": Feature(
         key="spaghetti_detection", name="Spaghetti detection", default=False,
-        description="Watch running prints through the camera with an Obico detector you run yourself, and send a notification with a picture if a print looks like it is failing. Set up under Integrations.",
+        description="Watch running prints through the camera with an Obico detector you run yourself, and send a notification with a picture if a print looks like it is failing. Set up under Settings → Camera & monitoring.",
         requires=("camera",),
     ),
     "dataset_collection": Feature(
         key="dataset_collection", name="Picture collection", default=False,
-        description="Save a camera picture every 30 seconds during prints to a folder you choose under Integrations, with a note on how each print ended. Meant for building failure-detection data (a Centauri-specific detector is being considered); nothing is sent anywhere, and sharing pictures is always your choice.",
+        description="Save a camera picture every 30 seconds during prints to a folder you choose under Settings → Camera & monitoring, with a note on how each print ended. Meant for building failure-detection data (a Centauri-specific detector is being considered); nothing is sent anywhere, and sharing pictures is always your choice.",
         requires=("camera",),
     ),
     "update_check": Feature(
@@ -156,7 +156,7 @@ FEATURES: dict = {
         description="Publish printer status, camera and notifications to your own MQTT broker — "
                     "one topic set per printer, readable by any MQTT consumer, with optional Home "
                     "Assistant discovery. Spooler stays the only client on each printer's own "
-                    "connection. Broker address under Integrations.",
+                    "connection. Broker address under Settings → MQTT.",
         requires_config=("mqtt.url",),
     ),
 }
