@@ -1,10 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { PASSWORD, signIn, watch } from './helpers';
 
+// By the printer's name, not the card's title: during a print the title is the file's name.
 const printerCard = (page: Page, name: string) =>
-	page
-		.locator('[data-slot="card"]')
-		.filter({ has: page.locator('[data-slot="card-title"]', { hasText: name }) });
+	page.locator('[data-slot="card"]').filter({ has: page.getByTitle(name, { exact: true }) });
 
 const jobCard = (page: Page, filename: string) =>
 	page.locator('[data-slot="card"][data-job]').filter({ hasText: filename });
@@ -89,7 +88,7 @@ test('printer cards show both mock printers; light and advanced control work on 
 	expect(faults).toEqual([]);
 });
 
-test('queue: add a file, edit its details, tie it to the CC1, open the start dialog, and switch views', async ({ page }) => {
+test('queue: add a file tied to the CC1, edit its details, open the start dialog, and switch views', async ({ page }) => {
 	await signIn(page, 'boss');
 	const faults = watch(page);
 	const filename = 'e2e-queue-flow.gcode';
@@ -116,6 +115,9 @@ test('queue: add a file, edit its details, tie it to the CC1, open the start dia
 		await page.goto('/queue');
 		await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
 		await page.getByRole('button', { name: /Add to queue/ }).click();
+		// Tied here: a free printer takes the job at once, and Details only offers Printer while it waits.
+		await page.getByRole('combobox', { name: 'Specific printer' }).click();
+		await page.getByRole('option', { name: 'Mock CC1' }).click();
 		await page.locator('input[type=file]').setInputFiles({ name: filename, mimeType: 'text/plain', buffer: Buffer.from(gcode) });
 
 		const card = jobCard(page, filename);
@@ -126,8 +128,6 @@ test('queue: add a file, edit its details, tie it to the CC1, open the start dia
 		await card.getByLabel('Project').fill('E2E Project');
 		await card.getByLabel('Reference no.').fill('E2E-42');
 		await card.getByLabel('Note').fill('Queue flow note');
-		await card.getByRole('combobox', { name: 'Printer' }).click();
-		await page.getByRole('option', { name: 'Mock CC1' }).click();
 		await card.getByRole('button', { name: 'Save', exact: true }).click();
 
 		await expect(card.getByText('E2E Project', { exact: true })).toBeVisible();
