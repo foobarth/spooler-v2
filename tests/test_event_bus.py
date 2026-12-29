@@ -276,14 +276,14 @@ def test_a_user_only_sees_printers_the_permission_says(monkeypatch):
     assert state._client_can_see(_WSClient("ralf"), "p2") is False
 
 
-def test_a_permission_check_failure_fails_open(monkeypatch):
+def test_a_permission_check_failure_fails_closed(monkeypatch):
     import users
 
     def boom(*a, **kw):
         raise RuntimeError("permission store unreadable")
 
     monkeypatch.setattr(users, "can_see_printer", boom)
-    assert state._client_can_see(_WSClient("ralf"), "p1") is True
+    assert state._client_can_see(_WSClient("ralf"), "p1") is False
 
 
 # ── broadcast_to_browsers: visibility filter + dead-client pruning ───────────

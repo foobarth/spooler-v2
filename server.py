@@ -169,11 +169,15 @@ async def main() -> None:
     elif not BCRYPT_AVAILABLE:
         log.warning("[Auth] 'bcrypt' package not installed – authentication will not work.")
         print("       Install it: pip install bcrypt")
-    elif not users.any_users():
-        log.info("[Auth] No users configured – first-time setup required via the web UI")
     else:
-        n = len(users.list_users())
-        log.info(f"[Auth] Authentication enabled ({n} user{'s' if n != 1 else ''})")
+        try:
+            if not users.any_users():
+                log.info("[Auth] No users configured – first-time setup required via the web UI")
+            else:
+                n = len(users.list_users())
+                log.info(f"[Auth] Authentication enabled ({n} user{'s' if n != 1 else ''})")
+        except users.UsersFileError as e:
+            log.error("[Auth] %s Setup and sign-in are blocked until users.json is fixed.", e)
 
     init_vapid()
     # The pre-upgrade snapshot is taken before the first store access, so it

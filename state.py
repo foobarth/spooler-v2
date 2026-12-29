@@ -198,8 +198,10 @@ def _client_can_see(client, printer_id: str) -> bool:
     try:
         import users
         return users.can_see_printer(user, printer_id)
-    except Exception:
-        return True
+    except Exception as e:
+        log.warning("[State] Could not check if %r may see printer %s (%s); hiding the update.",
+                    user, printer_id, e)
+        return False
 
 
 async def broadcast_to_browsers(msg: dict) -> None:

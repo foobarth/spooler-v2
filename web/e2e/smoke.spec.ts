@@ -25,6 +25,20 @@ for (const user of ['boss', 'emma']) {
 	});
 }
 
+test.describe('an unreadable users file', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('the sign-in page says so instead of opening setup', async ({ page }) => {
+		await page.route('**/api/auth-status', (route) =>
+			route.fulfill({ json: { setup_required: false, users_error: "The users file could not be read. Check Spooler's logs." } })
+		);
+		await page.goto('/login');
+		await expect(page.getByRole('heading', { name: 'Sign in unavailable', exact: true })).toBeVisible();
+		await expect(page.getByRole('alert')).toContainText('The users file could not be read.');
+		await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toHaveCount(0);
+	});
+});
+
 // The app registers its service worker on every page; blocking it for this test lets
 // page.route mock /api/ui and the plugin actions without the worker's own fetch in the way.
 test.describe('plugin slots', () => {

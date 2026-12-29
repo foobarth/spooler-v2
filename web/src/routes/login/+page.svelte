@@ -13,6 +13,7 @@
 	import { safeNext } from '#lib/spooler/account.js';
 
 	let setup = $state(false);
+	let usersError = $state('');
 	let username = $state('');
 	let password = $state('');
 	let confirm = $state('');
@@ -27,7 +28,9 @@
 		const me = await fetch('/api/me').catch(() => null);
 		if (me?.ok) return location.replace(next);
 		const r = await fetch('/api/auth-status').catch(() => null);
-		setup = !!(r?.ok && (await r.json()).setup_required);
+		const d = r?.ok ? await r.json().catch(() => ({})) : {};
+		usersError = typeof d?.users_error === 'string' ? d.users_error : '';
+		setup = !usersError && d?.setup_required === true;
 		userEl?.focus();
 	});
 
@@ -64,9 +67,12 @@
 			<img src={asset('icon.svg')} alt="" class="size-8 rounded-lg" />Spooler
 		</div>
 		<div>
-			<h1 class="text-lg font-semibold">{setup ? 'Welcome to Spooler' : 'Sign in'}</h1>
-			<p class="text-muted-foreground mt-1 text-sm">{setup ? 'Create the first account. It becomes the admin.' : 'to see your printers and the queue.'}</p>
+			<h1 class="text-lg font-semibold">{usersError ? 'Sign in unavailable' : setup ? 'Welcome to Spooler' : 'Sign in'}</h1>
+			<p class="text-muted-foreground mt-1 text-sm">{usersError ? 'Spooler cannot read its users file.' : setup ? 'Create the first account. It becomes the admin.' : 'to see your printers and the queue.'}</p>
 		</div>
+		{#if usersError}
+			<p role="alert" class="border-danger/40 bg-danger/10 text-danger rounded-lg border px-3 py-2 text-sm">{usersError} Fix the file or its permissions on the server, then reload this page.</p>
+		{:else}
 		<form class="grid gap-3.5" onsubmit={submit}>
 			<div class="grid gap-1.5">
 				<Label for="username">Username</Label>
@@ -95,5 +101,6 @@
 				<p role="alert" class="border-danger/40 bg-danger/10 text-danger rounded-lg border px-3 py-2 text-sm">{error}</p>
 			{/if}
 		</form>
+		{/if}
 	</Card.Root>
 </main>

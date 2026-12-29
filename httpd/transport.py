@@ -213,7 +213,16 @@ def _text_field(body: dict, key: str) -> str | None:
 # ── auth and public native routes ──────────────────────────────────────────
 
 def _auth_status(request: Request) -> Response:
-    resp: dict[str, object] = {"setup_required": not users.any_users()}
+    users_error: str | None = None
+    try:
+        has_users = users.any_users()
+    except users.UsersFileError as e:
+        has_users = None
+        users_error = str(e)
+    resp: dict[str, object] = {"setup_required": False if users_error else not has_users}
+    if users_error and auth.AUTH_ENABLED:
+        resp["users_error"] = users_error
+        return _response_json(resp)
     if _auth_ok(request):
         resp["spoolman_url"] = spoolman_ui_url()
         user = auth.current_user(request)
@@ -225,6 +234,8 @@ def _auth_status(request: Request) -> Response:
         else:
             resp["permissions"] = list(users.PERMISSION_KEYS)
             resp["role"] = users.ADMIN_ROLE
+    if users_error:
+        resp["users_error"] = users_error
     return _response_json(resp)
 
 
@@ -240,7 +251,10 @@ async def _login(request: Request) -> Response:
     password = _text_field(body, "password")
     if username is None or password is None:
         return _response_json({"error": "Bad request"}, 400)
-    ok = auth.AUTH_ENABLED and await asyncio.to_thread(users.authenticate, username, password)
+    try:
+        ok = auth.AUTH_ENABLED and await asyncio.to_thread(users.authenticate, username, password)
+    except users.UsersFileError as e:
+        return _response_json({"error": str(e)}, 503)
     if not ok:
         return _response_json({"error": "Invalid credentials"}, 401)
     auth._reset_rate_limit(ip)
@@ -262,7 +276,11 @@ async def _logout(request: Request) -> Response:
 
 
 async def _setup(request: Request) -> Response:
-    if await asyncio.to_thread(users.any_users):
+    try:
+        has_users = await asyncio.to_thread(users.any_users)
+    except users.UsersFileError as e:
+        return _response_json({"error": str(e)}, 503)
+    if has_users:
         return _response_json({"error": "Already configured"}, 403)
     if not auth.BCRYPT_AVAILABLE:
         return _response_json({"error": "bcrypt not installed on server"}, 500)
@@ -281,6 +299,8 @@ async def _setup(request: Request) -> Response:
         return _response_json({"error": "Password must be at least 8 characters"}, 400)
     try:
         await asyncio.to_thread(users.create_user, username, password, users.ADMIN_ROLE)
+    except users.UsersFileError as e:
+        return _response_json({"error": str(e)}, 503)
     except ValueError as e:
         return _response_json({"error": str(e)}, 400)
     except Exception as e:
@@ -319,6 +339,8 @@ async def _change_password(request: Request) -> Response:
     auth._reset_rate_limit(ip)
     try:
         await asyncio.to_thread(users.set_password, username, password)
+    except users.UsersFileError as e:
+        return _response_json({"error": str(e)}, 503)
     except ValueError as e:
         return _response_json({"error": str(e)}, 400)
     except Exception as e:
@@ -699,6 +721,10 @@ def create_app() -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def _validation_exception(request: Request, exc: RequestValidationError):
         return _response_json({"error": "Bad request"}, 400)
+
+    @app.exception_handler(users.UsersFileError)
+    async def _users_file_error(request: Request, exc: users.UsersFileError):
+        return _response_json({"error": str(exc)}, 503)
 
     @app.exception_handler(Exception)
     async def _unhandled_exception(request: Request, exc: Exception):

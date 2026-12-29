@@ -275,10 +275,14 @@ def _server_settings_readonly() -> dict:
 def _me_profile_sync(view: _AuthRequest) -> dict:
     user = auth.current_user(view)
     ids = _visible_printer_ids_sync(view)
-    u = users.get_user(user) if user else None
-    roles = {r["name"]: r for r in users.list_roles()}
-    role = roles.get((u or {}).get("role", ""))
-    perms = users.permissions_for(user) if user else set(users.PERMISSION_KEYS)
+    if auth.AUTH_ENABLED and user:
+        u = users.get_user(user)
+        roles = {r["name"]: r for r in users.list_roles()}
+        role = roles.get((u or {}).get("role", ""))
+        perms = users.permissions_for(user)
+    else:
+        role = None
+        perms = set(users.PERMISSION_KEYS)
     own = push.user_event_choices(user) if user else None
     if own is not None:
         events_on = sum(1 for v in own.values() if v)

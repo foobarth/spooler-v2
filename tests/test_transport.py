@@ -7,6 +7,7 @@ import importlib.util
 import inspect
 import json
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -91,6 +92,79 @@ async def test_setup_creates_the_first_admin_and_signs_in(client, monkeypatch):
         assert auth._session_user(tok) == ""
     finally:
         auth._sessions.clear()
+
+
+@pytest.mark.parametrize("raw", [
+    "{not json",
+    "[]",
+    json.dumps({"users": [], "roles": {}}),
+])
+async def test_a_broken_users_file_blocks_setup_and_login_without_overwriting(client, monkeypatch, raw):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    auth._login_attempts.clear()
+    path = persistence.DATA_DIR / "users.json"
+    path.write_text(raw)
+    r = await client.get("/api/auth-status")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["setup_required"] is False
+    assert "users file" in body["users_error"].lower()
+    r2 = await client.post("/api/setup", json={"username": "boss", "password": "secret12"})
+    assert r2.status_code == 503
+    assert "users file" in r2.json()["error"].lower()
+    r3 = await client.post("/api/login", json={"username": "boss", "password": "secret12"})
+    assert r3.status_code == 503
+    assert "users file" in r3.json()["error"].lower()
+    assert path.read_text() == raw
+
+
+async def test_an_unreadable_users_file_blocks_setup_and_login(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    auth._login_attempts.clear()
+    path = persistence.DATA_DIR / "users.json"
+    path.write_text(json.dumps({"users": {}, "roles": {}}))
+    real_read = Path.read_text
+
+    def deny(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_read(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", deny)
+    r = await client.get("/api/auth-status")
+    assert r.status_code == 200 and r.json()["setup_required"] is False
+    assert "users_error" in r.json()
+    assert (await client.post("/api/setup", json={"username": "boss", "password": "secret12"})).status_code == 503
+    assert (await client.post("/api/login", json={"username": "boss", "password": "secret12"})).status_code == 503
+    assert real_read(path) == json.dumps({"users": {}, "roles": {}})
+
+
+async def test_login_off_ignores_a_broken_users_file(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    auth._sessions.clear()
+    path = persistence.DATA_DIR / "users.json"
+    path.write_text("{broken")
+    r = await client.get("/api/me")
+    assert r.status_code == 200
+    assert r.json()["permissions"]
+    r2 = await client.get("/api/auth-status")
+    assert r2.status_code == 200
+    status = r2.json()
+    assert status["spoolman_url"] and status["permissions"] and status["role"] == users.ADMIN_ROLE
+    assert path.read_text() == "{broken"
+
+
+async def test_setup_still_works_when_the_users_file_is_missing(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    auth._login_attempts.clear()
+    path = persistence.DATA_DIR / "users.json"
+    path.unlink(missing_ok=True)
+    r = await client.post("/api/setup", json={"username": "boss", "password": "secret12"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert path.exists()
 
 
 async def test_native_auth_body_limit_answers_413(client, monkeypatch):

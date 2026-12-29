@@ -108,6 +108,10 @@ _lock = threading.RLock()
 log = logging.getLogger(__name__)
 
 
+class UsersFileError(RuntimeError):
+    """users.json exists but could not be read, parsed or understood."""
+
+
 # ── Storage ─────────────────────────────────────────────────────────────────
 
 def _file() -> Path:
@@ -122,13 +126,27 @@ def _blank() -> dict:
 
 
 def _load() -> dict:
+    path = _file()
     try:
-        data = json.loads(_file().read_text())
-        if not isinstance(data, dict) or "users" not in data or "roles" not in data:
-            return _blank()
-        return data
-    except Exception:
+        raw = path.read_text()
+    except FileNotFoundError:
         return _blank()
+    except (OSError, UnicodeDecodeError) as e:
+        log.error("[Auth] Could not read %s: %s. Check the file's encoding, owner and permissions; "
+                  "setup and sign-in are blocked until it is fixed.", path, e)
+        raise UsersFileError("The users file could not be read. Check Spooler's logs.") from e
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        log.error("[Auth] %s is not valid JSON: %s. Restore or repair the file; "
+                  "it will not be overwritten.", path, e)
+        raise UsersFileError("The users file could not be read. Check Spooler's logs.") from e
+    if (not isinstance(data, dict) or not isinstance(data.get("users"), dict)
+            or not isinstance(data.get("roles"), dict)):
+        log.error("[Auth] %s has the wrong format: expected an object with users and roles. "
+                  "Restore or repair the file; it will not be overwritten.", path)
+        raise UsersFileError("The users file could not be read. Check Spooler's logs.")
+    return data
 
 
 def _write_owner(path: Path) -> tuple[int, int] | None:
@@ -154,8 +172,11 @@ def ensure_initialised() -> None:
     or the SPOOLER_USERNAME / SPOOLER_PW_HASH env vars) in as the first admin."""
     with _lock:
         if _file().exists():
+            try:
+                data = _load()
+            except UsersFileError:
+                return      # logged by _load; never overwrite a file we cannot read
             # Make sure the built-in admin role is always present and sane.
-            data = _load()
             changed = False
             if ADMIN_ROLE not in data["roles"]:
                 data["roles"][ADMIN_ROLE] = dict(DEFAULT_ROLES[ADMIN_ROLE])
@@ -409,18 +430,13 @@ def set_password(username: str, password: str) -> None:
 
 def _load_for_recovery() -> dict:
     """Read users.json strictly so recovery never overwrites a corrupt file."""
-    path = _file()
+    if not _file().exists():
+        raise ValueError("Could not read users.json: the file is missing.")
     try:
-        raw = path.read_text()
-    except OSError as e:
-        raise ValueError(f"Could not read users.json: {e}") from e
-    try:
-        data = json.loads(raw)
-    except ValueError as e:
-        raise ValueError("users.json is not valid JSON; not changing it.") from e
-    if not isinstance(data, dict) or not isinstance(data.get("users"), dict) or not isinstance(data.get("roles"), dict):
-        raise ValueError("users.json is not in the expected format; not changing it.")
-    return data
+        return _load()
+    except UsersFileError as e:
+        raise ValueError("users.json could not be read, is not valid JSON, or is not in the "
+                         "expected format; not changing it.") from e
 
 
 def reset_admin_password(username: str, password: str) -> bool:
