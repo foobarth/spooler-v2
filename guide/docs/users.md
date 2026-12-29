@@ -52,13 +52,20 @@ A role also has its printers: **every printer** (including ones added later), or
 
 ## The Me page
 
-Tap your name at the bottom of the side menu to open your **Me** page:
+Tap your name at the bottom of the side menu to open your **Me** page, your own read-only overview:
 
 - **What you can do**: your role, its permissions and the printers you see.
 - **My prints**: the prints you started from Spooler, with records such as your longest print and the most filament in one print, and milestones.
 - **My jobs in the queue** and **My recent commands**.
-- **Notifications**: the devices that get push notifications for you, each with **Remove**, and a link to your notification settings.
-- **Account**: change your password, choose light or dark, and **Sign out the others** to end your sessions on every other device.
+- **Settings**: shortcuts to **Account** (password and signed-in devices), **Appearance** (theme on this device) and, when notifications are on, **Notifications**.
+
+## Settings
+
+Settings is grouped into **Personal** (Account, Appearance, Notifications), **Printers** (Printers, Buttons), **Integrations** (Services and data), **Access** (Users and roles, API access) and **System** (Plugins, Features, Backup, Storage, Forensics). On a wide screen the groups stay beside the page; on a phone, Settings opens the grouped list and each page has a back arrow.
+
+- **Account** changes your password and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else.
+- **Appearance** picks **System**, **Light** or **Dark** for this browser; other devices keep their own choice.
+- **Notifications** has your event choices, shared channels, your own channels, and the devices that get push notifications for you.
 
 ## Logging in
 

@@ -62,7 +62,7 @@ With several users, each person chooses their own events under **Settings → No
 - The **shared channels** are set up by someone allowed to change settings. They send the events chosen there.
 - People with the permission to set up their own channels also get **My channels**: their own destinations for each enabled channel plugin. A field marked as falling back to the shared setting (for example the Telegram bot token) only needs a personal value to override the shared one.
 
-Your **Me** page lists the devices that get push notifications for you.
+Under **Settings → Notifications**, **Browser push devices** lists the devices that get push notifications for you, each with **Remove**.
 
 ## Plugins
 

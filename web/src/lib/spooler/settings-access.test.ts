@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canOpenSettings, settingsNeeds } from './settings-access';
+import { canOpenSettings, settingsBlock, settingsNeeds } from './settings-access';
 
 describe('settingsNeeds', () => {
 	it('names the permission the page\'s own API demands', () => {
@@ -7,6 +7,7 @@ describe('settingsNeeds', () => {
 		expect(settingsNeeds('/settings/api')).toBe('apitokens.manage');
 		expect(settingsNeeds('/settings/backup')).toBe('backup.manage');
 		expect(settingsNeeds('/settings/integrations')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/buttons')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/forensics')).toBe('maintenance');
 		expect(settingsNeeds('/settings/storage')).toBe('maintenance');
 	});
@@ -18,6 +19,8 @@ describe('settingsNeeds', () => {
 
 	it('needs nothing for the overview, the password page and pages for everyone', () => {
 		expect(settingsNeeds('/settings')).toBeNull();
+		expect(settingsNeeds('/settings/account')).toBeNull();
+		expect(settingsNeeds('/settings/appearance')).toBeNull();
 		expect(settingsNeeds('/settings/password')).toBeNull();
 		expect(settingsNeeds('/settings/printers')).toBeNull();
 		expect(settingsNeeds('/settings/usersx')).toBeNull();
@@ -33,5 +36,19 @@ describe('canOpenSettings', () => {
 	it('is false without the permission', () => {
 		expect(canOpenSettings('/settings/users', ['settings.manage'])).toBe(false);
 		expect(canOpenSettings('/settings/backup', [])).toBe(false);
+	});
+
+	it('also checks a page feature gate when the caller provides one', () => {
+		expect(canOpenSettings('/settings/notifications', [], () => false)).toBe(false);
+		expect(canOpenSettings('/settings/notifications', [], () => true)).toBe(true);
+		expect(canOpenSettings('/settings/buttons', ['settings.manage'], () => false)).toBe(false);
+		expect(canOpenSettings('/settings/printers', [], () => false)).toBe(true);
+	});
+
+	it('distinguishes a missing permission from a switched-off feature', () => {
+		expect(settingsBlock('/settings/users', [], () => true)).toBe('permission');
+		expect(settingsBlock('/settings/notifications', [], () => false)).toBe('feature');
+		expect(settingsBlock('/settings/buttons', [], () => false)).toBe('permission');
+		expect(settingsBlock('/settings/notifications', [], () => true)).toBeNull();
 	});
 });

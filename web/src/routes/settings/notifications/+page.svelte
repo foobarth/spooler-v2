@@ -18,7 +18,8 @@
 	import { Camera, ChevronRight, LoaderCircle } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
-	import { subscribePush, unsubscribePush } from '#lib/spooler/push.js';
+	import { subscribePush, unsubscribePush, currentDeviceId } from '#lib/spooler/push.js';
+	import { ask } from '#lib/spooler/confirm.svelte.js';
 	import { consentedPluginCount, normalizePluginNotifications, notificationSettingsBody, userNotificationEvents, type PluginNotify } from '#lib/spooler/plugin-notify.js';
 	import {
 		canConfigureOwnChannels, canManageSharedChannels, channelDisplayState, channelFieldVisible,
@@ -27,7 +28,7 @@
 		type ChannelDraft, type NotificationChannel, type NotificationChannelField
 	} from '#lib/spooler/notification-channels.js';
 	import type {
-		FeatureInfo as Feat, IntegrationField as Field, UserChannelView as MyChan,
+		FeatureInfo as Feat, IntegrationField as Field, MeProfile, UserChannelView as MyChan,
 		NotificationChannelInfo as ApiChannelInfo
 	} from '#lib/spooler/api-types.js';
 
@@ -86,6 +87,8 @@
 	let channelDrafts = $state<Record<string, FieldDraft>>({});
 	let myChans = $state<Record<string, MyChanView>>({});
 	let myDrafts = $state<Record<string, FieldDraft>>({});
+	let devices = $state<MeProfile['devices']>([]);
+	let thisDevice = $state<string | null>(null);
 	const feat = $derived(live.features as unknown as Record<string, Feat>);
 	const pluginCards = $derived(enabledPluginChannels(channels));
 	const disabledPlugins = $derived(disabledPluginChannels(channels));
@@ -168,6 +171,23 @@
 		setPluginNotifications(d.plugin_notifications);
 	}
 
+	async function loadDevices() {
+		const r = await fetch('/api/me').catch(() => null);
+		if (r?.ok) devices = (await r.json().catch(() => ({})))?.devices ?? [];
+	}
+	const addedDate = (ts?: number | string) => {
+		if (!ts) return '';
+		const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
+		return isNaN(+d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+	};
+	async function removeDevice(dev: MeProfile['devices'][number]) {
+		if (!(await ask({ title: `Stop push notifications to ${dev.name}?`, action: 'Remove', destructive: true }))) return;
+		const r = await fetch('/api/me/devices/' + encodeURIComponent(dev.id), { method: 'DELETE' }).catch(() => null);
+		if (!r?.ok) return toast.error('Could not remove the device');
+		toast('Device removed');
+		loadDevices();
+	}
+
 	async function setConsent(p: PluginNotify, enabled: boolean) {
 		const r = await fetch(`/api/plugins/${encodeURIComponent(p.id)}/notify`, {
 			method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
@@ -182,6 +202,7 @@
 		for (let i = 0; i < 50 && !live.perms.length; i++) await new Promise((r) => setTimeout(r, 100));
 		if (admin) await loadShared();
 		if (ownChannels) await loadMine();
+		await Promise.all([loadDevices(), currentDeviceId().then((id) => (thisDevice = id))]);
 		const r = await fetch(admin ? '/api/notification-settings' : '/api/my-notifications').catch(() => null);
 		const d = r?.ok ? await r.json().catch(() => ({})) : {};
 		setPluginNotifications(d.plugin_notifications);
@@ -403,6 +424,28 @@
 	<p class="text-muted-foreground flex items-center gap-2 text-sm"><LoaderCircle class="size-4 animate-spin" />Loading…</p>
 {:else}
 	<div class="max-w-2xl space-y-3">
+		{#if live.enabled('notify_webpush') || devices.length}
+			<section class="space-y-2">
+				<h2 class="text-muted-foreground px-1 text-xs font-medium tracking-wider uppercase">Browser push devices</h2>
+				<Card.Root class="gap-0 py-0">
+					{#if devices.length}
+						<div class="divide-y">
+							{#each devices as dev (dev.id)}
+								<div class="flex items-center gap-3 px-4 py-3 text-sm">
+									<div class="min-w-0 flex-1">
+										<div class="font-medium">{dev.name}{dev.id === thisDevice ? ' · this device' : ''}</div>
+										{#if dev.added}<div class="text-muted-foreground text-xs">Added {addedDate(dev.added)}</div>{/if}
+									</div>
+									<Button size="sm" variant="secondary" onclick={() => removeDevice(dev)}>Remove</Button>
+								</div>
+							{/each}
+						</div>
+					{:else}
+						<p class="text-muted-foreground px-4 py-3 text-sm">No devices get push notifications for you yet.</p>
+					{/if}
+				</Card.Root>
+			</section>
+		{/if}
 		{#if admin}
 			<Card.Root class="gap-0 py-0">
 				<details class="group/g">

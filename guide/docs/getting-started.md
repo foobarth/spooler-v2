@@ -56,7 +56,7 @@ With Python, Spoolman isn't started for you. Run it separately as its [documenta
 
 The first time you open Spooler, it asks you to **create an account**. Choose a username and password. This first account is an **Admin** and can do everything, including adding other users later (see [Users and roles](users.md)).
 
-Change your password at any time under **Settings → Change password**.
+Change your password at any time under **Settings → Account**.
 
 ### The setup checklist
 

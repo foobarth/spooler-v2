@@ -9,7 +9,8 @@
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { Plus, Search, Pencil } from '@lucide/svelte';
+	import { resolve } from '$app/paths';
+	import { Plus, Search, Pencil, Zap } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import AddPrinterDialog from '#lib/spooler/AddPrinterDialog.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
@@ -17,6 +18,8 @@
 	import { accessCodeHint, accessCodeLabel, typeHasCapability, typeLabel, typeShowsAccessCode } from '#lib/spooler/printer-types.js';
 	const printers = $derived(Object.values(live.printers).sort((a, b) => a.name.localeCompare(b.name)));
 	const canManage = $derived(live.perms.includes('printers.manage'));
+	const canManageButtons = $derived(live.enabled('webhook_buttons') && live.perms.includes('settings.manage'));
+	const buttonsFor = (printerId: string) => (canManageButtons ? live.buttons.filter((b) => b.placement === printerId) : []);
 
 	let editId = $state<string | null>(null);
 	const p = $derived(editId ? live.printers[editId] : undefined);
@@ -69,11 +72,14 @@
 
 <Card.Root class="max-w-2xl gap-0 divide-y py-0">
 	{#each printers as x (x.id)}
-		<div class="flex items-center gap-3 px-4 py-3">
+		<div id="printer-{encodeURIComponent(x.id)}" class="flex scroll-mt-6 items-center gap-3 px-4 py-3">
 			<span class="size-2 shrink-0 rounded-full {x.connected ? 'bg-info' : 'bg-muted-foreground'}"></span>
 			<div class="min-w-0 flex-1">
 				<div class="text-sm font-medium">{x.name}</div>
 				<div class="text-muted-foreground text-xs">{x.ip} · {typeLabel(live.printerTypes, x.printer_type)}</div>
+				{#each buttonsFor(x.id) as b (b.id)}
+					<a href="{resolve('/settings/buttons')}#button-{encodeURIComponent(b.id)}" class="text-primary-ink mt-1 inline-flex items-center gap-1 text-xs hover:underline"><Zap class="size-4" />{b.label || 'Button'}</a>
+				{/each}
 			</div>
 			{#if canManage}<Button size="sm" variant="secondary" onclick={() => (editId = x.id)}><Pencil />Edit</Button>{/if}
 		</div>

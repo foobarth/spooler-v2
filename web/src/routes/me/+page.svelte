@@ -1,25 +1,21 @@
 <script lang="ts">
-	// "Me": the signed-in user's own page, as the previous interface: who I am, my
-	// prints and records, milestones, what I may do, notifications and devices,
-	// my queue jobs and commands, and the account.
+	// "Me": the signed-in user's own read-only page: who I am, my prints and
+	// records, milestones, what I may do, my queue jobs and commands. Account,
+	// appearance and notification controls live in Settings.
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Progress } from '#lib/components/ui/progress/index.js';
-	import { toast } from 'svelte-sonner';
 	import { Star, Timer, Spool, Handshake, LoaderCircle } from '@lucide/svelte';
-	import { ask } from '#lib/spooler/confirm.svelte.js';
-	import { signOut } from '#lib/spooler/account.js';
-	import { theme } from '#lib/spooler/theme.svelte.js';
+	import { live } from '#lib/spooler/live.svelte.js';
 	import type { MeProfile } from '#lib/spooler/api-types.js';
 
 	type Me = MeProfile;
 
 	let me = $state<Me | null>(null);
 	let error = $state<string | null>(null);
-	let thisDevice = $state<string | null>(null);
 
 	async function load() {
 		const r = await fetch('/api/me').catch((e) => e as Error);
@@ -27,24 +23,7 @@
 		me = await r.json();
 	}
 
-	// sha-256 of this browser's push endpoint, to mark "this device" in the list.
-	// crypto.subtle only exists on https/localhost; without it nothing is marked.
-	async function deviceId() {
-		try {
-			if (!crypto?.subtle || !navigator.serviceWorker) return null;
-			const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription();
-			if (!sub) return null;
-			const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
-			return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
-		} catch {
-			return null;
-		}
-	}
-
-	onMount(() => {
-		load();
-		deviceId().then((id) => (thisDevice = id));
-	});
+	onMount(load);
 
 	const hours = (secs: number) => {
 		const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
@@ -70,21 +49,6 @@
 		return '';
 	}
 
-	async function removeDevice(dev: Me['devices'][number]) {
-		if (!(await ask({ title: `Stop push notifications to ${dev.name}?`, action: 'Remove', destructive: true }))) return;
-		const r = await fetch('/api/me/devices/' + encodeURIComponent(dev.id), { method: 'DELETE' }).catch(() => null);
-		if (!r?.ok) return toast.error('Could not remove the device');
-		toast('Device removed');
-		load();
-	}
-	async function signOutOthers() {
-		if (!(await ask({ title: 'Sign out on all your other devices and browsers?', description: 'You stay signed in here.', action: 'Sign out the others' }))) return;
-		const r = await fetch('/api/me/sign-out-others', { method: 'POST' }).catch(() => null);
-		const d = await r?.json().catch(() => ({}));
-		if (!r?.ok) return toast.error(d?.error || 'Could not sign out the others');
-		toast(`Signed out on ${d.signed_out} other device${d.signed_out === 1 ? '' : 's'}`);
-		load();
-	}
 </script>
 
 <svelte:head><title>Me – Spooler</title></svelte:head>
@@ -152,28 +116,6 @@
 			</Card.Content>
 		</Card.Root>
 
-		<Card.Root>
-			<Card.Header><Card.Title>Notifications</Card.Title></Card.Header>
-			<Card.Content class="space-y-3 text-sm">
-				<p class="text-muted-foreground">
-					{me.notifications.events_on} event types on ({me.notifications.own_events ? 'your own choice' : 'following the shared settings'}){me.notifications.channels_on ? ` · ${me.notifications.channels_on} own channel${me.notifications.channels_on > 1 ? 's' : ''}` : ''}
-				</p>
-				{#if me.devices.length}
-					<div class="divide-y rounded-lg border">
-						{#each me.devices as dev (dev.id)}
-							<div class="flex items-center gap-3 p-3">
-								<div class="min-w-0 flex-1"><div class="font-medium">{dev.name}{dev.id === thisDevice ? ' · this device' : ''}</div>{#if dev.added}<div class="text-muted-foreground text-xs">Added {date(dev.added)}</div>{/if}</div>
-								<Button size="sm" variant="secondary" onclick={() => removeDevice(dev)}>Remove</Button>
-							</div>
-						{/each}
-					</div>
-				{:else}
-					<p class="text-muted-foreground">No devices get push notifications for you yet.</p>
-				{/if}
-				<Button size="sm" variant="secondary" href={resolve('/settings/notifications')}>Notification settings</Button>
-			</Card.Content>
-		</Card.Root>
-
 		{#if me.jobs.length}
 			<Card.Root>
 				<Card.Header><Card.Title>My jobs in the queue</Card.Title></Card.Header>
@@ -200,14 +142,12 @@
 		{/if}
 
 		<Card.Root class="lg:col-span-2">
-			<Card.Header><Card.Title>Account</Card.Title></Card.Header>
+			<Card.Header><Card.Title>Settings</Card.Title></Card.Header>
 			<Card.Content class="divide-y text-sm">
-				<div class="flex items-center gap-3 py-2"><div class="flex-1 font-medium">Password</div><Button size="sm" variant="secondary" href={resolve('/settings/password')}>Change</Button></div>
-				<div class="flex items-center gap-3 py-2"><div class="flex-1"><div class="font-medium">Appearance</div><div class="text-muted-foreground text-xs">{theme.mode === 'system' ? `Follows the system (${theme.light ? 'light' : 'dark'} now)` : theme.light ? 'Light' : 'Dark'}</div></div><Button size="sm" variant="secondary" href={resolve('/settings')}>Change</Button></div>
-				{#if me.sessions > 1}
-					<div class="flex items-center gap-3 py-2"><div class="flex-1"><div class="font-medium">Signed in</div><div class="text-muted-foreground text-xs">on {me.sessions} devices or browsers</div></div><Button size="sm" variant="secondary" onclick={signOutOthers}>Sign out the others</Button></div>
-				{:else if me.user}
-					<div class="flex items-center gap-3 py-2"><div class="flex-1"><div class="font-medium">Signed in</div><div class="text-muted-foreground text-xs">only here</div></div><Button size="sm" variant="secondary" onclick={signOut}>Sign out</Button></div>
+				<div class="flex items-center gap-3 py-2"><div class="flex-1"><div class="font-medium">Account</div><div class="text-muted-foreground text-xs">Password and signed-in devices</div></div><Button size="sm" variant="secondary" href={resolve('/settings/account')}>Open</Button></div>
+				<div class="flex items-center gap-3 py-2"><div class="flex-1"><div class="font-medium">Appearance</div><div class="text-muted-foreground text-xs">Theme on this device</div></div><Button size="sm" variant="secondary" href={resolve('/settings/appearance')}>Open</Button></div>
+				{#if live.enabled('notifications')}
+					<div class="flex items-center gap-3 py-2"><div class="flex-1"><div class="font-medium">Notifications</div><div class="text-muted-foreground text-xs">Your destinations and events</div></div><Button size="sm" variant="secondary" href={resolve('/settings/notifications')}>Open</Button></div>
 				{/if}
 			</Card.Content>
 		</Card.Root>

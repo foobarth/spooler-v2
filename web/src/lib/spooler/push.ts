@@ -12,6 +12,19 @@ export async function registration() {
 	return (await navigator.serviceWorker.getRegistration('/')) ?? (await navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => null));
 }
 
+/** SHA-256 prefix of this browser's push endpoint, matching me.device_id(). */
+export async function currentDeviceId(): Promise<string | null> {
+	try {
+		if (!crypto?.subtle || !navigator.serviceWorker) return null;
+		const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription();
+		if (!sub) return null;
+		const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
+		return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+	} catch {
+		return null;
+	}
+}
+
 export async function subscribePush(): Promise<PushSubscription | null> {
 	if (!('PushManager' in window)) return null;
 	try {
