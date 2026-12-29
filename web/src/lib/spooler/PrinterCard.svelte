@@ -69,6 +69,8 @@
 	const stale = $derived(isStale(p, live.serverNow()));
 	const capturing = $derived(live.forensicsActive.some((s) => s.printer_id === null || s.printer_id === p.id));
 	const pluginStatus = $derived(pluginUi.of('printer.card.status', p.id));
+	// Status facts keep their names for screen readers and show them on wide cards; narrow cards use the compact icon row.
+	const factLabel = 'sr-only @min-[340px]:not-sr-only';
 	// The camera stream dropped: say so, with the CC2's known fix.
 	let camFailed = $state(false);
 	$effect(() => {
@@ -178,23 +180,24 @@
 			<li class="facts text-muted-foreground">
 				<div class="fact" title="Layer {layersText(p)}">
 					<Layers class="size-4" />
-					<span class="sr-only">Layer </span><span class="tabular-nums">{layersText(p)}</span>
+					<span class={factLabel}>{'Layer '}</span><span class="tabular-nums">{layersText(p)}</span>
 				</div>
 				{#if used}
 					<div class="fact" title="Filament used">
 						<SpoolIcon class="size-4" />
-						<span class="sr-only">Filament used: </span><span class="tabular-nums">{used}</span>
+						<span class={factLabel}>{'Filament '}</span><span class="tabular-nums">{used}</span>
 					</div>
 				{/if}
 				{#if pace}
 					<div class="fact" title="Measured against the slicer's own time plan for this file">
 						<Gauge class="size-4" />
-						<span>{pace}</span>
+						<span class={factLabel}>{'Pace '}</span><span>{pace}</span>
 					</div>
 				{/if}
 				{#if active && pl.next}
 					<div class="fact" title={nextEventText(pl.next)}>
 						{#if pl.next.kind === 'pause'}<CirclePause class="size-4" />{:else}<Palette class="size-4" />{/if}
+						<span class={factLabel}>{'Next: '}</span>
 						<span class="sr-only">{nextEventText(pl.next)}</span>
 						<span class="tabular-nums" aria-hidden="true">{shortEvent(pl.next)}</span>
 					</div>
@@ -207,7 +210,7 @@
 			<li class="facts text-muted-foreground">
 				<div class="fact fact-file" title="Last: {last.filename}">
 					<CalendarClock class="size-4" />
-					<span class="sr-only">Last print: </span>
+					<span class={factLabel}>{'Last print: '}</span>
 					<span class="file-name">{last.filename}</span>
 				</div>
 				{#if last.result || last.when || last.elapsed}
@@ -218,12 +221,12 @@
 				{/if}
 				{#if last.layers}
 					<div class="fact" title="Layer {last.layers}">
-						<Layers class="size-4" /><span class="tabular-nums">{last.layers}</span>
+						<Layers class="size-4" /><span class={factLabel}>{'Layer '}</span><span class="tabular-nums">{last.layers}</span>
 					</div>
 				{/if}
 				{#if last.filament}
 					<div class="fact" title="Filament used">
-						<SpoolIcon class="size-4" /><span class="tabular-nums">{last.filament}</span>
+						<SpoolIcon class="size-4" /><span class={factLabel}>{'Filament '}</span><span class="tabular-nums">{last.filament}</span>
 					</div>
 				{/if}
 			</li>
@@ -469,6 +472,10 @@
 
 	.tick-colour {
 		background: var(--swatch, var(--muted-foreground));
+	}
+
+	.lines {
+		container-type: inline-size;
 	}
 
 	.lines > :global(li) {

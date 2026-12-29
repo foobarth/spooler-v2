@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import PrinterCard from './PrinterCard.svelte';
+import { history } from './history.svelte';
 import type { Printer } from './models';
 
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -88,6 +91,34 @@ describe('the printer card', () => {
 		before(s, 'Layer 51 / 120', 'Pause at layer 80');
 		expect(s).not.toContain('Filament change to PETG');
 		expect(s).not.toContain('layer 110');
+	});
+
+	it('shows status fact labels on wide cards and keeps them for screen readers on narrow cards', () => {
+		const body = render(PrinterCard, {
+			props: {
+				p: printer({
+					eta: { remaining_s: 3360, pace: 1.08, pause_in_s: {} },
+					gcode_events: [{ kind: 'pause', layer: 79, pct: 67 }]
+				}),
+				spools: []
+			}
+		}).body;
+		const shown = [...body.matchAll(/<span class="[^"]*@min-\[340px\]:not-sr-only[^"]*">([^<]*)<\/span>/g)].map((m) => m[1]);
+		expect(shown).toEqual(expect.arrayContaining(['Layer ', 'Filament ', 'Pace ', 'Next: ']));
+		const source = readFileSync(resolve(import.meta.dirname, 'PrinterCard.svelte'), 'utf8');
+		expect(source).toContain('container-type: inline-size');
+	});
+
+	it('shows the idle last-print labels on wide cards too', () => {
+		const previous = history.list;
+		history.list = [{ printer_id: 'p1', filename: 'vase.gcode', current_layer: 120, total_layers: 120, filament_g: 31 } as never];
+		try {
+			const body = render(PrinterCard, { props: { p: printer({ state: 'idle', filename: '' }), spools: [] } }).body;
+			const shown = [...body.matchAll(/<span class="[^"]*@min-\[340px\]:not-sr-only[^"]*">([^<]*)<\/span>/g)].map((m) => m[1]);
+			expect(shown).toEqual(expect.arrayContaining(['Last print: ', 'Layer ', 'Filament ']));
+		} finally {
+			history.list = previous;
+		}
 	});
 
 	it('keeps what the card said before: filament used, planned start, notices', () => {
