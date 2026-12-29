@@ -12,6 +12,7 @@
 	import { signOut } from '#lib/spooler/account.js';
 	import type { MeProfile } from '#lib/spooler/api-types.js';
 
+	let current = $state('');
 	let pw = $state('');
 	let pw2 = $state('');
 	let saving = $state(false);
@@ -30,13 +31,15 @@
 
 	async function save(e: SubmitEvent) {
 		e.preventDefault();
+		if (!current) return toast.error('Enter your current password');
 		if (pw.length < 8) return toast.error('Password must be at least 8 characters');
 		if (pw !== pw2) return toast.error('Passwords do not match');
 		saving = true;
-		const r = await fetch('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) }).catch(() => null);
+		const r = await fetch('/api/change-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current_password: current, password: pw }) }).catch(() => null);
 		saving = false;
 		if (r?.ok) {
 			toast('Password updated');
+			current = '';
 			pw = '';
 			pw2 = '';
 		} else toast.error((await r?.json().catch(() => ({})))?.error || 'Failed to update password');
@@ -60,6 +63,7 @@
 		<Card.Root>
 			<Card.Content>
 				<form class="space-y-4" onsubmit={save}>
+					<div class="space-y-1.5"><Label for="current-pw">Current password</Label><Input id="current-pw" type="password" autocomplete="current-password" bind:value={current} /><p class="text-muted-foreground text-xs">Required to confirm it is you.</p></div>
 					<div class="space-y-1.5"><Label for="pw">New password</Label><Input id="pw" type="password" autocomplete="new-password" minlength={8} bind:value={pw} /><p class="text-muted-foreground text-xs">At least 8 characters.</p></div>
 					<div class="space-y-1.5"><Label for="pw2">Confirm new password</Label><Input id="pw2" type="password" autocomplete="new-password" bind:value={pw2} /></div>
 					<Button type="submit" disabled={saving}>Save password</Button>

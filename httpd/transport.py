@@ -296,6 +296,9 @@ async def _change_password(request: Request) -> Response:
         return _response_json({"error": "Unauthorized"}, 401)
     if not auth.BCRYPT_AVAILABLE:
         return _response_json({"error": "bcrypt not installed on server"}, 500)
+    ip = _client_ip(request)
+    if not auth._check_rate_limit(ip):
+        return _response_json({"error": "Too many attempts, try again later"}, 429)
     body, error = await _json_request(request)
     if error is not None:
         return error
@@ -305,9 +308,15 @@ async def _change_password(request: Request) -> Response:
         return _response_json({"error": "Bad request"}, 400)
     if len(password) < 8:
         return _response_json({"error": "Password must be at least 8 characters"}, 400)
+    current = _text_field(body, "current_password")
+    if not current:
+        return _response_json({"error": "Current password is required"}, 400)
     username = auth.current_user(request)
     if not username:
         return _response_json({"error": "Not signed in"}, 401)
+    if not await asyncio.to_thread(users.authenticate, username, current):
+        return _response_json({"error": "Current password is incorrect"}, 400)
+    auth._reset_rate_limit(ip)
     try:
         await asyncio.to_thread(users.set_password, username, password)
     except ValueError as e:

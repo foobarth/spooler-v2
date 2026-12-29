@@ -125,6 +125,20 @@ test('Settings is a split view on wide screens and a stacked list on phones', as
 	await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
 });
 
+test('changing your password requires the current password', async ({ page }) => {
+	await signIn(page, 'boss');
+	const faults = watch(page);
+	await page.goto('/settings/account');
+	await page.getByLabel('Current password', { exact: true }).fill('wrong-password');
+	await page.getByLabel('New password', { exact: true }).fill('newsecret1');
+	await page.getByLabel('Confirm new password', { exact: true }).fill('newsecret1');
+	await page.getByRole('button', { name: 'Save password' }).click();
+	await expect(page.getByText('Current password is incorrect')).toBeVisible();
+	await page.goto('/settings/account');
+	await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
+	expect(faults.filter((f) => !/400 \/api\/change-password|status of 400/.test(f))).toEqual([]);
+});
+
 test("a request someone makes shows up in the Inbox count on the Printers page", async ({ page, browser }) => {
 	await signIn(page, 'boss');
 	await page.goto('/');

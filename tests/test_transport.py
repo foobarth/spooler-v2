@@ -157,17 +157,47 @@ async def test_change_password_requires_login_and_signs_out_other_sessions(clien
     users.ensure_initialised()
     users.create_user("boss", "secret12", "admin")
     auth._sessions.clear()
+    auth._login_attempts.clear()
     try:
         assert (await client.post("/api/change-password", json={"password": "newsecret1"})).status_code == 401
         token = auth._create_session("boss")
         other = auth._create_session("boss")
-        r = await client.post("/api/change-password", json={"password": "newsecret1"},
-                              headers={"Cookie": f"spooler_sid={token}"})
+        headers = {"Cookie": f"spooler_sid={token}"}
+        missing = await client.post("/api/change-password", json={"password": "newsecret1"}, headers=headers)
+        assert missing.status_code == 400 and missing.json() == {"error": "Current password is required"}
+        wrong = await client.post("/api/change-password", json={"current_password": "wrong-pass", "password": "newsecret1"},
+                                  headers=headers)
+        assert wrong.status_code == 400 and wrong.json() == {"error": "Current password is incorrect"}
+        assert auth._session_user(token) == "boss" and auth._session_user(other) == "boss"
+        assert users.authenticate("boss", "secret12") and not users.authenticate("boss", "newsecret1")
+        r = await client.post("/api/change-password", json={"current_password": "secret12", "password": "newsecret1"},
+                              headers=headers)
         assert r.status_code == 200 and r.json() == {"ok": True}
         assert auth._session_user(token) == "boss" and auth._session_user(other) == ""
         assert users.authenticate("boss", "newsecret1")
     finally:
         auth._sessions.clear()
+        auth._login_attempts.clear()
+
+
+async def test_change_password_is_rate_limited_and_keeps_the_session_and_password(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._sessions.clear()
+    auth._login_attempts.clear()
+    token = auth._create_session("boss")
+    try:
+        auth._login_attempts["127.0.0.1"] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
+        r = await client.post("/api/change-password",
+                              json={"current_password": "secret12", "password": "newsecret1"},
+                              headers={"Cookie": f"spooler_sid={token}"})
+        assert r.status_code == 429 and r.json() == {"error": "Too many attempts, try again later"}
+        assert auth._session_user(token) == "boss"
+        assert users.authenticate("boss", "secret12") and not users.authenticate("boss", "newsecret1")
+    finally:
+        auth._sessions.clear()
+        auth._login_attempts.clear()
 
 
 async def test_config_js_keeps_the_contract_and_cert_pem_is_public(client):

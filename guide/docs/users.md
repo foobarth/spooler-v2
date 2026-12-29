@@ -63,13 +63,13 @@ Tap your name at the bottom of the side menu to open your **Me** page, your own 
 
 Settings is grouped into **Personal** (Account, Appearance, Notifications), **Printers** (Printers, Buttons), **Integrations** (Services and data), **Access** (Users and roles, API access) and **System** (Plugins, Features, Backup, Storage, Forensics). On a wide screen the groups stay beside the page; on a phone, Settings opens the grouped list and each page has a back arrow.
 
-- **Account** changes your password and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else.
+- **Account** changes your password (asking for your current password first) and shows how many devices are signed in, with **Sign out the others** to end your sessions everywhere else.
 - **Appearance** picks **System**, **Light** or **Dark** for this browser; other devices keep their own choice.
 - **Notifications** has your event choices, shared channels, your own channels, and the devices that get push notifications for you.
 
 ## Logging in
 
-Logins are on by default. After 10 wrong passwords in 5 minutes from one address, Spooler refuses further tries from it until the 5 minutes are up.
+Logins are on by default. After 10 wrong passwords in 5 minutes from one address, Spooler refuses further login and password-change tries from it until the 5 minutes are up.
 
 To keep the login outside Spooler's data folder (for Docker secrets, for example), generate a password hash:
 

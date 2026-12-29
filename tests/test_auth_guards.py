@@ -298,7 +298,7 @@ def test_changing_your_own_password_keeps_this_session_and_ends_the_others(accou
         app = transport.create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://test") as c:
-            r = await c.post("/api/change-password", json={"password": "newsecret1"},
+            r = await c.post("/api/change-password", json={"current_password": "secret12", "password": "newsecret1"},
                              headers={"Cookie": f"{auth.SESSION_COOKIE}={here}"})
             same = await c.get("/api/printers", headers={"Cookie": f"{auth.SESSION_COOKIE}={here}"})
             other = await c.get("/api/printers", headers={"Cookie": f"{auth.SESSION_COOKIE}={elsewhere}"})
