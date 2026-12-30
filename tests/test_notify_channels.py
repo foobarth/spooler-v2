@@ -915,6 +915,30 @@ def test_telegram_api_reports_a_redirect_without_leaking_the_token(monkeypatch):
     assert "SECRETTOKEN" not in str(e.value)
 
 
+@pytest.mark.parametrize("name", ["webhook", "discord", "mattermost", "ntfy", "telegram"])
+@pytest.mark.parametrize("old_url,new_url,expected", [
+    ("http://h/x", "https://h:443/x",
+     "The server redirects to https. Use the https address instead."),
+    ("http://h/x", "https://h/x",
+     "The server redirects to https. Use the https address instead."),
+    ("http://h:8080/x", "https://h:8443/x",
+     "The server redirects to https on port 8443. Use that address instead."),
+    ("http://h:8080/x", "http://h:9090/x",
+     "The server redirects to port 9090. Use that address instead."),
+    ("http://h:8080/x", "https://h:443/x",
+     "The server redirects to https on its default port. Use that address instead."),
+    ("http://h/x", "https://new.example/api/webhooks/1/SECRETHOOK?key=SECRETKEY",
+     "The server redirects to a different host (https://new.example). Use that address instead."),
+])
+def test_redirect_error_messages_are_port_aware_and_secret_free(
+        name, old_url, new_url, expected):
+    import urllib.request
+    module = _provider(name)
+    message = module._redirect_error(urllib.request.Request(old_url), new_url)
+    assert message == expected
+    assert "SECRET" not in message
+
+
 def test_telegram_provider_message_photo_topic_and_errors(monkeypatch):
     telegram = _provider("telegram")
     calls = []

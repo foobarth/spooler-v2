@@ -12,25 +12,38 @@ TIMEOUT = 10.0
 
 
 def _redirect_error(req, newurl: str) -> str:
+    def port_of(parts):
+        port = parts.port
+        default = 80 if parts.scheme == "http" else 443 if parts.scheme == "https" else None
+        return None if port is None or port == default else port
+
     try:
         old = urllib.parse.urlsplit(req.full_url)
         new = urllib.parse.urlsplit(newurl)
-        old_port, new_port = old.port, new.port
+        old_port, new_port = port_of(old), port_of(new)
     except ValueError:
         return "The server redirects to another address. Use that address instead."
     old_host, new_host = old.hostname or "", new.hostname or ""
 
-    def host_only(parts, host, port):
+    def host_only(host, port):
         if ":" in host:
             host = f"[{host}]"
-        default = 80 if parts.scheme == "http" else 443 if parts.scheme == "https" else None
-        return f"{host}:{port}" if port is not None and port != default else host
+        return f"{host}:{port}" if port is not None else host
 
-    if old_host == new_host and old_port == new_port:
+    if old_host == new_host:
+        if old_port == new_port:
+            if new.scheme and new.scheme != old.scheme:
+                return f"The server redirects to {new.scheme}. Use the {new.scheme} address instead."
+            return "The server redirects to another path. Use the address it redirects to instead."
+        scheme = new.scheme or old.scheme or "https"
         if new.scheme and new.scheme != old.scheme:
-            return f"The server redirects to {new.scheme}. Use the {new.scheme} address instead."
-        return "The server redirects to another path. Use the address it redirects to instead."
-    host = host_only(new, new_host, new_port)
+            if new_port is not None:
+                return f"The server redirects to {scheme} on port {new_port}. Use that address instead."
+            return f"The server redirects to {scheme} on its default port. Use that address instead."
+        if new_port is not None:
+            return f"The server redirects to port {new_port}. Use that address instead."
+        return f"The server redirects to the default {scheme} port. Use that address instead."
+    host = host_only(new_host, new_port)
     if not host:
         return "The server redirects to another address. Use that address instead."
     scheme = new.scheme or old.scheme or "https"
