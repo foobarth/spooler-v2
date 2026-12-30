@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import PrinterCard from './PrinterCard.svelte';
 import { history } from './history.svelte';
+import { live } from './live.svelte';
+import { service } from './service.svelte';
 import type { Printer } from './models';
 
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -39,6 +41,28 @@ describe('the printer card', () => {
 	it('puts the header pills on the picture, not in the status bar', () => {
 		const s = text({ firmware_tested: false, firmware_version: '2.5.1' });
 		before(s, 'fw 2.5.1 untested', 'Pause');
+	});
+
+	it('puts a compact header above the picture on narrow cards and groups alerts into one menu', () => {
+		const previousBook = service.book;
+		const previousCaptures = live.forensicsActive;
+		service.book = { tasks: [{ printer_id: 'p1', due: true }] } as never;
+		live.forensicsActive = [{ printer_id: 'p1', active: true }] as never;
+		try {
+			const body = render(PrinterCard, {
+				props: { p: printer({ firmware_tested: false, firmware_version: '2.5.1' }), spools: [] }
+			}).body;
+			expect(body).toContain('mobile-head');
+			expect(body).toContain('aria-label="3 alerts: Capturing, Service due, fw 2.5.1 untested"');
+			expect(body.indexOf('mobile-head')).toBeLessThan(body.indexOf('picture-head'));
+			const source = readFileSync(resolve(import.meta.dirname, 'PrinterCard.svelte'), 'utf8');
+			expect(source).toContain('@container (max-width: 559px)');
+			expect(source).toContain('.picture-head {');
+			expect(source).toContain('display: none;');
+		} finally {
+			service.book = previousBook;
+			live.forensicsActive = previousCaptures;
+		}
 	});
 
 	it('shows unknown temperatures as a bare dash, without a degree sign', () => {

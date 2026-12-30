@@ -140,6 +140,25 @@ test('Settings is a split view on wide screens and a stacked list on phones', as
 	await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
 });
 
+test('on a phone the printer card header sits above the picture and hides the wide overlay', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'boss');
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+	const mobileHead = card.locator('.mobile-head');
+	const wideHead = card.locator('.picture-head');
+	await expect(mobileHead).toBeVisible();
+	await expect(wideHead).toBeHidden();
+	const headBox = await mobileHead.boundingBox();
+	const pictureBox = await card.locator('.picture').boundingBox();
+	expect(headBox && pictureBox).toBeTruthy();
+	expect(headBox!.y + headBox!.height).toBeLessThanOrEqual(pictureBox!.y + 1);
+	await page.setViewportSize({ width: 1400, height: 900 });
+	await expect(wideHead).toBeVisible();
+	await expect(mobileHead).toBeHidden();
+});
+
 test('each integration page owns its switches and fields', async ({ page }) => {
 	await signIn(page, 'boss');
 	const pages: [string, string[], string[], string[]][] = [
