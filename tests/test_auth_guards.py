@@ -2,6 +2,7 @@
 external API can never act on a printer, whatever its key allows."""
 
 import asyncio
+import functools
 import json
 
 import httpx
@@ -107,13 +108,19 @@ class _ForbiddenPrinter:
         return spy
 
 
+@functools.cache
+def _app():
+    """One app for the module: building it takes most of a second, and it holds no state of its own."""
+    return transport.create_app()
+
+
 def _call(method, path, key=None, body=None):
     raw = json.dumps(body).encode() if body is not None else b""
     headers = {"Authorization": f"Bearer {key}" if key else "",
                "Content-Length": str(len(raw))}
 
     async def go():
-        app = transport.create_app()
+        app = _app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
                 base_url="http://test") as c:
@@ -241,7 +248,7 @@ def _call_as(method, path, token, body=None):
                "Content-Length": str(len(raw))}
 
     async def go():
-        app = transport.create_app()
+        app = _app()
         async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
                 base_url="http://test") as c:
@@ -292,10 +299,9 @@ def test_an_admin_password_reset_ends_the_users_sessions(accounts):
 def test_changing_your_own_password_keeps_this_session_and_ends_the_others(accounts):
     import asyncio
     import httpx
-    from httpd import transport
     here, elsewhere = auth._create_session("grandma"), auth._create_session("grandma")
     async def go():
-        app = transport.create_app()
+        app = _app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://test") as c:
             r = await c.post("/api/change-password", json={"current_password": "secret12", "password": "newsecret1"},
