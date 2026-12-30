@@ -617,6 +617,12 @@ class CC2Driver(PrinterDriver):
         }
 
     async def _publish(self) -> None:
+        # Status pushes can race ahead of register_response on a reconnect.
+        # Publishing them before host.connected() would let notification checks
+        # see the first cold reading before _mark_online() drops the stale hot
+        # readings from before the outage.
+        if not self._mqtt_registered:
+            return
         if self._print_status_seen:
             await self.host.update(self.translate_status())
         else:

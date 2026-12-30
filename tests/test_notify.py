@@ -727,6 +727,61 @@ async def test_cooled_notifications_stay_quiet_after_a_long_cc2_outage_across_re
     assert p.emitted.count("bed_cooled") == 0
 
 
+@pytest.mark.asyncio
+async def test_cooled_notifications_stay_quiet_when_a_cc2_pushes_status_before_registration(
+        monkeypatch, cc2_plugin):
+    """A CC2 can push api_status before its register_response. That first cold
+    reading after a long power-off must not announce a cool-down before
+    host.connected() has dropped the pre-outage hot readings."""
+    import printers.base as base_mod
+    from printers import make_printer
+    t = [1000.0]
+    monkeypatch.setattr(base_mod.time, "time", lambda: t[0])
+    push.save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 50},
+                              "bed_cooled": {"enabled": True, "threshold": 50}})
+    p = make_printer("cc2", "pid1", "10.0.0.5", "Test CC2")
+    p.connected = True
+    p.driver._mqtt_serial = "SN123"
+    p.driver._mqtt_client_id = "cli1"
+    p.driver._mqtt_request_id = "req1"
+    p.driver._mqtt_registered = True
+    p.emitted = []
+    _record_events(p)
+    p.driver._cc2_state = {
+        "print_status": {"state": "printing", "print_duration": 100, "remaining_time_sec": 100},
+        "machine_status": {"status": 2, "sub_status": 2075},
+        "extruder": {"temperature": 210, "target": 210},
+        "heater_bed": {"temperature": 70, "target": 70},
+    }
+    p.driver._apply_cc2_status()
+    p.status = p.driver.status
+    p.attrs = p.driver.attrs
+    p.phase = p.driver.phase
+    p._snapshot = None
+    p._check_notifications()        # hot seen
+    p._mark_offline("silent")
+    p.connected = False
+    p.driver._mqtt_registered = False
+    p.driver._print_status_seen = False
+    t[0] += 2 * 3600                # powered off for two hours
+
+    class Msg:
+        def __init__(self, topic, data):
+            self.topic = topic
+            self.payload = json.dumps(data).encode()
+
+    await p.driver._handle_mqtt_message(Msg(
+        "elegoo/SN123/api_status", {"result": {
+            "machine_status": {"status": 1, "sub_status": 0},
+            "print_status": {"state": "", "print_duration": 0, "remaining_time_sec": 0},
+            "extruder": {"temperature": 24, "target": 0},
+            "heater_bed": {"temperature": 23, "target": 0},
+        }}))
+    await asyncio.sleep(0)          # let the event bus deliver subscriber tasks
+    assert p.emitted.count("nozzle_cooled") == 0
+    assert p.emitted.count("bed_cooled") == 0
+
+
 async def test_cooled_notifications_stay_quiet_when_a_cc1_sends_attributes_before_status(monkeypatch):
     """A contract driver keeps its own status, and core keeps its last
     snapshot. After a reconnect core broadcasts that snapshot, and then the
