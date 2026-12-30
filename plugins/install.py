@@ -334,6 +334,8 @@ def _existing_for(m: manifest_mod.Manifest, host: PluginHost) -> tuple[Any, bool
         if not target.is_dir():
             raise _bad(f"the installed folder for {m.id!r} is missing.")
         return existing, True
+    if host.is_spoolers_own(target):
+        raise _bad(f"plugin id {m.id!r} is the name of one of Spooler's own folders; use another id.")
     if target.exists() or target.is_symlink():
         if target.is_symlink() or not target.is_dir():
             raise _bad(f"a file named {m.id!r} already exists in plugins; remove it first.")

@@ -28,6 +28,39 @@ uploads/
 raw/
 .last_version
 .last_daily_backup
+# The rest of what backup.py lists; anchored, so a code folder deeper down keeps its name.
+/users.json
+/instance.key
+/notification_channels.json
+/notification_plugins.json
+/notification_prefs.json
+/channel-migration.json
+/service_log.json
+/features.json
+/onboarding.json
+/buttons.json
+/control_log.json
+/firmware_seen.json
+/gcode_meta.json
+/planned_starts.json
+/update_check.json
+/cc2_serial_*.txt
+/*.lock
+/queue/
+/requests/
+/forensics/
+/snapshots/
+/drivers/
+/plugin-data/
+/plugin-state.json
+# Half-written files a crash can leave; some hold passwords.
+/auth.tmp
+/.*.tmp
+# Which version of a plugin ran last; the plugin host writes it beside the plugin.
+.spooler-plugin
+# Every folder here is an installed plugin, except the ones Spooler ships.
+/plugins/*/
+!/plugins/bundled/
 # Local-only working notes (not for the public repo)
 obico-protokoll-notat.md
 memory/
