@@ -792,6 +792,7 @@ def redirect_capture():
     class Handler(BaseHTTPRequestHandler):
         seen: list[tuple[str, str, dict]] = []
         code = 302
+        location = "/moved"
 
         def _redirect(self):
             length = int(self.headers.get("Content-Length", 0) or 0)
@@ -799,7 +800,7 @@ def redirect_capture():
             Handler.seen.append((self.command, self.path,
                                  {k.lower(): v for k, v in self.headers.items()}))
             self.send_response(Handler.code)
-            self.send_header("Location", "/moved")
+            self.send_header("Location", Handler.location)
             self.send_header("Content-Length", "0")
             self.end_headers()
 
@@ -816,6 +817,7 @@ def redirect_capture():
         def log_message(self, *a):
             pass
 
+    Handler.location = "/moved"
     srv = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02},
                      daemon=True).start()
@@ -825,9 +827,9 @@ def redirect_capture():
         srv.shutdown()
 
 
-@pytest.mark.parametrize("code", [301, 302])
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
 @pytest.mark.parametrize("name", ["webhook", "discord", "mattermost", "ntfy"])
-def test_providers_refuse_redirects_and_report_the_new_address(name, code, redirect_capture):
+def test_providers_refuse_redirects_without_leaking_the_target(name, code, redirect_capture):
     base, seen = redirect_capture
     seen.code = code
     module = _provider(name)
@@ -837,14 +839,80 @@ def test_providers_refuse_redirects_and_report_the_new_address(name, code, redir
         "mattermost": {"webhook": f"{base}/hooks/abc"},
         "ntfy": {"url": base, "topic": "t", "token": "tk_secret"},
     }[name]
-    with pytest.raises(ChannelError, match=r"moved to .*/moved") as e:
+    with pytest.raises(ChannelError, match=r"redirects to") as e:
         module.send(_cn(), settings)
+    assert "/moved" not in str(e.value)
     assert "tk_secret" not in str(e.value)
     # Only the original POST happened; the redirect target was never fetched.
     assert [(m, p) for m, p, _h in seen.seen] == [("POST", {
         "webhook": "/hook", "discord": "/api/webhooks/1/abc",
         "mattermost": "/hooks/abc", "ntfy": "/t",
     }[name])]
+
+
+def test_redirect_error_names_only_the_scheme_or_host_without_secrets(redirect_capture):
+    base, seen = redirect_capture
+    module = _provider("webhook")
+    seen.location = base.replace("http://", "https://", 1) + "/hook?key=SECRETKEY"
+    with pytest.raises(ChannelError, match=r"redirects to https\. Use the https address") as e:
+        module.send(_cn(), {"url": f"{base}/hook"})
+    assert "SECRETKEY" not in str(e.value)
+    assert "127.0.0.1" not in str(e.value)
+    seen.location = "https://new.example/api/webhooks/1/SECRETHOOK?key=SECRETKEY"
+    with pytest.raises(ChannelError, match=r"different host \(https://new\.example\)") as e:
+        module.send(_cn(), {"url": f"{base}/hook"})
+    assert "SECRETHOOK" not in str(e.value)
+    assert "SECRETKEY" not in str(e.value)
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_telegram_request_refuses_redirects_without_leaking_the_token(
+        code, redirect_capture):
+    base, seen = redirect_capture
+    seen.code = code
+    telegram = _provider("telegram")
+    with pytest.raises(ChannelError, match=r"redirects to") as e:
+        telegram._request(f"{base}/bot111:SECRETTOKEN/sendMessage",
+                          data=b"{}", method="POST")
+    assert "SECRETTOKEN" not in str(e.value)
+    assert seen.seen and seen.seen[0][0] == "POST"
+
+
+def test_telegram_api_uses_the_no_redirect_opener(monkeypatch):
+    telegram = _provider("telegram")
+    seen = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'{"ok": true}'
+
+    def fake_open(req, timeout=None):
+        seen.append((req.full_url, timeout))
+        return _Resp()
+
+    monkeypatch.setattr(telegram, "_open", fake_open)
+    monkeypatch.setattr(telegram.urllib.request, "urlopen",
+                        lambda *a, **k: pytest.fail("urlopen was used"))
+    assert telegram._api("111:SECRET", "getUpdates", b"{}", timeout=2) == {"ok": True}
+    assert seen == [("https://api.telegram.org/bot111:SECRET/getUpdates", 2)]
+
+
+def test_telegram_api_reports_a_redirect_without_leaking_the_token(monkeypatch):
+    telegram = _provider("telegram")
+
+    def redirect(req, timeout=None):
+        raise ChannelError("The server redirects to https. Use the https address instead.")
+
+    monkeypatch.setattr(telegram, "_open", redirect)
+    with pytest.raises(telegram.TelegramError, match=r"redirects to https") as e:
+        telegram._api("111:SECRETTOKEN", "sendMessage", b"{}", timeout=1)
+    assert "SECRETTOKEN" not in str(e.value)
 
 
 def test_telegram_provider_message_photo_topic_and_errors(monkeypatch):

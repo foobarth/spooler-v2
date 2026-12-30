@@ -11,9 +11,35 @@ from spooler_plugin import ChannelError, ChannelNotification, notification_paylo
 TIMEOUT = 10.0
 
 
+def _redirect_error(req, newurl: str) -> str:
+    try:
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        old_port, new_port = old.port, new.port
+    except ValueError:
+        return "The server redirects to another address. Use that address instead."
+    old_host, new_host = old.hostname or "", new.hostname or ""
+
+    def host_only(parts, host, port):
+        if ":" in host:
+            host = f"[{host}]"
+        default = 80 if parts.scheme == "http" else 443 if parts.scheme == "https" else None
+        return f"{host}:{port}" if port is not None and port != default else host
+
+    if old_host == new_host and old_port == new_port:
+        if new.scheme and new.scheme != old.scheme:
+            return f"The server redirects to {new.scheme}. Use the {new.scheme} address instead."
+        return "The server redirects to another path. Use the address it redirects to instead."
+    host = host_only(new, new_host, new_port)
+    if not host:
+        return "The server redirects to another address. Use that address instead."
+    scheme = new.scheme or old.scheme or "https"
+    return f"The server redirects to a different host ({scheme}://{host}). Use that address instead."
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ChannelError(f"The address has moved to {newurl}. Use that address instead.")
+        raise ChannelError(_redirect_error(req, newurl))
 
 
 def _open(req, timeout):
