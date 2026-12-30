@@ -23,7 +23,7 @@ You can switch the whole integration off under **Settings → Spoolman**.
 
 Everyone who can sign in sees the spools. Adding, removing and linking spools, and handling [the ledger](#the-ledger), need the permission **Manage filament / Spoolman ledger**. Of the built-in roles only Admin has it by default; an Admin can tick it for the others (see [Users and roles](users.md)).
 
-**Filament catalogue import** (under **Settings → Spoolman**) imports a brand's filament types from SpoolmanDB, so you don't have to type them. Elegoo is preselected.
+**Spoolman filament catalogue** (under **Settings → Spoolman**) imports a brand's filament types from SpoolmanDB, so you don't have to type them. Elegoo is preselected.
 
 ![The Spools page: spools stacked by brand, material and colour, with search, filters and where each spool is](/img/spools.png)
 

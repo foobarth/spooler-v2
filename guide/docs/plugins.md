@@ -43,7 +43,7 @@ import or an `api_version` this build does not know refuses the plugin.
 A plugin that is refused or fails never stops the others from loading, and the
 reason is visible without the log: it becomes a `plugin/refused`,
 `plugin/load_failed` or `plugin/disabled` record, and the diagnostics report
-(Settings → Report problem) has a `Plugins` section with each plugin's state
+(**Report bug** at the foot of every page) has a `Plugins` section with each plugin's state
 and, when it is not running, the error that stopped it. Both are shown to a
 user with the `maintenance` permission only: a plugin error can name a file or
 a printer, like the log tee. A removed or renamed plugin id is not mistaken for

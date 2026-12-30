@@ -88,3 +88,23 @@ def test_every_config_field_type_has_a_control_branch():
             assert re.search(pattern, source), (
                 f"{name}: the field renderer has no working `{typ}` branch "
                 f"(expected `{pattern}`); a {typ} field would show as the wrong control")
+
+
+def test_the_guide_and_the_app_name_settings_pages_as_the_menu_does():
+    """"Settings → Webhook buttons" sends a reader looking for a page called something else."""
+    menu = set(re.findall(r"label: '([^']+)'", (_LIB / "settings-sections.ts").read_text()))
+    assert "Buttons" in menu
+    root = Path(__file__).parent.parent
+    src = root / "web" / "src"
+    texts = [root / "README.md", *sorted((root / "guide/docs").glob("*.md")), *sorted((root / "docs").glob("*.md")),
+             *sorted(src.rglob("*.svelte")), *sorted(src.rglob("*.ts")), *sorted(root.glob("*.py"))]
+    # The printer's own screen has a Settings → Network, where the CC2 shows its password.
+    known = menu | {"Network"}
+    wrong = []
+    for path in texts:
+        # One line, so a name that wraps is read whole.
+        plain = " ".join(path.read_text().replace("*", "").replace("&amp;", "&").split())
+        for rest in re.findall(r"Settings (?:→|->) (?=([A-Z].{0,40}))", plain):
+            if not any(rest.startswith(name) for name in known):
+                wrong.append(f"{path.relative_to(root)}: Settings → {rest}")
+    assert wrong == []

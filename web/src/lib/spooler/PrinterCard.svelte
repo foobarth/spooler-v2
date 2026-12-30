@@ -285,7 +285,7 @@
 					<div class="mt-1 ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
 						<Badge variant="ghost" class={pill}>{badgeText(p)}</Badge>
 						{#if capturing}
-							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics."><Bug />Capturing</Badge>
+							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
 						{/if}
 						{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
 							<Badge href="{resolve('/service/printer')}?id={encodeURIComponent(p.id)}" variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>

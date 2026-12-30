@@ -71,7 +71,7 @@ existing diagnostics redactor. Raw frames are the explicit local-only exception.
 
 ## Diagnostic captures (#371)
 
-Under **Settings → Forensics**, **Diagnostic captures** is an opt-in mode (off by
+Under **Settings → Forensics & diagnostics**, **Diagnostic captures** is an opt-in mode (off by
 default, `maintenance` permission). Code-defined probes record small, allowlisted
 payloads only when their open issue has a matching bug:
 

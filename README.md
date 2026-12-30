@@ -85,7 +85,7 @@ Open **`http://<server-ip>:8080`** in your browser. On first visit you will be p
 
 - **[Filament tracking](#filament-tracking)** – live grams per print, deducted from the right spool, also per Canvas slot. A printer that reports no extrusion (the CC1 on newer firmware) is booked with the slicer's estimate
 - **[Spoolman](#spoolman)** – the spool inventory, with low spool warnings and a retry queue when Spoolman can't be reached
-- **Filament catalogue import** – a brand's filament types (Elegoo and others) from SpoolmanDB
+- **Spoolman filament catalogue** – a brand's filament types (Elegoo and others) from SpoolmanDB
 
 ### Keeping track
 
@@ -393,7 +393,7 @@ Spooler integrates with **[Spoolman](https://github.com/Donkie/Spoolman)**, an o
 - Runs on **port 7912** alongside Spooler (started automatically by Docker Compose)
 - Open **Spoolman UI** directly from the Spools panel
 - Add spools manually
-- **Filament catalogue import** (Settings → Spoolman) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
+- **Spoolman filament catalogue** (Settings → Spoolman) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
 - Spool **location** in Spoolman is set automatically to the printer's name (e.g. `CC2`) whenever a spool is linked to a slot or the printer connects — no manual setup needed
 
 By default, Spooler proxies the Spoolman UI through itself (so one port covers everything). To redirect the browser directly to Spoolman instead — useful if you run a separate reverse proxy or need better WebSocket support — set `PROXY_SPOOLMAN=false` in your `.env` file.

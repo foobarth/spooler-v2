@@ -34,7 +34,7 @@ For a camera in Home Assistant with a live picture, see [Camera](camera.md#a-cam
 
 ## Webhook buttons {#webhook-buttons}
 
-Your own buttons that send an HTTP request: a scene in Home Assistant, a fan, a light, anything with a web address. Make them under **Settings → Webhook buttons** → **Add button**:
+Your own buttons that send an HTTP request: a scene in Home Assistant, a fan, a light, anything with a web address. Make them under **Settings → Buttons** → **Add button**:
 
 - **Label**: the text on the button.
 - **Address** and **Method**, with an optional **JSON body** for POST.
