@@ -784,17 +784,15 @@ async def test_integrations_routes_native_models_and_validation(client, monkeypa
     r = await client.post("/api/integrations/spaghetti/test", headers=_headers(admin))
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "spaghetti_detection"}
-    features.set_enabled("spoolman", False)
-    r = await client.post("/api/integrations/spaghetti/test", headers=_headers(admin))
-    assert r.status_code == 403 and r.json() == {
-        "error": "feature_disabled", "feature": "spoolman"}
-    features.set_enabled("spoolman", True)
     features.set_enabled("spaghetti_detection", True)
     monkeypatch.setattr(http_ui_admin, "grab_jpeg", lambda url: None)
     monkeypatch.setattr(http_ui_admin.spaghetti, "test_connection",
                         lambda jpeg=None: {"ok": False, "message": "no detector"})
+    # The detector has nothing to do with Spoolman, so it can be tested without it.
+    features.set_enabled("spoolman", False)
     r = await client.post("/api/integrations/spaghetti/test", headers=_headers(admin))
     assert r.status_code == 200 and r.json() == {"ok": False, "message": "no detector"}
+    features.set_enabled("spoolman", True)
     api_models.IntegrationTestResponse.model_validate(r.json())
 
     monkeypatch.setattr(http_ui_admin.notify, "send_test",

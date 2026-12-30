@@ -1833,9 +1833,6 @@ async def integration_spaghetti_test(request: Request) -> Response:
     err = await _require(request, "settings.manage")
     if err is not None:
         return err
-    err = _feature_gate("spoolman")
-    if err is not None:
-        return err
     err = _feature_gate("spaghetti_detection")
     if err is not None:
         return err
