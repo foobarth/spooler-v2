@@ -67,7 +67,8 @@ async def test_print_started_triggers_the_before_print_picture(tmp_path, monkeyp
 
     state.publish("print_started", printer_id="p1", printer=p.to_dict(),
                   data={"filename": "benchy.gcode"})
-    await _wait_for(lambda: dataset._jobs.get("p1") is not None)
+    # The job is registered before its picture is on disk.
+    await _wait_for(lambda: [f for f in tmp_path.glob("*/*/pictures.jsonl") if f.read_text().endswith("\n")])
 
     (folder,) = [d for d in tmp_path.glob("*/*") if d.is_dir()]
     lines = [json.loads(x) for x in (folder / "pictures.jsonl").read_text().splitlines()]
