@@ -8,6 +8,7 @@ here can control a printer.
 """
 
 import asyncio
+import http.client
 import json
 import logging
 import time
@@ -66,10 +67,12 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
     headers = dict(headers or {})
     if not any(k.lower() == "user-agent" for k in headers):
         headers["User-Agent"] = "Spooler"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.read()
+    except http.client.InvalidURL:
+        raise ChannelError("The service address is not a valid URL.") from None
     except urllib.error.HTTPError as e:
         raise ChannelError(f"The service answered HTTP {e.code}.") from None
     except (urllib.error.URLError, OSError) as e:

@@ -5,6 +5,7 @@ Incoming webhooks take JSON only, no file uploads, so this channel sends text
 """
 
 import json
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -19,10 +20,12 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
     headers = dict(headers or {})
     if not any(k.lower() == "user-agent" for k in headers):
         headers["User-Agent"] = "Spooler"
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.read()
+    except http.client.InvalidURL:
+        raise ChannelError("The service address is not a valid URL.") from None
     except urllib.error.HTTPError as e:
         raise ChannelError(f"The service answered HTTP {e.code}.") from None
     except (urllib.error.URLError, OSError) as e:
@@ -31,7 +34,12 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
 
 
 def _check_hook(value: str) -> str:
-    parsed = urllib.parse.urlparse(value)
+    if any(ch.isspace() or ord(ch) < 32 for ch in value or ""):
+        raise ChannelError("The Mattermost webhook address must not contain spaces or control characters.")
+    try:
+        parsed = urllib.parse.urlparse(value)
+    except ValueError:
+        raise ChannelError("The Mattermost webhook address must be a full http(s):// address.") from None
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ChannelError("The Mattermost webhook address must be a full http(s):// address.")
     # The address of the channel's own page is easy to copy by mistake.

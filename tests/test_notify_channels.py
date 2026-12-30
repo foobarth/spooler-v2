@@ -699,6 +699,34 @@ def test_webhook_provider_posts_the_shared_contract_and_errors(http_capture):
         webhook.send(n, {"url": "file:///etc/passwd"})
 
 
+@pytest.mark.parametrize("name,key,url", [
+    ("webhook", "url", "https://example.org/hook path"),
+    ("discord", "webhook", "https://discord.com/api/webhooks/1/a b"),
+    ("mattermost", "webhook", "https://chat.example/hooks/a b"),
+    ("ntfy", "url", "https://ntfy.example/a b"),
+])
+def test_providers_refuse_addresses_with_spaces(name, key, url, monkeypatch):
+    module = _provider(name)
+    called = []
+    monkeypatch.setattr(module.urllib.request, "urlopen",
+                        lambda req, timeout=None: called.append(req))
+    settings = {"topic": "t", key: url} if name == "ntfy" else {key: url}
+    with pytest.raises(ChannelError, match=r"space|valid"):
+        module.send(_cn(), settings)
+    assert called == []
+
+
+def test_one_users_bad_address_does_not_disable_the_channel(bundled_channel_host):
+    channel_settings.update_my_channel("alice", "webhook", True,
+                                       {"url": "https://example.org/bad path"})
+    for _ in range(6):
+        with pytest.raises(notifiers.NotifierError, match=r"space|valid"):
+            notify.send_test("webhook", user="alice")
+    loaded = bundled_channel_host.plugins["spooler.notify.webhook"]
+    assert loaded.state == host_mod.STARTED
+    assert loaded.failures == {}
+
+
 def test_telegram_provider_message_photo_topic_and_errors(monkeypatch):
     telegram = _provider("telegram")
     calls = []
