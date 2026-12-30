@@ -15,7 +15,8 @@ class Requests {
 	}
 
 	async load() {
-		if (!this.allowed) return;
+		// Everything counts as on until the features arrive; asking before that can earn a 403.
+		if (!live.features.print_requests || !this.allowed) return;
 		const r = await fetch('/api/requests').catch(() => null);
 		if (!r?.ok) return; // not ready, or the feature was just turned off
 		const d = await r.json();

@@ -249,6 +249,28 @@ test('the Server page holds the env settings, update notice and setup helper', a
 test.describe('settings pages that call the API', () => {
 	test.use({ serviceWorkers: 'block' });
 
+	// Until the features arrive everything counts as on, and the permissions can come first.
+	test('with print requests off, no page asks for them before the features arrive', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.request.patch('/api/features', { data: { key: 'print_requests', enabled: false } });
+		const asked: string[] = [];
+		page.on('request', (r) => new URL(r.url()).pathname === '/api/requests' && asked.push(page.url()));
+		await page.route('**/api/features', async (route) => {
+			await new Promise((done) => setTimeout(done, 700));
+			await route.continue();
+		});
+		try {
+			for (const path of ['/settings/slicer', '/queue']) {
+				await page.goto(path);
+				await page.waitForLoadState('networkidle');
+			}
+			expect(asked).toEqual([]);
+		} finally {
+			await page.unrouteAll({ behavior: 'ignoreErrors' });
+			await page.request.patch('/api/features', { data: { key: 'print_requests', enabled: true } }).catch(() => {});
+		}
+	});
+
 	test('a failed feature save says why', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.goto('/settings/server');

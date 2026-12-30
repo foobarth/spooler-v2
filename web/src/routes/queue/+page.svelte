@@ -17,6 +17,7 @@
 	import { ChevronDown, Upload } from '@lucide/svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { queueUi } from '#lib/spooler/queue-ui.svelte.js';
+	import { requests } from '#lib/spooler/requests.svelte.js';
 	import JobCard from '#lib/spooler/JobCard.svelte';
 	import ProjectChip from '#lib/spooler/ProjectChip.svelte';
 	import PrintOptions from '#lib/spooler/PrintOptions.svelte';
@@ -27,31 +28,17 @@
 	import {
 		PRIORITIES, timeFromInput, projectsByState, finishAt, jobMaterials, listSections, printerName, queueFiltered, queueLength, queueProjects, queueSchedule, timeBoundsText
 	} from '#lib/spooler/queue.js';
-	import type { PrintRequest, QueueJob } from '#lib/spooler/models.js';
+	import type { QueueJob } from '#lib/spooler/models.js';
 
 	// Print requests waiting for a decision or their g-code, for whoever handles
 	// them. New ones show up while the page is open, as in the previous interface.
-	let requests = $state<PrintRequest[]>([]);
-	let manage = $state(false);
-	async function loadRequests() {
-		if (!live.enabled('print_requests') || !['print.request', 'requests.manage'].some((p) => live.perms.includes(p))) return;
-		const r = await fetch('/api/requests').catch(() => null);
-		if (!r?.ok) return;
-		const d = await r.json();
-		requests = d.requests ?? [];
-		manage = !!d.manage;
-	}
-	const reloadRequests = () => (loadRequests(), live.loadQueue());
+	const reloadRequests = () => (requests.load(), live.loadQueue());
 
 	onMount(() => {
 		live.loadQueue();
-		loadRequests();
-		const t = setInterval(loadRequests, 20_000);
+		requests.load();
+		const t = setInterval(() => requests.load(), 20_000);
 		return () => clearInterval(t);
-	});
-	// The permissions and features may arrive after the page opens.
-	$effect(() => {
-		if (live.perms.length && live.enabled('print_requests')) loadRequests();
 	});
 
 	// List or board, remembered on this device (the same key as before the new interface).
@@ -81,8 +68,8 @@
 	const times = $derived(Object.entries(plan.printers).filter(([, s]) => s.count));
 	const s = $derived(listSections(shown));
 	// A request has no file, project or printer yet, so a filter hides them.
-	const reqs = $derived(filtered ? [] : inboxRequests(requests, manage));
-	const linkable = $derived(linkableJobs(requests, live.queue));
+	const reqs = $derived(filtered || !requests.allowed ? [] : inboxRequests(requests.list, requests.manage));
+	const linkable = $derived(linkableJobs(requests.list, live.queue));
 	const resetFilters = () => ((ui.project = null), (ui.material = ''), (ui.printerId = ''));
 	const toggleProject = (name: string) => (ui.project = ui.project === name ? null : name);
 
