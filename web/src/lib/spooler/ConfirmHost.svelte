@@ -10,10 +10,10 @@
      queue's Inbox), so it sits a layer above every other dialog. -->
 <AlertDialog.Root open={!!q} onOpenChange={(open) => !open && confirmer.answer(false)}>
 	<AlertDialog.Portal><AlertDialog.Overlay class="z-[60]" /></AlertDialog.Portal>
-	<AlertDialog.Content class="z-[61]">
+	<AlertDialog.Content class="z-[61] grid-cols-1">
 		<AlertDialog.Header>
-			<AlertDialog.Title>{q?.title}</AlertDialog.Title>
-			{#if q?.description}<AlertDialog.Description>{q.description}</AlertDialog.Description>{/if}
+			<AlertDialog.Title class="max-w-full wrap-anywhere">{q?.title}</AlertDialog.Title>
+			{#if q?.description}<AlertDialog.Description class="max-w-full wrap-anywhere">{q.description}</AlertDialog.Description>{/if}
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel onclick={() => confirmer.answer(false)}>Cancel</AlertDialog.Cancel>

@@ -377,6 +377,8 @@ const cutOff = (page: Page) =>
 	});
 
 test.describe('at 360 px no control is cut off', () => {
+	test.use({ serviceWorkers: 'block' });
+
 	test.use({ viewport: { width: 360, height: 800 } });
 
 	test('on Users and roles', async ({ page }) => {
@@ -402,6 +404,34 @@ test.describe('at 360 px no control is cut off', () => {
 			for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
 			expect(await cutOff(page), path).toEqual([]);
 		}
+	});
+
+	test('in Report a bug and Add part', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/');
+		await page.getByRole('button', { name: 'Report bug' }).click();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.getByLabel(/^Diagnostics/)).toHaveValue(/Spooler version/);
+		expect(await cutOff(page)).toEqual([]);
+		expect(await dialog.evaluate((d) => d.scrollWidth - d.clientWidth), 'scrolls sideways').toBeLessThanOrEqual(0);
+		await page.goto('/service');
+		await page.getByRole('link', { name: /Mock CC1/ }).first().click();
+		await page.getByRole('button', { name: 'Add part' }).first().click();
+		await expect(dialog).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
+	});
+
+	test('in a question about something with a long name', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/users', async (route) => {
+			const res = await route.fetch();
+			await route.fulfill({ response: res, body: (await res.text()).replaceAll('emma', 'a_long_name_'.repeat(5)) });
+		});
+		await page.goto('/settings/users');
+		await page.getByRole('button', { name: 'Delete', exact: true }).last().click();
+		const question = page.getByRole('alertdialog');
+		await expect(question).toContainText('a_long_name_');
+		expect(await question.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
 	});
 
 	test('on Notifications event rows, the text keeps its width', async ({ page }) => {

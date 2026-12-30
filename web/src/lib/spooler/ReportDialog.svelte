@@ -65,7 +65,7 @@
 </script>
 
 <Dialog.Root bind:open>
-	<Dialog.Content class="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+	<Dialog.Content class="max-h-[90vh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
 		<Dialog.Header>
 			<Dialog.Title>Report a bug</Dialog.Title>
 			<Dialog.Description>
