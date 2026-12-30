@@ -21,8 +21,8 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
             return r.read()
-    except http.client.InvalidURL:
-        raise ChannelError("The service address is not a valid URL.") from None
+    except (http.client.InvalidURL, ValueError):
+        raise ChannelError("The service address or token is not valid (check for unsupported characters).") from None
     except urllib.error.HTTPError as e:
         raise ChannelError(f"The service answered HTTP {e.code}.") from None
     except (urllib.error.URLError, OSError) as e:
