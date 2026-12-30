@@ -11,6 +11,15 @@ from spooler_plugin import ChannelError, ChannelNotification, notification_paylo
 TIMEOUT = 10.0
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ChannelError(f"The address has moved to {newurl}. Use that address instead.")
+
+
+def _open(req, timeout):
+    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
+
+
 def _request(url: str, data: bytes | None = None, headers: dict | None = None,
              method: str | None = None) -> bytes:
     headers = dict(headers or {})
@@ -18,7 +27,7 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
         headers["User-Agent"] = "Spooler"
     try:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        with _open(req, TIMEOUT) as r:
             return r.read()
     except (http.client.InvalidURL, ValueError):
         raise ChannelError("The service address or token is not valid (check for unsupported characters).") from None

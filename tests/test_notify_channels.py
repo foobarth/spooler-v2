@@ -618,7 +618,7 @@ def test_ntfy_provider_errors_are_readable_and_secret_free(http_capture, monkeyp
     import urllib.error
     def boom(*a, **k):
         raise urllib.error.URLError("connection refused")
-    monkeypatch.setattr(ntfy.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(ntfy, "_open", boom)
     with pytest.raises(ChannelError, match="refused") as e:
         ntfy.send(_cn(), {"url": base, "topic": "t", "token": "SECRETTOKEN"})
     assert "SECRETTOKEN" not in str(e.value)
@@ -708,7 +708,7 @@ def test_webhook_provider_posts_the_shared_contract_and_errors(http_capture):
 def test_providers_refuse_addresses_with_spaces(name, key, url, monkeypatch):
     module = _provider(name)
     called = []
-    monkeypatch.setattr(module.urllib.request, "urlopen",
+    monkeypatch.setattr(module, "_open",
                         lambda req, timeout=None: called.append(req))
     settings = {"topic": "t", key: url} if name == "ntfy" else {key: url}
     with pytest.raises(ChannelError, match=r"space|valid"):
@@ -744,7 +744,7 @@ def test_providers_turn_unencodable_and_malformed_addresses_into_expected_errors
     module = _provider(name)
     def boom(*a, **k):
         raise exc
-    monkeypatch.setattr(module.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(module, "_open", boom)
     settings = {"topic": "t", key: url} if name == "ntfy" else {key: url}
     with pytest.raises(ChannelError, match=r"address|token"):
         module.send(_cn(), settings)
@@ -754,7 +754,7 @@ def test_ntfy_refuses_a_token_with_characters_that_cannot_be_sent(monkeypatch):
     ntfy = _provider("ntfy")
     def boom(*a, **k):
         raise UnicodeEncodeError("latin-1", "tk_\u2019bad", 3, 4, "bad")
-    monkeypatch.setattr(ntfy.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(ntfy, "_open", boom)
     with pytest.raises(ChannelError, match=r"address|token"):
         ntfy.send(_cn(), {"url": "https://ntfy.example", "topic": "t",
                           "token": "tk_\u2019bad"})
@@ -764,7 +764,7 @@ def test_telegram_refuses_a_token_with_characters_that_cannot_be_sent(monkeypatc
     telegram = _provider("telegram")
     def boom(*a, **k):
         raise UnicodeEncodeError("ascii", "bot123:\u00e5BC", 6, 7, "bad")
-    monkeypatch.setattr(telegram.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(telegram, "_open", boom)
     with pytest.raises(ChannelError, match=r"address|token") as e:
         telegram.send(_cn(), {"token": "123:\u00e5BC", "chat_id": "42"})
     assert "\u00e5BC" not in str(e.value)
@@ -776,9 +776,10 @@ def test_telegram_refuses_a_token_with_characters_that_cannot_be_sent(monkeypatc
 ])
 def test_one_users_unencodable_setting_does_not_disable_the_channel(
         bundled_channel_host, channel, settings, monkeypatch):
-    def boom(*a, **k):
-        raise UnicodeEncodeError("ascii", "x", 0, 1, "bad")
-    monkeypatch.setattr("urllib.request.urlopen", boom)
+    class _Opener:
+        def open(self, req, timeout=None):
+            raise UnicodeEncodeError("ascii", "x", 0, 1, "bad")
+    monkeypatch.setattr("urllib.request.build_opener", lambda *a, **k: _Opener())
     channel_settings.update_my_channel("alice", channel, True, settings)
     for _ in range(6):
         with pytest.raises(notifiers.NotifierError, match=r"address|token"):
@@ -786,6 +787,64 @@ def test_one_users_unencodable_setting_does_not_disable_the_channel(
     loaded = bundled_channel_host.plugins[f"spooler.notify.{channel}"]
     assert loaded.state == host_mod.STARTED
     assert loaded.failures == {}
+@pytest.fixture
+def redirect_capture():
+    class Handler(BaseHTTPRequestHandler):
+        seen: list[tuple[str, str, dict]] = []
+        code = 302
+
+        def _redirect(self):
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            self.rfile.read(length)
+            Handler.seen.append((self.command, self.path,
+                                 {k.lower(): v for k, v in self.headers.items()}))
+            self.send_response(Handler.code)
+            self.send_header("Location", "/moved")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_POST = _redirect
+        do_PUT = _redirect
+
+        def do_GET(self):
+            Handler.seen.append(("GET", self.path, {}))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02},
+                     daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{srv.server_address[1]}", Handler
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.parametrize("code", [301, 302])
+@pytest.mark.parametrize("name", ["webhook", "discord", "mattermost", "ntfy"])
+def test_providers_refuse_redirects_and_report_the_new_address(name, code, redirect_capture):
+    base, seen = redirect_capture
+    seen.code = code
+    module = _provider(name)
+    settings = {
+        "webhook": {"url": f"{base}/hook"},
+        "discord": {"webhook": f"{base}/api/webhooks/1/abc"},
+        "mattermost": {"webhook": f"{base}/hooks/abc"},
+        "ntfy": {"url": base, "topic": "t", "token": "tk_secret"},
+    }[name]
+    with pytest.raises(ChannelError, match=r"moved to .*/moved") as e:
+        module.send(_cn(), settings)
+    assert "tk_secret" not in str(e.value)
+    # Only the original POST happened; the redirect target was never fetched.
+    assert [(m, p) for m, p, _h in seen.seen] == [("POST", {
+        "webhook": "/hook", "discord": "/api/webhooks/1/abc",
+        "mattermost": "/hooks/abc", "ntfy": "/t",
+    }[name])]
 
 
 def test_telegram_provider_message_photo_topic_and_errors(monkeypatch):
@@ -816,7 +875,7 @@ def test_telegram_provider_never_leaks_the_token_in_errors(monkeypatch):
     import urllib.error
     def boom(*a, **k):
         raise urllib.error.URLError("connection refused")
-    monkeypatch.setattr(telegram.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(telegram, "_open", boom)
     with pytest.raises(ChannelError, match="refused") as e:
         telegram.send(_cn(), {"token": "123:SECRETTOKEN", "chat_id": "42"})
     assert "SECRETTOKEN" not in str(e.value)
@@ -842,7 +901,7 @@ def test_provider_requests_identify_as_spooler_and_keep_explicit_user_agent(
         seen.append(req)
         return _Resp()
 
-    monkeypatch.setattr(module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(module, "_open", fake_urlopen)
     url = ("https://api.telegram.org/bot123:SECRET/sendMessage"
            if name == "telegram" else "https://example.org/hook")
     module._request(url, data=b"{}")
