@@ -923,7 +923,7 @@ test.describe('the printer card', () => {
 			const places: Record<string, unknown> = {};
 			for (const s of states) {
 				await show(s);
-				await expect(card.getByText(new RegExp(`^${s.state}\\b`, 'i')).first()).toBeVisible();
+				await expect(card.getByText(new RegExp(`^${s.state}\\b`, 'i')).filter({ visible: true }).first()).toBeVisible();
 				const top = (await card.boundingBox())!;
 				const at = async (name: RegExp) => {
 					const b = (await card.getByRole('button', { name }).boundingBox())!;

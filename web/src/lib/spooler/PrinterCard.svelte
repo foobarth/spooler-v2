@@ -285,10 +285,10 @@
 			<div class="mobile-head">
 				<div class="mobile-title">
 					{#if shown}
-						<Card.Title class="mobile-filename text-sm! font-semibold" title={p.filename}>{p.filename || 'Print'}</Card.Title>
+						<Card.Title class="mobile-filename truncate text-sm! font-semibold" title={p.filename}>{p.filename || 'Print'}</Card.Title>
 						<div class="mobile-name text-muted-foreground truncate text-xs" title={p.name}>{p.name}</div>
 					{:else}
-						<Card.Title class="mobile-filename text-sm! font-semibold" title={p.name}>{p.name}</Card.Title>
+						<Card.Title class="mobile-filename truncate text-sm! font-semibold" title={p.name}>{p.name}</Card.Title>
 					{/if}
 				</div>
 				<div class="mobile-head-actions">
@@ -510,13 +510,6 @@
 		flex: 1;
 	}
 
-	.mobile-filename {
-		display: block;
-		overflow: hidden;
-		white-space: nowrap;
-		text-overflow: ellipsis;
-	}
-
 	.mobile-head-actions {
 		display: flex;
 		flex: none;
@@ -529,8 +522,9 @@
 			display: flex;
 			align-items: center;
 			gap: 8px;
-			min-height: 52px;
-			padding: 8px 12px;
+			height: 56px;
+			padding: 7px 12px;
+			overflow: hidden;
 			border-bottom: 1px solid var(--border);
 		}
 
