@@ -5,8 +5,8 @@ const PAGES = [
 	'/', '/queue', '/requests', '/spools', '/stats', '/service', '/me', '/settings',
 	'/settings/account', '/settings/api', '/settings/appearance', '/settings/backup', '/settings/buttons',
 	'/settings/camera', '/settings/features', '/settings/integrations', '/settings/mqtt',
-	'/settings/notifications', '/settings/password', '/settings/printers',
-	'/settings/server', '/settings/slicer', '/settings/spoolman', '/settings/users'
+	'/settings/notifications', '/settings/password', '/settings/plugins', '/settings/printers',
+	'/settings/server', '/settings/shared-destinations', '/settings/slicer', '/settings/spoolman', '/settings/users'
 ];
 
 for (const user of ['boss', 'emma']) {
@@ -110,7 +110,7 @@ test.describe('plugin slots', () => {
 
 test('a user without the permission gets "no access" on admin pages and does not see them in Settings', async ({ page }) => {
 	await signIn(page, 'emma');
-	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server']) {
+	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server', '/settings/shared-destinations', '/settings/plugins']) {
 		await page.goto(path);
 		await expect(page.getByText("You don't have access to this page")).toBeVisible();
 	}
@@ -165,10 +165,419 @@ test('Notifications lays out destinations and events flat, without accordions', 
 	await page.goto('/settings/notifications');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
-	await expect(page.getByText('Shared channels', { exact: true })).toBeVisible();
+	await expect(page.getByText('My destinations', { exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
 	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test('Shared destinations edits destinations and shared events', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/shared-destinations');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Shared destinations', exact: true })).toBeVisible();
+	await expect(page.getByText('Destinations', { exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	await expect(page.locator('main details')).toHaveCount(0);
+	// Adding a destination opens its field card; saving its topic works.
+	await page.getByRole('button', { name: 'Add destination' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Transport').selectOption('ntfy');
+	await dialog.getByLabel('Name').fill('E2E ntfy');
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByText('E2E ntfy', { exact: true })).toBeVisible();
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E ntfy' }).first();
+	await card.getByLabel('ntfy topic', { exact: true }).fill('e2e-topic');
+	await card.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(page.getByText('E2E ntfy', { exact: true })).toHaveCount(0);
+});
+
+test('Notifications edits a personal destination', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Add destination' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Transport').selectOption('ntfy');
+	await dialog.getByLabel('Name').fill('E2E personal');
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByText('E2E personal', { exact: true })).toBeVisible();
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E personal' }).first();
+	await card.getByLabel('Your ntfy topic', { exact: true }).fill('personal-topic');
+	await card.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await card.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(page.getByText('E2E personal', { exact: true })).toHaveCount(0);
+});
+
+test('destination cards keep unsaved edits and can be renamed', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Transport').selectOption('ntfy');
+	await dialog.getByLabel('Name').fill('Edits e2e');
+	await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Edits e2e' }).first();
+	await card.getByLabel('Your ntfy topic', { exact: true }).fill('unsaved-topic');
+	await card.getByRole('switch', { name: 'Edits e2e on' }).click();
+	await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+	await expect(card.getByLabel('Your ntfy topic', { exact: true })).toHaveValue('unsaved-topic');
+	await card.getByRole('button', { name: 'Rename', exact: true }).click();
+	const editing = page.locator('[data-slot="card"]').filter({ has: page.getByLabel('Destination name', { exact: true }) }).first();
+	await editing.getByLabel('Destination name', { exact: true }).fill('Renamed e2e');
+	await editing.getByRole('button', { name: 'Save name', exact: true }).click();
+	await expect(page.getByText('Renamed e2e', { exact: true })).toBeVisible();
+	const renamed = page.locator('[data-slot="card"]').filter({ hasText: 'Renamed e2e' }).first();
+	await renamed.getByRole('button', { name: 'Delete', exact: true }).click();
+	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	await expect(page.getByText('Renamed e2e', { exact: true })).toHaveCount(0);
+});
+
+test('Add destination keeps its accessible name on a phone', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.setViewportSize({ width: 360, height: 800 });
+	for (const path of ['/settings/notifications', '/settings/shared-destinations']) {
+		await page.goto(path);
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('button', { name: 'Add destination', exact: true })).toBeVisible();
+	}
+});
+
+test('a personal destination can switch on shared credentials', async ({ page }) => {
+	await signIn(page, 'boss');
+	const created = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'E2E shared ntfy', share_credentials: true,
+			values: { url: 'https://ntfy.example', topic: 'shared-e2e', token: 'tk_shared' }
+		}
+	});
+	expect(created.ok()).toBeTruthy();
+	const sharedId = ((await created.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByLabel('Transport').selectOption('ntfy');
+		await dialog.getByLabel('Name').fill('E2E borrower');
+		await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E borrower' }).first();
+		const useShared = card.getByRole('switch', { name: 'Use configured ntfy' });
+		await expect(useShared).toBeEnabled();
+		await useShared.click();
+		await expect(useShared).toBeChecked();
+		await card.getByRole('button', { name: 'Delete', exact: true }).click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+		await expect(page.getByText('E2E borrower', { exact: true })).toHaveCount(0);
+	} finally {
+		await page.request.delete(`/api/destinations/${sharedId}`);
+	}
+});
+
+test('removing a shared secret saves the clear', async ({ page }) => {
+	await signIn(page, 'boss');
+	const created = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'E2E remove secret', share_credentials: false,
+			values: { url: 'https://ntfy.example', topic: 'secret-e2e', token: 'tk_keep' }
+		}
+	});
+	expect(created.ok()).toBeTruthy();
+	const id = ((await created.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'E2E remove secret' }).first();
+		await card.getByRole('button', { name: 'Remove', exact: true }).click();
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+		const listing = await (await page.request.get('/api/destinations')).json() as {
+			destinations: { id: string; fields: { key: string; set: boolean }[] }[];
+		};
+		const dest = listing.destinations.find((d) => d.id === id);
+		expect(dest?.fields.find((f) => f.key === 'token')?.set).toBe(false);
+	} finally {
+		await page.request.delete(`/api/destinations/${id}`);
+	}
+});
+
+test.describe('Notifications and shared destinations edge cases', () => {
+	test.use({ serviceWorkers: 'block' });
+
+test('Shared destinations lists and saves plugin event switches', async ({ page }) => {
+	await signIn(page, 'boss');
+	let saved: Record<string, unknown> | null = null;
+	await page.route('**/api/shared-notifications', async (route) => {
+		if (route.request().method() === 'POST') {
+			saved = route.request().postDataJSON();
+			await route.fulfill({ json: { ok: true } });
+			return;
+		}
+		const response = await route.fetch();
+		const data = await response.json();
+		data.plugin_notifications = [{
+			id: 'example', name: 'Example', version: '1.0.0', state: 'started', consent: true,
+			burst: 5, per_hour: 60, ceiling: 60, over_ceiling: false,
+			templates: [{ id: 't', event: 'plugin.example.t', label: 'Example alert', description: 'A plugin event', priority: 'default', enabled: true }]
+		}];
+		await route.fulfill({ response, json: data });
+	});
+	await page.goto('/settings/shared-destinations');
+	await page.waitForLoadState('networkidle');
+	const sw = page.getByRole('switch', { name: 'Example Example alert' });
+	await expect(sw).toBeChecked();
+	await sw.click();
+	await page.getByRole('button', { name: 'Save shared events', exact: true }).click();
+	await expect.poll(() => saved).not.toBeNull();
+	expect((saved as { events: Record<string, { enabled: boolean }> }).events['plugin.example.t']).toEqual({ enabled: false });
+});
+
+test('Notifications shows an error when its choices fail to load', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.route('**/api/my-notifications', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ status: 500, json: { error: 'nope' } })
+			: route.continue()
+	);
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Could not load your notification choices. Reload the page to try again.')).toBeVisible();
+	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+});
+
+test('Send push test calls /api/push-test for your own devices', async ({ page }) => {
+	await page.addInitScript(() => {
+		const sub = {
+			endpoint: 'https://push.example/e2e',
+			toJSON: () => ({ endpoint: 'https://push.example/e2e', keys: { p256dh: 'a', auth: 'b' } })
+		};
+		const reg = {
+			pushManager: { getSubscription: async () => null, subscribe: async () => sub },
+			ready: null, addEventListener() {}, removeEventListener() {}
+		};
+		Object.defineProperty(navigator, 'serviceWorker', {
+			configurable: true,
+			value: {
+				getRegistration: async () => reg,
+				register: async () => reg,
+				ready: Promise.resolve(reg),
+				addEventListener() {}, removeEventListener() {}
+			}
+		});
+		(window as unknown as { PushManager: unknown }).PushManager = function PushManager() {};
+		Object.defineProperty(window, 'Notification', {
+			configurable: true,
+			value: class {
+				static permission = 'default';
+				static requestPermission = async () => 'granted';
+			}
+		});
+	});
+	await signIn(page, 'boss');
+	let tested = 0;
+	await page.route('**/api/push-public-key', (route) => route.fulfill({ json: { publicKey: 'AAAA' } }));
+	await page.route('**/api/push-subscribe', (route) => route.fulfill({ json: { ok: true } }));
+	await page.route('**/api/push-test', (route) => {
+		tested += 1;
+		return route.fulfill({ json: { ok: true } });
+	});
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Send push test', exact: true }).click();
+	await expect.poll(() => tested).toBe(1);
+});
+
+test('with login off, Save on Notifications updates the shared choices', async ({ page }) => {
+	await signIn(page, 'boss');
+	let sharedSaved: Record<string, unknown> | null = null;
+	let myPosted = false;
+	await page.route('**/api/me', async (route) => {
+		const response = await route.fetch();
+		const data = await response.json();
+		data.user = '';
+		await route.fulfill({ response, json: data });
+	});
+	await page.route('**/api/shared-notifications', async (route) => {
+		sharedSaved = route.request().postDataJSON();
+		await route.fulfill({ json: { ok: true } });
+	});
+	await page.route('**/api/my-notifications', (route) => {
+		if (route.request().method() === 'POST') {
+			myPosted = true;
+			return route.fulfill({ status: 400, json: { error: 'Sign in with an account' } });
+		}
+		return route.continue();
+	});
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	const sw = page.getByRole('switch', { name: 'Print complete', exact: true });
+	await sw.click();
+	await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+	await expect.poll(() => sharedSaved).not.toBeNull();
+	expect(myPosted).toBe(false);
+	expect((sharedSaved as { events: Record<string, { enabled: boolean }> }).events.finished).toHaveProperty('enabled');
+});
+
+test('a personal card keeps its own server and sends only edited fields', async ({ page }) => {
+	await signIn(page, 'boss');
+	const shared = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'Own server shared', share_credentials: true,
+			values: { url: 'https://shared.example', topic: 'shared-topic', token: 'tk_shared' }
+		}
+	});
+	expect(shared.ok()).toBeTruthy();
+	const sharedId = ((await shared.json()) as { destination: { id: string } }).destination.id;
+	const mine = await page.request.post('/api/my-destinations', {
+		data: {
+			transport: 'ntfy', name: 'Own server e2e',
+			values: { url: 'https://own.example', topic: 'own-topic', token: 'tk_own' }
+		}
+	});
+	expect(mine.ok()).toBeTruthy();
+	const personalId = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	expect((await page.request.patch(`/api/my-destinations/${personalId}`, {
+		data: { use_shared_credentials: true }
+	})).ok()).toBeTruthy();
+	const bodies: Record<string, unknown>[] = [];
+	page.on('request', (req) => {
+		if (req.method() === 'PATCH' && req.url().includes('/api/my-destinations/')) bodies.push(req.postDataJSON());
+	});
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Own server e2e' }).first();
+		const useShared = card.getByRole('switch', { name: 'Use configured ntfy' });
+		await expect(useShared).toBeChecked();
+		await card.getByLabel('Your ntfy topic', { exact: true }).fill('edited-topic');
+		await useShared.click();
+		await expect(useShared).not.toBeChecked();
+		await expect(card.getByLabel('ntfy server (blank = ntfy.sh)', { exact: true })).toHaveValue('https://own.example');
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => bodies.some((b) => (b.values as Record<string, unknown> | undefined)?.topic === 'edited-topic')).toBe(true);
+		await expect.poll(async () => {
+			const listing = await (await page.request.get('/api/my-destinations')).json() as {
+				destinations: { id: string; fields: { key: string; value: unknown; set: boolean }[] }[];
+			};
+			const dest = listing.destinations.find((d) => d.id === personalId);
+			return dest ? Object.fromEntries(dest.fields.map((f) => [f.key, f])) : null;
+		}).toMatchObject({
+			url: { value: 'https://own.example' },
+			topic: { value: 'edited-topic' },
+			token: { set: true }
+		});
+		const saveBody = bodies[bodies.length - 1];
+		expect(saveBody.values).toEqual({ topic: 'edited-topic' });
+	} finally {
+		await page.request.delete(`/api/my-destinations/${personalId}`);
+		await page.request.delete(`/api/destinations/${sharedId}`);
+	}
+});
+
+test('a typed token stays unsaved while borrowing until borrowing is off', async ({ page }) => {
+	await signIn(page, 'boss');
+	const shared = await page.request.post('/api/destinations', {
+		data: {
+			transport: 'ntfy', name: 'Token shared', share_credentials: true,
+			values: { url: 'https://shared.example', topic: 'shared-topic', token: 'tk_shared' }
+		}
+	});
+	expect(shared.ok()).toBeTruthy();
+	const sharedId = ((await shared.json()) as { destination: { id: string } }).destination.id;
+	const mine = await page.request.post('/api/my-destinations', {
+		data: { transport: 'ntfy', name: 'Token e2e', values: { url: 'https://own.example', topic: 'token-topic' } }
+	});
+	expect(mine.ok()).toBeTruthy();
+	const personalId = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	const bodies: Record<string, unknown>[] = [];
+	page.on('request', (req) => {
+		if (req.method() === 'PATCH' && req.url().includes('/api/my-destinations/')) bodies.push(req.postDataJSON());
+	});
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Token e2e' }).first();
+		const token = card.getByLabel('Your ntfy access token (optional)', { exact: true });
+		await token.fill('tk_typed');
+		const useShared = card.getByRole('switch', { name: 'Use configured ntfy' });
+		await useShared.click();
+		await expect(useShared).toBeChecked();
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => bodies.some((b) => Array.isArray(b.clear) && b.values && Object.keys(b.values as object).length === 0)).toBe(true);
+		expect(JSON.stringify(bodies)).not.toContain('tk_typed');
+		await useShared.click();
+		await expect(useShared).not.toBeChecked();
+		await expect(card.getByLabel('Your ntfy access token (optional)', { exact: true })).toHaveValue('tk_typed');
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect.poll(() => bodies.some((b) => (b.values as Record<string, unknown> | undefined)?.token === 'tk_typed')).toBe(true);
+		await expect.poll(async () => {
+			const listing = await (await page.request.get('/api/my-destinations')).json() as {
+				destinations: { id: string; fields: { key: string; set: boolean }[] }[];
+			};
+			const dest = listing.destinations.find((d) => d.id === personalId);
+			return dest?.fields.find((f) => f.key === 'token')?.set;
+		}).toBe(true);
+	} finally {
+		await page.request.delete(`/api/my-destinations/${personalId}`);
+		await page.request.delete(`/api/destinations/${sharedId}`);
+	}
+});
+
+test('saving events keeps unsaved edits on a destination card', async ({ page }) => {
+	await signIn(page, 'boss');
+	const mine = await page.request.post('/api/my-destinations', {
+		data: { transport: 'ntfy', name: 'Events keep e2e', values: { url: 'https://ntfy.example', topic: 'original-topic' } }
+	});
+	expect(mine.ok()).toBeTruthy();
+	const personalId = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Events keep e2e' }).first();
+		await card.getByLabel('Your ntfy topic', { exact: true }).fill('draft-topic');
+		await page.getByRole('switch', { name: 'Print complete', exact: true }).click();
+		await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+		await expect(page.getByText('Notification settings saved', { exact: true })).toBeVisible();
+		await expect(page.getByText('Events keep e2e', { exact: true })).toBeVisible();
+		await expect(card.getByLabel('Your ntfy topic', { exact: true })).toHaveValue('draft-topic');
+	} finally {
+		await page.request.delete(`/api/my-destinations/${personalId}`);
+	}
+});
+
+test('adding a shared destination keeps unsaved edits on other cards', async ({ page }) => {
+	await signIn(page, 'boss');
+	const existing = await page.request.post('/api/destinations', {
+		data: { transport: 'ntfy', name: 'Shared keep e2e', values: { url: 'https://ntfy.example', topic: 'original-shared' } }
+	});
+	expect(existing.ok()).toBeTruthy();
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Shared keep e2e' }).first();
+		await card.getByLabel('ntfy topic', { exact: true }).fill('draft-shared');
+		await page.getByRole('button', { name: 'Add destination', exact: true }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByLabel('Transport').selectOption('ntfy');
+		await dialog.getByLabel('Name').fill('Added keep e2e');
+		await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+		await expect(page.getByText('Added keep e2e', { exact: true })).toBeVisible();
+		await expect(card.getByLabel('ntfy topic', { exact: true })).toHaveValue('draft-shared');
+	} finally {
+		const listing = await (await page.request.get('/api/destinations')).json() as { destinations: { id: string; name: string }[] };
+		for (const d of listing.destinations) {
+			if (d.name === 'Shared keep e2e' || d.name === 'Added keep e2e') await page.request.delete(`/api/destinations/${d.id}`);
+		}
+	}
+});
 });
 
 test('Notifications hides an empty Devices section', async ({ page, browser }) => {
@@ -179,7 +588,7 @@ test('Notifications hides an empty Devices section', async ({ page, browser }) =
 		await signIn(emma, 'emma');
 		await emma.goto('/settings/notifications');
 		await emma.waitForLoadState('networkidle');
-		await expect(emma.getByRole('heading', { name: 'Devices', exact: true })).toHaveCount(0);
+		await expect(emma.getByRole('heading', { name: 'My destinations', exact: true })).toHaveCount(0);
 		await expect(emma.getByText('No devices get push notifications for you yet.')).toHaveCount(0);
 	} finally {
 		await emma.context().close();
@@ -398,7 +807,7 @@ test.describe('at 360 px no control is cut off', () => {
 
 	test('on the integration pages, Optional modules and Server', async ({ page }) => {
 		await signIn(page, 'boss');
-		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/server']) {
+		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/shared-destinations', '/settings/features', '/settings/server']) {
 			await page.goto(path);
 			await page.waitForLoadState('networkidle');
 			for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
@@ -463,7 +872,7 @@ test.describe('at 360 px no control is cut off', () => {
 
 test('every switch in Settings has a name', async ({ page }) => {
 	await signIn(page, 'boss');
-	for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/features', '/settings/server', '/settings/printers', '/settings/buttons', '/settings/backup']) {
+	for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/shared-destinations', '/settings/features', '/settings/server', '/settings/printers', '/settings/buttons', '/settings/backup']) {
 		await page.goto(path);
 		await page.waitForLoadState('networkidle');
 		for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));

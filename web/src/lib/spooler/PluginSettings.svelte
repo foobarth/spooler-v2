@@ -145,7 +145,7 @@
 		{/if}
 		{#if view.channel}
 			<p class="text-muted-foreground text-xs">
-				Notification channel: {view.channel.label}{view.channel.enabled === false ? ' (disabled)' : ''} — its fields and test button are under Settings → Notifications.
+				Notification transport: {view.channel.label}{view.channel.enabled === false ? ' (disabled)' : ''} — destinations are configured under Settings → Shared destinations and Settings → Notifications.
 			</p>
 		{/if}
 

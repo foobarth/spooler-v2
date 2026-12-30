@@ -1,6 +1,6 @@
 // The one definition of the Settings sections: used by the desktop sidebar,
 // the phone/tablet list, and the page-access guard.
-import { Archive, Bell, Camera, Code, Disc3, FileSearch, HardDrive, KeyRound, ListOrdered, Plug, Printer, Puzzle, Server, Sun, ToggleLeft, Users, Zap } from '@lucide/svelte';
+import { Archive, Bell, Camera, Code, Disc3, FileSearch, HardDrive, KeyRound, ListOrdered, Plug, Printer, Puzzle, Send, Server, Sun, ToggleLeft, Users, Zap } from '@lucide/svelte';
 
 export type SettingsGroupId = 'personal' | 'printers' | 'integrations' | 'access' | 'system';
 
@@ -14,6 +14,7 @@ export type SettingsPath =
 	| '/settings/spoolman'
 	| '/settings/slicer'
 	| '/settings/camera'
+	| '/settings/shared-destinations'
 	| '/settings/users'
 	| '/settings/api'
 	| '/settings/plugins'
@@ -53,6 +54,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 	{ id: 'spoolman', group: 'integrations', label: 'Spoolman', path: '/settings/spoolman', icon: Disc3, permission: 'settings.manage' },
 	{ id: 'slicer', group: 'integrations', label: 'Slicer & print requests', path: '/settings/slicer', icon: ListOrdered, permission: 'settings.manage' },
 	{ id: 'camera', group: 'integrations', label: 'Camera & monitoring', path: '/settings/camera', icon: Camera, permission: 'settings.manage' },
+	{ id: 'shared-destinations', group: 'integrations', label: 'Shared destinations', path: '/settings/shared-destinations', icon: Send, permission: 'settings.manage' },
 	{ id: 'users', group: 'access', label: 'Users and roles', path: '/settings/users', icon: Users, permission: 'users.manage' },
 	{ id: 'api', group: 'access', label: 'API access', path: '/settings/api', icon: Code, permission: 'apitokens.manage' },
 	{ id: 'plugins', group: 'system', label: 'Plugins', path: '/settings/plugins', icon: Puzzle, permission: 'settings.manage' },

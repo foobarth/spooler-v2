@@ -88,4 +88,4 @@ With Spoolman on, Spooler checks the filament at three moments:
 - **When you start a print**: the same check in the start dialog. With the wrong material loaded, it asks **Start anyway?** (see [Printing](printing.md#warnings-before-you-start)).
 - **While the print runs**: the spools are weighed again every 5 % of the print or 10 g used. A spool that won't last the rest of the print gets a notice on the card and a **Too little filament** notification, once per print. A spool at or under your "almost empty" amount gets a **Spool almost empty** notification.
 
-Set the "almost empty" amount, 100 g by default, under **Settings → Notifications → Spool almost empty**.
+Set the "almost empty" amount, 100 g by default, under **Settings → Shared destinations → Shared events → Spool almost empty**. Each person turns the **Spool almost empty** notification on under **Settings → Notifications**.

@@ -6,15 +6,17 @@ sidebar_position: 6
 
 Spooler tells you when something happens: a print finishes, a printer stops, a spool runs low. You choose where it sends notifications (the channels), and each person chooses what they want to hear about (the events).
 
-Everything is under **Settings → Notifications**.
+Setup is split between **Settings → Notifications** (your own destinations and events), **Settings → Shared destinations** (shared destinations and their shared events, for admins), and **Settings → Plugins** (transports).
 
-## Channels
+## Destinations
 
-Notifications go to **browser push**, **MQTT** and to the enabled notification channel plugins. Browser push and MQTT are built in; ntfy, Telegram, Discord, Mattermost, webhook and third-party channels are bundled/installed plugins that are **disabled until you enable them** under **Settings → Plugins**. An upgrade enables only the channel plugins that were already configured and in use.
+Notifications go to named **destinations**. Each destination picks a transport and keeps its own configuration; the same transport can have several destinations.
 
-Under **Settings → Notifications → Shared channels** fill in the enabled channels' details. Each has a **Send test** button.
+- **My destinations** (under **Settings → Notifications**) are yours: your browser push devices, plus personal destinations you add for enabled transports when you have the *Set up own notification channels* permission. They receive your own event choices.
+- **Shared destinations** (admin, under **Settings → Shared destinations**) are named targets for group chats, integrations and system notifications, with their own **Shared events** section. They receive those shared event choices.
+- **Transports** are switched on/off under **Settings → Plugins**. Browser push is built in and personal-only (its destinations are the registered browser devices); MQTT is built in and shared-only, using the broker from [Settings → MQTT](integrations.md#mqtt-and-home-assistant). ntfy, Telegram, Discord, Mattermost, webhook and third-party transports are bundled/installed plugins that are **disabled until you enable them** under **Settings → Plugins**. An upgrade enables only the plugins that were already configured and in use.
 
-| Channel | How it is provided | What you need |
+| Transport | How it is provided | What you need |
 |---|---|---|
 | **Browser push** | Built in | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). |
 | **MQTT** | Built in | The [MQTT integration](integrations.md#mqtt-and-home-assistant). Every notification is published as JSON on `spooler/notification`, so automations on your broker can act on it. |
@@ -24,7 +26,9 @@ Under **Settings → Notifications → Shared channels** fill in the enabled cha
 | **Mattermost** | Plugin `spooler.notify.mattermost` | An incoming webhook for the channel (**Integrations → Incoming Webhooks**). Its address contains `/hooks/`. Text only: Mattermost webhooks take no pictures. |
 | **Webhook** | Plugin `spooler.notify.webhook` | An address. Every notification is sent there as JSON (`POST`). The [API page](api.md#webhook-payload) describes the payload. |
 
-Tokens and webhook addresses are stored encrypted in Spooler's notification destinations file and never shown again in the interface. Channel plugins (ntfy, Telegram, Discord, Mattermost, webhook) are switched on/off under **Settings → Plugins**. Browser push and MQTT notifications remain core channels: their switches stay on the Shared channels cards under **Settings → Notifications**, and **Settings → Notifications** keeps the master **Notifications** switch. The old feature switches for ntfy, Telegram, Discord and webhook are retired and migrated into plugin enablement; the MQTT notification switch is not retired.
+Tokens and webhook addresses are stored encrypted in Spooler's notification destinations file and never shown again in the interface. Each destination has **Send test**, **Save**, **Rename** and **Delete**.
+
+**Sharing credentials.** Some transports have reusable credentials (for example the Telegram bot token or the ntfy server/access token). An admin can turn on **Share credentials with personal destinations** on one shared destination per transport. A person can then turn on **Use configured <transport>** on their own destination to borrow those credentials while keeping their own target fields (chat ID, topic, webhook address). Nothing is borrowed implicitly. Turning sharing off or deleting the sharing destination asks first when personal destinations still borrow it; those destinations show as not set up until they have their own credentials.
 
 ## Events
 
@@ -56,23 +60,21 @@ A planned start that's called off is always announced (see [Planned starts](prin
 
 ## Per person
 
-With several users, each person chooses their own events under **Settings → Notifications**.
+Everything under **Settings → Notifications** is personal: **My destinations** lists your browser push devices and personal destinations, and **Events** is the single list of what you want to hear about. These choices apply to all of your own destinations above; they only cover printers you may see. When login is off there is no signed-in user, so **Save** on **Settings → Notifications** updates the shared events.
 
 - **Browser push** goes only to that person's own devices, and only about printers they may see.
-- The **shared channels** are set up by someone allowed to change settings. They send the events chosen there.
-- People with the permission to set up their own channels also get **My destinations**: their own destinations for each enabled channel plugin. A field marked as falling back to the shared setting (for example the Telegram bot token) only needs a personal value to override the shared one.
-
-Under **Settings → Notifications**, **My destinations** (or **Devices** for people without own channels) lists the browser devices that get push notifications for you, each with **Remove**.
+- **Shared destinations** are set up by someone allowed to change settings and send the **Shared events** chosen on the Shared destinations page.
+- People with permission to set up their own channels can add their own destinations for any enabled personal transport, including several on the same transport; it is stored encrypted in Spooler's notification destinations file. A destination whose transport is disabled or uninstalled stays visible as unavailable until the transport returns; deleting a person removes their destinations and secrets.
 
 ## Plugins
 
-Plugins can send their own notifications through the channels above, using templates they declare. An admin turns a plugin's notifications on under **Settings → Notifications → Plugins**; consent is off by default. When a plugin is enabled for the first time, its templates are switched on as events, and the admin can switch each template off again or change the maximum number of plugin notifications per hour (60 by default).
+Plugins can send their own notifications through the channels above, using templates they declare. An admin turns a plugin's notifications on under **Settings → Notifications → Plugins**; consent is off by default. When a plugin is enabled for the first time, its templates are switched on as shared events; an admin can switch each template off again under **Settings → Shared destinations → Shared events → Plugin events**, or change the maximum number of plugin notifications per hour (60 by default).
 
-Each template is an ordinary event: people can choose it for their own devices and channels like the events above, under **Plugins** in the same section. If an admin lowers the per-hour ceiling below a plugin's own limit, that plugin's notifications are muted until the ceiling is raised again.
+Each template is an ordinary event: people can choose it for their own devices and channels like the events above, under **Plugins** on **Settings → Notifications**; shared plugin events have switches under **Shared events** on the Shared destinations page. If an admin lowers the per-hour ceiling below a plugin's own limit, that plugin's notifications are muted until the ceiling is raised again.
 
 ## Telegram commands *(off)* {#telegram-commands}
 
-Ask the Telegram bot about your printers. Enable the **Telegram** channel plugin under **Settings → Plugins** and switch on **Telegram commands** in its settings there. It uses the bot token, chat and topic from the Telegram channel above.
+Ask the Telegram bot about your printers. Enable the **Telegram** transport plugin under **Settings → Plugins**, switch on **Telegram commands** in its settings there, and choose the shared Telegram destination for commands in the **Transports** list on the same page. It uses that destination's bot token, chat and topic; if you have several shared Telegram destinations, commands stop until one is chosen, and deleting the chosen destination clears the choice.
 
 | Command | Answer |
 |---|---|

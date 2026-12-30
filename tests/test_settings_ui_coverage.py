@@ -48,11 +48,10 @@ def test_every_feature_is_listed_in_a_feature_panel_or_allowed():
 
 
 def test_every_notification_feature_is_a_channel_on_the_notifications_page():
-    source = _page("notifications")
-    core = set(re.findall(r"feature: '([a-z_0-9]+)'", source))
-    missing = [k for k in features.FEATURES if k.startswith("notify_") and k not in core]
+    source = _page("notifications") + _page("plugins") + _page("shared-destinations")
+    missing = [k for k in features.FEATURES if k.startswith("notify_") and k not in source]
     assert not missing, (
-        f"core notification features with no card on the Notifications page: {missing}. "
+        f"core notification features with no switch in the destinations UI: {missing}. "
         f"Plugin channels come generically from their [channel] manifests, not a hardcoded UI list")
 
 
@@ -72,7 +71,7 @@ def test_every_config_field_has_an_integration_group():
 
 _TEXT_TYPES = {"url", "text", "path"}                  # plain text input on purpose
 # The control each type must reach, as the renderers write it (`f.type === 'secret' ? 'password' : ...`).
-_BRANCHED_TYPES = {"bool": r"type === 'bool'\)?\s*\{?", "int": r"type === 'int' \? 'number'", "secret": r"type === 'secret' \? 'password'"}
+_BRANCHED_TYPES = {"bool": r"type === 'bool'\)?\s*\{?", "int": r"type === 'int' \? 'number'", "secret": r"(?:f\.secret|type === 'secret') \? 'password'"}
 
 
 def test_every_config_field_type_has_a_control_branch():
@@ -82,7 +81,7 @@ def test_every_config_field_type_has_a_control_branch():
         f"new config field type(s) {unknown}: give the renderers a control branch (and add the "
         f"type to _BRANCHED_TYPES), or declare it text-on-purpose in _TEXT_TYPES")
     for name, path in (("IntegrationSettings", _LIB / "IntegrationSettings.svelte"),
-                       ("notifications", _SETTINGS / "notifications" / "+page.svelte")):
+                       ("DestinationCard", _LIB / "DestinationCard.svelte")):
         source = path.read_text()
         for typ, pattern in _BRANCHED_TYPES.items():
             assert re.search(pattern, source), (

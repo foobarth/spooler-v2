@@ -122,3 +122,6 @@ export type UserChannelField = Schemas['UserChannelField'];
 export type UserChannelView = Schemas['UserChannelView'];
 export type NotificationChannelInfo = Schemas['NotificationChannelInfo'];
 export type NotificationChannelField = Schemas['NotificationChannelField'];
+export type NotificationDestination = Schemas['NotificationDestination'];
+export type NotificationTransport = Schemas['NotificationTransport'];
+export type SharedNotifications = Schemas['SharedNotifications'];
