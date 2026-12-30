@@ -11,7 +11,7 @@ describe('settingsGroupsFor', () => {
 		expect(groups.map((g) => g.title)).toEqual(['Personal', 'Printers', 'Integrations', 'Access', 'System']);
 		expect(groups.find((g) => g.title === 'Personal')?.items.map((i) => i.label)).toEqual(['Account', 'Appearance', 'Notifications']);
 		expect(groups.find((g) => g.title === 'Printers')?.items.map((i) => i.label)).toEqual(['Printers', 'Buttons']);
-		expect(groups.find((g) => g.title === 'Integrations')?.items.map((i) => i.label)).toEqual(['MQTT', 'Spoolman', 'Slicer & print requests', 'Camera & monitoring']);
+		expect(groups.find((g) => g.title === 'Integrations')?.items.map((i) => i.label)).toEqual(['MQTT', 'Spoolman', 'Slicer & print requests', 'Camera & monitoring', 'Shared destinations']);
 		expect(groups.find((g) => g.title === 'System')?.items.map((i) => i.label)).toEqual(['Plugins', 'Optional modules', 'Backup', 'Storage', 'Forensics & diagnostics', 'Server']);
 	});
 

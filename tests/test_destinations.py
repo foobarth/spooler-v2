@@ -231,7 +231,7 @@ def test_share_credentials_is_unique_and_borrowers_need_confirmation(bundled_cha
     assert status == 200
     status, data = _call("GET", "/api/destinations", boss)
     off = next(d for d in data["destinations"] if d["id"] == a_id)
-    assert off["share_credentials"] is False and off["borrowers"] == 1
+    assert off["share_credentials"] is False and off["borrowers"] == 0
     status, data = _call("GET", "/api/my-destinations", login["kid"])
     mine = next(d for d in data["destinations"] if d["id"] == personal_id)
     assert mine["configured"] is False and mine["state"] == "unconfigured"
@@ -250,6 +250,50 @@ def test_share_credentials_is_unique_and_borrowers_need_confirmation(bundled_cha
                     if d.id == personal_id)
     assert personal.use_shared_credentials is True
     assert destinations.describe(personal)["configured"] is False
+
+
+def test_personal_destination_reports_shared_credentials_available_before_opting_in(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "telegram", "name": "Mine", "values": {"chat_id": "42"}})
+    assert status == 200 and data["destination"]["configured"] is False
+    dest_id = data["destination"]["id"]
+    assert data["destination"]["shared_credentials_available"] is False
+    status, _ = _create(boss, "telegram", "Workshop", share_credentials=True,
+                        values={"token": "111:shared-token", "chat_id": "-100"})
+    assert status == 200
+    status, data = _call("GET", "/api/my-destinations", kid)
+    mine = next(d for d in data["destinations"] if d["id"] == dest_id)
+    assert mine["use_shared_credentials"] is False
+    assert mine["shared_credentials_available"] is True
+
+
+def test_borrowers_count_only_the_shared_destination_that_shares(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    status, shared = _create(boss, "telegram", "Workshop", share_credentials=True,
+                             values={"token": "111:shared-token", "chat_id": "-100"})
+    assert status == 200
+    shared_id = shared["destination"]["id"]
+    status, other = _create(boss, "telegram", "Family",
+                            values={"token": "222:other-token", "chat_id": "-200"})
+    assert status == 200
+    other_id = other["destination"]["id"]
+    status, _ = _call("POST", "/api/my-destinations", kid, {
+        "transport": "telegram", "name": "My Telegram",
+        "use_shared_credentials": True, "values": {"chat_id": "42"}})
+    assert status == 200
+    status, data = _call("GET", "/api/destinations", boss)
+    counts = {d["id"]: d["borrowers"] for d in data["destinations"]}
+    assert counts[shared_id] == 1
+    assert counts[other_id] == 0
+    # The second destination does not need borrower confirmation to change or delete.
+    status, data = _call("PATCH", f"/api/destinations/{other_id}", boss,
+                         {"enabled": False})
+    assert status == 200
+    status, data = _call("DELETE", f"/api/destinations/{other_id}", boss)
+    assert status == 200
 
 
 def test_personal_destination_needs_explicit_shared_source_and_own_fields(bundled_channel_host, login):

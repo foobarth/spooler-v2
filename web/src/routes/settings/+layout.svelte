@@ -25,7 +25,7 @@
 
 {#snippet loginNotice()}
 	{#if loginOff && canManage}
-		<p class="flex gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-left text-sm text-warning">
+		<p class="flex max-w-2xl gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-left text-sm text-warning">
 			<TriangleAlert class="size-4 shrink-0" />Login is switched off (AUTH_ENABLED=false). Anyone on your network can use Spooler, so features that act on the printers are locked off.
 		</p>
 	{/if}

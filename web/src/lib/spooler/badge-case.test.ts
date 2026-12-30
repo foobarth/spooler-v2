@@ -28,7 +28,8 @@ describe('pills and badges use sentence case', () => {
 			'../../routes/settings/spoolman/+page.svelte',
 			'../../routes/settings/slicer/+page.svelte',
 			'../../routes/settings/camera/+page.svelte',
-			'../../routes/settings/server/+page.svelte'
+			'../../routes/settings/server/+page.svelte',
+			'../../routes/settings/shared-destinations/+page.svelte'
 		];
 		const source = files.map((path) => read(path)).join('\n');
 		for (const old of [

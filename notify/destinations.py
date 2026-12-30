@@ -611,7 +611,10 @@ def _fields_view(dest: Destination | None, transport: str, scope: str,
     return [_field_view(f, dest, spec, source) for f in fields]
 
 
-def _borrowers(data: dict, transport: str) -> int:
+def _borrowers(data: dict, transport: str, shared_id: str) -> int:
+    source = _shared_source(data, transport)
+    if source is None or source.id != shared_id:
+        return 0
     return sum(1 for d in data["destinations"]
                if d.transport == transport and d.owner != ""
                and d.use_shared_credentials)
@@ -667,11 +670,11 @@ def describe(dest: Destination, host_obj=None, data: dict | None = None) -> dict
         "transport_label": meta.get("label", dest.transport),
         "supports_image": bool(meta.get("supports_image", True)),
         "available": available,
-        "borrowers": _borrowers(store, dest.transport) if dest.owner == "" else 0,
+        "borrowers": (_borrowers(store, dest.transport, dest.id)
+                      if dest.owner == "" else 0),
         "share_credentials_supported": bool(meta.get("shareable_fields")),
         "shared_credentials_available": bool(
-            dest.owner and dest.use_shared_credentials
-            and _source_available(source, spec, host_obj)),
+            dest.owner and _source_available(source, spec, host_obj)),
         "commands_used_by": _commands_used_by(store, dest.id),
     }
 
@@ -845,7 +848,8 @@ def update_destination(dest_id: str, *, owner: str | None = None,
             label = meta.get("label", dest.transport)
             spec = _spec_for(dest.transport, host_obj)
         shareable = bool(meta.get("shareable_fields"))
-        borrowers = _borrowers(data, dest.transport) if dest.owner == "" and dest.share_credentials else 0
+        borrowers = (_borrowers(data, dest.transport, dest.id)
+                     if dest.owner == "" and dest.share_credentials else 0)
         if borrowers and not confirm_borrowers:
             shareable_shared = {f.key for f in (spec.shared_fields if spec else ())
                                 if f.shareable}
@@ -901,7 +905,7 @@ def update_destination(dest_id: str, *, owner: str | None = None,
                         f"“{other.name}” already shares {meta['label']} credentials. "
                         "Turn sharing off there first.")
             elif (not share_credentials and dest.share_credentials):
-                borrowers = _borrowers(data, dest.transport)
+                borrowers = _borrowers(data, dest.transport, dest.id)
                 if borrowers and not confirm_borrowers and not legacy:
                     commands = _commands_used_by(data, dest.id)
                     raise DestinationConflict(
@@ -936,7 +940,7 @@ def delete_destination(dest_id: str, *, owner: str | None = None,
         if dest is None or (owner is not None and dest.owner != owner):
             raise DestinationNotFound("Destination not found.")
         if dest.owner == "" and dest.share_credentials:
-            borrowers = _borrowers(data, dest.transport)
+            borrowers = _borrowers(data, dest.transport, dest.id)
             if borrowers and not confirm_borrowers:
                 commands = _commands_used_by(data, dest.id)
                 raise DestinationConflict(

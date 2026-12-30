@@ -10,6 +10,7 @@ describe('settingsNeeds', () => {
 		expect(settingsNeeds('/settings/spoolman')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/slicer')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/camera')).toBe('settings.manage');
+		expect(settingsNeeds('/settings/shared-destinations')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/features')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/server')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/buttons')).toBe('settings.manage');
