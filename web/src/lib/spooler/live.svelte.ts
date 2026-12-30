@@ -78,13 +78,14 @@ class Live {
 	#attempt = 0;
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#scanTimer: ReturnType<typeof setTimeout> | undefined;
+	#featuresTimer: ReturnType<typeof setTimeout> | undefined;
 
 	start() {
 		this.connect();
 		this.loadUser();
 		this.loadPrinterTypes();
 		// Spools and the ledger wait for the features: with Spoolman off its routes answer 403.
-		this.loadFeatures().then(() => this.loadOptional());
+		this.startFeatures();
 		setInterval(() => (this.now = Date.now() / 1000), 5000);
 		document.addEventListener('visibilitychange', () => {
 			if (document.visibilityState !== 'visible') return;
@@ -337,8 +338,22 @@ class Live {
 	}
 
 	async loadFeatures() {
+		clearTimeout(this.#featuresTimer);
 		const r = await fetch('/api/features').catch(() => null);
-		if (r?.ok) this.applyFeatures(await r.json());
+		const list = r?.ok ? await r.json().catch(() => null) : null;
+		if (list) return this.applyFeatures(list);
+		// Much waits for the switches, so ask again until they are known. A refusal is final.
+		const known = Object.keys(this.features).length > 0;
+		const refused = !!r && !r.ok && r.status < 500;
+		if (known || refused) return;
+		clearTimeout(this.#featuresTimer);
+		this.#featuresTimer = setTimeout(() => this.startFeatures(), 5000);
+	}
+
+	// The switches first, then what depends on them.
+	async startFeatures() {
+		await this.loadFeatures();
+		this.loadOptional();
 	}
 
 	async loadPrinterTypes() {
