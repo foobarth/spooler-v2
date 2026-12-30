@@ -9,6 +9,7 @@ one definition.
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import tomllib
@@ -21,6 +22,8 @@ import users
 
 from . import signals
 from . import ui as ui_mod
+
+log = logging.getLogger(__name__)
 
 #: The API versions this build can load. A plugin declares one; a mismatch is refused.
 SUPPORTED_API_VERSIONS = frozenset({1})
@@ -125,8 +128,15 @@ class SettingField:
     max: int | float | None = None
     group: str | None = None
     visible_if: tuple[VisibilityCondition, ...] = ()
-    #: [channel] user fields only: use the shared field's value when empty.
-    fallback_shared: bool = False
+    #: [channel] fields: may be shared from a shared destination with personal ones.
+    shareable: bool = False
+    #: The deprecated manifest spelling `fallback_shared` was used.
+    legacy_fallback: bool = False
+
+    @property
+    def fallback_shared(self) -> bool:
+        """Deprecated alias for `shareable`, kept for old channel storage code."""
+        return self.shareable
 
     @property
     def is_secret(self) -> bool:
@@ -532,10 +542,29 @@ def _channel(raw, directory: Path) -> ChannelSpec:
     user_fields = _channel_fields(raw.get("user_fields", []), f"{where}.user_fields",
                                   allow_fallback_shared=True)
     shared_keys = {f.key for f in shared_fields}
+    # A legacy `fallback_shared` user field implies its matching shared field is shareable.
+    legacy_keys = {f.key for f in user_fields if f.legacy_fallback}
+    if legacy_keys:
+        shared_fields = tuple(
+            replace(f, shareable=True) if f.key in legacy_keys and not f.shareable else f
+            for f in shared_fields)
     for user_field in user_fields:
-        if user_field.fallback_shared and user_field.key not in shared_keys:
+        if not user_field.shareable:
+            continue
+        if user_field.key not in shared_keys:
             raise PluginError(
-                f"{where}.user_fields.{user_field.key}: fallback_shared needs a shared "
+                f"{where}.user_fields.{user_field.key}: shareable needs a shared "
+                f"field with the same key")
+        shared_field = next(f for f in shared_fields if f.key == user_field.key)
+        if not shared_field.shareable:
+            raise PluginError(
+                f"{where}.user_fields.{user_field.key}: shareable needs a shareable "
+                f"shared field with the same key")
+    user_keys = {f.key for f in user_fields}
+    for shared_field in shared_fields:
+        if shared_field.shareable and shared_field.key not in user_keys:
+            raise PluginError(
+                f"{where}.shared_fields.{shared_field.key}: shareable needs a user "
                 f"field with the same key")
     return ChannelSpec(
         key=key, label=label, help=help_text, user_help=user_help,
@@ -556,7 +585,7 @@ def _channel_fields(raw, where: str, *, allow_fallback_shared: bool) -> tuple[Se
         if not isinstance(item, dict):
             raise PluginError(f"{where} must contain tables")
         allowed = {"key", "type", "label", "help", "placeholder", "required", "default",
-                   "choices", "min", "max", "visible_if"}
+                   "choices", "min", "max", "visible_if", "shareable"}
         if allow_fallback_shared:
             allowed.add("fallback_shared")
         _only_keys(item, allowed, where)
@@ -576,9 +605,18 @@ def _channel_fields(raw, where: str, *, allow_fallback_shared: bool) -> tuple[Se
         required = item.get("required", False)
         if not isinstance(required, bool):
             raise PluginError(f"{fwhere}.required must be true or false")
-        fallback_shared = item.get("fallback_shared", False)
-        if not isinstance(fallback_shared, bool):
-            raise PluginError(f"{fwhere}.fallback_shared must be true or false")
+        shareable = item.get("shareable", False)
+        if not isinstance(shareable, bool):
+            raise PluginError(f"{fwhere}.shareable must be true or false")
+        legacy_fallback = False
+        if "fallback_shared" in item:
+            legacy_fallback = item["fallback_shared"]
+            if not isinstance(legacy_fallback, bool):
+                raise PluginError(f"{fwhere}.fallback_shared must be true or false")
+            log.warning("[Plugins] %s: fallback_shared is deprecated; use shareable",
+                        fwhere)
+            if legacy_fallback:
+                shareable = True
 
         choices: tuple[str, ...] = ()
         if ftype == "choice":
@@ -614,7 +652,8 @@ def _channel_fields(raw, where: str, *, allow_fallback_shared: bool) -> tuple[Se
         parsed = SettingField(
             key=key, type=ftype, label=label, help=help_text, placeholder=placeholder,
             required=required, choices=choices, min=minimum, max=maximum,
-            visible_if=conditions, fallback_shared=fallback_shared)
+            visible_if=conditions, shareable=shareable,
+            legacy_fallback=bool(legacy_fallback))
         if "default" in item:
             parsed = replace(parsed, default=validate_value(parsed, item["default"]))
         fields.append(parsed)

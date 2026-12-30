@@ -664,12 +664,12 @@ the plugin API version stays `1`):
 [channel]
 key = "org.example.chat"          # global channel key; unique and reserved rules below
 label = "Example chat"
-help = "Shown on the shared channel settings page."
+help = "Shown on the shared destinations page."
 user_help = "Shown on My destinations."
 supports_image = true             # default true; false skips image delivery
 user_configuration = true         # default true; whether users may set their own
 
-[[channel.shared_fields]]         # admin shared settings (settings.manage)
+[[channel.shared_fields]]         # shared destination fields (settings.manage)
 key = "url"
 type = "url"
 label = "Server"
@@ -680,8 +680,9 @@ key = "token"
 type = "password"                 # always a secret: write-only, encrypted
 label = "Bot token"
 required = true
+shareable = true                  # reusable credential an admin may share
 
-[[channel.user_fields]]           # per-user overrides (notify.channels)
+[[channel.user_fields]]           # personal destination fields (notify.channels)
 key = "room"
 type = "string"
 label = "Your room"
@@ -690,32 +691,49 @@ required = true
 [[channel.user_fields]]
 key = "token"
 type = "password"
-label = "Own token (blank uses the shared bot)"
+label = "Own token"
 required = true
-fallback_shared = true
+shareable = true
 ```
 
 - Fields use the same schema as `[settings]` (`string`, `url`, `int`, `float`,
   `bool`, `choice`, `password`, `label`, `help`, `placeholder`, `required`,
   `default`, `choices`, `min`, `max`, `visible_if`). Limits: at most 16 shared
   and 16 user fields; labels 60 characters, help 300; a password field cannot
-  declare a default. `fallback_shared = true` is only valid on a user field and
-  needs a shared field with the same key: when the user field is empty, the
-  shared value is used.
-- Required fields define "configured": a shared channel is configured when
-  every required shared field has a value (after defaults); a user channel is
-  configured when every required user field has a value after user override,
-  `fallback_shared` and defaults.
+  declare a default.
+- `shareable = true` marks a reusable credential or infrastructure field (for
+  example a bot token or ntfy server/token). It must be set on the matching
+  shared **and** user field with the same key; target fields (chat ID, topic,
+  webhook address) are not shareable. The old `fallback_shared = true` spelling
+  is still accepted for one minor as a deprecated alias for `shareable` and
+  logs a warning.
+- Sharing is explicit: a shared destination can turn on **Share credentials**,
+  and at most one shared destination per transport may do so (a second is
+  rejected with a visible error). A personal destination has its own **Use
+  configured <transport>** toggle, off by default; when on, core combines that
+  shared destination's shareable values with the personal destination's own
+  target fields. With the toggle off, only the personal destination's own
+  values are used. There is no hidden blank-field fallback to another
+  destination.
+- Required fields define "configured" after defaults and, for a personal
+  destination using shared credentials, after merging the borrowed shareable
+  values. Turning sharing off or deleting the sharing destination makes
+  borrowing personal destinations show as not configured until they get their
+  own credentials.
 - `key` is unique across declared channel plugins; a duplicate refuses both
   copies. The keys `webpush`, `ntfy`, `telegram`, `discord`, `mattermost`,
   `webhook` and `mqtt` and the `spooler.` prefix are reserved for core/bundled channel
   plugins. A user-installed channel plugin's key must be namespaced (for
   example `org.example.chat`).
-- Metadata (key, label, help, fields, capabilities, enabled/state) is read from
-  the manifest without running the plugin, so a disabled bundled channel plugin
-  still appears in Settings → Plugins and the catalog. Enable/disable it in
-  Settings → Plugins; its data stays when disabled or uninstalled unless
-  explicit data removal is requested.
+- Metadata (key, label, help, fields, capabilities, enabled/state, scopes,
+  shareable fields) is read from the manifest without running the plugin, so a
+  disabled bundled channel plugin still appears in Settings → Plugins and
+  `GET /api/transports`. Browser push is a core personal-only transport (its
+  "destinations" are the registered browser devices); MQTT is a core
+  shared-only transport whose broker settings stay on the MQTT integration
+  page. Enable/disable a plugin transport in Settings → Plugins; its
+  destinations and data stay when disabled or uninstalled unless explicit data
+  removal is requested.
 
 During `setup(core)` register one send function:
 
@@ -723,8 +741,9 @@ During `setup(core)` register one send function:
 from spooler_plugin import ChannelError, ChannelNotification, notification_payload
 
 def send(n: ChannelNotification, settings: dict) -> None:
-    # settings: effective values for this target (shared, or user merged with
-    # shared fallback), including decrypted secrets for this channel's fields.
+    # settings: effective values for this destination, including decrypted
+    # secrets and (when explicitly enabled) the shared destination's shareable
+    # credentials for this channel's fields.
     # Raise ChannelError("readable message") for an expected delivery failure.
     # Return None on success.
     if not settings.get("url"):
@@ -734,7 +753,8 @@ def send(n: ChannelNotification, settings: dict) -> None:
 def setup(core):
     core.channels.register(send)
     # Optional background work can use core.channels.shared_settings() (the
-    # effective shared values for this plugin's channel, e.g. a bot token) and
+    # effective values of the Telegram destination chosen for commands, or the
+    # single shared destination for other channels) and
     # core.cameras.picture(printer_id) for a generic camera snapshot.
 ```
 
@@ -747,8 +767,8 @@ def setup(core):
   `plugin_id`, `template`, `details` (schema-versioned dict) and `is_test`
   (`event == "test"`).
 - `settings` contains effective values for only this channel's declared fields.
-  Core resolves defaults, `fallback_shared` and decrypted secrets; the plugin
-  never reads storage or another plugin's data.
+  Core resolves defaults, explicit shared credentials and decrypted secrets; the
+  plugin never reads storage or another plugin's data.
 - `send` may be sync or async. Core calls it in the plugin execution pool with
   a fixed 10 s deadline. `ChannelError` is an expected, user-readable delivery
   failure: core logs/records its redacted message without counting the plugin
@@ -762,25 +782,42 @@ def setup(core):
   (fields may be added within the version, never removed or renamed).
 - `supports_image = false` makes core pass no image to that provider; core
   still renders and filters the notification normally.
-- Settings and secrets are core-managed under
-  `DATA_DIR/plugin-data/<plugin_id>/channels.json` (mode `0600`), using the same
-  per-plugin encrypted secret envelope as plugin settings/secrets (write-only in
-  the API/UI, redacted in diagnostics, included in backups according to
-  Include plugin secrets). Per-user records are keyed by user in the same file;
-  deleting a user clears their records.
-- Generic routes: `GET /api/notification-settings` returns channel metadata
-  (`channels`), `PATCH /api/notification-settings/channels/<channel>` saves
-  shared fields (`{"values": {...}, "clear": [...]}`),
-  `POST /api/integrations/<channel>/test` tests a shared channel,
-  `GET/PATCH /api/my-channels` and `POST /api/my-channels/<channel>/test`
-  handle a user's own channels (permission `notify.channels`). Secret values
-  are never returned; a blank password field means "leave unchanged".
+- Destinations and secrets are core-owned under
+  `DATA_DIR/notification-destinations.json` (mode `0600`): shared destinations
+  have owner `""`, personal ones the username. Secrets are write-only in the
+  API/UI, encrypted with the instance key using per-destination AAD, redacted in
+  diagnostics and included in backups according to Include plugin secrets.
+  Deleting a user deletes their destinations and secrets. Uninstalling a
+  transport without data deletion keeps its destinations visible as
+  unavailable; **Uninstall and delete data** removes that transport's
+  destinations.
+- New routes: `GET /api/transports` lists the uniform transport catalog;
+  `PATCH /api/transports/<transport>` chooses `commands_destination_id` for
+  Telegram commands (an explicit shared Telegram destination; the bot stops if
+  it is disabled or deleted); `GET/POST /api/destinations` and
+  `PATCH/DELETE /api/destinations/<id>` plus `POST .../test` manage shared
+  destinations with `settings.manage`; `GET/POST /api/my-destinations` and
+  `PATCH/DELETE /api/my-destinations/<id>` plus `POST .../test` manage a
+  person's destinations with `notify.channels`. Turning **Share credentials**
+  off or deleting a sharing destination returns `409` with `borrowers` until
+  `confirm_borrowers` is passed. `GET/POST /api/shared-notifications` reads and saves
+  the shared event settings on their own (no 409 when several destinations exist).
+  Secret values are never returned; a blank password field means "leave unchanged".
+- The 2.5 routes (`GET /api/notification-settings`,
+  `PATCH /api/notification-settings/channels/<channel>`,
+  `POST /api/integrations/<channel>/test`, `GET/PATCH /api/my-channels`,
+  `POST /api/my-channels/<channel>/test`) remain as compatibility shims over
+  the single destination for that transport/owner and return `409` when more
+  than one exists. They are removed after the 3.0 compatibility minor.
 
 The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 (notification send plus the read-only Telegram command bot),
 `spooler.notify.discord`, `spooler.notify.mattermost` and `spooler.notify.webhook`. Existing shared/per-user
-channel settings and feature flags are migrated once into these plugins on
-upgrade; an install that was not using a channel keeps its plugin disabled.
+plugin-data channel settings and feature flags are migrated once into
+destinations on upgrade (keeping the old files for downgrade); an install that
+was not using a channel keeps its plugin disabled. Telegram commands use the
+shared Telegram destination migrated from the old channel, or an explicit
+choice made under `/api/transports/telegram`.
 
 ## Print-start checks (contract 1, #182)
 

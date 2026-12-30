@@ -19,6 +19,7 @@ type = "url"
 label = "ntfy server"
 help = "Leave the default for ntfy.sh, or enter your own server."
 default = "https://ntfy.sh"
+shareable = true
 
 [[channel.shared_fields]]
 key = "topic"
@@ -30,11 +31,13 @@ required = true
 key = "token"
 type = "password"
 label = "ntfy access token (optional)"
+shareable = true
 
 [[channel.user_fields]]
 key = "url"
 type = "url"
 label = "ntfy server (blank = ntfy.sh)"
+shareable = true
 
 [[channel.user_fields]]
 key = "topic"
@@ -46,3 +49,4 @@ required = true
 key = "token"
 type = "password"
 label = "Your ntfy access token (optional)"
+shareable = true

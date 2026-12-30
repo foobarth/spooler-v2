@@ -787,7 +787,9 @@ class NotificationChannelField(BaseModel):
     placeholder: str = ""
     required: bool = False
     secret: bool = False
+    shareable: bool = False
     fallback_shared: bool = False
+    borrowed: bool = False
     visible_if: list[dict[str, Any]] = Field(default_factory=list)
     choices: list[str] | None = None
     min: int | float | None = None
@@ -863,6 +865,15 @@ class MyNotifications(BaseModel):
     plugin_notifications: list[PluginNotify]
 
 
+class SharedNotifications(BaseModel):
+    events: dict[str, Any]
+    plugin_notifications: list[PluginNotify]
+
+
+class SharedNotificationsUpdate(BaseModel):
+    events: dict[str, Any]
+
+
 class MyNotificationsUpdate(BaseModel):
     events: dict[str, bool] | None = None
 
@@ -896,6 +907,101 @@ class MyChannelUpdateRequest(BaseModel):
 class MyChannelUpdateResponse(BaseModel):
     ok: bool
     channels: dict[str, UserChannelView]
+
+
+class NotificationTransport(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    key: str
+    label: str
+    help: str = ""
+    user_help: str = ""
+    source: str = ""
+    plugin_id: str = ""
+    plugin_name: str = ""
+    version: str = ""
+    enabled: bool = True
+    state: str = ""
+    error: str | None = None
+    active: bool = False
+    supports_image: bool = True
+    user_configuration: bool = True
+    scopes: list[str] = Field(default_factory=list)
+    shareable_fields: list[str] = Field(default_factory=list)
+    shared_fields: list[NotificationChannelField] = Field(default_factory=list)
+    user_fields: list[NotificationChannelField] = Field(default_factory=list)
+    commands_destination_id: str | None = None
+    destination_count: int = 0
+
+
+class NotificationTransportsResponse(BaseModel):
+    transports: list[NotificationTransport]
+
+
+class NotificationTransportUpdateRequest(BaseModel):
+    commands_destination_id: str | None = None
+
+
+class NotificationDestination(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    transport: str
+    name: str
+    owner: str = ""
+    enabled: bool = True
+    share_credentials: bool = False
+    use_shared_credentials: bool = False
+    fields: list[NotificationChannelField] = Field(default_factory=list)
+    configured: bool = False
+    active: bool = False
+    state: str = ""
+    reason: str | None = None
+    transport_label: str = ""
+    supports_image: bool = True
+    available: bool = True
+    borrowers: int = 0
+    share_credentials_supported: bool = False
+    shared_credentials_available: bool = False
+    commands_used_by: list[str] = Field(default_factory=list)
+
+
+class NotificationDestinationsResponse(BaseModel):
+    destinations: list[NotificationDestination]
+
+
+class NotificationDestinationCreateRequest(BaseModel):
+    transport: str
+    name: str
+    enabled: bool = True
+    share_credentials: bool = False
+    use_shared_credentials: bool = False
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class NotificationDestinationUpdateRequest(BaseModel):
+    name: str | None = None
+    enabled: bool | None = None
+    share_credentials: bool | None = None
+    use_shared_credentials: bool | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
+    clear: list[str] = Field(default_factory=list)
+    confirm_borrowers: bool = False
+
+
+class NotificationDestinationResponse(BaseModel):
+    ok: bool = True
+    destination: NotificationDestination
+
+
+class NotificationDestinationDeleteResponse(BaseModel):
+    ok: bool
+    commands_cleared: list[str] = Field(default_factory=list)
+
+
+class NotificationDestinationTestResponse(BaseModel):
+    ok: bool
+    message: str
 
 
 class MyChannelTestResponse(BaseModel):

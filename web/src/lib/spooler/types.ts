@@ -55,6 +55,22 @@ export interface paths {
     /** Label a picture in the picture collection */
     post: operations["dataset_label_api_dataset_label_post"];
   };
+  "/api/destinations": {
+    /** Shared notification destinations */
+    get: operations["destinations_get_api_destinations_get"];
+    /** Create a shared notification destination */
+    post: operations["destination_create_api_destinations_post"];
+  };
+  "/api/destinations/{destination_id}": {
+    /** Delete a shared notification destination */
+    delete: operations["destination_delete_api_destinations__destination_id__delete"];
+    /** Change a shared notification destination */
+    patch: operations["destination_update_api_destinations__destination_id__patch"];
+  };
+  "/api/destinations/{destination_id}/test": {
+    /** Send a test through a shared destination */
+    post: operations["destination_test_api_destinations__destination_id__test_post"];
+  };
   "/api/diagnostics": {
     /** Download a redacted diagnostics report */
     get: operations["diagnostics_get_api_diagnostics_get"];
@@ -220,6 +236,22 @@ export interface paths {
   "/api/my-channels/{channel}/test": {
     /** Send a test through a user's own channel */
     post: operations["my_channel_test_api_my_channels__channel__test_post"];
+  };
+  "/api/my-destinations": {
+    /** The signed-in user's destinations */
+    get: operations["my_destinations_get_api_my_destinations_get"];
+    /** Create one of your notification destinations */
+    post: operations["my_destination_create_api_my_destinations_post"];
+  };
+  "/api/my-destinations/{destination_id}": {
+    /** Delete one of your notification destinations */
+    delete: operations["my_destination_delete_api_my_destinations__destination_id__delete"];
+    /** Change one of your notification destinations */
+    patch: operations["my_destination_update_api_my_destinations__destination_id__patch"];
+  };
+  "/api/my-destinations/{destination_id}/test": {
+    /** Send a test through one of your destinations */
+    post: operations["my_destination_test_api_my_destinations__destination_id__test_post"];
   };
   "/api/my-notifications": {
     /** The signed-in user's notification choices */
@@ -405,6 +437,12 @@ export interface paths {
     /** Setup */
     post: operations["_setup_api_setup_post"];
   };
+  "/api/shared-notifications": {
+    /** Shared notification event settings */
+    get: operations["shared_notifications_get_api_shared_notifications_get"];
+    /** Save shared notification event settings */
+    post: operations["shared_notifications_post_api_shared_notifications_post"];
+  };
   "/api/snapshot/{entry_id}": {
     /** The picture saved with a finished print */
     get: operations["snapshot_api_snapshot__entry_id__get"];
@@ -456,6 +494,14 @@ export interface paths {
   "/api/thumbnail/{rest}": {
     /** Thumbnail of a file on a printer */
     get: operations["thumbnail_api_thumbnail__rest__get"];
+  };
+  "/api/transports": {
+    /** Notification transport catalog */
+    get: operations["notification_transports_api_transports_get"];
+  };
+  "/api/transports/{transport}": {
+    /** Configure a notification transport */
+    patch: operations["notification_transport_patch_api_transports__transport__patch"];
   };
   "/api/ui": {
     /** Plugin UI slots for the signed-in user */
@@ -1869,6 +1915,11 @@ export interface components {
     };
     /** NotificationChannelField */
     NotificationChannelField: {
+      /**
+       * Borrowed
+       * @default false
+       */
+      borrowed?: boolean;
       /** Choices */
       choices?: string[] | null;
       /** Default */
@@ -1916,6 +1967,11 @@ export interface components {
       secret?: boolean;
       /** Set */
       set?: boolean | null;
+      /**
+       * Shareable
+       * @default false
+       */
+      shareable?: boolean;
       /** Shared Value */
       shared_value?: string | number | boolean | null;
       /** Type */
@@ -2042,6 +2098,115 @@ export interface components {
       type: string;
       [key: string]: unknown;
     };
+    /** NotificationDestination */
+    NotificationDestination: {
+      /**
+       * Active
+       * @default false
+       */
+      active?: boolean;
+      /**
+       * Available
+       * @default true
+       */
+      available?: boolean;
+      /**
+       * Borrowers
+       * @default 0
+       */
+      borrowers?: number;
+      /** Commands Used By */
+      commands_used_by?: string[];
+      /**
+       * Configured
+       * @default false
+       */
+      configured?: boolean;
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled?: boolean;
+      /** Fields */
+      fields?: components["schemas"]["NotificationChannelField"][];
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /**
+       * Owner
+       * @default
+       */
+      owner?: string;
+      /** Reason */
+      reason?: string | null;
+      /**
+       * Share Credentials
+       * @default false
+       */
+      share_credentials?: boolean;
+      /**
+       * Share Credentials Supported
+       * @default false
+       */
+      share_credentials_supported?: boolean;
+      /**
+       * Shared Credentials Available
+       * @default false
+       */
+      shared_credentials_available?: boolean;
+      /**
+       * State
+       * @default
+       */
+      state?: string;
+      /**
+       * Supports Image
+       * @default true
+       */
+      supports_image?: boolean;
+      /** Transport */
+      transport: string;
+      /**
+       * Transport Label
+       * @default
+       */
+      transport_label?: string;
+      /**
+       * Use Shared Credentials
+       * @default false
+       */
+      use_shared_credentials?: boolean;
+      [key: string]: unknown;
+    };
+    /** NotificationDestinationDeleteResponse */
+    NotificationDestinationDeleteResponse: {
+      /** Commands Cleared */
+      commands_cleared?: string[];
+      /** Ok */
+      ok: boolean;
+    };
+    /** NotificationDestinationResponse */
+    NotificationDestinationResponse: {
+      destination: components["schemas"]["NotificationDestination"];
+      /**
+       * Ok
+       * @default true
+       */
+      ok?: boolean;
+    };
+    /** NotificationDestinationTestResponse */
+    NotificationDestinationTestResponse: {
+      /** Message */
+      message: string;
+      /** Ok */
+      ok: boolean;
+    };
+    /** NotificationDestinationsResponse */
+    NotificationDestinationsResponse: {
+      /** Destinations */
+      destinations: components["schemas"]["NotificationDestination"][];
+    };
     /** NotificationSettings */
     NotificationSettings: {
       /** Channels */
@@ -2051,6 +2216,91 @@ export interface components {
       /** Plugin Notifications */
       plugin_notifications: components["schemas"]["PluginNotify"][];
       [key: string]: unknown;
+    };
+    /** NotificationTransport */
+    NotificationTransport: {
+      /**
+       * Active
+       * @default false
+       */
+      active?: boolean;
+      /** Commands Destination Id */
+      commands_destination_id?: string | null;
+      /**
+       * Destination Count
+       * @default 0
+       */
+      destination_count?: number;
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled?: boolean;
+      /** Error */
+      error?: string | null;
+      /**
+       * Help
+       * @default
+       */
+      help?: string;
+      /** Key */
+      key: string;
+      /** Label */
+      label: string;
+      /**
+       * Plugin Id
+       * @default
+       */
+      plugin_id?: string;
+      /**
+       * Plugin Name
+       * @default
+       */
+      plugin_name?: string;
+      /** Scopes */
+      scopes?: string[];
+      /** Shareable Fields */
+      shareable_fields?: string[];
+      /** Shared Fields */
+      shared_fields?: components["schemas"]["NotificationChannelField"][];
+      /**
+       * Source
+       * @default
+       */
+      source?: string;
+      /**
+       * State
+       * @default
+       */
+      state?: string;
+      /**
+       * Supports Image
+       * @default true
+       */
+      supports_image?: boolean;
+      /**
+       * User Configuration
+       * @default true
+       */
+      user_configuration?: boolean;
+      /** User Fields */
+      user_fields?: components["schemas"]["NotificationChannelField"][];
+      /**
+       * User Help
+       * @default
+       */
+      user_help?: string;
+      /**
+       * Version
+       * @default
+       */
+      version?: string;
+      [key: string]: unknown;
+    };
+    /** NotificationTransportsResponse */
+    NotificationTransportsResponse: {
+      /** Transports */
+      transports: components["schemas"]["NotificationTransport"][];
     };
     /** OctoPrintFileRefs */
     OctoPrintFileRefs: {
@@ -3204,6 +3454,15 @@ export interface components {
       /** Ok */
       ok: boolean;
     };
+    /** SharedNotifications */
+    SharedNotifications: {
+      /** Events */
+      events: {
+        [key: string]: unknown;
+      };
+      /** Plugin Notifications */
+      plugin_notifications: components["schemas"]["PluginNotify"][];
+    };
     /** SignedOutOthersResponse */
     SignedOutOthersResponse: {
       /** Ok */
@@ -3362,6 +3621,11 @@ export interface components {
     };
     /** UserChannelField */
     UserChannelField: {
+      /**
+       * Borrowed
+       * @default false
+       */
+      borrowed?: boolean;
       /** Choices */
       choices?: string[] | null;
       /** Default */
@@ -3412,6 +3676,11 @@ export interface components {
        * @default false
        */
       set?: boolean;
+      /**
+       * Shareable
+       * @default false
+       */
+      shareable?: boolean;
       /** Shared Value */
       shared_value?: string | number | boolean | null;
       /** Type */
@@ -4297,6 +4566,430 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Shared notification destinations */
+  destinations_get_api_destinations_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationsResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Create a shared notification destination */
+  destination_create_api_destinations_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /**
+           * Enabled
+           * @default true
+           */
+          enabled?: boolean;
+          /** Name */
+          name: string;
+          /**
+           * Share Credentials
+           * @default false
+           */
+          share_credentials?: boolean;
+          /** Transport */
+          transport: string;
+          /**
+           * Use Shared Credentials
+           * @default false
+           */
+          use_shared_credentials?: boolean;
+          /** Values */
+          values?: {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete a shared notification destination */
+  destination_delete_api_destinations__destination_id__delete: {
+    parameters: {
+      path: {
+        destination_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationDeleteResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Change a shared notification destination */
+  destination_update_api_destinations__destination_id__patch: {
+    parameters: {
+      path: {
+        destination_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Clear */
+          clear?: string[];
+          /**
+           * Confirm Borrowers
+           * @default false
+           */
+          confirm_borrowers?: boolean;
+          /** Enabled */
+          enabled?: boolean | null;
+          /** Name */
+          name?: string | null;
+          /** Share Credentials */
+          share_credentials?: boolean | null;
+          /** Use Shared Credentials */
+          use_shared_credentials?: boolean | null;
+          /** Values */
+          values?: {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Send a test through a shared destination */
+  destination_test_api_destinations__destination_id__test_post: {
+    parameters: {
+      path: {
+        destination_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationTestResponse"];
         };
       };
       /** @description Bad request */
@@ -6936,6 +7629,430 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["MyChannelTestResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** The signed-in user's destinations */
+  my_destinations_get_api_my_destinations_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationsResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Create one of your notification destinations */
+  my_destination_create_api_my_destinations_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /**
+           * Enabled
+           * @default true
+           */
+          enabled?: boolean;
+          /** Name */
+          name: string;
+          /**
+           * Share Credentials
+           * @default false
+           */
+          share_credentials?: boolean;
+          /** Transport */
+          transport: string;
+          /**
+           * Use Shared Credentials
+           * @default false
+           */
+          use_shared_credentials?: boolean;
+          /** Values */
+          values?: {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Delete one of your notification destinations */
+  my_destination_delete_api_my_destinations__destination_id__delete: {
+    parameters: {
+      path: {
+        destination_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationDeleteResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Change one of your notification destinations */
+  my_destination_update_api_my_destinations__destination_id__patch: {
+    parameters: {
+      path: {
+        destination_id: string;
+      };
+    };
+    requestBody?: {
+      content: {
+        "application/json": {
+          /** Clear */
+          clear?: string[];
+          /**
+           * Confirm Borrowers
+           * @default false
+           */
+          confirm_borrowers?: boolean;
+          /** Enabled */
+          enabled?: boolean | null;
+          /** Name */
+          name?: string | null;
+          /** Share Credentials */
+          share_credentials?: boolean | null;
+          /** Use Shared Credentials */
+          use_shared_credentials?: boolean | null;
+          /** Values */
+          values?: {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Send a test through one of your destinations */
+  my_destination_test_api_my_destinations__destination_id__test_post: {
+    parameters: {
+      path: {
+        destination_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDestinationTestResponse"];
         };
       };
       /** @description Bad request */
@@ -10734,6 +11851,158 @@ export interface operations {
       };
     };
   };
+  /** Shared notification event settings */
+  shared_notifications_get_api_shared_notifications_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["SharedNotifications"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Save shared notification event settings */
+  shared_notifications_post_api_shared_notifications_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Events */
+          events: {
+            [key: string]: unknown;
+          };
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["OkResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
   /** The picture saved with a finished print */
   snapshot_api_snapshot__entry_id__get: {
     parameters: {
@@ -11725,6 +12994,161 @@ export interface operations {
       };
       /** @description Too many failed attempts */
       429: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Notification transport catalog */
+  notification_transports_api_transports_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationTransportsResponse"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Configure a notification transport */
+  notification_transport_patch_api_transports__transport__patch: {
+    parameters: {
+      path: {
+        transport: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          /** Commands Destination Id */
+          commands_destination_id?: string | null;
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationTransport"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Server failed */
+      500: {
         content: {
           "application/json": components["schemas"]["ErrorResponse"];
         };

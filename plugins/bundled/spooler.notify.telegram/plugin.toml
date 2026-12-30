@@ -28,6 +28,7 @@ key = "token"
 type = "password"
 label = "Telegram bot token"
 required = true
+shareable = true
 
 [[channel.shared_fields]]
 key = "chat_id"
@@ -54,6 +55,6 @@ label = "Topic number (optional, for groups with topics)"
 [[channel.user_fields]]
 key = "token"
 type = "password"
-label = "Bot token (blank uses the shared bot)"
+label = "Bot token (uses shared bot when enabled)"
 required = true
-fallback_shared = true
+shareable = true

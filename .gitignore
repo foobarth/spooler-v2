@@ -35,6 +35,7 @@ raw/
 /notification_plugins.json
 /notification_prefs.json
 /channel-migration.json
+/notification-destinations.json
 /service_log.json
 /features.json
 /onboarding.json

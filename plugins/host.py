@@ -457,6 +457,7 @@ class PluginHost:
             "placeholder": field.placeholder,
             "required": field.required,
             "secret": field.is_secret,
+            "shareable": field.shareable,
             "fallback_shared": field.fallback_shared,
             "visible_if": [c.to_dict() for c in field.visible_if],
         }
@@ -1811,6 +1812,10 @@ class PluginHost:
                 await asyncio.to_thread(shutil.rmtree, m.directory)
             if remove_data:
                 await asyncio.to_thread(data_mod.remove_plugin_data, plugin_id)
+                if m.channel is not None:
+                    from notify import destinations as destinations_mod
+                    await asyncio.to_thread(
+                        destinations_mod.remove_transport, m.channel.key)
             return
         dependents = sorted(p.id for p in self.plugins.values()
                             if p.id != plugin_id and plugin_id in p.manifest.plugin_requires)
@@ -1834,6 +1839,10 @@ class PluginHost:
             await asyncio.to_thread(shutil.rmtree, loaded.manifest.directory)
         if remove_data:
             await asyncio.to_thread(data_mod.remove_plugin_data, plugin_id)
+            if loaded.manifest.channel is not None:
+                from notify import destinations as destinations_mod
+                await asyncio.to_thread(
+                    destinations_mod.remove_transport, loaded.manifest.channel.key)
 
     async def printers_changed(self) -> None:
         """Printers were added, removed or changed their capabilities (§5).
@@ -2870,8 +2879,8 @@ class ChannelsAPI:
             raise PluginLoadError(
                 f"{self._core.plugin_id}: core.channels.shared_settings() needs "
                 "a [channel] block in plugin.toml")
-        data = data_mod.ChannelData(self._core.plugin_id, spec)
-        return data.shared_effective()
+        from notify import destinations as destinations_mod
+        return destinations_mod.channel_shared_settings(spec.key, host_obj=self._core._host)
 
 
 class CamerasAPI:

@@ -26,7 +26,7 @@ import persistence
 import state
 from httpd import transport
 import users
-from notify import channel_settings, notifiers, user_channels
+from notify import channel_settings, destinations, notifiers, user_channels
 from plugins import catalog as catalog_mod
 from plugins import data as data_mod
 from plugins import host as host_mod
@@ -1222,11 +1222,11 @@ def test_my_channels_api_generic_fields_fallback_secrets_and_removal(
     status, data = _call("POST", "/api/my-channels/webhook/test", login["boss"])
     assert status == 400 and data["ok"] is False
 
-    # Deleting the user clears their plugin channel records.
+    # Deleting the user clears their destination records.
     status, _ = _call("DELETE", "/api/users/kid", login["boss"])
     assert status == 200
-    path = persistence.DATA_DIR / "plugin-data" / "spooler.notify.webhook" / "channels.json"
-    assert "kid" not in json.loads(path.read_text()).get("users", {})
+    assert destinations.personal_destinations("kid") == []
+    assert "kid" not in (persistence.DATA_DIR / "notification-destinations.json").read_text()
 
 
 def test_deleting_a_user_directly_clears_records_even_for_an_unknown_plugin(
@@ -1409,9 +1409,9 @@ def test_migration_is_idempotent_and_does_not_overwrite_later_edits(tmp_path):
     h2 = host_mod.PluginHost(user, bundled_directory=bundled,
                              long_timeout=1.0, short_timeout=1.0)
     assert "spooler.notify.ntfy" in asyncio.run(h2.load_all())
-    ntfy_data = data_mod.ChannelData(
-        "spooler.notify.ntfy", h2.channel_manifest("spooler.notify.ntfy").channel)
-    assert ntfy_data.shared_effective()["topic"] is None
+    ntfy_dest = next(d for d in destinations.shared_destinations(host_obj=h2)
+                     if d.transport == "ntfy")
+    assert destinations.resolve(ntfy_dest, h2)[0].get("topic") is None
     assert json.loads((persistence.DATA_DIR / "plugin-data" /
                        "spooler.notify.telegram" / "settings.json").read_text())[
         "commands_enabled"] is False

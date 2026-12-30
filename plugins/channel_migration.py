@@ -274,4 +274,11 @@ def migrate(found: list[manifest_mod.Manifest],
         marker["version"] = VERSION
         marker["channels"] = marker_channels
         _write_json(migration_file(), marker)
+    try:
+        from notify import destinations as destinations_mod
+        destinations_mod.migrate_from_channels(found)
+    except Exception as e:
+        message = f"could not migrate notification destinations: {type(e).__name__}: {e}"
+        log.warning("[Plugins] %s", diagnostics.redact(message))
+        diagnostics.record("plugin", "migration_failed", message)
     return overrides

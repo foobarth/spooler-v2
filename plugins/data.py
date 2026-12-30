@@ -210,6 +210,19 @@ def _plugin_key(instance_key: bytes, plugin_id: str) -> bytes:
 def _aad(plugin_id: str, key: str) -> bytes:
     return f"{plugin_id}:{key}:v{SECRETS_VERSION}".encode()
 
+def encrypt_secret(owner: str, scope: str, value: str) -> dict:
+    """Encrypt a core-owned secret for `owner` and `scope` (per-destination AAD)."""
+    return _encrypt_secret(instance_key_for_write(), owner, scope, value)
+
+
+def decrypt_secret(owner: str, scope: str, envelope: object) -> str:
+    """Decrypt a core-owned secret; raises PluginDataError with a safe message."""
+    instance_key = _instance_key_for_read()
+    if instance_key is None:
+        raise PluginDataError(
+            f"secret {scope!r}: the instance key changed or the value is damaged; set it again")
+    return _decrypt_secret(instance_key, owner, scope, envelope)
+
 
 def _encrypt_secret(instance_key: bytes, plugin_id: str, key: str, value: str) -> dict:
     nonce = os.urandom(12)
