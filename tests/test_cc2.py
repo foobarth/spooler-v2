@@ -521,6 +521,34 @@ def test_reregister_publishes_a_new_request(printer):
     assert printer.driver._mqtt_registered is False and printer.driver._unanswered == 0
 
 
+@pytest.mark.asyncio
+async def test_a_status_push_during_reregistration_still_publishes(printer, monkeypatch):
+    """Re-registering a still-connected printer must not freeze live status."""
+    class _Client:
+        async def publish(self, topic, payload):
+            pass
+    printer.driver._mqtt_client = _Client()
+
+    async def fake_send(cmd, data=None):
+        return True
+    monkeypatch.setattr(printer, "send_cmd", fake_send)
+    await printer.driver._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/api_status", {"result": {
+            "machine_status": {"status": 2, "sub_status": 2075},
+            "print_status": {"state": "printing", "print_duration": 10,
+                             "remaining_time_sec": 100},
+            "extruder": {"temperature": 210, "target": 210},
+            "heater_bed": {"temperature": 70, "target": 70},
+        }}))
+    assert printer.snapshot()["temps"]["nozzle"] == 210
+    await printer.driver._reregister()
+    assert printer.driver._mqtt_registered is False
+    await printer.driver._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/api_status",
+        {"result": {"extruder": {"temperature": 81.5, "target": 81.5}}}))
+    assert printer.snapshot()["temps"]["nozzle"] == 81.5
+
+
 def test_cc1_status_20_is_leveling_not_heating(cc1_plugin):
     """Seen on a real CC1: PrintInfo.Status 20 while leveling, temperatures already at target."""
     from printers import make_printer

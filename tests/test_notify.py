@@ -781,6 +781,24 @@ async def test_cooled_notifications_stay_quiet_when_a_cc2_pushes_status_before_r
     assert p.emitted.count("nozzle_cooled") == 0
     assert p.emitted.count("bed_cooled") == 0
 
+    async def fake_send(cmd, data=None):
+        return True
+    monkeypatch.setattr(p, "send_cmd", fake_send)
+    await p.driver._handle_mqtt_message(Msg(
+        "elegoo/SN123/cli1/register_response", {"client_id": "cli1", "error": "ok"}))
+    assert p.connected is True
+    assert p.emitted.count("nozzle_cooled") == 0
+    await p.driver._handle_mqtt_message(Msg(
+        "elegoo/SN123/api_status", {"result": {
+            "machine_status": {"status": 1, "sub_status": 0},
+            "print_status": {"state": "", "print_duration": 0, "remaining_time_sec": 0},
+            "extruder": {"temperature": 24, "target": 0},
+            "heater_bed": {"temperature": 23, "target": 0},
+        }}))
+    await asyncio.sleep(0)
+    assert p.emitted.count("nozzle_cooled") == 0
+    assert p.emitted.count("bed_cooled") == 0
+
 
 async def test_cooled_notifications_stay_quiet_when_a_cc1_sends_attributes_before_status(monkeypatch):
     """A contract driver keeps its own status, and core keeps its last
