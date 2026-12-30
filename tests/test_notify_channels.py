@@ -699,6 +699,95 @@ def test_webhook_provider_posts_the_shared_contract_and_errors(http_capture):
         webhook.send(n, {"url": "file:///etc/passwd"})
 
 
+@pytest.mark.parametrize("name,key,url", [
+    ("webhook", "url", "https://example.org/hook path"),
+    ("discord", "webhook", "https://discord.com/api/webhooks/1/a b"),
+    ("mattermost", "webhook", "https://chat.example/hooks/a b"),
+    ("ntfy", "url", "https://ntfy.example/a b"),
+])
+def test_providers_refuse_addresses_with_spaces(name, key, url, monkeypatch):
+    module = _provider(name)
+    called = []
+    monkeypatch.setattr(module.urllib.request, "urlopen",
+                        lambda req, timeout=None: called.append(req))
+    settings = {"topic": "t", key: url} if name == "ntfy" else {key: url}
+    with pytest.raises(ChannelError, match=r"space|valid"):
+        module.send(_cn(), settings)
+    assert called == []
+
+
+def test_one_users_bad_address_does_not_disable_the_channel(bundled_channel_host):
+    channel_settings.update_my_channel("alice", "webhook", True,
+                                       {"url": "https://example.org/bad path"})
+    for _ in range(6):
+        with pytest.raises(notifiers.NotifierError, match=r"space|valid"):
+            notify.send_test("webhook", user="alice")
+    loaded = bundled_channel_host.plugins["spooler.notify.webhook"]
+    assert loaded.state == host_mod.STARTED
+    assert loaded.failures == {}
+
+
+@pytest.mark.parametrize("name,key,url,exc", [
+    ("webhook", "url", "https://example.org/\u00e5",
+     UnicodeEncodeError("ascii", "https://example.org/\u00e5", 20, 21, "bad")),
+    ("discord", "webhook", "https://discord.com/api/webhooks/1/a\u00e5",
+     UnicodeEncodeError("ascii", "a\u00e5", 1, 2, "bad")),
+    ("mattermost", "webhook", "https://chat.example/hooks/a\u00e5",
+     UnicodeEncodeError("ascii", "a\u00e5", 1, 2, "bad")),
+    ("ntfy", "url", "https://ntfy.example/a\u00e5",
+     UnicodeEncodeError("ascii", "a\u00e5", 1, 2, "bad")),
+    ("webhook", "url", "https://a..b/x",
+     UnicodeError("label empty or too long")),
+])
+def test_providers_turn_unencodable_and_malformed_addresses_into_expected_errors(
+        name, key, url, exc, monkeypatch):
+    module = _provider(name)
+    def boom(*a, **k):
+        raise exc
+    monkeypatch.setattr(module.urllib.request, "urlopen", boom)
+    settings = {"topic": "t", key: url} if name == "ntfy" else {key: url}
+    with pytest.raises(ChannelError, match=r"address|token"):
+        module.send(_cn(), settings)
+
+
+def test_ntfy_refuses_a_token_with_characters_that_cannot_be_sent(monkeypatch):
+    ntfy = _provider("ntfy")
+    def boom(*a, **k):
+        raise UnicodeEncodeError("latin-1", "tk_\u2019bad", 3, 4, "bad")
+    monkeypatch.setattr(ntfy.urllib.request, "urlopen", boom)
+    with pytest.raises(ChannelError, match=r"address|token"):
+        ntfy.send(_cn(), {"url": "https://ntfy.example", "topic": "t",
+                          "token": "tk_\u2019bad"})
+
+
+def test_telegram_refuses_a_token_with_characters_that_cannot_be_sent(monkeypatch):
+    telegram = _provider("telegram")
+    def boom(*a, **k):
+        raise UnicodeEncodeError("ascii", "bot123:\u00e5BC", 6, 7, "bad")
+    monkeypatch.setattr(telegram.urllib.request, "urlopen", boom)
+    with pytest.raises(ChannelError, match=r"address|token") as e:
+        telegram.send(_cn(), {"token": "123:\u00e5BC", "chat_id": "42"})
+    assert "\u00e5BC" not in str(e.value)
+
+
+@pytest.mark.parametrize("channel,settings", [
+    ("webhook", {"url": "https://example.org/\u00e5"}),
+    ("telegram", {"token": "123:\u00e5BC", "chat_id": "42"}),
+])
+def test_one_users_unencodable_setting_does_not_disable_the_channel(
+        bundled_channel_host, channel, settings, monkeypatch):
+    def boom(*a, **k):
+        raise UnicodeEncodeError("ascii", "x", 0, 1, "bad")
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    channel_settings.update_my_channel("alice", channel, True, settings)
+    for _ in range(6):
+        with pytest.raises(notifiers.NotifierError, match=r"address|token"):
+            notify.send_test(channel, user="alice")
+    loaded = bundled_channel_host.plugins[f"spooler.notify.{channel}"]
+    assert loaded.state == host_mod.STARTED
+    assert loaded.failures == {}
+
+
 def test_telegram_provider_message_photo_topic_and_errors(monkeypatch):
     telegram = _provider("telegram")
     calls = []
