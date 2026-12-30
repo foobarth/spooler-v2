@@ -5,6 +5,7 @@ Tests must never touch the real DATA_DIR, Spoolman, or the network. Every test
 gets its persistence files redirected into a fresh tmp_path automatically.
 """
 
+import functools
 import logging
 
 import pytest
@@ -30,6 +31,10 @@ import state
 import store
 from httpd import transport
 from plugins import catalog as plugin_catalog
+
+# One app per test process. Its first request takes most of a second, and it only
+# wires routes: what a test changes lives in the modules that are reset below.
+transport.create_app = functools.cache(transport.create_app)
 
 
 @pytest.fixture(autouse=True)
