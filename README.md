@@ -427,7 +427,7 @@ See [CC2_INTEGRATION.md](CC2_INTEGRATION.md) for full CC2 protocol notes.
 | 3000 | UDP – printer discovery broadcast (CC1) |
 | 1883 | MQTT – CC2 printer broker (on the printer, not the server) |
 
-The web UI and its WebSocket share ports 8080 and 8443: the browser connects to `/ws` on the page's own origin, so a reverse proxy or tunnel only needs to pass WebSocket upgrades through on the same port. Keep the `Host` header (or list the public origin in `WS_ALLOWED_ORIGINS`). The old standalone WebSocket ports 8765 and 8766 answer until 3.1 for older clients.
+The web UI and its WebSocket share ports 8080 and 8443: the browser connects to `/ws` on the page's own origin, so a reverse proxy or tunnel only needs to pass WebSocket upgrades through on the same port. Keep the `Host` header (or list the public origin in `WS_ALLOWED_ORIGINS`). The same host check applies to browser HTTP requests (login, settings and UI API); token API routes (`/api/external/v1`, OctoPrint, Moonraker) and public token URLs are exempt so cross-origin programs keep working, and clients that send no `Origin` are unaffected. The old standalone WebSocket ports 8765 and 8766 answer until 3.1 for older clients.
 
 ## Development
 
