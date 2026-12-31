@@ -80,6 +80,8 @@
 	const showsCamera = $derived(!!camShown && live.enabled('camera') && !camFailed);
 	// Only a printer that reports its light (CC2) gets the "Light off" cover on the camera.
 	const lightKnown = $derived(p.status?.LightStatus != null);
+	// A detected failure also gets a danger pill on the picture; a single suspect check stays in the status line.
+	const spaghettiAlert = $derived(isPrinting(p) && p.spaghetti?.state === 'alert');
 	const SPAGHETTI: Record<string, { icon: typeof CircleCheck; tone: string; label: string }> = {
 		ok: { icon: CircleCheck, tone: 'text-muted-foreground', label: 'Obico check OK' },
 		suspect: { icon: TriangleAlert, tone: 'text-warning', label: 'Obico check: looks off' },
@@ -285,6 +287,9 @@
 					</div>
 					<div class="mt-1 ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
 						<Badge variant="ghost" class={pill}>{badgeText(p)}</Badge>
+						{#if spaghettiAlert}
+							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="Obico thinks this print may have failed. Check the camera."><TriangleAlert />Possible print failure</Badge>
+						{/if}
 						{#if capturing}
 							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
 						{/if}

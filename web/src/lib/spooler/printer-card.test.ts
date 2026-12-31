@@ -58,6 +58,23 @@ describe('the printer card', () => {
 		expect(body('unavailable')).toContain('Obico detector unreachable');
 	});
 
+	it('shows an Obico danger pill on the picture only for a detected failure during a print', () => {
+		const body = (state: string, over: Partial<Printer> = {}) =>
+			render(PrinterCard, {
+				props: { p: printer({ spaghetti: { state, at: 1_700_000_000 }, ...over }), spools: [] }
+			}).body;
+		const alert = body('alert');
+		const head = alert.slice(0, alert.indexOf('Pause'));
+		expect(head).toContain('bg-danger text-background');
+		expect(head).toContain('role="status"');
+		expect(head).toContain('title="Obico thinks this print may have failed. Check the camera."');
+		expect(head).toContain('Possible print failure');
+		for (const other of ['ok', 'suspect', 'unavailable']) {
+			expect(body(other)).not.toContain('Obico thinks this print may have failed');
+		}
+		expect(body('alert', { state: 'complete' })).not.toContain('Obico thinks this print may have failed');
+	});
+
 	it('shows unknown temperatures as a bare dash, without a degree sign', () => {
 		const s = text({ connected: false, nozzle_temp: null, bed_temp: null, chamber_temp: null });
 		expect(s).not.toContain('—°');
