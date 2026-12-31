@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import urllib.parse
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 
 FILENAME = "notification-destinations.json"
 VERSION = 1
+SECRET_AAD_VERSION = 2
 SECRET_OWNER = "spooler.destinations"
 DEFAULT_MQTT_ID = "dst_mqtt"
 TELEGRAM = "telegram"
@@ -92,6 +94,7 @@ def _default_mqtt() -> Destination:
 def _blank() -> dict:
     return {
         "version": VERSION,
+        "secret_aad_version": SECRET_AAD_VERSION,
         "destinations": [_default_mqtt()],
         "invalid_destinations": [],
         "commands_destination": {},
@@ -123,77 +126,92 @@ def _parse_destination(raw: object) -> Destination | None:
 
 
 def _load() -> dict:
-    path = destinations_path()
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return _blank()
-    except OSError as e:
-        raise DestinationError(f"Cannot read {FILENAME}: {e}") from e
-    try:
-        data = json.loads(raw)
-    except ValueError as e:
-        raise DestinationError(f"{FILENAME} is not valid JSON: {e}") from e
-    if not isinstance(data, dict):
-        raise DestinationError(f"{FILENAME} must be a JSON object")
-    if data.get("version") != VERSION:
-        raise DestinationError(
-            f"{FILENAME} has unsupported version {data.get('version')!r}")
-    destinations = []
-    invalid: list = []
-    raw_destinations = data.get("destinations", [])
-    if not isinstance(raw_destinations, list):
-        raw_destinations = []
-    seen_ids: set[str] = set()
-    for index, item in enumerate(raw_destinations):
-        parsed = _parse_destination(item)
-        if parsed is not None and parsed.id in seen_ids:
-            log.warning("[Notify] ignoring duplicate destination id %r; "
-                        "it is kept for repair", parsed.id)
-            invalid.append(item)
-        elif parsed is not None:
-            seen_ids.add(parsed.id)
-            destinations.append(parsed)
-        else:
-            ident = item.get("id") if isinstance(item, dict) else None
-            transport = item.get("transport") if isinstance(item, dict) else None
-            log.warning("[Notify] ignoring damaged destination record #%d (id=%r, transport=%r); "
-                        "it is kept for repair", index, ident, transport)
-            invalid.append(item)
-    commands = data.get("commands_destination")
-    if not isinstance(commands, dict):
-        commands = {}
-    migrated_raw = data.get("migrated_channels")
-    migrated: dict[str, object] = {}
-    if isinstance(migrated_raw, dict):
-        for plugin_id, value in migrated_raw.items():
-            if not isinstance(plugin_id, str):
-                continue
-            if value is True:
-                migrated[plugin_id] = True
-                continue
-            if isinstance(value, dict):
-                users_raw = value.get("users")
-                users_map = {str(u): True for u, done in (users_raw.items()
-                                                         if isinstance(users_raw, dict) else ())
-                             if isinstance(u, str) and done}
-                migrated[plugin_id] = {"shared": bool(value.get("shared")),
-                                       "users": users_map}
-    return {
-        "version": VERSION,
-        "destinations": destinations,
-        "invalid_destinations": invalid,
-        "commands_destination": {str(k): str(v) for k, v in commands.items()
-                                 if isinstance(k, str) and isinstance(v, str) and v},
-        "migrated_channels": migrated,
-    }
+    with _lock:
+        path = destinations_path()
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return _blank()
+        except OSError as e:
+            raise DestinationError(f"Cannot read {FILENAME}: {e}") from e
+        try:
+            data = json.loads(raw)
+        except ValueError as e:
+            raise DestinationError(f"{FILENAME} is not valid JSON: {e}") from e
+        if not isinstance(data, dict):
+            raise DestinationError(f"{FILENAME} must be a JSON object")
+        if data.get("version") != VERSION:
+            raise DestinationError(
+                f"{FILENAME} has unsupported version {data.get('version')!r}")
+        destinations = []
+        invalid: list = []
+        raw_destinations = data.get("destinations", [])
+        if not isinstance(raw_destinations, list):
+            raw_destinations = []
+        seen_ids: set[str] = set()
+        for index, item in enumerate(raw_destinations):
+            parsed = _parse_destination(item)
+            if parsed is not None and parsed.id in seen_ids:
+                log.warning("[Notify] ignoring duplicate destination id %r; "
+                            "it is kept for repair", parsed.id)
+                invalid.append(item)
+            elif parsed is not None:
+                seen_ids.add(parsed.id)
+                destinations.append(parsed)
+            else:
+                ident = item.get("id") if isinstance(item, dict) else None
+                transport = item.get("transport") if isinstance(item, dict) else None
+                log.warning("[Notify] ignoring damaged destination record #%d (id=%r, transport=%r); "
+                            "it is kept for repair", index, ident, transport)
+                invalid.append(item)
+        commands = data.get("commands_destination")
+        if not isinstance(commands, dict):
+            commands = {}
+        migrated_raw = data.get("migrated_channels")
+        migrated: dict[str, object] = {}
+        if isinstance(migrated_raw, dict):
+            for plugin_id, value in migrated_raw.items():
+                if not isinstance(plugin_id, str):
+                    continue
+                if value is True:
+                    migrated[plugin_id] = True
+                    continue
+                if isinstance(value, dict):
+                    users_raw = value.get("users")
+                    users_map = {str(u): True for u, done in (users_raw.items()
+                                                             if isinstance(users_raw, dict) else ())
+                                 if isinstance(u, str) and done}
+                    migrated[plugin_id] = {"shared": bool(value.get("shared")),
+                                           "users": users_map}
+        result = {
+            "version": VERSION,
+            "secret_aad_version": data.get("secret_aad_version"),
+            "destinations": destinations,
+            "invalid_destinations": invalid,
+            "commands_destination": {str(k): str(v) for k, v in commands.items()
+                                     if isinstance(k, str) and isinstance(v, str) and v},
+            "migrated_channels": migrated,
+        }
+        if result["secret_aad_version"] != SECRET_AAD_VERSION:
+            changed = False
+            for dest in destinations:
+                for key, envelope in list(dest.secrets.items()):
+                    if _migrate_dest_secret(dest, key, envelope):
+                        changed = True
+            result["secret_aad_version"] = SECRET_AAD_VERSION
+            if changed:
+                _save(result)
+        return result
 
 
 def _save(data: dict) -> None:
+    valid_ids = {d.id for d in data["destinations"]}
+    invalid = [item for item in data.get("invalid_destinations", [])
+               if not (isinstance(item, dict) and item.get("id") in valid_ids)]
     payload = {
         "version": VERSION,
-        "destinations": [d.to_json() for d in data["destinations"]]
-                        + list(data.get("invalid_destinations", [])),
+        "secret_aad_version": SECRET_AAD_VERSION,
+        "destinations": [d.to_json() for d in data["destinations"]] + invalid,
         "commands_destination": dict(data["commands_destination"]),
         "migrated_channels": dict(data["migrated_channels"]),
     }
@@ -383,9 +401,14 @@ def _is_present(field: manifest_mod.SettingField, value: Any) -> bool:
     return True
 
 
+def _scope_part(value: str) -> str:
+    return urllib.parse.quote(str(value), safe="")
+
+
 def _secret_scope(dest: Destination, key: str) -> str:
-    """AAD scope binding a destination secret to its id, owner and transport."""
-    return f"destination:{dest.id}:{dest.owner}:{dest.transport}:{key}"
+    """Versioned AAD scope binding a secret to its id, owner and transport."""
+    return (f"destination:v2:{_scope_part(dest.id)}:{_scope_part(dest.owner)}:"
+            f"{_scope_part(dest.transport)}:{_scope_part(key)}")
 
 
 def _legacy_secret_scope(dest_id: str, key: str) -> str:
@@ -393,32 +416,37 @@ def _legacy_secret_scope(dest_id: str, key: str) -> str:
     return f"destination:{dest_id}:{key}"
 
 
-def _persist_secret_migration(dest_id: str, key: str, envelope: dict) -> None:
-    with _lock:
-        data = _load()
-        for stored in data["destinations"]:
-            if stored.id == dest_id and key in stored.secrets:
-                stored.secrets[key] = envelope
-                _save(data)
-                return
+def _migrate_dest_secret(dest: Destination, key: str, envelope: object) -> bool:
+    """Re-encrypt one legacy-scope envelope under the bound scope (holds `_lock`)."""
+    try:
+        data_mod.decrypt_secret(SECRET_OWNER, _secret_scope(dest, key), envelope)
+        return False
+    except data_mod.PluginDataError:
+        pass
+    try:
+        value = data_mod.decrypt_secret(
+            SECRET_OWNER, _legacy_secret_scope(dest.id, key), envelope)
+    except data_mod.PluginDataError:
+        return False
+    try:
+        dest.secrets[key] = data_mod.encrypt_secret(
+            SECRET_OWNER, _secret_scope(dest, key), value)
+        diagnostics.register_plugin_secret(value)
+        return True
+    except (data_mod.PluginDataError, OSError) as e:
+        log.warning("[Notify] could not migrate legacy secret %r for destination %s: %s",
+                    key, dest.id, diagnostics.redact(str(e)))
+        return False
 
 
 def _decrypt_value(dest: Destination, key: str, envelope: object) -> str:
-    """Decrypt a secret with the bound scope, migrating a legacy envelope once."""
+    """Decrypt a secret with the bound scope. Legacy envelopes are migrated on
+    load; the old scope stays readable here for destinations built in memory."""
     try:
         return data_mod.decrypt_secret(SECRET_OWNER, _secret_scope(dest, key), envelope)
     except data_mod.PluginDataError:
-        value = data_mod.decrypt_secret(
+        return data_mod.decrypt_secret(
             SECRET_OWNER, _legacy_secret_scope(dest.id, key), envelope)
-        try:
-            new_envelope = data_mod.encrypt_secret(
-                SECRET_OWNER, _secret_scope(dest, key), value)
-            dest.secrets[key] = new_envelope
-            _persist_secret_migration(dest.id, key, new_envelope)
-        except Exception as e:
-            log.warning("[Notify] could not migrate legacy secret %r for destination %s: %s",
-                        key, dest.id, diagnostics.redact(str(e)))
-        return value
 
 
 def _decrypt(dest: Destination, field: manifest_mod.SettingField) -> str | None:

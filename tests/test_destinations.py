@@ -1126,10 +1126,21 @@ def test_duplicate_destination_ids_are_rejected_and_preserved_for_repair(bundled
     assert [d.name for d in loaded if d.id == first] == ["First"]
     invalid = destinations._load()["invalid_destinations"]
     assert any(item.get("name") == "Duplicate" for item in invalid)
+    status, _ = _create(boss, "ntfy", "Third", values={"topic": "three"})
+    assert status == 200
+    raw = json.loads(path.read_text())
+    assert [d["id"] for d in raw["destinations"]].count(first) == 1
+
+
+def _mutate_destination(path, dest_id, mutate):
+    raw = json.loads(path.read_text())
+    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
+    mutate(record)
+    path.write_text(json.dumps(raw))
+    return record
 
 
 def test_destination_secret_aad_binds_owner_and_transport(bundled_channel_host, login):
-    from plugins import data as data_mod
     kid = login["kid"]
     status, data = _call("POST", "/api/my-destinations", kid, {
         "transport": "ntfy", "name": "Mine",
@@ -1137,28 +1148,20 @@ def test_destination_secret_aad_binds_owner_and_transport(bundled_channel_host, 
     assert status == 200, data
     dest_id = data["destination"]["id"]
     path = destinations.destinations_path()
-    raw = json.loads(path.read_text())
-    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
-    envelope = record["secrets"]["token"]
-    # The stored envelope only decrypts for the owner/transport it was made for.
-    assert data_mod.decrypt_secret(
-        destinations.SECRET_OWNER,
-        f"destination:{dest_id}:kid:ntfy:token", envelope) == "secret-token"
-    record["owner"] = "boss"
-    path.write_text(json.dumps(raw))
-    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
     token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
-    assert destinations._decrypt(stored, token_field) is None
-    raw = json.loads(path.read_text())
-    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
-    record["owner"] = "kid"
-    record["transport"] = "webhook"
-    path.write_text(json.dumps(raw))
-    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
-    assert destinations._decrypt(stored, token_field) is None
+
+    def decrypt():
+        stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+        return destinations._decrypt(stored, token_field)
+
+    assert decrypt() == "secret-token"
+    _mutate_destination(path, dest_id, lambda r: r.update(owner="boss"))
+    assert decrypt() is None
+    _mutate_destination(path, dest_id, lambda r: r.update(owner="kid", transport="webhook"))
+    assert decrypt() is None
 
 
-def test_legacy_destination_secret_scope_is_migrated_on_read(bundled_channel_host, login):
+def test_legacy_destination_secret_scope_is_migrated_on_load(bundled_channel_host, login):
     from plugins import data as data_mod
     kid = login["kid"]
     status, data = _call("POST", "/api/my-destinations", kid, {
@@ -1166,16 +1169,21 @@ def test_legacy_destination_secret_scope_is_migrated_on_read(bundled_channel_hos
     assert status == 200, data
     dest_id = data["destination"]["id"]
     path = destinations.destinations_path()
+    def make_legacy(record):
+        record["secrets"]["token"] = data_mod.encrypt_secret(
+            destinations.SECRET_OWNER, f"destination:{dest_id}:token", "legacy-token")
+    record = _mutate_destination(path, dest_id, make_legacy)
     raw = json.loads(path.read_text())
-    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
-    record["secrets"]["token"] = data_mod.encrypt_secret(
-        destinations.SECRET_OWNER, f"destination:{dest_id}:token", "legacy-token")
+    raw.pop("secret_aad_version", None)
     path.write_text(json.dumps(raw))
-    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    old_envelope = record["secrets"]["token"]
     token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
     assert destinations._decrypt(stored, token_field) == "legacy-token"
     raw = json.loads(path.read_text())
-    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
-    assert data_mod.decrypt_secret(
-        destinations.SECRET_OWNER,
-        f"destination:{dest_id}:kid:ntfy:token", record["secrets"]["token"]) == "legacy-token"
+    assert raw["secret_aad_version"] == destinations.SECRET_AAD_VERSION
+    new_envelope = next(d for d in raw["destinations"] if d["id"] == dest_id)["secrets"]["token"]
+    assert new_envelope != old_envelope
+    _mutate_destination(path, dest_id, lambda r: r.update(owner="boss"))
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    assert destinations._decrypt(stored, token_field) is None
