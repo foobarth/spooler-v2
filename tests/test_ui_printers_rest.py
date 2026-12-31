@@ -7,6 +7,7 @@ Spooler error shape, streaming camera and upload bodies, and the JSON models.
 
 import asyncio
 import base64
+import io
 import json
 import threading
 import urllib.error
@@ -832,9 +833,8 @@ async def test_spoolman_ui_proxy_rewrites_html_and_forwards_errors(client, monke
     assert r.status_code == 200 and '/spoolman/_app/app.css' in r.text
 
     def http_error(req, timeout=0):
-        err = urllib.error.HTTPError(req.full_url, 404, "Not found", {}, None)
-        err.read = lambda: b'{"detail": "gone"}'
-        raise err
+        raise urllib.error.HTTPError(
+            req.full_url, 404, "Not found", {}, io.BytesIO(b'{"detail": "gone"}'))
     monkeypatch.setattr(http_ui_printers.outbound, "urlopen", http_error)
     r = await client.get("/api/v1/page", headers={"Cookie": admin})
     assert r.status_code == 404 and r.content == b'{"detail": "gone"}'

@@ -6,9 +6,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from spooler_plugin import ChannelError, ChannelNotification, notification_payload
+from spooler_plugin import ChannelError, ChannelNotification, ResponseTooLarge, read_bounded, notification_payload
 
 TIMEOUT = 10.0
+MAX_RESPONSE_BYTES = 256 * 1024
 
 
 def _redirect_error(req, newurl: str) -> str:
@@ -67,7 +68,11 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
     try:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         with _open(req, TIMEOUT) as r:
-            return r.read()
+            return read_bounded(r, MAX_RESPONSE_BYTES, timeout=TIMEOUT)
+    except ResponseTooLarge:
+        raise ChannelError("The service sent a response that is too large.") from None
+    except TimeoutError:
+        raise ChannelError("The service took too long to answer.") from None
     except (http.client.InvalidURL, ValueError):
         raise ChannelError("The service address or token is not valid (check for unsupported characters).") from None
     except urllib.error.HTTPError as e:

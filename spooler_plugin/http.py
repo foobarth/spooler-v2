@@ -7,6 +7,8 @@ redirects only and refuse a different origin before anything is sent there.
 
 from __future__ import annotations
 
+import time
+from typing import Any
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +19,43 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 class RedirectRefused(urllib.error.URLError):
     """The server redirected to another origin; Spooler refuses to follow it."""
+
+
+class ResponseTooLarge(ValueError):
+    """An outbound HTTP response body exceeded its size cap."""
+
+
+def read_bounded(resp, max_bytes: int, *, timeout: float | None = None,
+                 chunk_size: int = 64 * 1024) -> bytes:
+    """Read at most `max_bytes` from a response, optionally within one
+    wall-clock deadline (urllib's timeout is per socket operation, so a
+    trickling server could otherwise hold a worker far longer)."""
+    if max_bytes < 0:
+        raise ValueError("max_bytes must not be negative")
+    deadline = None if timeout is None else time.monotonic() + timeout
+    read1 = getattr(resp, "read1", None)
+    reader: Any = read1 if callable(read1) else resp.read
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError("Reading the response took too long")
+        size = min(chunk_size, max_bytes - total + 1)
+        fallback_once = False
+        try:
+            chunk = reader(size)
+        except TypeError:
+            chunk = resp.read()
+            fallback_once = True
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ResponseTooLarge(f"Response is larger than {max_bytes} bytes")
+        chunks.append(chunk)
+        if fallback_once:
+            break
+    return b"".join(chunks)
 
 
 def _origin(url: str) -> tuple[str, str, int | None] | None:
