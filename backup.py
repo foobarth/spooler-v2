@@ -254,7 +254,6 @@ MANIFEST_NAME = "manifest.json"
 # Restore safety caps: a backup can be large, but not an unbounded zip bomb.
 MAX_MEMBERS = 20_000
 MAX_TOTAL_UNCOMPRESSED = 20 * 1024 * 1024 * 1024
-MAX_COMPRESSION_RATIO = 200
 
 _backup_lock = threading.RLock()
 
@@ -366,6 +365,18 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
     }
     tmp_fd, tmp_name = tempfile.mkstemp(dir=dest_path.parent, prefix=".backup.", suffix=".zip.tmp")
     os.close(tmp_fd)
+    members = 0
+    total_bytes = 0
+
+    def count_member(size: int) -> None:
+        nonlocal members, total_bytes
+        members += 1
+        total_bytes += max(0, int(size))
+        if members > MAX_MEMBERS:
+            raise RuntimeError(f"Backup would have too many files (limit {MAX_MEMBERS}).")
+        if total_bytes > MAX_TOTAL_UNCOMPRESSED:
+            raise RuntimeError("Backup would be too large to create safely.")
+
     try:
         with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zf:
             for name in BACKUP_FILES:
@@ -379,6 +390,7 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
                         raw = snapshot.read_bytes()
                     finally:
                         shutil.rmtree(snapshot.parent, ignore_errors=True)
+                    count_member(len(raw))
                     zf.writestr(name, raw)
                     manifest["files"].append({"name": name, "sha256": _sha256(raw)})
                     continue
@@ -388,6 +400,7 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
                 raw = path.read_bytes()
                 if not include_secrets and name != PLUGIN_INSTANCE_KEY:
                     raw = _redact(name, raw)
+                count_member(len(raw))
                 zf.writestr(name, raw)
                 manifest["files"].append({"name": name, "sha256": _sha256(raw)})
             plugin_names = _plugin_data_present()
@@ -408,6 +421,7 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
                 if plugin_id in over_cap and name.split("/")[2:3] == [PLUGIN_FILES_DIR]:
                     continue
                 path = DATA_DIR / name
+                count_member(path.stat().st_size)
                 h = hashlib.sha256()
                 with open(path, "rb") as src, zf.open(name, "w", force_zip64=True) as dst:
                     for chunk in iter(lambda: src.read(1 << 20), b""):
@@ -419,6 +433,7 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
                     path = DATA_DIR / name
                     if not _regular_file(path):
                         continue
+                    count_member(path.stat().st_size)
                     h = hashlib.sha256()
                     with open(path, "rb") as src, zf.open(name, "w", force_zip64=True) as dst:
                         for chunk in iter(lambda: src.read(1 << 20), b""):
@@ -456,12 +471,6 @@ def _validate_backup_zip(zf: zipfile.ZipFile) -> dict:
     total = sum(info.file_size for info in infos)
     if total > MAX_TOTAL_UNCOMPRESSED:
         raise RestoreError("Backup is too large to restore.")
-    for info in infos:
-        if info.file_size > 0 and (
-                info.compress_size == 0
-                or info.file_size / info.compress_size > MAX_COMPRESSION_RATIO):
-            raise RestoreError("Backup is compressed too heavily to restore safely.")
-
     names = set(zf.namelist())
     if MANIFEST_NAME not in names:
         raise RestoreError("Missing manifest.json -- not a Spooler backup.")

@@ -177,13 +177,14 @@ def test_validate_rejects_backup_over_member_size_and_ratio_caps(monkeypatch):
         backup.validate_backup_zip(zip_path)
     monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 100_000_000)
 
-    big = persistence.DATA_DIR / "big.zip"
-    _write("queue/queue.json", [{"id": HEXID}])
-    (persistence.DATA_DIR / f"queue/{HEXID}.gcode").write_bytes(b"0" * 2_000_000)
-    backup.create_backup_zip(big, include_secrets=True, include_files=True)
-    monkeypatch.setattr(backup, "MAX_COMPRESSION_RATIO", 5)
-    with pytest.raises(backup.RestoreError, match="compressed too heavily"):
-        backup.validate_backup_zip(big)
+    # The same caps are enforced when the backup is made, so the admin hears now.
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 0)
+    with pytest.raises(RuntimeError, match="too many files"):
+        backup.create_backup_zip(persistence.DATA_DIR / "c.zip", include_secrets=True)
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 100)
+    monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 1)
+    with pytest.raises(RuntimeError, match="too large"):
+        backup.create_backup_zip(persistence.DATA_DIR / "c.zip", include_secrets=True)
 
 
 @pytest.mark.parametrize("manifest", [
@@ -216,6 +217,18 @@ def test_restore_refuses_a_symlinked_live_parent(tmp_path):
     with pytest.raises(backup.RestoreError, match="symlink"):
         backup.restore_from_zip(zip_path)
     assert list(outside.iterdir()) == []
+
+
+def test_restore_accepts_a_highly_compressible_request_file():
+    _write("requests/requests.json", [{"id": HEXID, "files": [{"name": "model.stl"}]}])
+    data = b"0" * (3 * 1024 * 1024)
+    (persistence.DATA_DIR / f"requests/{HEXID}").mkdir(parents=True, exist_ok=True)
+    (persistence.DATA_DIR / f"requests/{HEXID}/model.stl").write_bytes(data)
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True, include_files=True)
+    (persistence.DATA_DIR / f"requests/{HEXID}/model.stl").unlink()
+    backup.restore_from_zip(zip_path)
+    assert (persistence.DATA_DIR / f"requests/{HEXID}/model.stl").read_bytes() == data
 
 
 def test_restore_rejects_unsafe_request_file_names():
