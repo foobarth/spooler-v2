@@ -92,6 +92,7 @@ describe('the printer card', () => {
 			const capturePill = head.slice(head.indexOf('href="/settings/forensics"'), head.indexOf('Capturing'));
 			expect(capturePill).toContain('bg-warning text-background');
 			expect(capturePill).not.toContain('bg-danger');
+			expect(capturePill).not.toContain('role="status"');
 		} finally {
 			live.forensicsActive = previous;
 		}

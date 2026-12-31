@@ -291,7 +291,7 @@
 							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="Obico thinks this print may have failed. Check the camera."><TriangleAlert />Possible print failure</Badge>
 						{/if}
 						{#if capturing}
-							<Badge href={resolve('/settings/forensics')} variant="ghost" class={PILL_TONE.warning} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
+							<Badge href={resolve('/settings/forensics')} variant="ghost" class={PILL_TONE.warning} title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
 						{/if}
 						{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
 							<Badge href="{resolve('/service/printer')}?id={encodeURIComponent(p.id)}" variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>
