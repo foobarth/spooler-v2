@@ -458,7 +458,7 @@ async def test_host_callbacks_and_storage(tmp_path, monkeypatch, broadcasts):
 
     p.host.capture_raw("fake_ws", "frame", direction="rx", decoded={"a": 1})
     p.host.capture_raw("fake_ws", "out", direction="tx", decoded={"b": 2})
-    assert dumps == [("fake1", "fake_ws", "frame")]
+    assert dumps == [("fake1", "fake_ws", "frame"), ("fake1", "fake_ws", "out")]
     assert len(records) == 2
 
     p.host.storage.set("serial", {"sn": "ABC"})

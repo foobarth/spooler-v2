@@ -140,24 +140,42 @@ def version_channel() -> str | None:
 # a printer owner's hardware for tests/fixtures/ — never enabled by default,
 # since messages may contain serial numbers or access codes.
 DEBUG_RAW = os.getenv("SPOOLER_DEBUG_RAW", "").lower() in ("1", "true", "yes")
+RAW_MAX_FILE_BYTES = 8 * 1024 * 1024
+RAW_MAX_LINE_CHARS = 1_000_000
 _RAW_LOCK = threading.Lock()
 
 
+def _raw_filename(printer_id: str) -> str:
+    """A safe flat file name for a printer id (no path separators or dots)."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", str(printer_id))[:64]
+    return f"{safe or 'printer'}.ndjson"
+
+
 def dump_raw_message(printer_id: str, source: str, raw) -> None:
-    """Append one raw printer message to RAW_DIR/<printer_id>.ndjson.
+    """Append one raw printer message to RAW_DIR/<safe printer id>.ndjson.
 
     No-op unless SPOOLER_DEBUG_RAW is set. Best-effort: never raises, so a
     debug-dump failure can't take down the printer connection it's attached to.
-    """
+    Each file is capped and rotated to `.1` when full."""
     if not DEBUG_RAW:
         return
     try:
         ensure_private_dir(RAW_DIR)
         text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        if len(text) > RAW_MAX_LINE_CHARS:
+            text = text[:RAW_MAX_LINE_CHARS]
         line = json.dumps({"ts": time.time(), "source": source, "raw": text})
-        path = RAW_DIR / f"{printer_id}.ndjson"
-        with _RAW_LOCK, open_private(path, append=True) as f:
-            f.write((line + "\n").encode("utf-8"))
+        data = (line + "\n").encode("utf-8")
+        path = RAW_DIR / _raw_filename(printer_id)
+        with _RAW_LOCK:
+            try:
+                full = path.stat().st_size + len(data) > RAW_MAX_FILE_BYTES
+            except FileNotFoundError:
+                full = False
+            if full:
+                os.replace(path, path.with_name(path.name + ".1"))
+            with open_private(path, append=True) as f:
+                f.write(data)
     except Exception:
         pass
 

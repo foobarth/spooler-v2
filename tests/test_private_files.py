@@ -33,6 +33,7 @@ def test_raw_debug_dumps_are_private_and_stay_in_the_raw_dir(tmp_path, monkeypat
     files = list(persistence.RAW_DIR.iterdir())
     assert len(files) == 1 and files[0].parent == persistence.RAW_DIR
     assert _mode(files[0]) == 0o600
+    assert files[0].name == "p1.ndjson"
 
 
 def test_upload_files_and_dir_are_private():
@@ -108,3 +109,28 @@ def test_legacy_auth_save_is_private(tmp_path, monkeypatch):
     monkeypatch.setattr(auth, "_AUTH_FILE", tmp_path / "auth.json")
     auth._save_auth("boss", "hash")
     assert _mode(auth._AUTH_FILE) == 0o600
+
+
+def test_raw_debug_dumps_rotate_and_sanitize_printer_ids(tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence, "DEBUG_RAW", True)
+    monkeypatch.setattr(persistence, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(persistence, "RAW_MAX_FILE_BYTES", 200)
+    persistence.dump_raw_message("../../etc/passwd", "sdcp", b"x" * 100)
+    files = sorted(f.name for f in persistence.RAW_DIR.iterdir())
+    assert files == ["______etc_passwd.ndjson"]
+    for _ in range(4):
+        persistence.dump_raw_message("../../etc/passwd", "sdcp", b"x" * 100)
+    files = sorted(f.name for f in persistence.RAW_DIR.iterdir())
+    assert files == ["______etc_passwd.ndjson", "______etc_passwd.ndjson.1"]
+    assert all(f.stat().st_size <= persistence.RAW_MAX_FILE_BYTES
+               for f in persistence.RAW_DIR.iterdir())
+    assert all(_mode(f) == 0o600 for f in persistence.RAW_DIR.iterdir())
+
+
+def test_raw_debug_dumps_cap_a_single_huge_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence, "DEBUG_RAW", True)
+    monkeypatch.setattr(persistence, "RAW_DIR", tmp_path / "raw")
+    monkeypatch.setattr(persistence, "RAW_MAX_LINE_CHARS", 50)
+    persistence.dump_raw_message("p1", "sdcp", b"y" * 500)
+    line = (persistence.RAW_DIR / "p1.ndjson").read_text().strip()
+    assert len(line) < 200 and "y" * 60 not in line
