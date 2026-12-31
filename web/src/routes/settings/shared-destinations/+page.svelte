@@ -8,12 +8,12 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
-	import { Plus, Camera, LoaderCircle } from '@lucide/svelte';
+	import { ChevronRight, Plus, Camera, LoaderCircle } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import DestinationCard from '#lib/spooler/DestinationCard.svelte';
 	import DestinationAddDialog from '#lib/spooler/DestinationAddDialog.svelte';
-	import { EVENT_GROUPS } from '#lib/spooler/notify-events.js';
+	import { EVENT_GROUPS, EVENT_PRESETS, applyPreset, presetDescription, presetOf, type EventPreset } from '#lib/spooler/notify-events.js';
 	import { normalizePluginNotifications, type PluginNotify } from '#lib/spooler/plugin-notify.js';
 	import type { NotificationDestination, NotificationTransport } from '#lib/spooler/api-types.js';
 
@@ -28,6 +28,15 @@
 	let s = $state<Record<string, Setting>>({});
 	let pluginNotifications = $state<PluginNotify[]>([]);
 	let saving = $state(false);
+	let openGroups = $state<Record<string, boolean>>({ [GROUPS[0].key]: true });
+
+	const hasDestinations = $derived(destinations.length > 0);
+	const eventKeys = GROUPS.flatMap((g) => g.events.map((e) => e.key));
+	const pluginTemplates = $derived(pluginNotifications.flatMap((p) => p.templates));
+	const pluginTotal = $derived(pluginTemplates.length);
+	const pluginOn = $derived(pluginTemplates.filter((t) => t.enabled).length);
+	const pluginSummary = $derived(pluginTotal ? `${pluginOn} of ${pluginTotal} on` : '');
+	const preset = $derived(presetOf(s, eventKeys, pluginTemplates));
 
 	function fill(raw: Record<string, Partial<Setting>>) {
 		const out: Record<string, Setting> = {};
@@ -72,11 +81,17 @@
 	}
 	onMount(load);
 
-	const onCount = (g: (typeof GROUPS)[number]) => {
-		const evs = g.events;
-		const on = evs.filter((e) => s[e.key]?.enabled).length;
-		return on ? `${on} of ${evs.length} on` : 'None on';
-	};
+	const onCount = (g: (typeof GROUPS)[number]) => `${g.events.filter((e) => s[e.key]?.enabled).length} of ${g.events.length} on`;
+	const groupActive = (g: (typeof GROUPS)[number]) => g.events.some((e) => s[e.key]?.enabled);
+	function usePreset(p: EventPreset) {
+		applyPreset(s, eventKeys, p, pluginTemplates);
+	}
+	function chooseEvents() {
+		openGroups = { ...Object.fromEntries(GROUPS.map((g) => [g.key, true])), ...(pluginTotal ? { plugins: true } : {}) };
+	}
+	function toggleGroup(key: string) {
+		openGroups = { ...openGroups, [key]: !(openGroups[key] ?? false) };
+	}
 
 	async function saveEvents() {
 		saving = true;
@@ -128,69 +143,104 @@
 					{/each}
 				</div>
 			{:else}
-				<Card.Root><Card.Content><p class="text-muted-foreground text-sm">No shared destinations yet.</p></Card.Content></Card.Root>
+				<Card.Root class="border-dashed">
+					<Card.Content class="flex flex-col items-start gap-3 py-4">
+						<div>
+							<div class="text-sm font-medium">Add your first shared destination</div>
+							<p class="text-muted-foreground mt-0.5 text-xs">A group chat, automation or webhook. You’ll choose shared events after that.</p>
+						</div>
+						<Button size="sm" onclick={() => (addOpen = true)}><Plus />Add your first destination</Button>
+					</Card.Content>
+				</Card.Root>
 			{/if}
 		</section>
 
-		<section class="space-y-4">
-			<div class="space-y-1 px-1">
-				<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Shared events</h2>
-				<p class="text-muted-foreground text-xs">What these shared destinations are told about. Separate from each person's own choices under Notifications.</p>
-			</div>
-			{#each GROUPS as g (g.key)}
-				<div class="space-y-1.5">
-					<div class="flex items-baseline justify-between gap-3 px-1">
-						<h3 class="text-sm font-semibold">{g.title}</h3>
-						<span class="text-muted-foreground text-xs">{onCount(g)}</span>
+		{#if hasDestinations}
+			<section class="space-y-4">
+				<div class="space-y-1 px-1">
+					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Shared events</h2>
+					<p class="text-muted-foreground text-xs">What these shared destinations are told about. Separate from each person's own choices under Notifications.</p>
+				</div>
+				<div class="flex flex-wrap items-center gap-x-2 gap-y-2">
+					<span class="text-xs font-medium">Start from</span>
+					{#each EVENT_PRESETS as p (p.key)}
+						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} onclick={() => usePreset(p.key)}>{p.label}</Button>
+					{/each}
+					<Button type="button" size="sm" variant={preset === 'custom' ? 'default' : 'secondary'} aria-pressed={preset === 'custom'} onclick={chooseEvents}>Choose events</Button>
+				</div>
+				<p class="text-muted-foreground px-1 text-xs">{presetDescription(preset)}</p>
+				{#each GROUPS as g (g.key)}
+					{@const open = openGroups[g.key] ?? false}
+					<div class="space-y-1.5">
+						<div class="flex items-baseline justify-between gap-3 px-1">
+							<h3 class="text-sm font-semibold">
+								<button type="button" class="flex items-center gap-1.5 text-left" aria-expanded={open} onclick={() => toggleGroup(g.key)}>
+									<ChevronRight class="text-muted-foreground size-4 transition-transform {open ? 'rotate-90' : ''}" aria-hidden="true" />{g.title}
+								</button>
+							</h3>
+							<span class={groupActive(g) ? 'text-foreground text-xs font-medium' : 'text-muted-foreground text-xs'}>{onCount(g)}</span>
+						</div>
+						{#if open}
+							<Card.Root class="gap-0 divide-y py-0">
+								{#each g.events as e (e.key)}
+									{#if s[e.key]}
+										<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-2">
+											<div class="min-w-0 flex-1">
+												<div class="text-sm font-medium">{e.label}</div>
+												<div class="text-muted-foreground text-xs">{e.desc}</div>
+											</div>
+											<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+												{#if e.param}
+													<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
+														<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
+															oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
+												{/if}
+												{#if e.image}
+													<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
+												{/if}
+												<Switch checked={s[e.key].enabled} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
+											</div>
+										</div>
+									{/if}
+								{/each}
+							</Card.Root>
+						{/if}
 					</div>
-					<Card.Root class="gap-0 divide-y py-0">
-						{#each g.events as e (e.key)}
-							{#if s[e.key]}
-								<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-2">
-									<div class="min-w-0 flex-1">
-										<div class="text-sm font-medium">{e.label}</div>
-										<div class="text-muted-foreground text-xs">{e.desc}</div>
-									</div>
-									<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-										{#if e.param}
-											<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
-												<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
-													oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
-										{/if}
-										{#if e.image}
-											<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
-										{/if}
-										<Switch checked={s[e.key].enabled} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
-									</div>
-								</div>
-							{/if}
-						{/each}
-					</Card.Root>
+				{/each}
+				{#if pluginTotal}
+					{@const pluginOpen = openGroups.plugins ?? false}
+					<div class="space-y-1.5">
+						<div class="flex items-baseline justify-between gap-3 px-1">
+							<h3 class="text-sm font-semibold">
+								<button type="button" class="flex items-center gap-1.5 text-left" aria-expanded={pluginOpen} onclick={() => toggleGroup('plugins')}>
+									<ChevronRight class="text-muted-foreground size-4 transition-transform {pluginOpen ? 'rotate-90' : ''}" aria-hidden="true" />Plugin events
+								</button>
+							</h3>
+							<span class={pluginOn ? 'text-foreground text-xs font-medium' : 'text-muted-foreground text-xs'}>{pluginSummary}</span>
+						</div>
+						{#if pluginOpen}
+							<Card.Root class="gap-0 divide-y py-0">
+								{#each pluginNotifications as p (p.id)}
+									{#each p.templates as t (t.event)}
+										<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-x-3">
+											<div class="min-w-0 flex-1">
+												<div class="text-sm font-medium">{p.name} · {t.label}</div>
+												{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
+											</div>
+											<Switch bind:checked={t.enabled} aria-label="{p.name} {t.label}" />
+										</div>
+									{/each}
+								{/each}
+							</Card.Root>
+						{/if}
+					</div>
+				{/if}
+				<div class="flex flex-wrap items-center gap-3">
+					<Button onclick={saveEvents} disabled={saving}>{saving ? 'Saving…' : 'Save shared events'}</Button>
+					<p class="text-muted-foreground text-xs">Transports are enabled under <a class="underline" href={resolve('/settings/plugins')}>Plugins</a>. Personal destinations are under <a class="underline" href={resolve('/settings/notifications')}>Notifications</a>.</p>
 				</div>
-			{/each}
-			{#if pluginNotifications.some((p) => p.templates.length)}
-				<div class="space-y-1.5">
-					<h3 class="text-sm font-semibold">Plugin events</h3>
-					<Card.Root class="gap-0 divide-y py-0">
-						{#each pluginNotifications as p (p.id)}
-							{#each p.templates as t (t.event)}
-								<div class="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-x-3">
-									<div class="min-w-0 flex-1">
-										<div class="text-sm font-medium">{p.name} · {t.label}</div>
-										{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
-									</div>
-									<Switch bind:checked={t.enabled} aria-label="{p.name} {t.label}" />
-								</div>
-							{/each}
-						{/each}
-					</Card.Root>
-				</div>
-			{/if}
-			<div class="flex flex-wrap items-center gap-3">
-				<Button onclick={saveEvents} disabled={saving}>{saving ? 'Saving…' : 'Save shared events'}</Button>
-				<p class="text-muted-foreground text-xs">Transports are enabled under <a class="underline" href={resolve('/settings/plugins')}>Plugins</a>. Personal destinations are under <a class="underline" href={resolve('/settings/notifications')}>Notifications</a>.</p>
-			</div>
-		</section>
+			</section>
+		{/if}
 	</div>
 {/if}
 

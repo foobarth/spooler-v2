@@ -223,15 +223,43 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 	}
 });
 
-test('Notifications lays out destinations and events flat, without accordions', async ({ page }) => {
+test('Notifications starts with a destination empty state and previews collapsed events', async ({ page }) => {
 	await signIn(page, 'boss');
 	await page.goto('/settings/notifications');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
 	await expect(page.getByText('My destinations', { exact: true })).toBeVisible();
+	await expect(page.getByText('Choose where your notifications go', { exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Preview events', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Important only', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Important only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'Problems', exact: true }).click();
+	await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Problems', exact: true }).click();
+	await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Print progress', exact: true }).click();
+	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toHaveCount(0);
 	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test('Notifications shows events directly when a destination exists', async ({ page }) => {
+	await signIn(page, 'boss');
+	const mine = await page.request.post('/api/my-destinations', {
+		data: { transport: 'ntfy', name: 'Events visible e2e', values: { url: 'https://ntfy.example', topic: 'events-visible-e2e' } }
+	});
+	expect(mine.ok()).toBeTruthy();
+	const id = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+		await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
+	} finally {
+		await page.request.delete(`/api/my-destinations/${id}`);
+	}
 });
 
 test('Shared destinations edits destinations and shared events', async ({ page }) => {
@@ -244,7 +272,7 @@ test('Shared destinations edits destinations and shared events', async ({ page }
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.locator('main details')).toHaveCount(0);
 	// Adding a destination opens its field card; saving its topic works.
-	await page.getByRole('button', { name: 'Add destination' }).click();
+	await page.getByRole('button', { name: 'Add destination', exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('Transport').selectOption('ntfy');
 	await dialog.getByLabel('Name').fill('E2E ntfy');
@@ -257,6 +285,57 @@ test('Shared destinations edits destinations and shared events', async ({ page }
 	await card.getByRole('button', { name: 'Delete', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(page.getByText('E2E ntfy', { exact: true })).toHaveCount(0);
+});
+
+test('Shared destinations uses presets and collapsed groups', async ({ page }) => {
+	await signIn(page, 'boss');
+	const before = (await (await page.request.get('/api/shared-notifications')).json()) as {
+		events: Record<string, { enabled: boolean }>;
+	};
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Important only', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Important only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByText('2 of 4 on', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Everything', exact: true }).click();
+		await expect(page.getByText('4 of 4 on', { exact: true })).toBeVisible();
+		await page.getByRole('switch', { name: 'Layer checkpoint', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Choose events', exact: true })).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByText('3 of 4 on', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Choose events', exact: true }).click();
+		await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Save shared events', exact: true }).click();
+		await expect(page.getByText('Shared events saved', { exact: true })).toBeVisible();
+		const saved = (await (await page.request.get('/api/shared-notifications')).json()) as {
+			events: Record<string, { enabled: boolean }>;
+		};
+		expect(saved.events.layer.enabled).toBe(false);
+		expect(saved.events.finished.enabled).toBe(true);
+		expect(saved.events.error.enabled).toBe(true);
+		await page.getByRole('button', { name: 'Print progress', exact: true }).click();
+		await expect(page.getByRole('switch', { name: 'Layer checkpoint', exact: true })).toHaveCount(0);
+		await expect(page.getByText('3 of 4 on', { exact: true })).toBeVisible();
+	} finally {
+		await page.request.post('/api/shared-notifications', { data: { events: before.events } });
+	}
+});
+
+test.describe('Shared destinations empty state', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('shows an empty state until one exists', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/destinations', (route) =>
+			route.request().method() === 'GET' ? route.fulfill({ json: { destinations: [] } }) : route.continue()
+		);
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('Add your first shared destination', { exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toHaveCount(0);
+	});
 });
 
 test('Notifications edits a personal destination', async ({ page }) => {
@@ -394,6 +473,7 @@ test('Shared destinations lists and saves plugin event switches', async ({ page 
 	});
 	await page.goto('/settings/shared-destinations');
 	await page.waitForLoadState('networkidle');
+	await page.getByRole('button', { name: 'Plugin events', exact: true }).click();
 	const sw = page.getByRole('switch', { name: 'Example Example alert' });
 	await expect(sw).toBeChecked();
 	await sw.click();
@@ -910,6 +990,18 @@ test.describe('at 360 px no control is cut off', () => {
 		}
 	});
 
+	test('in dark mode with notification presets open', async ({ page }) => {
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await signIn(page, 'boss');
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Preview events', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Important only', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Problems', exact: true }).click();
+		await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
+	});
+
 	test('in Report a bug and Add part', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.goto('/');
@@ -942,6 +1034,8 @@ test.describe('at 360 px no control is cut off', () => {
 		await signIn(page, 'boss');
 		await page.goto('/settings/notifications');
 		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Preview events', exact: true }).click();
+		await page.getByRole('button', { name: 'Problems', exact: true }).click();
 		const desc = page.getByText('When a printer has been unreachable for a while, and when it comes back');
 		for (const width of [360, 390, 430]) {
 			await page.setViewportSize({ width, height: 800 });

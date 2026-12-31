@@ -9,7 +9,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Plus, LoaderCircle } from '@lucide/svelte';
+	import { ChevronRight, Plus, LoaderCircle } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
@@ -20,7 +20,7 @@
 	import { ask } from '#lib/spooler/confirm.svelte.js';
 	import { consentedPluginCount, normalizePluginNotifications, userNotificationEvents, type PluginNotify } from '#lib/spooler/plugin-notify.js';
 	import { canConfigureOwnChannels, canManageSharedChannels } from '#lib/spooler/notification-channels.js';
-	import { EVENT_GROUPS, type NotifyEvent } from '#lib/spooler/notify-events.js';
+	import { EVENT_GROUPS, EVENT_PRESETS, applyPreset, presetDescription, presetOf, type EventPreset, type NotifyEvent } from '#lib/spooler/notify-events.js';
 	import type { MeProfile, NotificationDestination, NotificationTransport } from '#lib/spooler/api-types.js';
 
 	type Setting = { enabled: boolean };
@@ -46,9 +46,13 @@
 	let destinations = $state<NotificationDestination[]>([]);
 	let transports = $state<NotificationTransport[]>([]);
 	let addOpen = $state(false);
+	let previewEvents = $state(false);
+	let openGroups = $state<Record<string, boolean>>({ [GROUPS[0].key]: true });
 
 	const myOn = $derived(devices.length + destinations.filter((d) => d.active).length);
 	const showMine = $derived(ownChannels || destinations.length > 0 || live.enabled('notify_webpush') || devices.length > 0);
+	const hasDestinations = $derived(devices.length > 0 || destinations.length > 0);
+	const hideEvents = $derived(meUser !== '' && !hasDestinations && !previewEvents);
 
 	function fill(events: Record<string, boolean>) {
 		const out: Record<string, Setting> = {};
@@ -117,13 +121,16 @@
 		const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts);
 		return isNaN(+d) ? '' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 	};
+	async function refreshDevices() {
+		const mr = await fetch('/api/me').catch(() => null);
+		if (mr?.ok) devices = (await mr.json().catch(() => ({})))?.devices ?? [];
+	}
 	async function removeDevice(dev: MeProfile['devices'][number]) {
 		if (!(await ask({ title: `Stop push notifications to ${dev.name}?`, action: 'Remove', destructive: true }))) return;
 		const r = await fetch('/api/me/devices/' + encodeURIComponent(dev.id), { method: 'DELETE' }).catch(() => null);
 		if (!r?.ok) return toast.error('Could not remove the device');
 		toast('Device removed');
-		const mr = await fetch('/api/me').catch(() => null);
-		if (mr?.ok) devices = (await mr.json().catch(() => ({})))?.devices ?? [];
+		await refreshDevices();
 	}
 
 	async function testPush() {
@@ -135,8 +142,10 @@
 			if (!(await subscribePush())) return void toast.error('Could not register push subscription');
 			const r = await fetch('/api/push-test', { method: 'POST' }).catch(() => null);
 			const d = await r?.json().catch(() => ({}));
-			if (r?.ok) toast('Test notification sent — check your device');
-			else toast.error(d?.error || 'Failed to send test notification');
+			if (r?.ok) {
+				toast('Test notification sent — check your device');
+				await refreshDevices();
+			} else toast.error(d?.error || 'Failed to send test notification');
 		} finally {
 			testingPush = false;
 		}
@@ -152,12 +161,23 @@
 		toast(enabled ? `${p.name} notifications enabled` : `${p.name} notifications disabled`);
 	}
 
-	const onCount = (g: (typeof GROUPS)[number], evs: NotifyEvent[]) => {
-		const on = evs.filter((e) => s[e.key]?.enabled).length;
-		return on ? `${on} of ${evs.length} on` : 'None on';
-	};
+	const onCount = (evs: NotifyEvent[]) => `${evs.filter((e) => s[e.key]?.enabled).length} of ${evs.length} on`;
+	const groupActive = (evs: NotifyEvent[]) => evs.some((e) => s[e.key]?.enabled);
 	const allEvents = $derived(visibleGroups.flatMap((g) => g.events));
+	const eventKeys = $derived(allEvents.map((e) => e.key));
+	const pluginEvents = $derived(pluginNotifications.flatMap((p) => p.templates));
 	const totalOn = $derived(allEvents.filter((e) => s[e.key]?.enabled).length);
+	const preset = $derived(presetOf(s, eventKeys, pluginEvents));
+
+	function usePreset(p: EventPreset) {
+		applyPreset(s, eventKeys, p, pluginEvents);
+	}
+	function chooseEvents() {
+		openGroups = Object.fromEntries(GROUPS.map((g) => [g.key, true]));
+	}
+	function toggleGroup(key: string) {
+		openGroups = { ...openGroups, [key]: !(openGroups[key] ?? false) };
+	}
 
 	async function save() {
 		if (notificationsFailed) return;
@@ -224,35 +244,50 @@
 					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">My destinations</h2>
 					<span class="text-muted-foreground text-xs">{myOn ? `${myOn} on` : 'None on'}</span>
 				</div>
-				<p class="text-muted-foreground px-1 text-xs">Your own destinations. Each keeps its own credentials; add as many as you like.</p>
-				{#if live.enabled('notify_webpush') || devices.length}
-					<Card.Root class="gap-0 divide-y py-0">
-						{#each devices as dev (dev.id)}
-							<div class="flex items-center gap-3 px-4 py-3 text-sm">
-								<div class="min-w-0 flex-1">
-									<div class="font-medium">{dev.name}{dev.id === thisDevice ? ' · this device' : ''}</div>
-									{#if dev.added}<div class="text-muted-foreground text-xs">Added {addedDate(dev.added)}</div>{/if}
-								</div>
-								<Button size="sm" variant="secondary" onclick={() => removeDevice(dev)}>Remove</Button>
+				{#if !hasDestinations}
+					<Card.Root class="gap-0 py-0">
+						<Card.Content class="space-y-3 py-4">
+							<div>
+								<div class="text-sm font-medium">Choose where your notifications go</div>
+								<p class="text-muted-foreground mt-0.5 text-xs">Add a personal destination or turn on browser push on this device. Your event choices apply to all of them.</p>
 							</div>
-						{:else}
-							<p class="text-muted-foreground px-4 py-3 text-sm">No devices get push notifications for you yet.</p>
-						{/each}
+							<div class="flex flex-wrap gap-2">
+								{#if ownChannels}<Button size="sm" onclick={() => (addOpen = true)}><Plus />Add your first destination</Button>{/if}
+								{#if live.enabled('notify_webpush')}<Button size="sm" variant="secondary" disabled={testingPush} onclick={testPush}>{testingPush ? 'Sending…' : 'Send push test'}</Button>{/if}
+							</div>
+						</Card.Content>
 					</Card.Root>
-					{#if live.enabled('notify_webpush')}
-						<div class="flex justify-end">
-							<Button size="sm" variant="secondary" disabled={testingPush} onclick={testPush}>{testingPush ? 'Sending…' : 'Send push test'}</Button>
-						</div>
+				{:else}
+					<p class="text-muted-foreground px-1 text-xs">Your own destinations. Each keeps its own credentials; add as many as you like.</p>
+					{#if live.enabled('notify_webpush') || devices.length}
+						<Card.Root class="gap-0 divide-y py-0">
+							{#each devices as dev (dev.id)}
+								<div class="flex items-center gap-3 px-4 py-3 text-sm">
+									<div class="min-w-0 flex-1">
+										<div class="font-medium">{dev.name}{dev.id === thisDevice ? ' · this device' : ''}</div>
+										{#if dev.added}<div class="text-muted-foreground text-xs">Added {addedDate(dev.added)}</div>{/if}
+									</div>
+									<Button size="sm" variant="secondary" onclick={() => removeDevice(dev)}>Remove</Button>
+								</div>
+							{:else}
+								<p class="text-muted-foreground px-4 py-3 text-sm">No devices get push notifications for you yet.</p>
+							{/each}
+						</Card.Root>
+						{#if live.enabled('notify_webpush')}
+							<div class="flex justify-end">
+								<Button size="sm" variant="secondary" disabled={testingPush} onclick={testPush}>{testingPush ? 'Sending…' : 'Send push test'}</Button>
+							</div>
+						{/if}
 					{/if}
-				{/if}
-				{#if ownChannels && destinations.length}
-					<div class="space-y-3">
-						{#each destinations as d (d.id)}
-							<DestinationCard destination={d} onchanged={loadDestinations} />
-						{/each}
-					</div>
-				{:else if ownChannels}
-					<p class="text-muted-foreground px-1 text-xs">No personal destinations yet. Use Add destination to send notifications to ntfy, Telegram, Discord, a webhook or another enabled transport.</p>
+					{#if ownChannels && destinations.length}
+						<div class="space-y-3">
+							{#each destinations as d (d.id)}
+								<DestinationCard destination={d} onchanged={loadDestinations} />
+							{/each}
+						</div>
+					{:else if ownChannels}
+						<p class="text-muted-foreground px-1 text-xs">No personal destinations yet. Use Add destination to send notifications to ntfy, Telegram, Discord, a webhook or another enabled transport.</p>
+					{/if}
 				{/if}
 			</section>
 		{/if}
@@ -269,24 +304,48 @@
 			</p>
 			{#if notificationsFailed}
 				<Card.Root><Card.Content><p class="text-danger text-sm" role="alert">Could not load your notification choices. Reload the page to try again.</p></Card.Content></Card.Root>
+			{:else if hideEvents}
+				<Card.Root><Card.Content class="space-y-2 py-4">
+					<p class="text-sm font-medium">{ownChannels || live.enabled('notify_webpush') ? 'Choose events once you have a destination' : 'No destinations are set up for your account'}</p>
+					<p class="text-muted-foreground text-xs">
+						{#if ownChannels || live.enabled('notify_webpush')}Your event choices apply to every personal device and destination. Add one above, or preview the events now.
+						{:else}Ask an admin to switch on a transport or give you permission to add a destination. You can still preview the events.{/if}
+					</p>
+					<Button size="sm" variant="secondary" onclick={() => (previewEvents = true)}>Preview events</Button>
+				</Card.Content></Card.Root>
 			{:else}
+				<div class="flex flex-wrap items-center gap-x-2 gap-y-2">
+					<span class="text-xs font-medium">Start from</span>
+					{#each EVENT_PRESETS as p (p.key)}
+						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} onclick={() => usePreset(p.key)}>{p.label}</Button>
+					{/each}
+					<Button type="button" size="sm" variant={preset === 'custom' ? 'default' : 'secondary'} aria-pressed={preset === 'custom'} onclick={chooseEvents}>Choose events</Button>
+				</div>
+				<p class="text-muted-foreground px-1 text-xs">{presetDescription(preset)}</p>
 				{#each visibleGroups as g (g.key)}
+					{@const open = openGroups[g.key] ?? false}
 					<div class="space-y-1.5">
 						<div class="flex items-baseline justify-between gap-3 px-1">
-							<h3 class="text-sm font-semibold">{g.title}</h3>
-							<span class="text-muted-foreground text-xs">{onCount(g, g.events)}</span>
+							<h3 class="text-sm font-semibold">
+								<button type="button" class="flex items-center gap-1.5 text-left" aria-expanded={open} onclick={() => toggleGroup(g.key)}>
+									<ChevronRight class="text-muted-foreground size-4 transition-transform {open ? 'rotate-90' : ''}" aria-hidden="true" />{g.title}
+								</button>
+							</h3>
+							<span class={groupActive(g.events) ? 'text-foreground text-xs font-medium' : 'text-muted-foreground text-xs'}>{onCount(g.events)}</span>
 						</div>
-						<Card.Root class="gap-0 divide-y py-0">
-							{#each g.events as e (e.key)}
-								<div class="flex items-center gap-4 px-4 py-3">
-									<div class="min-w-0 flex-1">
-										<div class="text-sm font-medium">{e.label}</div>
-										<div class="text-muted-foreground text-xs">{e.desc}</div>
+						{#if open}
+							<Card.Root class="gap-0 divide-y py-0">
+								{#each g.events as e (e.key)}
+									<div class="flex items-center gap-4 px-4 py-3">
+										<div class="min-w-0 flex-1">
+											<div class="text-sm font-medium">{e.label}</div>
+											<div class="text-muted-foreground text-xs">{e.desc}</div>
+										</div>
+										<Switch checked={s[e.key]?.enabled ?? false} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
 									</div>
-									<Switch checked={s[e.key]?.enabled ?? false} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
-								</div>
-							{/each}
-						</Card.Root>
+								{/each}
+							</Card.Root>
+						{/if}
 					</div>
 				{/each}
 			{/if}
