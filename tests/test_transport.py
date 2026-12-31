@@ -180,6 +180,21 @@ async def test_native_auth_body_limit_answers_413(client, monkeypatch):
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
 
 
+async def test_native_auth_body_limit_is_small_and_applies_to_chunked_bodies(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    too_big = 16 * 1024 + 1
+    r = await client.post("/api/login", content=b"x" * too_big)
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+    async def big():
+        yield b"x" * too_big
+
+    r = await client.post("/api/login", content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+    r = await client.post("/api/setup", content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
 async def test_native_auth_rejects_non_string_fields(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     r = await client.post("/api/login", json={"username": None, "password": "secret12"})

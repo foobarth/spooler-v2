@@ -42,7 +42,7 @@ from spoolman import get_spoolman_url, spoolman_auth_header
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 1024 * 1024  # JSON bodies
 _CAMERA_CHUNK = 64 * 1024
 # Long-lived camera streams must not occupy Spooler's default executor
 # (accounting saves, login's bcrypt, static pages).
@@ -597,25 +597,12 @@ async def _proxy_spoolman_ui(method: str, sm_path: str,
 
 
 async def _read_proxy_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return (raw or None), None
 
 
 async def _handle_spoolman_redirect(request: Request) -> Response:
