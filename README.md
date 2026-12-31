@@ -388,7 +388,7 @@ Spooler integrates with **[Spoolman](https://github.com/Donkie/Spoolman)**, an o
 - **Spoolman filament catalogue** (Settings → Spoolman) imports any brand's filament types from SpoolmanDB (Elegoo preselected)
 - Spool **location** in Spoolman is set automatically to the printer's name (e.g. `CC2`) whenever a spool is linked to a slot or the printer connects — no manual setup needed
 
-By default, Spooler proxies the Spoolman UI through itself (so one port covers everything). To redirect the browser directly to Spoolman instead — useful if you run a separate reverse proxy or need better WebSocket support — set `PROXY_SPOOLMAN=false` in your `.env` file.
+By default, Spooler proxies the Spoolman UI through itself (so one port covers everything). The proxied Spoolman UI and its JavaScript run on Spooler's own origin, so treat Spoolman as trusted as Spooler itself: a compromised Spoolman can act with a signed-in Spooler user's session. To redirect the browser directly to Spoolman instead — useful if you run a separate reverse proxy, need better WebSocket support, or want Spoolman on its own origin — set `PROXY_SPOOLMAN=false` in your `.env` file or turn the proxy off under Settings → **Spoolman**.
 
 If the Spoolman address is only reachable from the same network/cluster as Spooler itself (a container-internal hostname, for example), set `SPOOLMAN_EXTERNAL_URL` to the address the *browser* should use: the Spoolman button opens that, while the Spooler server keeps talking to `SPOOLMAN_URL`. The same field is in Settings → **Spoolman**.
 

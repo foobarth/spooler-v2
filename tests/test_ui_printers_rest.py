@@ -708,7 +708,7 @@ class _Upstream:
         return False
 
 
-async def test_spoolman_proxy_upstream_headers_cors_and_errors(client, monkeypatch):
+async def test_spoolman_proxy_upstream_headers_and_errors_without_cors(client, monkeypatch):
     monkeypatch.setattr(http_ui_printers, "get_spoolman_url",
                         lambda: "http://spoolman.example:7912")
     admin = _admin()
@@ -726,14 +726,14 @@ async def test_spoolman_proxy_upstream_headers_cors_and_errors(client, monkeypat
     r = await client.get("/api/spoolman/api/v1/spool/1?x=1", headers={"Cookie": admin})
     assert r.status_code == 200 and r.content == b'{"id": 1}'
     assert r.headers["content-type"] == "application/json"
-    assert r.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-origin" not in r.headers
     assert r.headers["content-length"] == "9"
     assert requests[0][:2] == ("GET",
                                "http://spoolman.example:7912/api/v1/spool/1?x=1")
 
     r = await client.get("/api/spoolman/api/v1/spool", headers={"Cookie": admin})
     assert r.status_code == 204 and r.content == b""
-    assert r.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-origin" not in r.headers
 
     def http_error(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 418, "Teapot", {}, None)
@@ -762,8 +762,11 @@ async def test_spoolman_ui_proxy_rewrites_html_and_forwards_errors(client, monke
     r = await client.get("/api/v1/page", headers={"Cookie": admin})
     assert r.status_code == 200
     assert r.headers["content-type"] == "text/html; charset=utf-8"
+    assert "access-control-allow-origin" not in r.headers
     assert '/spoolman/a.png' in r.text and 'src="/spoolman/' in r.text
-    assert "history.replaceState" in r.text and "/spoolman/" in r.text
+    assert "history.replaceState" not in r.text and "<script" not in r.text
+    r = await client.get("/spoolman/", headers={"Cookie": admin})
+    assert r.status_code == 200 and "access-control-allow-origin" not in r.headers
 
     def http_error(req, timeout=0):
         err = urllib.error.HTTPError(req.full_url, 404, "Not found", {}, None)
@@ -780,3 +783,12 @@ async def test_options_keeps_cors_behavior(client):
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == "*"
     assert "GET" in r.headers["access-control-allow-methods"]
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    try:
+        for path in ("/api/spoolman/api/v1/spool", "/api/v1/spool", "/spoolman/",
+                     "/some-asset.js"):
+            r = await client.options(path)
+            assert r.status_code == 200 and "access-control-allow-origin" not in r.headers, path
+    finally:
+        monkeypatch.undo()

@@ -66,7 +66,7 @@ The Docker install connects Spooler and Spoolman for you. To use another Spoolma
 
 - the **Spoolman URL** Spooler talks to;
 - a **basic-auth** username and password, for a Spoolman behind a proxy that asks for one;
-- whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy;
+- whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy. The proxied Spoolman page runs on Spooler's own address and origin, so treat Spoolman as trusted as Spooler itself (a compromised Spoolman can act with a signed-in Spooler session);
 - the **address the browser should use**, when the Spoolman URL is only reachable from Spooler (a container-internal name, for example). The Spoolman button then opens that address.
 
 **Test connection** checks it at once. The same settings can come from `.env` (`SPOOLMAN_URL`, `PROXY_SPOOLMAN`, `SPOOLMAN_EXTERNAL_URL`). They're the default until something is changed in the interface.

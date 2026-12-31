@@ -703,11 +703,13 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def _cors_options(request: Request, call_next):
         if request.method == "OPTIONS":
-            return Response(status_code=200, headers={
-                "Access-Control-Allow-Origin": "*",
+            headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization",
-            })
+            }
+            if not http_ui_printers.is_spoolman_proxy_path(request.url.path):
+                headers["Access-Control-Allow-Origin"] = "*"
+            return Response(status_code=200, headers=headers)
         response = await call_next(request)
         if (request.url.path.startswith("/api/external/")
                 and "access-control-allow-origin" not in response.headers):
