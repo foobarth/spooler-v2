@@ -172,9 +172,11 @@ test('features toggle persists; an integration value saves and clears', async ({
 	const faults = watch(page);
 	const restore = async () => {
 		await page.request.patch('/api/features', { data: { key: 'print_requests', enabled: true } }).catch(() => {});
+		await page.request.patch('/api/features', { data: { key: 'slicer_upload', enabled: false } }).catch(() => {});
 		await page.request.patch('/api/integrations', { data: { values: { 'slicer.url': '' } } }).catch(() => {});
 	};
 	try {
+		await page.request.patch('/api/features', { data: { key: 'slicer_upload', enabled: true } });
 		await page.goto('/settings/slicer');
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
 		const sw = page.getByRole('switch', { name: 'Print requests' });
@@ -192,7 +194,7 @@ test('features toggle persists; an integration value saves and clears', async ({
 		await expect(page.getByRole('switch', { name: 'Print requests' })).toBeChecked();
 
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
-		await page.getByText('Show advanced', { exact: true }).click();
+		await expect(page.getByLabel('Slicer URL')).toBeVisible();
 		const slicerCard = page.locator('[data-slot="card"]').filter({ has: page.getByLabel('Slicer URL') });
 		await page.getByLabel('Slicer URL').fill('https://example.com/slicer');
 		await slicerCard.getByRole('button', { name: 'Save', exact: true }).click();
@@ -200,7 +202,6 @@ test('features toggle persists; an integration value saves and clears', async ({
 
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
-		await page.getByText('Show advanced', { exact: true }).click();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('https://example.com/slicer');
 		await page.getByLabel('Slicer URL').fill('');
 		await slicerCard.getByRole('button', { name: 'Save', exact: true }).click();
@@ -208,7 +209,6 @@ test('features toggle persists; an integration value saves and clears', async ({
 
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
-		await page.getByText('Show advanced', { exact: true }).click();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('');
 	} finally {
 		await restore();
