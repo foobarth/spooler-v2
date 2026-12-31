@@ -123,6 +123,20 @@ def remove_stale_uploads(max_age_s: int = STALE_AFTER_S) -> int:
     return removed
 
 
+async def cleanup_loop() -> None:
+    """Periodically remove upload leftovers older than STALE_AFTER_S (startup
+    also cleans once, so a malformed request can't fill the disk over time)."""
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            removed = await asyncio.to_thread(remove_stale_uploads)
+        except Exception as e:
+            log.warning("[Uploads] Stale upload cleanup failed: %s", e)
+            continue
+        if removed:
+            log.info(f"[Uploads] Removed {removed} stale upload file(s)")
+
+
 def get_file_from_cc2(host: str, port: int, filename: str, token: str, dest: Path,
                       timeout: float = 10.0, max_bytes: int | None = None,
                       deadline: float = READ_BACK_DEADLINE_S) -> int:
@@ -223,7 +237,7 @@ def on_file_uploaded(printer_id: str, local_path: Path, filename: str) -> None:
 __all__ = [
     "ALLOWED_EXTENSIONS", "CC1_UPLOAD_CHUNK", "CC2_UPLOAD_CHUNK", "CHUNK",
     "MAX_NAME_LEN", "READ_BACK_DEADLINE_S", "STALE_AFTER_S", "UPLOAD_DIR",
-    "UploadError", "file_md5", "forward_timeout", "get_file_from_cc2",
+    "UploadError", "cleanup_loop", "file_md5", "forward_timeout", "get_file_from_cc2",
     "max_upload_bytes", "on_file_uploaded", "post_multipart_chunked",
     "post_multipart_file", "put_file", "put_file_chunked", "refusal",
     "remove_stale_uploads", "reserved", "sanitize_filename", "save_stream",
