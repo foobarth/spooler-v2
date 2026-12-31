@@ -34,6 +34,7 @@ def _printer_location(printer_id: str) -> str:
 
 SPOOLMAN_DB_URL = "https://donkie.github.io/SpoolmanDB/filaments.json"
 SPOOLMAN_MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+SPOOLMAN_DB_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
 def get_spoolman_url() -> str:
@@ -130,7 +131,7 @@ def get_spoolman_db() -> list:
     try:
         with outbound.urlopen(SPOOLMAN_DB_URL, timeout=10) as resp:
             _spoolman_db = json.loads(outbound.read_bounded(
-                resp, SPOOLMAN_MAX_RESPONSE_BYTES, timeout=10))
+                resp, SPOOLMAN_DB_MAX_RESPONSE_BYTES, timeout=10))
             _spoolman_db_fetched = time.time()
             log.info(f"[SpoolmanDB] Loaded {len(_spoolman_db)} filaments")
     except Exception as e:

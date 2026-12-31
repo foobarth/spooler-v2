@@ -7,6 +7,7 @@ redirects only and refuse a different origin before anything is sent there.
 
 from __future__ import annotations
 
+import http.client
 import time
 from typing import Any
 import urllib.error
@@ -45,6 +46,9 @@ def read_bounded(resp, max_bytes: int, *, timeout: float | None = None,
         size = min(chunk_size, max_bytes - total + 1)
         chunk = reader(size)
         if not chunk:
+            expected = getattr(resp, "length", None)
+            if isinstance(expected, int) and expected > 0:
+                raise http.client.IncompleteRead(b"".join(chunks))
             break
         total += len(chunk)
         if total > max_bytes:
