@@ -41,6 +41,23 @@ describe('the printer card', () => {
 		before(s, 'fw 2.5.1 untested', 'Pause');
 	});
 
+	it('shows Obico as a standard icon status line with quiet healthy state', () => {
+		const body = (state: string, extra: Record<string, number> = {}) =>
+			render(PrinterCard, {
+				props: { p: printer({ spaghetti: { state, at: 1_700_000_000, ...extra } }), spools: [] }
+			}).body;
+		const ok = body('ok');
+		expect(ok).toMatch(/<li class="[^"]*text-muted-foreground[^"]*"[^>]*>.*?Obico check OK/s);
+		expect(ok).not.toContain('size-2 rounded-full');
+		expect(ok).not.toContain('bg-success');
+		const suspect = body('suspect', { bad: 2, frames: 3 });
+		expect(suspect).toMatch(/<li class="[^"]*text-warning[^"]*"[^>]*>.*?Obico check: looks off \(2 of 3 checks\)/s);
+		const alert = body('alert');
+		expect(alert).toMatch(/<li class="[^"]*text-danger[^"]*"[^>]*>.*?Possible print failure/s);
+		expect(alert).not.toContain('size-2 rounded-full');
+		expect(body('unavailable')).toContain('Obico detector unreachable');
+	});
+
 	it('shows unknown temperatures as a bare dash, without a degree sign', () => {
 		const s = text({ connected: false, nozzle_temp: null, bed_temp: null, chamber_temp: null });
 		expect(s).not.toContain('—°');
