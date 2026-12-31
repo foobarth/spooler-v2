@@ -106,6 +106,10 @@ def test_upload_and_print_goes_straight_into_the_queue():
 
 
 def test_an_owned_key_queues_as_its_user_and_records_via():
+    import users
+    users.ensure_initialised()
+    if users.get_user("sam") is None:
+        users.create_user("sam", "secret12", "operator")
     key, _token = api_tokens.create("Home dashboard", "upload", owner="sam")
     body, ctype = _multipart({"print": "false"}, "Garmin/stand.gcode", GCODE)
 

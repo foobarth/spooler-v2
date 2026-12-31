@@ -407,6 +407,6 @@ Contract tests in the repository (`tests/test_external_api_contract.py`) fail if
 - Keep keys secret; revoke any that may have leaked.
 - Anyone who can reach Spooler's address can try keys. A key is long and random, wrong keys are rate limited, and the API is
   off by default, but if Spooler is reachable from the internet (for example through a tunnel), use HTTPS and prefer `read` keys.
-- Keys are stored hashed in `api_tokens.json` (not in git) and are part of backups, so a restored backup keeps working keys.
+- Keys are stored hashed in `api_tokens.json` (not in git) and are part of backups, so a restored backup keeps working keys. Deleting the user who created a key revokes it.
 - Cross-origin requests are allowed (`Access-Control-Allow-Origin: *`) so a web page can call the API. This is safe because the
   API never uses cookies; it needs the key you send.

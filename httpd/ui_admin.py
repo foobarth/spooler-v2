@@ -741,6 +741,7 @@ def _users_delete_sync(username: str) -> tuple[int, Any]:
         auth.sign_out_other_sessions(username, "", reason="account_removed")
         push.remove_owner(username)
         user_channels.remove_user(username)
+        api_tokens.revoke_for_owner(username)
     except ValueError as e:
         return 400, {"error": str(e)}
     return 200, {"ok": True}

@@ -175,6 +175,10 @@ def test_upload_and_print_queues_the_file_ready_for_the_keys_printer():
 
 
 def _owned_key(scope="upload", name="Home dashboard", owner="sam"):
+    import users
+    users.ensure_initialised()
+    if users.get_user(owner) is None:
+        users.create_user(owner, "secret12", "operator")
     return api_tokens.create(name, scope, printers=["p1"], owner=owner)[0]
 
 
