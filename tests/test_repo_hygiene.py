@@ -157,3 +157,20 @@ def test_workflow_actions_are_pinned_to_commits():
             m = re.search(r"uses:\s*([^\s#]+)", line)
             if m:
                 assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", m.group(1)), (path.name, line.strip())
+
+
+def test_dockerignore_keeps_local_secrets_and_runtime_data_out():
+    entries = {line.strip() for line in (ROOT / ".dockerignore").read_text().splitlines()
+               if line.strip() and not line.lstrip().startswith("#")}
+    for needed in (".env", ".env.*", "!.env.example", "printers.json", "auth.json",
+                   "api_tokens.json", "users.json", "instance.key", "vapid_keys.json",
+                   "integrations.json", "buttons.json", "notification-destinations.json",
+                   "spooler.db", "spooler.db-*", "cert.pem", "key.pem",
+                   "backups/", "uploads/", "raw/", "plugin-data/", "queue/",
+                   "requests/", "snapshots/"):
+        assert needed in entries, needed
+
+
+def test_setup_sh_sets_a_private_umask():
+    lines = [line.strip() for line in (ROOT / "setup.sh").read_text().splitlines()]
+    assert "umask 077" in lines
