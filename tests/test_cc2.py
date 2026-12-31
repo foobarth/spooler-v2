@@ -549,6 +549,42 @@ async def test_a_status_push_during_reregistration_still_publishes(printer, monk
     assert printer.snapshot()["temps"]["nozzle"] == 81.5
 
 
+@pytest.mark.asyncio
+async def test_a_print_ending_while_registration_is_refused_still_counts_as_complete(printer):
+    """A connection loss followed by a refused registration must not swallow
+    the completion push; later seeing the printer idle would otherwise save the
+    finished print as cancelled."""
+    import persistence
+    printer.driver._current_filename = "part.gcode"
+
+    async def push(print_state, machine_status, nozzle, bed):
+        await printer.driver._handle_mqtt_message(_FakeMessage(
+            "elegoo/SN123/api_status", {"result": {
+                "machine_status": machine_status,
+                "print_status": print_state,
+                "extruder": {"temperature": nozzle, "target": nozzle},
+                "heater_bed": {"temperature": bed, "target": bed},
+            }}))
+
+    await push({"state": "", "print_duration": 0, "remaining_time_sec": 0},
+               {"status": 1, "sub_status": 0}, 24, 24)
+    await push({"state": "printing", "print_duration": 10, "remaining_time_sec": 100},
+               {"status": 2, "sub_status": 2075}, 210, 70)
+    assert printer._acct is not None
+
+    # The connection drops and the printer refuses our registration.
+    printer.connected = False
+    printer._mark_offline("timeout")
+    printer.driver._mqtt_registered = False
+    await printer.driver._handle_mqtt_message(_reg("cli1", "too many clients"))
+    assert printer.driver._mqtt_registered is False
+
+    await push({"state": "complete", "print_duration": 20, "remaining_time_sec": 0},
+               {"status": 1, "sub_status": 0}, 24, 23)
+    history = persistence.load_history()
+    assert [e["end_state"] for e in history] == ["complete"]
+
+
 def test_cc1_status_20_is_leveling_not_heating(cc1_plugin):
     """Seen on a real CC1: PrintInfo.Status 20 while leveling, temperatures already at target."""
     from printers import make_printer

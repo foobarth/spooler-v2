@@ -730,9 +730,10 @@ async def test_cooled_notifications_stay_quiet_after_a_long_cc2_outage_across_re
 @pytest.mark.asyncio
 async def test_cooled_notifications_stay_quiet_when_a_cc2_pushes_status_before_registration(
         monkeypatch, cc2_plugin):
-    """A CC2 can push api_status before its register_response. That first cold
-    reading after a long power-off must not announce a cool-down before
-    host.connected() has dropped the pre-outage hot readings."""
+    """A CC2 can push api_status before its register_response (not yet confirmed
+    on a specific firmware). That first cold reading after a long power-off must
+    not announce a cool-down before host.connected() has dropped the pre-outage
+    hot readings."""
     import printers.base as base_mod
     from printers import make_printer
     t = [1000.0]
