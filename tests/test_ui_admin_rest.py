@@ -511,15 +511,13 @@ async def test_api_keys_people_see_and_rotate_their_own_admins_see_all(client, p
     other = _role_user("other1", ["view", "history.edit", "print.request"])
     manager = _role_user("manager1", ["view", "apitokens.manage"])
 
+    # Creating keys stays behind apitokens.manage; people still see, rotate
+    # and revoke keys they own.
     r = await client.post("/api/api-tokens", headers=_headers(viewer),
                           json={"name": "mine", "scope": "read"})
-    assert r.status_code == 200
-    mine = r.json()["token"]
-    assert mine["owner"] == "viewer1"
-    # A key cannot grant more than its creator may do.
-    r = await client.post("/api/api-tokens", headers=_headers(viewer),
-                          json={"name": "too much", "scope": "upload"})
-    assert r.status_code == 403
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "apitokens.manage"}
+    _, mine = api_tokens.create("mine", "read", printers="*", owner="viewer1")
     r = await client.post("/api/api-tokens", headers=_headers(admin),
                           json={"name": "boss-key", "scope": "read"})
     assert r.status_code == 200

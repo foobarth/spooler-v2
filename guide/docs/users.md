@@ -100,7 +100,7 @@ Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spo
 
 ## API keys
 
-Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. An admin with **Change settings** switches on **Allow API access** first. Everyone sees, rotates and revokes their own keys; an admin with **Manage external API tokens** sees everyone's.
+Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. An admin with **Change settings** switches on **Allow API access** first, and someone with **Manage external API tokens** creates keys. Everyone sees, rotates and revokes their own keys; an admin with **Manage external API tokens** sees everyone's. Changing a password does not revoke existing keys; revoke them under **Settings → API access**.
 
 Give the key a name (the program that will use it) and a scope:
 

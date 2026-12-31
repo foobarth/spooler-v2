@@ -46,6 +46,7 @@
 	const apiOn = $derived(live.enabled('external_api'));
 	const apiRisky = $derived(live.features.external_api?.risky === true);
 	const canManageSettings = $derived(live.perms.includes('settings.manage') || !live.user);
+	const canCreate = $derived(live.perms.includes('apitokens.manage') || !live.user);
 
 	async function load() {
 		const r = await fetch('/api/api-tokens').catch(() => null);
@@ -184,6 +185,7 @@
 		</div>
 	</Card.Root>
 
+	{#if canCreate}
 	<Card.Root>
 		<Card.Header><Card.Title class="text-base">Create a key</Card.Title></Card.Header>
 		<Card.Content>
@@ -203,4 +205,5 @@
 			</form>
 		</Card.Content>
 	</Card.Root>
+	{/if}
 </div>

@@ -27,7 +27,7 @@ Authorization: Bearer spl_xxxxxxxxxxxxxxxx
 ```
 
 **Creating a key.** Settings → **API access** → an admin switches on **Allow API access**, then under
-**Create a key** give it a name (the program that will use it) and a scope. Everyone sees and rotates their own keys; an admin with *Manage external API tokens* sees everyone's:
+**Create a key** give it a name (the program that will use it) and a scope. Creating keys needs *Manage external API tokens*; everyone sees and rotates their own keys, and an admin with that permission sees everyone's. Changing a password does not revoke existing keys:
 
 | Scope | Can |
 |---|---|

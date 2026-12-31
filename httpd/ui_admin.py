@@ -1868,7 +1868,7 @@ async def api_tokens_list(request: Request) -> Response:
              openapi_extra=_request_body(ApiTokenCreateRequest, required=True),
              responses=ERROR_RESPONSES)
 async def api_tokens_create(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "apitokens.manage")
     if err is not None:
         return err
     raw, err = await _read_limited_body(request)
