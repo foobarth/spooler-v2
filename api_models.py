@@ -357,6 +357,7 @@ class QueueJob(BaseModel):
     gcode_filament_type: str | None = None
     print_info: QueuePrintInfo | None = None
     finished_at: str | None = None
+    archived_at: str | None = None
 
 
 class QueueList(BaseModel):
@@ -367,6 +368,16 @@ class QueueList(BaseModel):
 class QueueJobResponse(BaseModel):
     ok: bool
     job: QueueJob
+
+
+class QueueArchiveRequest(BaseModel):
+    ids: list[str]
+    archived: bool = True
+
+
+class QueueArchiveResponse(BaseModel):
+    ok: bool
+    changed: int
 
 
 class PlannedResponse(BaseModel):
