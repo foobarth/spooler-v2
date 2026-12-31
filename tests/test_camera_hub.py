@@ -78,3 +78,87 @@ def test_a_refused_camera_gives_no_picture_and_no_retry_loop():
     t0 = time.monotonic()
     assert camera_hub.hubs.picture("http://127.0.0.1:1/mjpeg", 3) is None
     assert time.monotonic() - t0 < 3
+
+
+def test_camera_url_must_point_at_the_printer_or_an_allowed_host(monkeypatch):
+    validate = camera_hub.validate_camera_url
+    assert validate("http://192.0.2.10:8080/mjpeg", "192.0.2.10") == "http://192.0.2.10:8080/mjpeg"
+    assert validate("192.0.2.10:3031/video", "192.0.2.10") == "http://192.0.2.10:3031/video"
+    assert validate("https://192.0.2.10:8443/cam", "192.0.2.10") == "https://192.0.2.10:8443/cam"
+    for bad in ("http://192.0.2.11/mjpeg", "http://127.0.0.1:9/cam",
+                "http://169.254.169.254/latest/meta-data", "http://user:pass@192.0.2.10/cam",
+                "//192.0.2.10/cam", "file:///etc/passwd", "http://192.0.2.10/cam#frag"):
+        assert validate(bad, "192.0.2.10") is None, bad
+
+    monkeypatch.setenv("CAMERA_ALLOWED_HOSTS", "cam.example.com,.cam.lan,10.0.0.0/24")
+    for good in ("http://cam.example.com/live", "http://porch.cam.lan/live",
+                 "http://10.0.0.42:8080/live"):
+        assert validate(good, "192.0.2.10") == good
+    assert validate("http://other.example.com/live", "192.0.2.10") is None
+
+
+def test_camera_url_accepts_an_address_the_printer_name_resolves_to(monkeypatch):
+    import ipaddress
+    validate = camera_hub.validate_camera_url
+    monkeypatch.setattr(camera_hub, "_host_addresses", lambda host: {
+        "192.0.2.10"} if host == "cc1.lan" else {str(ipaddress.ip_address(host))})
+    assert validate("http://192.0.2.10:8080/mjpeg", "cc1.lan") == "http://192.0.2.10:8080/mjpeg"
+    assert validate("http://192.0.2.11:8080/mjpeg", "cc1.lan") is None
+    assert validate("http://cc1.lan:8080/mjpeg", "cc1.lan") == "http://cc1.lan:8080/mjpeg"
+
+
+def test_core_resolves_the_printer_name_off_the_event_loop(monkeypatch):
+    import threading
+    from printers.base import PrinterConnection
+    seen = []
+
+    def fake_validate(url, ip):
+        seen.append((url, ip, threading.current_thread() is not threading.main_thread()))
+        return url
+
+    monkeypatch.setattr(camera_hub, "validate_camera_url", fake_validate)
+    p = PrinterConnection("p1", "cc1.lan", "Bench")
+
+    async def run():
+        await p._set_camera_url_async("http://192.0.2.10:8080/mjpeg")
+        assert p.camera_url == "http://192.0.2.10:8080/mjpeg"
+
+    import asyncio
+    asyncio.run(run())
+    assert seen == [("http://192.0.2.10:8080/mjpeg", "cc1.lan", True)]
+
+
+def test_core_ignores_a_camera_url_for_another_host(monkeypatch):
+    from printers.base import PrinterConnection
+    p = PrinterConnection("p1", "192.0.2.10", "Bench")
+    p._set_camera_url("http://192.0.2.10:8080/mjpeg")
+    assert p.camera_url == "http://192.0.2.10:8080/mjpeg"
+    p._set_camera_url("http://192.0.2.99:8080/mjpeg")
+    assert p.camera_url is None
+    p._set_camera_url("https://192.0.2.10:8443/mjpeg")
+    assert p.camera_url == "https://192.0.2.10:8443/mjpeg"
+
+
+def test_camera_hub_uses_https_and_never_downgrades(monkeypatch):
+    calls = []
+
+    class Boom:
+        def __init__(self, host, port, timeout):
+            calls.append((host, port))
+
+        def request(self, *a, **k):
+            raise ConnectionRefusedError
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(camera_hub.http.client, "HTTPSConnection", Boom)
+    monkeypatch.setattr(camera_hub.http.client, "HTTPConnection",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("HTTP used for https")))
+    hub = camera_hub._Hub("https://192.0.2.10:8443/mjpeg", camera_hub.CameraHubs())
+    assert hub._pull_once() is False
+    assert calls == [("192.0.2.10", 8443)]
+    calls.clear()
+    hub = camera_hub._Hub("https://192.0.2.10/mjpeg", camera_hub.CameraHubs())
+    assert hub._pull_once() is False
+    assert calls == [("192.0.2.10", 443)]
