@@ -438,6 +438,7 @@ async def test_a_direct_start_is_blocked_before_anything_is_sent(tmp_path, monke
     h = make_host(root)
     await h.load_all()
     monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     printer = _DirectPrinter()
 
     with pytest.raises(checks.PrintStartBlocked, match="Wrong filament loaded"):
@@ -460,6 +461,7 @@ async def test_the_websocket_start_route_returns_the_plugin_reason(tmp_path, mon
     h = make_host(root)
     await h.load_all()
     monkeypatch.setattr(host_mod, "host", h)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     printer = _DirectPrinter()
     state.printers["p1"] = printer
     sent = []

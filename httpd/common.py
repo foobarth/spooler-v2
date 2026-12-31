@@ -19,6 +19,31 @@ WEB_STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 _ws_loop: asyncio.AbstractEventLoop | None = None
 
 
+async def read_limited_body(request, limit: int) -> tuple[bytes | None, str | None]:
+    """Read a request body up to `limit` bytes, streaming (chunked bodies too).
+    Returns (data, None) or (None, "too_large" | "bad_request")."""
+    header = request.headers.get("Content-Length")
+    if header is not None:
+        try:
+            length = int(header)
+        except ValueError:
+            return None, "bad_request"
+        if length < 0:
+            return None, "bad_request"
+        if length > limit:
+            return None, "too_large"
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > limit:
+            return None, "too_large"
+        chunks.append(bytes(chunk))
+    return b"".join(chunks), None
+
+
 def _hostname(value: str) -> str:
     """The host of a URL or a Host header, without scheme, port or case."""
     return (urllib.parse.urlsplit(value if "//" in value else f"//{value}").hostname or "").lower()

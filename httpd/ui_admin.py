@@ -90,7 +90,9 @@ from spoolman import test_spoolman_connection
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 100 * 1024 * 1024  # backup restore upload
+JSON_MAX_BODY = 1024 * 1024   # every other JSON body
+SMALL_JSON_MAX_BODY = 64 * 1024  # personal notifications/destinations
 PLUGIN_OP_TIMEOUT_S = 120.0  # bounded plugin install/upgrade/remove as before
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -177,30 +179,20 @@ def _feature_gate(key: str) -> Response | None:
     return _json({"error": "feature_disabled", "feature": key}, 403)
 
 
-async def _read_limited_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+async def _read_limited_body(request: Request, limit: int | None = None
+                              ) -> tuple[bytes | None, Response | None]:
+    raw, error = await http_common.read_limited_body(
+        request, JSON_MAX_BODY if limit is None else limit)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return raw, None
 
 
-async def _json_body(request: Request) -> tuple[Any, Response | None]:
-    raw, err = await _read_limited_body(request)
+async def _json_body(request: Request, limit: int | None = None
+                     ) -> tuple[Any, Response | None]:
+    raw, err = await _read_limited_body(request, limit=limit)
     if err is not None:
         return None, err
     try:
@@ -209,8 +201,9 @@ async def _json_body(request: Request) -> tuple[Any, Response | None]:
         return None, _json({"error": "Bad request"}, 400)
 
 
-async def _object_body(request: Request) -> tuple[dict | None, Response | None]:
-    body, err = await _json_body(request)
+async def _object_body(request: Request, limit: int | None = None
+                       ) -> tuple[dict | None, Response | None]:
+    body, err = await _json_body(request, limit=limit)
     if err is not None:
         return None, err
     if not isinstance(body, dict):
@@ -219,21 +212,12 @@ async def _object_body(request: Request) -> tuple[dict | None, Response | None]:
 
 
 def _visible_printer_ids_sync(view: _AuthRequest) -> set[str]:
-    if not auth.AUTH_ENABLED:
-        return set(state.printers)
-    user = auth.current_user(view)
-    if not user:
-        return set(state.printers)
-    return users.visible_printer_ids(user, list(state.printers))
+    return auth.user_visible_printer_ids(
+        auth.current_user(view), list(state.printers))
 
 
 def _can_see_printer_sync(view: _AuthRequest, printer_id: str) -> bool:
-    if not auth.AUTH_ENABLED:
-        return True
-    user = auth.current_user(view)
-    if not user:
-        return True
-    return users.can_see_printer(user, printer_id)
+    return auth.user_can_see(auth.current_user(view), printer_id)
 
 
 def _visible_history_printer_ids_sync(view: _AuthRequest) -> set[str] | None:
@@ -241,7 +225,7 @@ def _visible_history_printer_ids_sync(view: _AuthRequest) -> set[str] | None:
         return None
     user = auth.current_user(view)
     if not user:
-        return None
+        return set()
     candidates = persistence.history_printer_ids() | set(state.printers)
     return users.visible_printer_ids(user, candidates)
 
@@ -259,7 +243,7 @@ def _token_printer_scope_sync(view: _AuthRequest):
         return users.ALL_PRINTERS
     user = auth.current_user(view)
     if not user:
-        return users.ALL_PRINTERS
+        return []
     return users.printer_scope_for(user, state.printers)
 
 
@@ -703,8 +687,8 @@ def _push_subscribe_sync(body: dict, owner: str, device: str) -> tuple[int, Any]
     return 200, {"ok": True}
 
 
-def _push_unsubscribe_sync(body: dict) -> None:
-    remove_subscription(body.get("endpoint", ""))
+def _push_unsubscribe_sync(body: dict, owner: str) -> None:
+    remove_subscription(body.get("endpoint", ""), owner=owner)
 
 
 # ── users, roles and API keys ───────────────────────────────────────────────
@@ -1207,14 +1191,8 @@ async def me_device_delete(request: Request, device_id: str) -> Response:
 
     def work() -> tuple[int, Any]:
         user = auth.current_user(view)
-        before = len(push._push_subs)
-        push._push_subs[:] = [
-            x for x in push._push_subs
-            if not (x.get("owner", "") == user
-                    and me.device_id(x.get("endpoint", "")) == device_id)]
-        if len(push._push_subs) == before:
+        if not push.remove_device(user, device_id):
             return 404, {"error": "No such device"}
-        push._save_subs()
         return 200, {"ok": True}
 
     status, data = await asyncio.to_thread(work)
@@ -1389,7 +1367,7 @@ async def my_notifications_post(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    raw, err = await _read_limited_body(request)
+    raw, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     user = auth.current_user(_AuthRequest(request))
@@ -1423,7 +1401,7 @@ async def my_channels_patch(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    raw, err = await _read_limited_body(request)
+    raw, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(
@@ -1472,7 +1450,7 @@ async def my_channel_test(request: Request, channel: str) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    _, err = await _read_limited_body(request)
+    _, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(
@@ -1574,7 +1552,7 @@ async def destination_delete(request: Request, destination_id: str) -> Response:
         return err
     query = _query(request)
     confirm = _first(query, "confirm_borrowers", "0").lower() in ("1", "true", "yes")
-    raw, err = await _read_limited_body(request)
+    raw, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     if raw:
@@ -1635,7 +1613,7 @@ async def my_destination_create(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    body, err = await _json_body(request)
+    body, err = await _json_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(_destination_create_sync, user, body)
@@ -1655,7 +1633,7 @@ async def my_destination_update(request: Request, destination_id: str) -> Respon
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    body, err = await _json_body(request)
+    body, err = await _json_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(
@@ -1735,7 +1713,8 @@ async def push_unsubscribe(request: Request) -> Response:
     if err is not None:
         return err
     assert body is not None
-    await asyncio.to_thread(_push_unsubscribe_sync, body)
+    owner = auth.current_user(_AuthRequest(request))
+    await asyncio.to_thread(_push_unsubscribe_sync, body, owner)
     return _json({"ok": True})
 
 
@@ -2599,7 +2578,7 @@ async def restore_upload(request: Request) -> Response:
         content_length = 0
     if content_length <= 0:
         return _json({"error": "No file uploaded"}, 400)
-    body, err = await _read_limited_body(request)
+    body, err = await _read_limited_body(request, limit=MAX_BODY)
     if err is not None:
         return err
     status, data, restored = await asyncio.to_thread(

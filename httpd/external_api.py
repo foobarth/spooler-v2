@@ -27,6 +27,7 @@ from api_models import (
 import api_tokens
 import auth
 import features
+from httpd import common as http_common
 from httpd import external as http_external
 import job_queue
 import persistence
@@ -79,33 +80,15 @@ def _client(request: Request) -> str:
     return auth.client_ip(peer, request.headers)
 
 
-async def _read_bytes(request: Request, length: int) -> bytes:
-    if length <= 0:
-        return b""
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks)
-
-
 async def _external_body(request: Request) -> tuple[dict | None, Response | None]:
     """The JSON object sent to the external API, or an error response."""
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad Content-Length"}, 400)
-    if length > MAX_EXTERNAL_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_EXTERNAL_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    raw = await _read_bytes(request, length)
+    if error is not None:
+        return None, _json({"error": "Bad Content-Length"}, 400)
     try:
-        body = json.loads(raw if length else b"{}")
+        body = json.loads(raw or b"{}")
     except Exception:
         body = None
     if not isinstance(body, dict):

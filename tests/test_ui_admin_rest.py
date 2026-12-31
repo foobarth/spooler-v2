@@ -396,6 +396,47 @@ async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
         "error": "feature_disabled", "feature": "notify_webpush"}
 
 
+async def test_push_unsubscribe_only_removes_the_callers_own_subscription(client):
+    admin = _admin()
+    kid = _role_user("kid", ["view"])
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "boss", "keys": PUSH_KEYS},
+                          owner="boss")
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "kid", "keys": PUSH_KEYS},
+                          owner="kid")
+    r = await client.post("/api/push-unsubscribe", headers=_headers(kid),
+                          json={"endpoint": PUSH_ENDPOINT + "boss"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert [s["endpoint"].rsplit("/", 1)[1] for s in push._push_subs] == ["boss", "kid"]
+    r = await client.post("/api/push-unsubscribe", headers=_headers(kid),
+                          json={"endpoint": PUSH_ENDPOINT + "kid"})
+    assert r.status_code == 200
+    assert [s["endpoint"].rsplit("/", 1)[1] for s in push._push_subs] == ["boss"]
+    r = await client.post("/api/push-unsubscribe", headers=_headers(admin),
+                          json={"endpoint": PUSH_ENDPOINT + "boss"})
+    assert r.status_code == 200
+    assert push._push_subs == []
+
+
+async def test_push_subscriptions_are_capped_per_owner(client):
+    kid = _role_user("kid", ["view"])
+    for i in range(push.MAX_SUBSCRIPTIONS_PER_OWNER):
+        push.add_subscription({"endpoint": PUSH_ENDPOINT + f"kid{i}", "keys": PUSH_KEYS},
+                              owner="kid")
+    r = await client.post("/api/push-subscribe", headers=_headers(kid),
+                          json={"endpoint": PUSH_ENDPOINT + "extra", "keys": PUSH_KEYS})
+    assert r.status_code == 400
+    assert "At most" in r.json()["error"]
+    assert len(push._push_subs) == push.MAX_SUBSCRIPTIONS_PER_OWNER
+    # Updating an existing device still works at the cap.
+    r = await client.post("/api/push-subscribe", headers=_headers(kid),
+                          json={"endpoint": PUSH_ENDPOINT + "kid0", "keys": PUSH_KEYS})
+    assert r.status_code == 200
+    # Another owner has their own allowance.
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "boss", "keys": PUSH_KEYS},
+                          owner="boss")
+    assert len(push._push_subs) == push.MAX_SUBSCRIPTIONS_PER_OWNER + 1
+
+
 # ── users, roles and API keys ───────────────────────────────────────────────
 
 async def test_users_and_roles_routes_native_models_and_errors(client):
@@ -1185,6 +1226,26 @@ async def test_backup_routes_native_zip_download_list_and_restore(
     monkeypatch.setattr(http_ui_admin, "MAX_BODY", 10)
     r = await client.post("/api/restore", headers=_headers(admin),
                           content=b"x" * 11)
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+async def test_generic_ui_json_limit_is_one_mib_and_covers_chunked_bodies(client):
+    admin = _admin()
+
+    async def big():
+        yield b'{"x":"' + b"a" * (1024 * 1024) + b'"}'
+
+    r = await client.patch("/api/features", headers=_headers(admin), content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+async def test_personal_notification_json_limit_is_64_kib(client):
+    admin = _admin()
+
+    async def big():
+        yield b'{"events":{"x":' + b"a" * (64 * 1024) + b'}}'
+
+    r = await client.post("/api/my-notifications", headers=_headers(admin), content=big())
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
 
 
