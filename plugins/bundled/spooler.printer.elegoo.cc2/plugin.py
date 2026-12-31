@@ -617,6 +617,10 @@ class CC2Driver(PrinterDriver):
         }
 
     async def _publish(self) -> None:
+        # Publish status pushes even before register_response: a print may end
+        # while registration is refused, and swallowing that push would make the
+        # print look cancelled once the printer is seen idle. Notification checks
+        # drop pre-outage hot flags while an outage is long enough instead.
         if self._print_status_seen:
             await self.host.update(self.translate_status())
         else:

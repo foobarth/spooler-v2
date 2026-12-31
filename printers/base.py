@@ -2607,6 +2607,16 @@ class PrinterConnection:
             # flickers away from idle for a moment (preparing, busy) must not repeat the warning.
             ns["nozzle_idle_fired"] = False
 
+        # A status push can arrive before host.connected() after a long outage
+        # (for example while a CC2 registration is still refused). A pre-outage
+        # hot reading is stale after that long offline; clear it here too so the
+        # first cold reading cannot announce a cool-down before _mark_online()
+        # runs. A still-hot reading below arms it again normally.
+        if ((self.offline_since is not None)
+                and time.time() - self.offline_since >= COOLED_STALE_OFFLINE_S):
+            ns["nozzle_hot_seen"] = False
+            ns["bed_hot_seen"] = False
+
         # Nozzle cooled: its own block and threshold. Armed hot while idle,
         # fires exactly once on the crossing below. The flag survives a print
         # that starts while hot — the whole hot stretch ends with one cooled
