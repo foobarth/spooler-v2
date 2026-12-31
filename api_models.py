@@ -174,6 +174,12 @@ class PrinterLimit(BaseModel):
     idle_only: bool | None = None
 
 
+class PrinterSlotMap(BaseModel):
+    t: int
+    canvas_id: int = 0
+    tray_id: int
+
+
 class Printer(BaseModel):
     """Canonical printer state as the UI reads it (0/"" legacy defaults on
     the versionless /api/printers route)."""
@@ -235,6 +241,7 @@ class Printer(BaseModel):
     spool_estimates: dict[str, float] | None = None
     gcode_layers: int | None = None
     gcode_events: list[GcodeEvent] | None = None
+    slot_map: list[PrinterSlotMap] | None = None
     eta: EtaInfo | None = None
     warmup: WarmupInfo | None = None
     planned: PlannedPrint | None = None
@@ -1805,6 +1812,12 @@ class ExternalTray(BaseModel):
     status: str
 
 
+class ExternalSlotMap(BaseModel):
+    t: int
+    canvas_id: int = 0
+    tray_id: int
+
+
 class ExternalPrinter(BaseModel):
     id: str
     name: str
@@ -1816,6 +1829,7 @@ class ExternalPrinter(BaseModel):
     gcode_pauses: list[ExternalGcodePause]
     gcode_layers: int | None = None
     gcode_events: list[ExternalGcodeEvent]
+    slot_map: list[ExternalSlotMap]
     trays: list[ExternalTray]
 
 

@@ -940,6 +940,8 @@ export interface components {
       offline_reason?: string | null;
       /** Offline Since */
       offline_since?: number | null;
+      /** Slot Map */
+      slot_map: components["schemas"]["ExternalSlotMap"][];
       /** State */
       state?: string | null;
       /** Trays */
@@ -1013,6 +1015,18 @@ export interface components {
       stage: string;
       /** Title */
       title: string;
+    };
+    /** ExternalSlotMap */
+    ExternalSlotMap: {
+      /**
+       * Canvas Id
+       * @default 0
+       */
+      canvas_id?: number;
+      /** T */
+      t: number;
+      /** Tray Id */
+      tray_id: number;
     };
     /** ExternalSpool */
     ExternalSpool: {
@@ -2919,6 +2933,8 @@ export interface components {
       progress: number | null;
       /** Server Time */
       server_time: number;
+      /** Slot Map */
+      slot_map?: components["schemas"]["PrinterSlotMap"][] | null;
       spaghetti?: components["schemas"]["SpaghettiStatus"] | null;
       /** Speed Factor */
       speed_factor?: number | null;
@@ -3020,6 +3036,18 @@ export interface components {
     PrinterPrintInfo: {
       /** Printspeedpct */
       PrintSpeedPct?: number | null;
+    };
+    /** PrinterSlotMap */
+    PrinterSlotMap: {
+      /**
+       * Canvas Id
+       * @default 0
+       */
+      canvas_id?: number;
+      /** T */
+      t: number;
+      /** Tray Id */
+      tray_id: number;
     };
     /** PrinterStatus */
     PrinterStatus: {

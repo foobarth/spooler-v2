@@ -509,6 +509,7 @@ class CC2Driver(PrinterDriver):
         # at a time, and its answer serves both the browser and our own check.
         self._file_list_asked: float | None = None
         self._current_filename    = ""
+        self._accepted_slot_map: list[dict] | None = None
         self._extruded_this_print = False  # this print has had a non-zero duration
         self._unanswered          = 0  # requests sent since the printer last answered this client
         self._pending_thumb_fut: asyncio.Future | None = None
@@ -1624,6 +1625,7 @@ class CC2Driver(PrinterDriver):
 
     async def _start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
         self._current_filename = filename
+        self._accepted_slot_map = None
         self.start_error = ""
         opts = print_opts or {}
         leveling = bool(opts.get("leveling"))
@@ -1651,6 +1653,7 @@ class CC2Driver(PrinterDriver):
             slot_map = auto
         if slot_map:
             config["slot_map"] = slot_map
+        self._accepted_slot_map = [dict(x) for x in slot_map] if slot_map else None
         self._forensic_print_decision(filename, opts, requested_slot_map, slot_map, config)
         ok = await self._send(1020, {
             "filename":      filename,
@@ -1658,10 +1661,14 @@ class CC2Driver(PrinterDriver):
             "config":        config,
         })
         if not ok:
+            self._accepted_slot_map = None
             self.start_error = "The printer did not accept the start command."
         self.host.forensic_record("decision", "print_start_result",
                                   {"filename": filename, "sent": bool(ok)})
         return ok
+
+    def accepted_slot_map(self) -> list[dict] | None:
+        return [dict(x) for x in self._accepted_slot_map] if self._accepted_slot_map else None
 
     def _forensic_print_decision(self, filename: str, opts: dict, requested, cleaned,
                                  config: dict) -> None:

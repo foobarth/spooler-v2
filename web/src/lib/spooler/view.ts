@@ -214,7 +214,33 @@ export function badgeText(p: Printer): string {
 	return stateOf(p).label;
 }
 
-type Planned = { kind: GcodeEvent['kind']; layer: number; z?: number | string | null; pct?: number | null; color: string; material: string };
+type Planned = {
+	kind: GcodeEvent['kind']; layer: number; z?: number | string | null; pct?: number | null;
+	color: string; material: string; slot: number | null; spool: string;
+};
+type PlannedTick = { at: number; layer: number; kind: Planned['kind']; color: string; material: string; slot: number | null; spool: string };
+
+/** The Canvas tray the print's saved slot map uses for a file tool, if known. */
+function trayForTool(p: Printer, tool: number): { canvasId: number; trayId: number } | null {
+	const entry = p.slot_map?.find((x) => x.t === tool);
+	return entry && typeof entry.tray_id === 'number'
+		? { canvasId: entry.canvas_id ?? 0, trayId: entry.tray_id }
+		: null;
+}
+
+/** The linked spool (or Canvas tray filament) for a Canvas tray. The link
+ *  table has no canvas id, so a tray id shared by several canvases is ambiguous
+ *  and falls back to the Canvas tray itself. */
+function trayFilament(p: Printer, trayId: number, canvasId: number): { name: string; color: string; material: string } {
+	const sharedTrayId = !!p.canvas?.trays.some((t) => t.id === trayId && (t.canvas_id ?? 0) !== canvasId);
+	const linked = sharedTrayId ? undefined : p.tray_spools?.find((t) => t.tray_id === trayId);
+	const tray = p.canvas?.trays.find((t) => t.id === trayId && (t.canvas_id ?? 0) === canvasId);
+	return {
+		name: linked?.name || (tray ? [tray.brand, tray.name].filter(Boolean).join(' ') : ''),
+		color: hex(linked?.color_hex) || hex(tray?.color) || '',
+		material: linked?.material || tray?.material || ''
+	};
+}
 
 /** What the file plans, as positions on the progress bar, and the next two with their ETA:
  *  pauses and filament changes from one list (#396), so the card lists the nearest ones together.
@@ -224,25 +250,38 @@ type Planned = { kind: GcodeEvent['kind']; layer: number; z?: number | string | 
  *  sends no gcode_events still sends its pauses. */
 export function fileEvents(p: Printer, now = Date.now() / 1000) {
 	const events: Planned[] = Array.isArray(p.gcode_events)
-		? p.gcode_events.map((e) => ({ ...e, color: e.color ?? '', material: e.material ?? '' }))
-		: (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '' }));
+		? p.gcode_events.map((e) => {
+			const tool = typeof e.tool === 'number' ? e.tool : null;
+			const tray = tool != null ? trayForTool(p, tool) : null;
+			const filament = tray != null ? trayFilament(p, tray.trayId, tray.canvasId) : { name: '', color: '', material: '' };
+			return {
+				...e, color: e.color || filament.color, material: e.material || filament.material,
+				slot: tray != null ? tray.trayId + 1 : null, spool: filament.name
+			};
+		})
+		: (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', slot: null, spool: '' }));
 	return timeline(p, events, now);
 }
 
 /** The slicer's pauses alone, as fileEvents() treats them. */
 export function pauses(p: Printer, now = Date.now() / 1000) {
-	const { ticks, next } = timeline(p, (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '' })), now);
+	const { ticks, next } = timeline(p, (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', slot: null, spool: '' })), now);
 	return { ticks: ticks.map(({ at, layer }) => ({ at, layer })), next: next && { layer: next.layer, eta: next.eta, at: next.at, z: next.z } };
 }
 
 function timeline(p: Printer, events: Planned[], now: number) {
 	const total = p.total_layer || Number(p.gcode_layers) || 0;
 	const layer = p.layer ?? 0;
-	const list = events.filter((x) => Number.isInteger(x.layer) && x.layer > 0);
+	const list = events.filter((x) => Number.isInteger(x.layer) && x.layer >= 0);
 	const pos = (x: Planned) => (Number.isFinite(x.pct) ? (x.pct as number) : total ? (x.layer / total) * 100 : null);
 	const ticks = list
-		.map((x) => ({ at: pos(x), layer: x.layer + 1, kind: x.kind, color: x.color, material: x.material }))
-		.filter((t): t is { at: number; layer: number; kind: Planned['kind']; color: string; material: string } => t.at != null && t.at > 0 && t.at < 100);
+		.map((x): PlannedTick | null => {
+			const at = pos(x);
+			return at != null && at >= 0 && at < 100
+				? { at, layer: x.layer + 1, kind: x.kind, color: x.color, material: x.material, slot: x.slot, spool: x.spool }
+				: null;
+		})
+		.filter((t): t is PlannedTick => t !== null);
 	const timed = list.filter((x) => Number.isFinite(x.pct));
 	const progress = p.progress;
 	const byTime = timed.length > 0 && progress != null && Number.isFinite(progress);
@@ -254,7 +293,7 @@ function timeline(p: Printer, events: Planned[], now: number) {
 		? list.filter((x) => x.layer + 1 > layer).sort((a, b) => a.layer - b.layer)
 		: byTime
 			? timed.filter((x) => (x.pct as number) > progress).sort((a, b) => (a.pct as number) - (b.pct as number))
-			: [];
+			: list.slice().sort((a, b) => a.layer - b.layer);
 	const timedEvent = (x: Planned) => {
 		// The file's own figure for a pause (#158); else the time left, shared out
 		// by time position, or else evenly over the layers left. Nothing while
@@ -269,19 +308,51 @@ function timeline(p: Printer, events: Planned[], now: number) {
 		// Past its time mark but not yet reached: due any moment, not "in the past".
 		const eta = raw == null ? null : Math.max(0, raw);
 		// The file's events count layers from 0; the printer and the slicer from 1.
-		return { kind: x.kind, layer: x.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: x.z ?? null, color: x.color, material: x.material };
+		return { kind: x.kind, layer: x.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: x.z ?? null, color: x.color, material: x.material, slot: x.slot, spool: x.spool };
 	};
 	const upcoming = ahead.slice(0, 2).map(timedEvent);
 	return { ticks, next: upcoming[0] ?? null, upcoming };
 }
 
+type EventText = { kind: Planned['kind']; layer: number; material: string; slot?: number | null; spool?: string };
+
+/** The filament a change goes to: the linked spool name when known, plus the
+ *  material only when the name does not already say it. */
+function filamentLabel(name: string, material: string): string {
+	const m = material.trim();
+	if (!name) return m;
+	return m && !name.toLowerCase().includes(m.toLowerCase()) ? `${name} (${m})` : name;
+}
+
+function etaWhen(eta: number | null): string {
+	return eta == null ? '' : eta < 60 ? 'any moment' : `~${duration(eta)}`;
+}
+
+/** The progress-bar mark's tooltip, and the start of the next-event line. */
+export function fileEventTitle(e: EventText): string {
+	if (e.kind === 'pause') return `Pause at layer ${e.layer}`;
+	const slot = e.slot != null ? `Slot ${e.slot}` : '';
+	const name = filamentLabel(e.spool ?? '', e.material);
+	const to = [slot, name].filter(Boolean).join(', ');
+	return to ? `Filament change to ${to} at layer ${e.layer}` : `Filament change at layer ${e.layer}`;
+}
+
 /** The card's line for one of fileEvents()'s upcoming events. */
-export function nextEventText(n: { kind: Planned['kind']; layer: number; eta: number | null; at: string | null; z: number | string | null; color: string; material: string }): string {
-	const what = n.kind === 'pause'
-		? `Pause at layer ${n.layer}`
-		: `${n.material ? `Filament change to ${n.material}` : 'Filament change'} at layer ${n.layer}`;
-	const when = n.eta == null ? '' : n.eta < 60 ? 'any moment' : `~${duration(n.eta)}`;
+export function nextEventText(n: EventText & { eta: number | null; at: string | null; z: number | string | null; color: string }): string {
+	const what = fileEventTitle(n);
+	const when = etaWhen(n.eta);
 	return when ? `${what} (${when})` : what;
+}
+
+/** The short card line for the next event (visible text; nextEventText is the full/sr label). */
+export function shortEventText(e: EventText & { eta: number | null }): string {
+	const when = etaWhen(e.eta);
+	const suffix = when ? ` (${when})` : '';
+	if (e.kind === 'pause') return `Layer ${e.layer}${suffix}`;
+	const slot = e.slot != null ? `Slot ${e.slot}` : '';
+	const name = filamentLabel(e.spool ?? '', e.material);
+	const what = [slot, name].filter(Boolean).join(' · ');
+	return `${what || 'Filament change'} at layer ${e.layer}${suffix}`;
 }
 
 /** Data is stale when the printer has gone quiet while still connected: 30 s

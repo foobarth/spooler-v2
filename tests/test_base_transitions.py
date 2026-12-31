@@ -148,6 +148,31 @@ async def test_print_start_initializes_extrusion_tracking(printer):
 
 
 @pytest.mark.asyncio
+async def test_an_upload_and_start_keeps_the_drivers_slot_map(printer, monkeypatch):
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+
+    async def fake_upload(local_path, remote_name, start_after=False):
+        return True
+    monkeypatch.setattr(printer.driver, "upload_file", fake_upload)
+    monkeypatch.setattr(printer.driver, "accepted_slot_map", lambda: slot_map)
+    assert await printer.upload_file("/tmp/a.gcode", "a.gcode", start_after=True) is True
+    assert printer._pending_slot_map == slot_map
+
+
+@pytest.mark.asyncio
+async def test_a_started_print_keeps_its_slot_map_until_it_ends(printer):
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
+    printer._pending_slot_map = slot_map
+    _set_status(printer, 2, TotalExtrusion=0, Filename="a.gcode")
+    await printer._check_print_transition()
+    assert printer.to_dict()["slot_map"] == slot_map
+
+    _set_status(printer, 9, TotalExtrusion=100, Filename="a.gcode")
+    await printer._check_print_transition()
+    assert printer.to_dict()["slot_map"] is None and printer._pending_slot_map is None
+
+
+@pytest.mark.asyncio
 async def test_complete_to_printing_resets_snapshot_regression(printer):
     """Regression test for the ACTIVE-set bug: complete (9) directly to
     printing (2), with no idle poll observed in between, must still reset

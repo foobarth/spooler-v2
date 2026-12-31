@@ -429,6 +429,20 @@ def test_printers_carry_the_slicers_pauses(history, monkeypatch, cc1_plugin):
     assert item["gcode_layers"] == 40
 
 
+def test_printers_carry_the_slot_map_used_for_the_running_print(history, monkeypatch, cc1_plugin):
+    enable()
+    from printaccount import PrintAccounting
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
+    monkeypatch.setattr(state, "printers", {"pid1": p})
+    key, _ = api_tokens.create("x", "read")
+    assert jcall("GET", "/api/external/v1/printers", key)[1]["items"][0]["slot_map"] == []
+
+    p._acct = PrintAccounting(slot_map=[{"t": 1, "canvas_id": 0, "tray_id": 2}])
+    item = jcall("GET", "/api/external/v1/printers", key)[1]["items"][0]
+    assert item["slot_map"] == [{"t": 1, "canvas_id": 0, "tray_id": 2}]
+
+
 def test_printers_have_no_pauses_without_slicer_metadata(history, monkeypatch, cc1_plugin):
     enable()
     from printers import make_printer

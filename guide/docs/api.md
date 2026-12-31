@@ -229,8 +229,10 @@ are empty/`null` when Spooler never saw the file (a slicer-direct print). `gcode
 file plans, in print order, with a `kind`: a `pause` has the same `layer`, `z` and `pct` as in `gcode_pauses`; a
 `filament_change` also has `tool` (the slicer's 0-based filament number, the `n` of its `T<n>`), `color` (`#RRGGBB`) and `material`, both `""`
 when the file doesn't say. Two events can share a layer; the list keeps the file's order. More kinds can be added
-later, so skip a `kind` you don't know. It is empty when Spooler never saw the file. `trays` lists the
-Spoolman spools linked to the printer's Canvas slots (empty for printers without slots or links).
+later, so skip a `kind` you don't know. It is empty when Spooler never saw the file. `slot_map` is the tool to
+Canvas tray mapping the print was started with (each entry has `t`, `canvas_id` and `tray_id`; trays are 0-based, so
+the screen shows slot `tray_id + 1`); it is empty when Spooler did not start the print or the printer has no slots.
+`trays` lists the Spoolman spools linked to the printer's Canvas slots (empty for printers without slots or links).
 
 ```json
 {
@@ -242,6 +244,7 @@ Spoolman spools linked to the printer's Canvas slots (empty for printers without
       {"kind": "filament_change", "layer": 12, "z": "2.6", "pct": 20.5, "tool": 1, "color": "#C12E1F", "material": "PLA"},
       {"kind": "pause", "layer": 26, "z": "5.2", "pct": 29.0}
     ],
+    "slot_map": [{"t": 1, "canvas_id": 0, "tray_id": 2}],
     "trays": [{
       "tray_id": 0, "spool_id": 12, "name": "Elegoo PETG Pro", "material": "PETG", "vendor": "Elegoo",
       "color_hex": "#FF0000", "remaining_g": 412.0, "total_g": 1000.0, "remaining_pct": 41,

@@ -167,6 +167,23 @@ describe('the printer card', () => {
 		expect(s).not.toContain('layer 110');
 	});
 
+	it('names the real slot and linked spool on the next filament change, including a first-layer change', () => {
+		const events = [{ kind: 'filament_change' as const, layer: 0, pct: 20, tool: 1, color: '#000000', material: 'PLA' }];
+		const spools = [{ tray_id: 2, name: 'Elegoo PLA Black', vendor: 'Elegoo', material: 'PLA', color_hex: '#000000' }];
+		const s = text({
+			layer: 0, total_layer: 8, progress: 5, time_remaining: 1000,
+			gcode_events: events,
+			slot_map: [{ t: 1, canvas_id: 0, tray_id: 2 }],
+			tray_spools: spools
+		});
+		expect(s).toContain('Slot 3 · Elegoo PLA Black at layer 1');
+		expect(s).toContain('Filament change to Slot 3, Elegoo PLA Black at layer 1');
+		// Without the saved mapping (direct print, printer without slots): material and colour only.
+		const direct = text({ layer: 0, total_layer: 8, progress: 5, time_remaining: 1000, gcode_events: events, tray_spools: spools });
+		expect(direct).toContain('PLA at layer 1');
+		expect(direct).not.toContain('Slot ');
+	});
+
 	it('shows status fact labels on wide cards and keeps them for screen readers on narrow cards', () => {
 		const body = render(PrinterCard, {
 			props: {

@@ -130,7 +130,9 @@ value says whether it is known. Reporting and control are separate names:
 - `progress`, `time_elapsed` and `tray_slots` always exist and stay numeric
   (`0` when there is nothing to report yet). `phase` and `firmware_version`
   are `null` rather than `""`; `gcode_pauses` and `gcode_events` are `[]`
-  when Spooler saw the file with none and `null` when it never saw the file.
+  when Spooler saw the file with none and `null` when it never saw the file;
+  `slot_map` is the tool -> Canvas tray mapping the running print was started
+  with, or `null` when no mapping is known.
 
 This null rule is the canonical state (WebSocket `printer_update`, plugin
 `core.printers` and `core.prints`). The old versionless `GET /api/printers`
@@ -213,7 +215,10 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
   `host.make_upload_temp_path(prefix, suffix)`. Optional lifecycle hooks
   `reset_per_print_extrusion()` and `forget_stale_temperatures()` let a
   driver clear its own per-print or pre-outage state when the core resets
-  accounting or drops stale readings.
+  accounting or drops stale readings. A driver whose protocol uses Canvas
+  slot maps overrides `accepted_slot_map()` to return the `[{"t", "canvas_id",
+  "tray_id"}]` mapping its last accepted start actually sent (or `None`); the
+  core keeps it with the running print and shows it on the card.
 - Optional network discovery: a factory with `discovery = true` declares
   `@classmethod async def discover(cls, known_ips)` and returns a list of
   `{"ip": "...", "name": "...", "id": "..."}` devices (`name` and `id` are
