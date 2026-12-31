@@ -448,6 +448,32 @@ async def _handle_snapshot(request: Request, entry_id: str) -> Response:
     })
 
 
+_THUMBNAIL_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+def _valid_thumbnail_name(name: str) -> bool:
+    return (bool(name) and len(name) <= 255
+            and "/" not in name and "\\" not in name and ".." not in name
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in name))
+
+
+def _thumbnail_content_type(ct: str | None, data: bytes) -> str:
+    value = (ct or "").split(";", 1)[0].strip().lower()
+    if value == "image/jpg":
+        value = "image/jpeg"
+    if value in _THUMBNAIL_TYPES:
+        return value
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "application/octet-stream"
+
+
 async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
     err = _check_auth(request)
     if err is not None:
@@ -462,6 +488,8 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
         return _json({"error": "Bad request"}, 400)
     printer_id = urllib.parse.unquote(parts[0])
     bare_name = urllib.parse.unquote(parts[1])
+    if not _valid_thumbnail_name(bare_name):
+        return _json({"error": "Bad request"}, 400)
     if not await _can_see_printer(request, printer_id):
         return _json({"error": "Printer not found"}, 404)
     p = state.printers.get(printer_id)
@@ -476,9 +504,11 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
         return _json({"error": "Thumbnail unavailable"}, 404)
     data, ct = result
     return Response(status_code=200, content=data, headers={
-        "Content-Type": ct,
+        "Content-Type": _thumbnail_content_type(ct, data),
         "Content-Length": str(len(data)),
-        "Cache-Control": "max-age=300",
+        "Cache-Control": "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
     })
 
 

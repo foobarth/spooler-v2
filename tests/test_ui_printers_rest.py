@@ -489,7 +489,8 @@ async def test_thumbnail_fetches_through_the_driver_and_sets_headers(client, two
     r = await client.get("/api/thumbnail/p1/x%20y.png", headers={"Cookie": admin})
     assert r.status_code == 200 and r.content == b"png-bytes"
     assert r.headers["content-type"] == "image/png"
-    assert r.headers["cache-control"] == "max-age=300"
+    assert r.headers["cache-control"] == "private, max-age=300"
+    assert r.headers["x-content-type-options"] == "nosniff"
     assert seen == ["x y.png"]
 
 
@@ -518,6 +519,31 @@ async def test_thumbnail_gates_auth_feature_visibility_and_path(client, two_prin
     p1.thumbnail_error = OSError("connection refused")
     r = await client.get("/api/thumbnail/p1/x.png", headers={"Cookie": admin})
     assert r.status_code == 404 and r.json() == {"error": "Thumbnail unavailable"}
+
+
+async def test_thumbnail_refuses_traversal_names_and_sanitizes_content_type(
+        client, two_printers):
+    p1, _ = two_printers
+    admin = _admin()
+    for bad in ("..%2Fsecret.png", "x%5Cy.png", "a%00b.png"):
+        r = await client.get(f"/api/thumbnail/p1/{bad}", headers={"Cookie": admin})
+        assert r.status_code == 400, bad
+        assert r.json() == {"error": "Bad request"}
+    assert not http_ui_printers._valid_thumbnail_name("..")
+    assert not http_ui_printers._valid_thumbnail_name("a\nb.png")
+
+    for ctype, body, expected in (
+            ("text/html", b"<html>", "application/octet-stream"),
+            ("image/svg+xml", b"<svg/>", "application/octet-stream"),
+            ("text/plain", b"\xff\xd8\xff\xe0jpeg", "image/jpeg"),
+            ("application/octet-stream", b"\x89PNG\r\n\x1a\nrest", "image/png"),
+            ("image/png; charset=binary", b"png-bytes", "image/png")):
+        p1.thumbnail_result = (body, ctype)
+        r = await client.get("/api/thumbnail/p1/x.png", headers={"Cookie": admin})
+        assert r.status_code == 200
+        assert r.headers["content-type"] == expected, ctype
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["cache-control"] == "private, max-age=300"
 
 
 # ── proxies ─────────────────────────────────────────────────────────────────

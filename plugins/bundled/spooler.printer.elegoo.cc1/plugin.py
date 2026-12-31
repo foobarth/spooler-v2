@@ -561,12 +561,17 @@ class CC1Driver(PrinterDriver):
 
     async def fetch_thumbnail_data(self, filename: str) -> tuple[bytes, str] | None:
         """The CC1 web UI serves /thumbnail/<name> on port 80."""
+        if (not isinstance(filename, str) or not filename or len(filename) > 255
+                or "/" in filename or "\\" in filename or ".." in filename
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in filename)):
+            log.warning("[thumb] ignoring an invalid thumbnail name")
+            return None
         loop = asyncio.get_running_loop()
 
         def _fetch():
             conn = None
             try:
-                path = f"/thumbnail/{urllib.parse.quote(filename)}"
+                path = f"/thumbnail/{urllib.parse.quote(filename, safe='')}"
                 conn = http.client.HTTPConnection(self.ip, 80, timeout=5)
                 conn.request("GET", path, headers={})
                 resp = conn.getresponse()

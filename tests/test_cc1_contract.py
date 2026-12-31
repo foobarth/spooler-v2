@@ -374,3 +374,7 @@ async def test_cc1_fetches_the_web_thumbnail(cc1_plugin, monkeypatch):
     p = connected_cc1(cc1_plugin)
     assert await p.fetch_thumbnail_data("x y.png") == (b"png-bytes", "image/png")
     assert seen == [("connect", "192.0.2.10", 80), ("request", "GET", "/thumbnail/x%20y.png")]
+    seen.clear()
+    for bad in ("../other.png", "dir/x.png", "dir\\x.png", "a\x00b.png", ""):
+        assert await p.fetch_thumbnail_data(bad) is None
+    assert seen == []
