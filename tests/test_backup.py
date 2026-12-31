@@ -1024,6 +1024,18 @@ def test_a_backup_without_plugin_secrets_leaves_the_key_out_but_keeps_the_data()
         assert "s3cret-value" not in zf.read("plugin-data/example/secrets.json").decode()
 
 
+def test_plugin_driver_storage_is_not_in_a_backup():
+    driver_dir = persistence.DATA_DIR / "plugin-data/example/drivers/cc2"
+    driver_dir.mkdir(parents=True, exist_ok=True)
+    (driver_dir / "p1.json").write_text(json.dumps({"serial": "SN123"}))
+    zip_path = persistence.DATA_DIR / "b.zip"
+    manifest = backup.create_backup_zip(zip_path, include_secrets=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert not any(name.startswith("plugin-data/example/drivers/") for name in names)
+    with zipfile.ZipFile(zip_path) as zf:
+        assert not any("p1.json" in name for name in zf.namelist())
+
+
 def test_restore_brings_plugin_data_and_decrypts_with_the_restored_key():
     data = _plugin_data_secret()
     data.set_secret("token", "s3cret-value")

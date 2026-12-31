@@ -158,21 +158,23 @@ def test_cc2_translation_keeps_unknown_as_null_and_reported_zero_as_zero(cc2_plu
 
 
 @pytest.mark.asyncio
-async def test_cc2_discovered_serial_is_stored_in_driver_storage(cc2_plugin):
+async def test_cc2_discovered_serial_is_stored_in_driver_storage(cc2_plugin, caplog):
     p = make_printer("cc2", "p1", "192.0.2.10", "Bench")
     p.connected = True
     p.driver._mqtt_client_id = "cli1"
     p.driver._mqtt_request_id = "req1"
     p.driver._mqtt_serial = None
     p.driver._mqtt_registered = False
-    await p.driver._handle_mqtt_message(_Msg(
-        "elegoo/SN777/api_status", {"result": {"machine_status": {"status": 1}}}))
+    with caplog.at_level("INFO"):
+        await p.driver._handle_mqtt_message(_Msg(
+            "elegoo/SN777/api_status", {"result": {"machine_status": {"status": 1}}}))
     assert p.driver._mqtt_serial == "SN777"
     assert p.driver.host.storage.get("serial") == "SN777"
+    assert "SN777" not in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_cc2_connect_uses_serial_from_driver_storage(cc2_plugin, monkeypatch):
+async def test_cc2_connect_uses_serial_from_driver_storage(cc2_plugin, monkeypatch, caplog):
     cc2_mod = plugin_module(cc2_plugin)
     seen = {"subscribe": [], "publish": []}
 
@@ -202,9 +204,11 @@ async def test_cc2_connect_uses_serial_from_driver_storage(cc2_plugin, monkeypat
     monkeypatch.setattr(cc2_mod.aiomqtt, "Client", _Client)
     p = make_printer("cc2", "p1", "192.0.2.10", "Bench")
     p.driver.host.storage.set("serial", "SNCACHED")
-    await p.connect()
+    with caplog.at_level("INFO"):
+        await p.connect()
     assert "elegoo/SNCACHED/api_status" in seen["subscribe"]
     assert "elegoo/SNCACHED/api_register" in seen["publish"]
+    assert "SNCACHED" not in caplog.text
 
 
 @pytest.mark.asyncio
