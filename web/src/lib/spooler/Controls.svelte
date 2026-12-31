@@ -4,13 +4,14 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import type { Snippet } from 'svelte';
-	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis, FolderOpen, Gauge } from '@lucide/svelte';
+	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis, FolderOpen, Gauge, Settings } from '@lucide/svelte';
 	import { live } from './live.svelte';
+	import { ask } from './confirm.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
 	import { pluginIcon } from './plugin-icons';
 	import type { UIComponent, UIItem } from './plugin-ui';
 	import type { Printer } from './models';
-	import { SPEED_MODES, effectiveSpeed, isActive, isPaused, isPrinting, powerButtonHint, speed } from './view';
+	import { SPEED_MODES, autoOffCanArm, effectiveSpeed, isActive, isPaused, isPrinting, isStale, nozzlePowerRisk, powerButtonHint, speed } from './view';
 
 	type CardAction = { item: UIItem; data: Extract<UIComponent, { component: 'button' }>['data'] };
 
@@ -57,15 +58,97 @@
 		live.enabled('webhook_buttons') ? live.buttons.filter((b) => (b.kind ?? 'webhook') !== 'power' && b.placement === p.id) : []
 	);
 	// The power button stays usable while the printer is offline: switching it on is the point.
-	// It is muted during a print: Stop is the explicit action, not cutting the plug.
+	// A built-in vendor knows its switch state; a custom webhook has no readable state/auto-off.
 	const power = $derived(live.enabled('webhook_buttons') ? live.buttons.find((b) => b.kind === 'power' && b.placement === p.id) : undefined);
 	const powerState = $derived(power ? (live.buttonStates[power.id] ?? 'unknown') : 'unknown');
 	const autoOff = $derived(power ? live.autoOffStates[power.id] : undefined);
 	const autoOffEnabled = $derived(!!power?.auto_off);
-	const powerLocked = $derived(isActive(p));
-	const powerHint = $derived(
-		powerButtonHint(powerState, autoOff, autoOffEnabled, power?.auto_off_delay_min, powerLocked, power?.auto_off_mode === 'quiet_hours')
+	const vendorPower = $derived(!!power && (power.vendor ?? 'custom') !== 'custom');
+	const quietHoursOnly = $derived(power?.auto_off_mode === 'quiet_hours');
+	const busy = $derived(isActive(p));
+	const autoOffAvailable = $derived(!!power && vendorPower && autoOffCanArm(power.auto_off, power.auto_off_mode, live.quietHours?.open));
+	const powerMenu = $derived<'busy' | 'pending' | 'state' | null>(autoOff ? 'pending' : busy ? (autoOffAvailable ? 'busy' : null) : vendorPower && powerState === 'unknown' ? 'state' : null);
+	const powerDisabled = $derived(busy && !powerMenu);
+	const powerHint = $derived.by(() => {
+		const base = powerButtonHint(powerState, autoOff, autoOffEnabled, power?.auto_off_delay_min, powerDisabled, quietHoursOnly);
+		if (powerMenu === 'busy') return `${base} · press for auto-off options`;
+		if (powerMenu === 'state') return `${base} · press to choose`;
+		if (powerDisabled && autoOffEnabled && vendorPower && quietHoursOnly) return `${base} · auto-off runs only if this print ends inside quiet hours`;
+		return base;
+	});
+	const powerClass = $derived(
+		`relative size-9 shrink-0 rounded-sm ${powerState === 'on' ? 'bg-success/15' : ''} ${autoOff ? 'animate-pulse bg-warning/15' : ''} ${powerDisabled ? 'cursor-not-allowed opacity-50' : ''}`
 	);
+	const nozzleThreshold = $derived(live.nozzleCooledThreshold || 50);
+	const nozzleRisk = $derived(nozzlePowerRisk(p.nozzle_temp, p.connected, isStale(p, live.serverNow()), nozzleThreshold));
+
+	function sendPower(on: boolean) {
+		if (power) live.setPower(power.id, p.id, on);
+	}
+	async function requestPowerOn() {
+		if (!power) return;
+		if (power.confirm && !(await ask({ title: `Turn on ${p.name}?`, description: 'This switches the smart plug on.', action: 'Turn on' }))) return;
+		sendPower(true);
+	}
+	async function requestPowerOff(custom = false, forceConfirm = false) {
+		if (!power) return;
+		if (custom) {
+			if (nozzleRisk === 'hot') {
+				if (!(await ask({
+					title: `Power off ${p.name} while the nozzle is hot?`,
+					description: `The nozzle is still at ${Math.round(p.nozzle_temp ?? 0)} °C (safe threshold ${Math.round(nozzleThreshold)} °C). Switching the plug off stops the hotend fan; a hot nozzle can heat-creep and clog the hotend. Let the controlled cooldown finish before switching off. This confirmation combines the nozzle warning with Ask before sending.`,
+					action: 'Power off anyway', cancel: 'Wait for cooling', destructive: true
+				}))) return;
+				sendPower(false);
+				return;
+			}
+			if (power.confirm && !(await ask({ title: `Run “${power.label || 'Power'}”?`, description: `This sends the configured request for ${p.name}.`, action: 'Run' }))) return;
+			sendPower(false);
+			return;
+		}
+		if (nozzleRisk === 'hot') {
+			if (!(await ask({
+				title: `Power off ${p.name} while the nozzle is hot?`,
+				description: `The nozzle is still at ${Math.round(p.nozzle_temp ?? 0)} °C (safe threshold ${Math.round(nozzleThreshold)} °C). Switching the plug off stops the hotend fan; a hot nozzle can heat-creep and clog the hotend. Let the controlled cooldown finish before switching off.`,
+				action: 'Power off anyway', cancel: 'Wait for cooling', destructive: true
+			}))) return;
+			sendPower(false);
+			return;
+		}
+		if (nozzleRisk === 'unknown') {
+			if (!(await ask({
+				title: `Power off ${p.name} without a temperature reading?`,
+				description: 'Spooler cannot read the nozzle temperature right now, so it cannot confirm the nozzle is cool. Switching the plug off stops the hotend fan; a hot nozzle can heat-creep and clog the hotend. Let the controlled cooldown finish before switching off.',
+				action: 'Power off anyway', cancel: 'Wait for cooling', destructive: true
+			}))) return;
+			sendPower(false);
+			return;
+		}
+		if ((power.confirm || forceConfirm) && !(await ask({
+			title: `Turn off ${p.name}?`,
+			description: `This switches the smart plug off. The nozzle is at ${Math.round(p.nozzle_temp ?? 0)} °C, below the ${Math.round(nozzleThreshold)} °C cooldown threshold.`,
+			action: 'Turn off', destructive: true
+		}))) return;
+		sendPower(false);
+	}
+	function onPowerClick() {
+		if (!power || powerDisabled) return;
+		if (!vendorPower) {
+			void requestPowerOff(true);
+			return;
+		}
+		if (powerState === 'off') void requestPowerOn();
+		else void requestPowerOff(false);
+	}
+	async function askGeneralOff() {
+		if (!power) return;
+		if (!(await ask({
+			title: `Turn off auto-off for “${power.label || 'Power'}”?`,
+			description: 'Auto-off will not run after future prints until you turn it back on under Settings → Buttons. Turning it off also cancels any pending switch-off.',
+			action: 'Turn off auto-off'
+		}))) return;
+		live.setAutoOff(power.id, false);
+	}
 	// bits-ui's Action button doesn't close the dialog by itself.
 	let confirmStop = $state(false);
 	const standard = 'shrink-0 rounded-sm';
@@ -80,22 +163,67 @@
 	</Button>
 {/snippet}
 
+{#snippet powerFace()}
+	<Power class="size-4 {powerState === 'on' ? 'text-success' : powerState === 'off' ? 'text-muted-foreground' : ''}" />
+	{#if autoOffEnabled || autoOff}<Timer aria-hidden="true" class="absolute -right-1.5 -top-1.5 size-3.5 rounded-full p-0.5 {autoOff ? 'bg-warning text-background' : 'bg-muted text-muted-foreground'}" />{/if}
+{/snippet}
+
 <!-- Power at the far left, light and advanced control at the far right; what the print needs sits next to it. -->
 <div class="control-row flex items-center px-4 py-3">
 	{#if power}
-		<Button
-			variant="ghost"
-			size="icon"
-			class="relative size-9 shrink-0 rounded-sm {powerState === 'on' ? 'bg-success/15' : ''} {autoOff ? 'animate-pulse bg-warning/15' : ''} {powerLocked ? 'cursor-not-allowed opacity-50' : ''}"
-			aria-disabled={powerLocked}
-			aria-label="{power.label || 'Power'}: {powerHint}"
-			aria-pressed={powerState === 'on' ? true : powerState === 'off' ? false : 'mixed'}
-			title="{power.label || 'Power'}: {powerHint}"
-			onclick={() => { if (!powerLocked) live.runButton(power.id, p.id); }}
-		>
-			<Power class="size-4 {powerState === 'on' ? 'text-success' : powerState === 'off' ? 'text-muted-foreground' : ''}" />
-			{#if autoOffEnabled || autoOff}<Timer aria-hidden="true" class="absolute -right-1.5 -top-1.5 size-3.5 rounded-full p-0.5 {autoOff ? 'bg-warning text-background' : 'bg-muted text-muted-foreground'}" />{/if}
-		</Button>
+		{#if powerMenu}
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<Button {...props} variant="ghost" size="icon" class={powerClass} aria-label="{power.label || 'Power'}: {powerHint}" aria-pressed={powerState === 'on' ? true : powerState === 'off' ? false : 'mixed'} title="{power.label || 'Power'}: {powerHint}">
+							{@render powerFace()}
+						</Button>
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Content align="start" class="w-72">
+					<DropdownMenu.Label class="text-muted-foreground px-2 py-1.5 text-xs font-semibold">{p.name} · {powerMenu === 'busy' ? 'Printing' : powerMenu === 'pending' ? 'Automatic switch-off pending' : 'Switch state unknown'}</DropdownMenu.Label>
+					{#if powerMenu === 'busy'}
+						<DropdownMenu.Item onSelect={() => power && live.skipAutoOff(power.id, p.id)}>
+							<Timer class="text-muted-foreground size-4" aria-hidden="true" />
+							<span class="flex min-w-0 flex-col"><span>Skip auto-off after this print</span><span class="text-muted-foreground text-2xs">Keep the plug on when this print ends; auto-off stays on for later prints</span></span>
+						</DropdownMenu.Item>
+					{:else if powerMenu === 'pending'}
+						<DropdownMenu.Item onSelect={() => power && live.send({ action: 'cancel_auto_off', button_id: power.id })}>
+							<Timer class="text-muted-foreground size-4" aria-hidden="true" />
+							<span class="flex min-w-0 flex-col"><span>Cancel automatic switch-off</span><span class="text-muted-foreground text-2xs">Keep the printer on; auto-off stays on for later prints</span></span>
+						</DropdownMenu.Item>
+					{:else}
+						<DropdownMenu.Item onSelect={() => void requestPowerOn()}>
+							<Power class="text-muted-foreground size-4" aria-hidden="true" />
+							<span class="flex min-w-0 flex-col"><span>Turn on</span><span class="text-muted-foreground text-2xs">Switch the plug on explicitly</span></span>
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={() => void requestPowerOff(false, true)}>
+							<Power class="text-danger size-4" aria-hidden="true" />
+							<span class="flex min-w-0 flex-col"><span>Turn off</span><span class="text-muted-foreground text-2xs">Switch the plug off (asks first)</span></span>
+						</DropdownMenu.Item>
+					{/if}
+					{#if powerMenu !== 'state' && live.perms.includes('settings.manage')}
+						<DropdownMenu.Item onSelect={() => void askGeneralOff()}>
+							<Settings class="text-muted-foreground size-4" aria-hidden="true" />
+							<span class="flex min-w-0 flex-col"><span>Turn off auto-off in general</span><span class="text-muted-foreground text-2xs">Change this button in Settings → Buttons</span></span>
+						</DropdownMenu.Item>
+					{/if}
+				</DropdownMenu.Content>
+			</DropdownMenu.Root>
+		{:else}
+			<Button
+				variant="ghost"
+				size="icon"
+				class={powerClass}
+				aria-disabled={powerDisabled}
+				aria-label="{power.label || 'Power'}: {powerHint}"
+				aria-pressed={powerState === 'on' ? true : powerState === 'off' ? false : 'mixed'}
+				title="{power.label || 'Power'}: {powerHint}"
+				onclick={onPowerClick}
+			>
+				{@render powerFace()}
+			</Button>
+		{/if}
 	{/if}
 
 	{#if printing}

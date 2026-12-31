@@ -11,10 +11,12 @@ import os
 import urllib.parse
 import uuid
 
+import control
 import plugins.checks as plugin_checks
 import power
 import printer_actions
 from power import vendors
+import quiet_hours
 import state
 import buttons
 import features
@@ -76,6 +78,9 @@ ACTION_PERMISSIONS = {
     "test_power_button": "settings.manage",
     "convert_button": "settings.manage",
     "cancel_auto_off": "buttons.trigger",
+    "set_power": "buttons.trigger",
+    "skip_auto_off": "buttons.trigger",
+    "set_auto_off": "settings.manage",
 }
 DEFAULT_ACTION_PERMISSION = "printer.control"
 from persistence import save_printers
@@ -289,7 +294,10 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                          "auto_off_state": power.state_for(b["id"]),
                          "auto_off_mode": b.get("auto_off_mode") or "always"}
             listing.append(entry)
-        await ws.send(json.dumps({"type": "buttons", "buttons": listing}))
+        threshold = await loop.run_in_executor(None, power.threshold)
+        await ws.send(json.dumps({"type": "buttons", "buttons": listing,
+                                  "nozzle_cooled_threshold": threshold,
+                                  "quiet_hours": quiet_hours.summary()}))
         return
 
     if action == "save_button":
@@ -426,6 +434,87 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         # clients without settings.manage, and webhook URLs can carry tokens.
         await state.broadcast_to_browsers({"type": "buttons_changed"})
         state.publish("buttons_changed", data={"button_id": removed})
+        return
+
+    if action == "set_power":
+        b = buttons.get_button(msg.get("button_id") or "")
+        if not b:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        if b.get("kind") != "power":
+            await ws.send(json.dumps({"type": "error", "message": "Not a power button"}))
+            return
+        on = msg.get("on")
+        if not isinstance(on, bool):
+            await ws.send(json.dumps({"type": "error", "message": "Bad request"}))
+            return
+        pid = printer_id or b.get("placement")
+        printer = state.printers.get(pid)
+        if not printer or not _ws_can_see(ws, printer.id):
+            await ws.send(json.dumps({"type": "error", "message": "Printer not found"}))
+            return
+        if b.get("placement") != printer.id:
+            await ws.send(json.dumps({"type": "error", "message": "This button is not for this printer"}))
+            return
+        state.publish("button_pressed", printer_id=printer.id, data={"button_id": b["id"]})
+        res = await loop.run_in_executor(None, buttons.set_power, b, printer, on, _ws_user(ws))
+        await ws.send(json.dumps({"type": "button_result", "button_id": b["id"],
+                                  "label": b.get("label"), **res}))
+        if res.get("state") is not None:
+            await state.broadcast_to_browsers({"type": "button_state",
+                                               "button_id": b["id"],
+                                               "state": res["state"]})
+        return
+
+    if action == "skip_auto_off":
+        b = buttons.get_button(msg.get("button_id") or "")
+        if not b:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        if b.get("kind") != "power" or not b.get("auto_off"):
+            await ws.send(json.dumps({"type": "error", "message": "Auto-off is not enabled for this button"}))
+            return
+        pid = printer_id or b.get("placement")
+        printer = state.printers.get(pid)
+        if not printer or not _ws_can_see(ws, printer.id):
+            await ws.send(json.dumps({"type": "error", "message": "Printer not found"}))
+            return
+        if b.get("placement") != printer.id:
+            await ws.send(json.dumps({"type": "error", "message": "This button is not for this printer"}))
+            return
+        if control.display_state(printer) not in control.BUSY_STATES:
+            await ws.send(json.dumps({"type": "error", "message": "No print is running on this printer"}))
+            return
+        await loop.run_in_executor(None, power.skip_for_print, printer.id, b["id"])
+        await ws.send(json.dumps({"type": "info",
+                                  "message": "Auto-off will be skipped after this print"}))
+        return
+
+    if action == "set_auto_off":
+        b = buttons.get_button(msg.get("button_id") or "")
+        placement = b.get("placement") if b else None
+        if not b or (placement is not None and not _ws_can_see(ws, placement)):
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        enabled = msg.get("auto_off")
+        if not isinstance(enabled, bool):
+            await ws.send(json.dumps({"type": "error", "message": "Bad request"}))
+            return
+        try:
+            updated = await loop.run_in_executor(None, buttons.set_auto_off, b["id"], enabled)
+        except ValueError as e:
+            await ws.send(json.dumps({"type": "error", "message": str(e)}))
+            return
+        if updated is None:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        state.publish("buttons_changed", data={"button_id": b["id"]})
+        await state.broadcast_to_browsers({"type": "buttons_changed"})
+        await ws.send(json.dumps({
+            "type": "info",
+            "message": "Auto-off turned on for later prints" if enabled
+                       else "Auto-off turned off for later prints",
+        }))
         return
 
     # run_button — a button has exactly one placement: the menu (fired without
@@ -649,7 +738,8 @@ async def handle_browser_message(ws, raw: str) -> None:
 
     if action in ("list_buttons", "save_button", "delete_button", "run_button",
                   "detect_power_vendor", "list_power_targets", "test_power_button",
-                  "convert_button", "cancel_auto_off"):
+                  "convert_button", "cancel_auto_off",
+                  "set_power", "skip_auto_off", "set_auto_off"):
         await _handle_button_action(ws, action, msg, printer_id, loop)
         return
 

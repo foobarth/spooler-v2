@@ -70,6 +70,8 @@ class Live {
 	clockOffset = $state(0);
 	// Active forensics capture sessions (for the pill on the printer cards); only maintenance users see them.
 	forensicsActive = $state<{ id: string; printer_id: string | null }[]>([]);
+	// The shared "nozzle cooled down" threshold, sent with the button list.
+	nozzleCooledThreshold = $state(50);
 	now = $state(Date.now() / 1000);
 	// A light press shows the new state at once. The printer confirms a moment later.
 	lightPending = $state<Record<string, { on: boolean; until: number }>>({});
@@ -237,6 +239,13 @@ class Live {
 				break;
 			case 'buttons': {
 				this.buttons = (msg.buttons as SpoolerButton[]) ?? [];
+				if (typeof msg.nozzle_cooled_threshold === 'number') this.nozzleCooledThreshold = msg.nozzle_cooled_threshold;
+				const qh = msg.quiet_hours as Partial<QuietHoursSummary> | null | undefined;
+				if (qh && typeof qh === 'object' && typeof qh.enabled === 'boolean' && typeof qh.open === 'boolean'
+					&& typeof qh.queue === 'boolean' && typeof qh.start === 'string'
+					&& typeof qh.end === 'string' && typeof qh.timezone === 'string') {
+					this.quietHours = qh as QuietHoursSummary;
+				}
 				this.buttonStates = {};
 				this.autoOffStates = {};
 				for (const b of this.buttons) {
@@ -265,11 +274,16 @@ class Live {
 			case 'power_test':
 				for (const fn of this.powerListeners) fn(msg as unknown as PowerMessage);
 				break;
-			case 'button_result':
+			case 'button_result': {
 				if (msg.state) this.buttonStates[msg.button_id as string] = msg.state as string;
-				if (msg.ok) toast(`${msg.label}: sent (HTTP ${msg.status})`);
-				else toast.error(`${msg.label}: ${msg.error || 'failed'}`);
+				const label = String(msg.label || 'Button');
+				if (msg.ok) {
+					if (msg.state === 'on') toast(`${label}: turned on`);
+					else if (msg.state === 'off') toast(`${label}: turned off`);
+					else toast(`${label}: sent (HTTP ${msg.status})`);
+				} else toast.error(`${label}: ${msg.error || 'failed'}`);
 				break;
+			}
 			case 'button_state': {
 				// Another browser pressed it, or the auto-off announces a pending switch-off.
 				const id = msg.button_id as string;
@@ -341,6 +355,18 @@ class Live {
 
 	setSpeed(printerId: string, speed: number) {
 		this.send({ action: 'set_speed', printer_id: printerId, speed });
+	}
+
+	setPower(id: string, printerId: string | null, on: boolean) {
+		this.send({ action: 'set_power', button_id: id, printer_id: printerId, on });
+	}
+
+	skipAutoOff(id: string, printerId: string | null) {
+		this.send({ action: 'skip_auto_off', button_id: id, printer_id: printerId });
+	}
+
+	setAutoOff(id: string, autoOff: boolean) {
+		this.send({ action: 'set_auto_off', button_id: id, auto_off: autoOff });
 	}
 
 	// A press on a pulsating power button cancels the pending switch-off. It does

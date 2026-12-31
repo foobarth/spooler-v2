@@ -247,32 +247,38 @@ def state_from_changed(data, entity_id: str | None = None) -> str | None:
     return None
 
 
-def _act(vendor: str, base_url, target: str, creds: Credentials, *, toggle: bool) -> dict:
+def _act(vendor: str, base_url, target: str, creds: Credentials, *, action: str) -> dict:
     """Run the vendor's action; return {"state": "on"/"off"/None, "status"}."""
     base = clean_base_url(base_url)
     if vendor == "home_assistant":
-        service = "toggle" if toggle else "turn_off"
+        service = {"toggle": "toggle", "on": "turn_on", "off": "turn_off"}[action]
         status, data = _request(base, f"/api/services/switch/{service}", creds,
                                 token=creds.token, method="POST",
                                 body={"entity_id": str(target)})
         if not _ok(status):
             _raise_for(status, vendor)
-        return {"state": state_from_changed(data, str(target)), "status": status}
+        state = state_from_changed(data, str(target))
+        if action != "toggle" and state is None:
+            state = action
+        return {"state": state, "status": status}
 
     if vendor in ("shelly_gen1", "shelly_gen2"):
         index = _channel_index(target)
         if index is None:
             raise VendorError("That Shelly channel is not a number.")
         if vendor == "shelly_gen2":
-            path = (f"/rpc/Switch.Toggle?id={index}" if toggle
-                    else f"/rpc/Switch.Set?id={index}&on=false")
+            if action == "toggle":
+                path = f"/rpc/Switch.Toggle?id={index}"
+            else:
+                on = "true" if action == "on" else "false"
+                path = f"/rpc/Switch.Set?id={index}&on={on}"
         else:
-            path = f"/relay/{index}?turn={'toggle' if toggle else 'off'}"
+            path = f"/relay/{index}?turn={action}"
         status, data = _request(base, path, creds, auth=True)
         if not _ok(status):
             _raise_for(status, vendor)
-        if not toggle:
-            return {"state": "off", "status": status}
+        if action != "toggle":
+            return {"state": action, "status": status}
         if vendor == "shelly_gen2":
             # Switch.Toggle answers {"was_on": bool} — the new state is its inverse.
             was_on = data.get("was_on") if isinstance(data, dict) else None
@@ -286,14 +292,20 @@ def _act(vendor: str, base_url, target: str, creds: Credentials, *, toggle: bool
 
 def toggle(vendor: str, base_url, target: str,
            creds: Credentials | None = None) -> dict:
-    """Flip the switch (a manual press); returns {"state", "status"}."""
-    return _act(vendor, base_url, target, creds or Credentials(), toggle=True)
+    """Flip the switch (a legacy/manual press); returns {"state", "status"}."""
+    return _act(vendor, base_url, target, creds or Credentials(), action="toggle")
+
+
+def turn_on(vendor: str, base_url, target: str,
+            creds: Credentials | None = None) -> dict:
+    """Switch it on deterministically (idempotent)."""
+    return _act(vendor, base_url, target, creds or Credentials(), action="on")
 
 
 def turn_off(vendor: str, base_url, target: str,
              creds: Credentials | None = None) -> dict:
     """Switch it off deterministically (idempotent) — what auto-off uses."""
-    return _act(vendor, base_url, target, creds or Credentials(), toggle=False)
+    return _act(vendor, base_url, target, creds or Credentials(), action="off")
 
 
 def _channel_index(target) -> int | None:

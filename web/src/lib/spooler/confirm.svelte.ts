@@ -1,7 +1,7 @@
 // One confirmation dialog for the whole page (ConfirmHost.svelte shows it).
 // Use it instead of window.confirm: `if (await ask({ ... })) doIt()`.
 
-type Ask = { title: string; description?: string; action?: string; destructive?: boolean };
+type Ask = { title: string; description?: string; action?: string; cancel?: string; destructive?: boolean };
 
 class Confirm {
 	current = $state<(Ask & { resolve: (ok: boolean) => void }) | null>(null);

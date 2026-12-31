@@ -207,6 +207,30 @@ def test_turn_off_shelly_gen2_sets_the_channel_off(vendor):
     assert vendor.calls[0]["path"] == "/rpc/Switch.Set?id=0&on=false"
 
 
+def test_turn_on_home_assistant_uses_the_deterministic_service(vendor):
+    vendor.routes["/api/services/switch/turn_on"] = (200, [
+        {"entity_id": "switch.plug", "state": "on", "attributes": {}}])
+    res = vendors.turn_on("home_assistant", vendor.base, "switch.plug",
+                          vendors.Credentials(token="tok"))
+    assert res["state"] == "on"
+    assert vendor.calls[0]["path"] == "/api/services/switch/turn_on"
+    assert json.loads(vendor.calls[0]["body"]) == {"entity_id": "switch.plug"}
+
+
+def test_turn_on_shelly_gen2_sets_the_channel_on(vendor):
+    vendor.routes["/rpc/Switch.Set"] = (200, {"was_on": False})
+    res = vendors.turn_on("shelly_gen2", vendor.base, "0", vendors.Credentials())
+    assert res["state"] == "on"
+    assert vendor.calls[0]["path"] == "/rpc/Switch.Set?id=0&on=true"
+
+
+def test_turn_on_shelly_gen1_uses_the_relay_on(vendor):
+    vendor.routes["/relay/0"] = (200, {"ison": True})
+    res = vendors.turn_on("shelly_gen1", vendor.base, "0", vendors.Credentials())
+    assert res["state"] == "on"
+    assert vendor.calls[0]["path"] == "/relay/0?turn=on"
+
+
 def test_toggle_shelly_gen1_uses_the_relay_toggle(vendor):
     vendor.routes["/relay/0"] = (200, {"ison": True})
     res = vendors.toggle("shelly_gen1", vendor.base, "0", vendors.Credentials())

@@ -63,6 +63,30 @@ export function effectiveSpeed(p: Printer): number | null {
 
 export const isActive = (p: Printer) => ['printing', 'preparing', 'pausing', 'paused', 'stopping'].includes(p.state);
 
+/** What a power-off means for the nozzle: hot, unknown (offline/stale/missing),
+ *  or safely cool. Missing or stale readings are never assumed cool. */
+export function nozzlePowerRisk(
+	temp: number | null | undefined,
+	connected: boolean,
+	stale: boolean,
+	threshold = 50
+): 'hot' | 'unknown' | 'cool' {
+	if (!connected || stale || temp == null || !Number.isFinite(temp)) return 'unknown';
+	return temp > threshold ? 'hot' : 'cool';
+}
+
+/** Whether auto-off can still arm after this print: always, or quiet-hours
+ *  mode only while the window is open. Unknown/closed quiet hours do not promise it. */
+export function autoOffCanArm(
+	enabled: boolean | undefined,
+	mode: string | undefined,
+	quietHoursOpen: boolean | null | undefined
+): boolean {
+	if (!enabled) return false;
+	if ((mode || 'always') === 'always') return true;
+	return quietHoursOpen === true;
+}
+
 /** What the power button's tooltip says: switch state, auto-off, or why it is disabled. */
 export function powerButtonHint(
 	state: string,

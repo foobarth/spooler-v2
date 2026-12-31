@@ -133,6 +133,55 @@ async def test_a_second_end_event_does_not_reset_the_machine():
     assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
 
 
+async def test_skip_after_this_print_prevents_arming_once():
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    await _end()
+    assert power.pending() == {}
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+
+
+async def test_a_spooler_cancelled_print_consumes_its_skip():
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    await power._on_print_end({"printer_id": PID, "event": "print_cancelled",
+                                "data": {"initiated_by": "spooler"}})
+    assert not power.has_skip(PID, b["id"])
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+
+
+async def test_changing_another_button_leaves_this_printers_auto_off_pending():
+    b = _button()
+    other = buttons.add_button("Other", "http://127.0.0.1:1/hook", kind="power",
+                               vendor="home_assistant", base_url="http://127.0.0.1:1",
+                               target="switch.other", placement="p2", auto_off=True,
+                               auto_off_delay_min=5)
+    await _end()
+    assert (PID, b["id"]) in power.pending()
+    await power._on_buttons_changed({"data": {"button_id": other["id"]}})
+    assert (PID, b["id"]) in power.pending()
+
+
+async def test_a_corrupt_skip_file_is_logged_and_ignored(caplog):
+    power.SKIPS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    power.SKIPS_FILE.write_text("{not json")
+    with caplog.at_level("WARNING"):
+        b = _button()
+        await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+    assert any("auto-off skips" in r.getMessage() for r in caplog.records)
+
+
+async def test_skip_after_this_print_survives_a_power_reset():
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    power.reset()                     # a Spooler restart: reload from disk
+    await _end()
+    assert power.pending() == {}
+
+
 # ── Cooling, the delay, and the switch-off ───────────────────────────────────
 
 async def test_a_cool_nozzle_starts_the_delay_after_the_settle(monkeypatch):

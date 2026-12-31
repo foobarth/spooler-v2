@@ -997,6 +997,53 @@ test('closing a button card keeps unsaved edits', async ({ page }) => {
 	expect(faults).toEqual([]);
 });
 
+test('a custom power button warns about a hot nozzle before sending', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/buttons');
+	await page.getByRole('button', { name: 'Add button' }).click();
+	const adding = page.locator('[data-slot="card"]').filter({ hasText: 'New button' });
+	await adding.getByPlaceholder('Power printer').fill('Hot power');
+	await adding.locator('select').nth(0).selectOption('power');
+	await adding.getByPlaceholder('https://home.example/api/webhook/…').fill('http://127.0.0.1:8090/api/health');
+	await adding.locator('select').nth(2).selectOption('GET');
+	await adding.locator('select').nth(3).selectOption('mock-cc1');
+	await adding.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.locator('[data-slot="card"]').filter({ hasText: 'Hot power' })).toBeVisible();
+	try {
+		const show = await dress(page, 'mock-cc1');
+		await page.goto('/');
+		const now = Math.floor(Date.now() / 1000);
+		await show({
+			state: 'idle',
+			connected: true,
+			filename: '',
+			nozzle_temp: 112,
+			last_seen: now,
+			server_time: now
+		});
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+		const power = card.getByRole('button', { name: /^Hot power:/ });
+		await expect(power).toBeVisible();
+		await power.click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog.getByRole('heading', { name: 'Power off Mock CC1 while the nozzle is hot?' })).toBeVisible();
+		await expect(dialog).toContainText('112 °C');
+		await expect(dialog).toContainText('50 °C');
+		await dialog.getByRole('button', { name: 'Wait for cooling' }).click();
+		await expect(dialog).toHaveCount(0);
+
+		await power.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Power off anyway' }).click();
+		await expect(page.getByText('Hot power: turned off')).toBeVisible();
+	} finally {
+		await page.goto('/settings/buttons');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Hot power' });
+		await card.locator('button[aria-expanded]').click();
+		await card.getByRole('button', { name: 'Delete' }).click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	}
+});
+
 // The service worker is blocked so page.route can answer /api/me.
 test.describe('the Me page on a phone', () => {
 	test.use({ serviceWorkers: 'block', viewport: { width: 360, height: 800 } });

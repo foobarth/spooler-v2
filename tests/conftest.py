@@ -19,6 +19,7 @@ import forensics
 import gcode
 import uploads
 import job_queue
+import power
 import control
 import diagnostics
 import persistence
@@ -86,6 +87,7 @@ def isolated_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(uploads, "UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(job_queue, "QUEUE_DIR", tmp_path / "queue")
     monkeypatch.setattr(job_queue, "QUEUE_FILE", tmp_path / "queue" / "queue.json")
+    monkeypatch.setattr(power, "SKIPS_FILE", tmp_path / "power_skips.json")
     # Shared in-memory runtime state: tray links/spools and the Spoolman
     # snapshot would otherwise leak between tests (and the index cache too).
     # Printers are reset in place: a fake printer left in state.printers by an
