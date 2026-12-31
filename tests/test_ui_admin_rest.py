@@ -1188,6 +1188,16 @@ async def test_backup_routes_native_zip_download_list_and_restore(
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
 
 
+async def test_generic_ui_json_limit_is_one_mib_and_covers_chunked_bodies(client):
+    admin = _admin()
+
+    async def big():
+        yield b'{"x":"' + b"a" * (http_ui_admin.JSON_MAX_BODY) + b'"}'
+
+    r = await client.patch("/api/features", headers=_headers(admin), content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
 async def test_backup_temp_zip_is_cleaned_up_after_stream(client, monkeypatch):
     admin = _admin()
     data = b"PK\x05\x06" + b"\x00" * 18

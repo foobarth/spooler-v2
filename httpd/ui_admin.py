@@ -90,7 +90,8 @@ from spoolman import test_spoolman_connection
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 100 * 1024 * 1024  # backup restore upload
+JSON_MAX_BODY = 1024 * 1024   # every other JSON body
 PLUGIN_OP_TIMEOUT_S = 120.0  # bounded plugin install/upgrade/remove as before
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -177,26 +178,15 @@ def _feature_gate(key: str) -> Response | None:
     return _json({"error": "feature_disabled", "feature": key}, 403)
 
 
-async def _read_limited_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+async def _read_limited_body(request: Request, limit: int | None = None
+                              ) -> tuple[bytes | None, Response | None]:
+    raw, error = await http_common.read_limited_body(
+        request, JSON_MAX_BODY if limit is None else limit)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Bad request"}, 400)
+    return raw, None
 
 
 async def _json_body(request: Request) -> tuple[Any, Response | None]:
@@ -2599,7 +2589,7 @@ async def restore_upload(request: Request) -> Response:
         content_length = 0
     if content_length <= 0:
         return _json({"error": "No file uploaded"}, 400)
-    body, err = await _read_limited_body(request)
+    body, err = await _read_limited_body(request, limit=MAX_BODY)
     if err is not None:
         return err
     status, data, restored = await asyncio.to_thread(
