@@ -1067,6 +1067,67 @@ def test_restore_rejects_malformed_plugin_channel_json():
         backup.restore_from_zip(zip_path)
 
 
+def test_backup_without_secrets_redacts_button_credentials():
+    _write("buttons.json", [{
+        "id": "b1", "label": "Power", "kind": "power", "vendor": "home_assistant",
+        "placement": "p1", "base_url": "http://192.0.2.10:8123", "target": "switch.plug",
+        "token": "ha-secret-token", "url": None, "body": None,
+        "username": None, "password": None, "auto_off": True,
+    }, {
+        "id": "b2", "label": "Hook", "kind": "webhook", "vendor": "custom",
+        "placement": None, "url": "https://example.org/hook?token=url-secret",
+        "body": "{\"key\": \"body-secret\"}", "token": "bearer-secret",
+        "username": None, "password": None,
+    }, {
+        "id": "b3", "label": "Plug", "kind": "power", "vendor": "shelly",
+        "placement": "p1", "base_url": "http://192.0.2.11", "target": "0",
+        "token": None, "url": None, "body": None,
+        "username": "admin-secret", "password": "pw-secret",
+    }])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=False)
+    with zipfile.ZipFile(zip_path) as zf:
+        data = json.loads(zf.read("buttons.json"))
+    assert data[0]["label"] == "Power" and data[0]["target"] == "switch.plug"
+    assert data[0]["token"] == "" and data[0]["base_url"] == "http://192.0.2.10:8123"
+    assert data[1]["label"] == "Hook"
+    assert data[1]["url"] == "" and data[1]["body"] == "" and data[1]["token"] == ""
+    assert data[2]["label"] == "Plug" and data[2]["base_url"] == "http://192.0.2.11"
+    assert data[2]["username"] == "" and data[2]["password"] == ""
+    raw = zip_path.read_bytes()
+    for secret in (b"ha-secret-token", b"url-secret", b"body-secret", b"bearer-secret",
+                   b"admin-secret", b"pw-secret"):
+        assert secret not in raw
+
+    full = persistence.DATA_DIR / "full.zip"
+    backup.create_backup_zip(full, include_secrets=True)
+    with zipfile.ZipFile(full) as zf:
+        kept = json.loads(zf.read("buttons.json"))
+    assert kept[0]["token"] == "ha-secret-token" and kept[1]["token"] == "bearer-secret"
+    assert kept[2]["username"] == "admin-secret" and kept[2]["password"] == "pw-secret"
+
+
+@pytest.mark.parametrize("name", ["printers.json", "buttons.json", "notification_channels.json"])
+def test_backup_without_secrets_refuses_malformed_secret_files(name):
+    _write(name, "{not json secret-marker")
+    zip_path = persistence.DATA_DIR / "b.zip"
+    with pytest.raises(RuntimeError, match=rf"{name} is not valid JSON"):
+        backup.create_backup_zip(zip_path, include_secrets=False)
+    assert not zip_path.exists()
+    # Asking for secrets keeps the file as it is (still valid for restore).
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    with zipfile.ZipFile(zip_path) as zf:
+        assert zf.read(name) == b"{not json secret-marker"
+
+
+def test_backup_without_secrets_refuses_unexpected_secret_file_shape():
+    _write("buttons.json", json.dumps("secret-marker-as-json-string"))
+    zip_path = persistence.DATA_DIR / "b.zip"
+    with pytest.raises(RuntimeError, match=r"buttons\.json has an unexpected format"):
+        backup.create_backup_zip(zip_path, include_secrets=False)
+    assert not zip_path.exists()
+
+
 def test_backup_without_secrets_redacts_legacy_user_and_integration_secrets():
     legacy = {
         "alice": {

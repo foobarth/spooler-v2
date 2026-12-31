@@ -25,7 +25,7 @@ Under **Download backup**, choose what to include, then press **Download**:
 
 | Option | Default | What it does |
 |---|---|---|
-| **Include secrets** | Off | Printer access codes. Without them, enter the codes again after restoring. |
+| **Include secrets** | Off | Printer access codes, webhook and power-button URLs, bodies and credentials. Without them, enter those again after restoring. |
 | **Include plugin secrets** | On | The key that unlocks plugin secrets, so a restore on the same machine just works. Without it, every plugin secret must be entered again. |
 | **Include files** | Off | The queue's g-code files and previews, files sent with print requests, and pictures of finished prints. Can make the backup large. |
 

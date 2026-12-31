@@ -221,6 +221,8 @@ _INTEGRATION_SECRET_FIELDS = (
 _SECRET_FIELDS = {
     "printers.json": ("access_code",),
     "integrations.json": _INTEGRATION_SECRET_FIELDS,
+    # Webhook URLs and bodies can embed tokens; vendor credentials are secrets.
+    "buttons.json": ("url", "body", "token", "username", "password"),
 }
 
 MANIFEST_NAME = "manifest.json"
@@ -235,7 +237,10 @@ def _sha256(data: bytes) -> str:
 def _redact(filename: str, raw: bytes) -> bytes:
     try:
         data = json.loads(raw)
-    except Exception:
+    except Exception as e:
+        if filename in _SECRET_FIELDS or filename == "notification_channels.json":
+            raise RuntimeError(
+                f"Cannot create a backup without secrets: {filename} is not valid JSON") from e
         return raw
     if filename == "notification_channels.json":
         def _blank_secrets(value) -> None:
@@ -254,6 +259,9 @@ def _redact(filename: str, raw: bytes) -> bytes:
     fields = _SECRET_FIELDS.get(filename)
     if not fields:
         return raw
+    if not isinstance(data, (list, dict)):
+        raise RuntimeError(
+            f"Cannot create a backup without secrets: {filename} has an unexpected format")
     if isinstance(data, list):
         for entry in data:
             if isinstance(entry, dict):
