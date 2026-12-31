@@ -1814,3 +1814,12 @@ def test_migration_respects_existing_catalog_overrides_while_preserving_settings
     webhook_data = data_mod.ChannelData(
         "spooler.notify.webhook", h.channel_manifest("spooler.notify.webhook").channel)
     assert webhook_data.shared_effective()["url"] == "https://example.org/hook"
+
+
+def test_legacy_notification_channels_file_is_tightened_to_owner_only():
+    from plugins import channel_migration
+    legacy = persistence.DATA_DIR / "notification_channels.json"
+    legacy.write_text(json.dumps({"alice": {"ntfy": {"enabled": True, "values": {"ntfy.topic": "t"}}}}))
+    legacy.chmod(0o644)
+    channel_migration._legacy_users()
+    assert legacy.stat().st_mode & 0o777 == 0o600
