@@ -15,6 +15,7 @@ from httpd import external_api as http_external_api
 from httpd import ui_printers as http_ui_printers
 import state
 from httpd import transport
+import users
 from features import Feature, FeatureError
 
 
@@ -215,17 +216,25 @@ def test_the_spoolman_proxy_needs_login(path, status, monkeypatch):
 def test_the_spoolman_proxy_still_works_when_signed_in(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
-    monkeypatch.setattr(auth, "_auth_ok", lambda h: True)
+    users.ensure_initialised()
+    try:
+        users.create_user("boss", "secret12", "admin")
+    except ValueError:
+        pass
+    token = auth._create_session("boss")
     proxied = []
 
     async def fake(method, path, body=None):
         proxied.append((method, path))
         return await _fake_proxy(method, path, body)
     monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", fake)
-    _call("GET", "/api/v1/spool")
-    got, _ = _call("GET", "/spoolman/")
-    assert got == 302
-    assert proxied == [("GET", "/api/v1/spool"), ("GET", "/")]
+    try:
+        _call_as("GET", "/api/v1/spool", token)
+        got, _ = _call_as("GET", "/spoolman/", token)
+        assert got == 302
+        assert proxied == [("GET", "/api/v1/spool"), ("GET", "/")]
+    finally:
+        auth._sessions.clear()
 
 
 def test_posting_to_spoolman_needs_the_proxy_switched_on(monkeypatch):

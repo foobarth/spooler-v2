@@ -22,6 +22,7 @@ from auth import (AUTH_ENABLED, _parse_sid, _session_user, _validate_session,
                   permissions_for_user, unauthorized_close_reason, user_can_see,
                   user_has_permission)
 from httpd.common import origin_allowed
+import users
 
 
 def _ws_user(ws) -> str:
@@ -29,15 +30,21 @@ def _ws_user(ws) -> str:
 
 
 def _ws_can_see(ws, printer_id: str) -> bool:
+    if not AUTH_ENABLED:
+        return True
     return user_can_see(_ws_user(ws), printer_id)
 
 
 def _ws_has(ws, perm: str) -> bool:
+    if not AUTH_ENABLED:
+        return True
     return user_has_permission(_ws_user(ws), perm)
 
 
 def _ws_permissions(ws) -> set[str]:
     """The permission keys this browser client holds (all when login is off)."""
+    if not AUTH_ENABLED:
+        return set(users.PERMISSION_KEYS)
     return permissions_for_user(_ws_user(ws))
 
 
