@@ -45,6 +45,8 @@
 	const origin = typeof location !== 'undefined' ? location.origin : '';
 	const apiOn = $derived(live.enabled('external_api'));
 	const apiRisky = $derived(live.features.external_api?.risky === true);
+	const canManageSettings = $derived(live.perms.includes('settings.manage') || !live.user);
+	const canCreate = $derived(live.perms.includes('apitokens.manage') || !live.user);
 
 	async function load() {
 		const r = await fetch('/api/api-tokens').catch(() => null);
@@ -128,7 +130,11 @@
 				</div>
 				<div class="text-muted-foreground text-xs">Lets another program read your print history, pictures and statistics, and change reference numbers. Address: <code class="text-foreground">{origin}/api/external/v1/</code> · see <a class="underline" href="https://spooler-v2.github.io/guide/api/" target="_blank" rel="noopener">the API guide</a></div>
 			</div>
-			<Switch checked={apiOn} aria-label="Allow API access" onCheckedChange={setApi} />
+			{#if canManageSettings}
+				<Switch checked={apiOn} aria-label="Allow API access" onCheckedChange={setApi} />
+			{:else}
+				<span class="text-muted-foreground text-xs">{apiOn ? 'On' : 'Off'}</span>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 
@@ -179,6 +185,7 @@
 		</div>
 	</Card.Root>
 
+	{#if canCreate}
 	<Card.Root>
 		<Card.Header><Card.Title class="text-base">Create a key</Card.Title></Card.Header>
 		<Card.Content>
@@ -198,4 +205,5 @@
 			</form>
 		</Card.Content>
 	</Card.Root>
+	{/if}
 </div>

@@ -30,6 +30,7 @@ from typing import Any
 import threading
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 import config
@@ -41,6 +42,25 @@ from persistence import DATA_DIR, current_version
 log = logging.getLogger(__name__)
 
 BACKUP_DIR = DATA_DIR / "backups"
+
+
+def _ensure_private_dir(path: Path) -> None:
+    if path.is_symlink():
+        raise RestoreError(f"Refusing to restore through a symlink: {path.name}")
+    missing = []
+    current = path
+    while not current.exists():
+        if current.is_symlink():
+            raise RestoreError(f"Refusing to restore through a symlink: {current.name}")
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    if current.is_symlink():
+        raise RestoreError(f"Refusing to restore through a symlink: {current.name}")
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(directory, 0o700)
 
 
 def ensure_backup_dir() -> None:
@@ -137,6 +157,10 @@ def _optional_match(name: str) -> bool:
     return any(p.fullmatch(name) for p, _ in OPTIONAL_FILES)
 
 
+def _regular_file(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
 def _optional_present() -> list:
     """The optional files there are now, as names relative to DATA_DIR."""
     found = []
@@ -145,7 +169,7 @@ def _optional_present() -> list:
         if not base.is_dir():
             continue
         for path in sorted(base.rglob("*")):
-            if path.is_file():
+            if _regular_file(path):
                 name = path.relative_to(DATA_DIR).as_posix()
                 if _optional_match(name):
                     found.append(name)
@@ -226,6 +250,10 @@ _SECRET_FIELDS = {
 }
 
 MANIFEST_NAME = "manifest.json"
+
+# Restore safety caps: a backup can be large, but not an unbounded zip bomb.
+MAX_MEMBERS = 20_000
+MAX_TOTAL_UNCOMPRESSED = 20 * 1024 * 1024 * 1024
 
 _backup_lock = threading.RLock()
 
@@ -337,6 +365,18 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
     }
     tmp_fd, tmp_name = tempfile.mkstemp(dir=dest_path.parent, prefix=".backup.", suffix=".zip.tmp")
     os.close(tmp_fd)
+    members = 0
+    total_bytes = 0
+
+    def count_member(size: int) -> None:
+        nonlocal members, total_bytes
+        members += 1
+        total_bytes += max(0, int(size))
+        if members > MAX_MEMBERS:
+            raise RuntimeError(f"Backup would have too many files (limit {MAX_MEMBERS}).")
+        if total_bytes > MAX_TOTAL_UNCOMPRESSED:
+            raise RuntimeError("Backup would be too large to create safely.")
+
     try:
         with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zf:
             for name in BACKUP_FILES:
@@ -350,15 +390,17 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
                         raw = snapshot.read_bytes()
                     finally:
                         shutil.rmtree(snapshot.parent, ignore_errors=True)
+                    count_member(len(raw))
                     zf.writestr(name, raw)
                     manifest["files"].append({"name": name, "sha256": _sha256(raw)})
                     continue
                 path = DATA_DIR / name
-                if not path.exists():
+                if not path.exists() or not _regular_file(path):
                     continue
                 raw = path.read_bytes()
                 if not include_secrets and name != PLUGIN_INSTANCE_KEY:
                     raw = _redact(name, raw)
+                count_member(len(raw))
                 zf.writestr(name, raw)
                 manifest["files"].append({"name": name, "sha256": _sha256(raw)})
             plugin_names = _plugin_data_present()
@@ -379,6 +421,7 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
                 if plugin_id in over_cap and name.split("/")[2:3] == [PLUGIN_FILES_DIR]:
                     continue
                 path = DATA_DIR / name
+                count_member(path.stat().st_size)
                 h = hashlib.sha256()
                 with open(path, "rb") as src, zf.open(name, "w", force_zip64=True) as dst:
                     for chunk in iter(lambda: src.read(1 << 20), b""):
@@ -388,6 +431,9 @@ def _create_backup_zip(dest_path: Path, include_secrets: bool, include_files: bo
             if include_files:
                 for name in _optional_present():
                     path = DATA_DIR / name
+                    if not _regular_file(path):
+                        continue
+                    count_member(path.stat().st_size)
                     h = hashlib.sha256()
                     with open(path, "rb") as src, zf.open(name, "w", force_zip64=True) as dst:
                         for chunk in iter(lambda: src.read(1 << 20), b""):
@@ -417,88 +463,114 @@ def _parse_version(v: str) -> tuple:
         return (0,)
 
 
-def validate_backup_zip(zip_path: Path) -> dict:
-    """Validate a backup zip without writing anything. Returns the manifest
-    dict on success, raises RestoreError with a human-readable reason otherwise.
-    """
+def _validate_backup_zip(zf: zipfile.ZipFile) -> dict:
+    """Validate an open backup zip; returns the manifest dict."""
+    infos = zf.infolist()
+    if len(infos) > MAX_MEMBERS:
+        raise RestoreError("Backup has too many files to restore.")
+    total = sum(info.file_size for info in infos)
+    if total > MAX_TOTAL_UNCOMPRESSED:
+        raise RestoreError("Backup is too large to restore.")
+    names = set(zf.namelist())
+    if MANIFEST_NAME not in names:
+        raise RestoreError("Missing manifest.json -- not a Spooler backup.")
     try:
-        zf = zipfile.ZipFile(zip_path, "r")
-    except zipfile.BadZipFile:
-        raise RestoreError("Not a valid zip file.")
+        raw_manifest = zf.read(MANIFEST_NAME)
+    except (zipfile.BadZipFile, zlib.error, OSError) as e:
+        raise RestoreError("manifest.json could not be read from the backup.") from e
+    try:
+        manifest = json.loads(raw_manifest)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise RestoreError("manifest.json is not valid JSON.") from e
+    if not isinstance(manifest, dict):
+        raise RestoreError("manifest.json must be a JSON object.")
 
-    with zf:
-        names = set(zf.namelist())
-        if MANIFEST_NAME not in names:
-            raise RestoreError("Missing manifest.json -- not a Spooler backup.")
+    backup_version = manifest.get("spooler_version", "")
+    if (not isinstance(backup_version, str)
+            or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*(?:[-+][A-Za-z0-9.-]+)?|unknown",
+                                backup_version)):
+        raise RestoreError("manifest.json has an invalid spooler_version.")
+    if _parse_version(backup_version) > _parse_version(current_version()):
+        raise RestoreError(
+            f"This backup is from a newer Spooler version ({backup_version}) "
+            f"than is currently running ({current_version()}). Update Spooler first."
+        )
+
+    declared = manifest.get("files")
+    if not isinstance(declared, list):
+        raise RestoreError("manifest.json is missing its file list.")
+    if len(declared) > MAX_MEMBERS:
+        raise RestoreError("Backup has too many files to restore.")
+
+    # Allowlist in both directions: every declared file must be one we
+    # recognise, and every actual zip member (besides the manifest
+    # itself) must have been declared -- an unexpected extra member is
+    # treated as suspicious rather than silently ignored. Zip member
+    # names are never used as filesystem paths; only as lookup keys
+    # against BACKUP_FILES, so directory-traversal names (e.g.
+    # "../../etc/cron.d/x") can't escape DATA_DIR regardless.
+    declared_names = set()
+    for entry in declared:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str):
+            raise RestoreError(f"Unrecognised file in backup: {name!r}")
+        if not _known(name):
+            raise RestoreError(f"Unrecognised file in backup: {name!r}")
+        if not isinstance(entry.get("sha256"), str):
+            raise RestoreError(f"Checksum missing for {name}.")
+        declared_names.add(name)
+
+    extra = names - declared_names - {MANIFEST_NAME}
+    if extra:
+        raise RestoreError(f"Unexpected extra content in backup: {sorted(extra)}")
+
+    for entry in declared:
+        name = entry["name"]
+        if name not in names:
+            raise RestoreError(f"Backup is missing declared file: {name}")
+        h = hashlib.sha256()
         try:
-            manifest = json.loads(zf.read(MANIFEST_NAME))
-        except Exception:
-            raise RestoreError("manifest.json is not valid JSON.")
-
-        backup_version = manifest.get("spooler_version", "")
-        if _parse_version(backup_version) > _parse_version(current_version()):
-            raise RestoreError(
-                f"This backup is from a newer Spooler version ({backup_version}) "
-                f"than is currently running ({current_version()}). Update Spooler first."
-            )
-
-        declared = manifest.get("files")
-        if not isinstance(declared, list):
-            raise RestoreError("manifest.json is missing its file list.")
-
-        # Allowlist in both directions: every declared file must be one we
-        # recognise, and every actual zip member (besides the manifest
-        # itself) must have been declared -- an unexpected extra member is
-        # treated as suspicious rather than silently ignored. Zip member
-        # names are never used as filesystem paths; only as lookup keys
-        # against BACKUP_FILES, so directory-traversal names (e.g.
-        # "../../etc/cron.d/x") can't escape DATA_DIR regardless.
-        declared_names = set()
-        for entry in declared:
-            name = entry.get("name") if isinstance(entry, dict) else None
-            if not _known(name):
-                raise RestoreError(f"Unrecognised file in backup: {name!r}")
-            declared_names.add(name)
-
-        extra = names - declared_names - {MANIFEST_NAME}
-        if extra:
-            raise RestoreError(f"Unexpected extra content in backup: {sorted(extra)}")
-
-        for entry in declared:
-            name = entry["name"]
-            if name not in names:
-                raise RestoreError(f"Backup is missing declared file: {name}")
-            h = hashlib.sha256()
             with zf.open(name) as member:
                 for chunk in iter(lambda: member.read(1 << 20), b""):
                     h.update(chunk)
-            if h.hexdigest() != entry.get("sha256"):
-                raise RestoreError(f"Checksum mismatch for {name} -- backup may be corrupt.")
+        except (zipfile.BadZipFile, zlib.error, OSError) as e:
+            raise RestoreError(f"Backup is corrupt while reading {name}: {e}") from e
+        if h.hexdigest() != entry.get("sha256"):
+            raise RestoreError(f"Checksum mismatch for {name} -- backup may be corrupt.")
 
     return manifest
 
 
-def _sensitive_name(name: str) -> bool:
-    """Files whose restored copy must stay owner-only: this instance's own
-    credentials/identity (auth hash, printer access codes, VAPID private key,
-    plugin settings/secrets/instance key)."""
-    return (name in BACKUP_FILES or name == PLUGIN_INSTANCE_KEY
-            or (bool(_plugin_data_name(name)) and name.split("/")[2:3] != ["files"]))
+def _open_backup_zip(zip_path: Path) -> zipfile.ZipFile:
+    try:
+        return zipfile.ZipFile(zip_path, "r")
+    except zipfile.BadZipFile as e:
+        raise RestoreError("Not a valid zip file.") from e
+
+
+def validate_backup_zip(zip_path: Path) -> dict:
+    """Validate a backup zip without writing anything. Returns the manifest
+    dict on success, raises RestoreError with a human-readable reason otherwise.
+    """
+    with _open_backup_zip(zip_path) as zf:
+        return _validate_backup_zip(zf)
 
 
 def _stage_members(zf: zipfile.ZipFile, manifest: dict, stage: Path) -> dict[str, Path]:
-    """Copy every zip member to its own file inside the private staging folder."""
+    """Copy every zip member to its own private file inside the private staging folder."""
     staged: dict[str, Path] = {}
     for entry in manifest["files"]:
         name = entry["name"]
         dest = stage / name
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        mode = 0o600 if _sensitive_name(name) else 0o644
-        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-        with os.fdopen(fd, "wb") as out, zf.open(name) as src:
-            for chunk in iter(lambda: src.read(1 << 20), b""):
-                out.write(chunk)
-        os.chmod(dest, mode)
+        _ensure_private_dir(dest.parent)
+        fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as out, zf.open(name) as src:
+                for chunk in iter(lambda: src.read(1 << 20), b""):
+                    out.write(chunk)
+        except (zipfile.BadZipFile, zlib.error, OSError) as e:
+            raise RestoreError(f"Backup is corrupt while staging {name}: {e}") from e
+        os.chmod(dest, 0o600)
         staged[name] = dest
     return staged
 
@@ -510,6 +582,19 @@ def _spooler_json(name: str) -> bool:
         return name.endswith(".json")
     return bool(_plugin_data_name(name)) and name.split("/")[2:3] in (
         ["settings.json"], ["secrets.json"], ["storage.json"], ["channels.json"])
+
+
+_SAFE_STORAGE_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _safe_storage_id(value) -> bool:
+    return isinstance(value, str) and bool(_SAFE_STORAGE_ID_RE.fullmatch(value))
+
+
+def _safe_request_file_name(value) -> bool:
+    return (isinstance(value, str) and bool(value) and len(value) <= 120
+            and value not in (".", "..") and "/" not in value and "\\" not in value
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
 
 
 def _validate_staged_json(staged: dict[str, Path]) -> None:
@@ -527,6 +612,32 @@ def _validate_staged_json(staged: dict[str, Path]) -> None:
             raise RestoreError(f"{name} is not valid JSON: {e}") from e
         if name in ("history.json", "spoolman_ledger.json") and not isinstance(data, list):
             raise RestoreError(f"{name} is not a list of entries.")
+        if name in ("requests/requests.json", "queue/queue.json"):
+            if not isinstance(data, list):
+                raise RestoreError(f"{name} is not a list of entries.")
+            for entry in data:
+                if not isinstance(entry, dict):
+                    raise RestoreError(f"{name} has an invalid entry.")
+                if not _safe_storage_id(entry.get("id")):
+                    raise RestoreError(f"{name} has an unsafe id.")
+                for field in ("job_id", "run_of"):
+                    if entry.get(field) is not None and not _safe_storage_id(entry.get(field)):
+                        raise RestoreError(f"{name} has an unsafe {field}.")
+                if name == "requests/requests.json" and entry.get("files") is not None:
+                    files = entry.get("files")
+                    if not isinstance(files, list):
+                        raise RestoreError(f"{name} has an invalid files list.")
+                    for item in files:
+                        if not isinstance(item, dict) or not _safe_request_file_name(item.get("name")):
+                            raise RestoreError(f"{name} has an unsafe file name.")
+
+
+def _check_restore_parent(parent: Path) -> None:
+    current = DATA_DIR
+    for part in parent.relative_to(DATA_DIR).parts:
+        current = current / part
+        if current.is_symlink():
+            raise RestoreError(f"Refusing to restore through a symlink: {part}")
 
 
 def _move_aside(dest: Path, rollback_dir: Path, name: str) -> Path | None:
@@ -570,13 +681,19 @@ def restore_from_zip(zip_path: Path) -> dict:
     state first, so a restore is itself reversible. Returns the manifest of
     the restored backup.
 
-    Members are staged in a private folder and the database is migrated and
-    imported there before anything live is replaced. The store is suspended
-    across extraction, so a print finishing during a restore waits for it and
-    lands in the restored store; any failure rolls every live file back.
+    The zip is opened once and the same handle is validated and staged, so it
+    cannot be swapped between the check and the restore. Members are staged in
+    a private folder and the database is migrated and imported there before
+    anything live is replaced. The store is suspended across extraction, so a
+    print finishing during a restore waits for it and lands in the restored
+    store; any failure rolls every live file back.
     """
-    manifest = validate_backup_zip(zip_path)
+    with _open_backup_zip(zip_path) as zf:
+        manifest = _validate_backup_zip(zf)
+        return _restore_from_open_zip(zf, manifest)
 
+
+def _restore_from_open_zip(zf: zipfile.ZipFile, manifest: dict) -> dict:
     with _backup_lock:
         ensure_backup_dir()
         pre_restore = BACKUP_DIR / f"pre-restore-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.zip"
@@ -590,126 +707,128 @@ def restore_from_zip(zip_path: Path) -> dict:
                 f"Could not snapshot the current state before restoring, so nothing was changed: {e}"
             ) from e
 
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            names = {entry["name"] for entry in manifest["files"]}
-            restoring_store = STORE_NAME in names
-            # A backup from before the store has only the JSON files. Rebuilding
-            # the database lets the restored history and ledger be imported
-            # instead of silently keeping newer data.
-            legacy_only = not restoring_store and bool(names & {"history.json", "spoolman_ledger.json"})
-            needs_store = restoring_store or legacy_only
-            # An old interrupted restore may have left its staging database.
-            (DATA_DIR / (STORE_NAME + ".restoring")).unlink(missing_ok=True)
-            stage = Path(tempfile.mkdtemp(dir=DATA_DIR, prefix=".restore-"))
-            os.chmod(stage, 0o700)
-            swaps: list[tuple[Path, Path | None]] = []
-            removals: list[tuple[Path, Path]] = []
-            old_sidecars = {suffix: False for suffix in ("-wal", "-shm")}
-            rollback_dir = stage / ".rollback"
-            try:
-                if needs_store:
-                    # Cover extraction too: a print that finishes while a large
-                    # member is being extracted must wait, then write to the
-                    # restored store, not to the database about to be replaced.
-                    store.suspend()
+        names = {entry["name"] for entry in manifest["files"]}
+        restoring_store = STORE_NAME in names
+        # A backup from before the store has only the JSON files. Rebuilding
+        # the database lets the restored history and ledger be imported
+        # instead of silently keeping newer data.
+        legacy_only = not restoring_store and bool(names & {"history.json", "spoolman_ledger.json"})
+        needs_store = restoring_store or legacy_only
+        # An old interrupted restore may have left its staging database.
+        (DATA_DIR / (STORE_NAME + ".restoring")).unlink(missing_ok=True)
+        stage = Path(tempfile.mkdtemp(dir=DATA_DIR, prefix=".restore-"))
+        os.chmod(stage, 0o700)
+        swaps: list[tuple[Path, Path | None]] = []
+        removals: list[tuple[Path, Path]] = []
+        old_sidecars = {suffix: False for suffix in ("-wal", "-shm")}
+        rollback_dir = stage / ".rollback"
+        try:
+            if needs_store:
+                # Cover extraction too: a print that finishes while a large
+                # member is being extracted must wait, then write to the
+                # restored store, not to the database about to be replaced.
+                store.suspend()
 
-                staged = _stage_members(zf, manifest, stage)
-                _validate_staged_json(staged)
+            staged = _stage_members(zf, manifest, stage)
+            _validate_staged_json(staged)
 
-                if restoring_store:
-                    try:
-                        store.check_restore_file(staged[STORE_NAME])
-                        store.prepare_restore_file(staged[STORE_NAME])
-                    except Exception as e:
-                        raise RestoreError(f"The backup's database is not usable: {e}") from e
-                elif legacy_only:
-                    history_src = staged.get("history.json", persistence.HISTORY_FILE)
-                    ledger_src = staged.get("spoolman_ledger.json", persistence.LEDGER_FILE)
-                    try:
-                        store.prepare_restore_file(
-                            stage / STORE_NAME, history_file=history_src, ledger_file=ledger_src,
-                            max_entries=persistence.HISTORY_MAX_ENTRIES)
-                    except Exception as e:
-                        raise RestoreError(f"The backup's database is not usable: {e}") from e
-                    staged[STORE_NAME] = stage / STORE_NAME
+            if restoring_store:
+                try:
+                    store.check_restore_file(staged[STORE_NAME])
+                    store.prepare_restore_file(staged[STORE_NAME])
+                except Exception as e:
+                    raise RestoreError(f"The backup's database is not usable: {e}") from e
+            elif legacy_only:
+                history_src = staged.get("history.json", persistence.HISTORY_FILE)
+                ledger_src = staged.get("spoolman_ledger.json", persistence.LEDGER_FILE)
+                try:
+                    store.prepare_restore_file(
+                        stage / STORE_NAME, history_file=history_src, ledger_file=ledger_src,
+                        max_entries=persistence.HISTORY_MAX_ENTRIES)
+                except Exception as e:
+                    raise RestoreError(f"The backup's database is not usable: {e}") from e
+                staged[STORE_NAME] = stage / STORE_NAME
 
-                rollback_dir.mkdir(parents=True, exist_ok=True)
-                for name, src in staged.items():
-                    dest = DATA_DIR / name        # name matched BACKUP_FILES or a strict pattern
+            rollback_dir.mkdir(parents=True, exist_ok=True)
+            for name, src in staged.items():
+                dest = DATA_DIR / name        # name matched BACKUP_FILES or a strict pattern
+                if dest.parent != DATA_DIR:
+                    _check_restore_parent(dest.parent)
+                    _ensure_private_dir(dest.parent)
+                else:
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    if name == STORE_NAME:
-                        old_sidecars = {
-                            suffix: (DATA_DIR / (STORE_NAME + suffix)).exists()
-                            for suffix in ("-wal", "-shm")}
-                        for suffix, existed in old_sidecars.items():
-                            side = DATA_DIR / (STORE_NAME + suffix)
-                            if existed:
-                                moved = rollback_dir / (STORE_NAME + suffix)
-                                os.replace(side, moved)
-                                removals.append((side, moved))
-                    if _sensitive_name(name):
-                        os.chmod(src, 0o600)
-                    old = _move_aside(dest, rollback_dir, name)
-                    swaps.append((dest, old))
-                    os.replace(src, dest)
-
-                # An older backup has no core-owned destinations file. Drop the
-                # current one so the migrated legacy channel files are read on
-                # the next start instead of keeping today's destinations.
-                if "notification-destinations.json" not in names:
-                    old_destinations = DATA_DIR / "notification-destinations.json"
-                    if old_destinations.exists():
-                        moved = rollback_dir / "notification-destinations.json"
-                        os.replace(old_destinations, moved)
-                        removals.append((old_destinations, moved))
-
-                # A backup made without "Include plugin secrets" carries the
-                # encrypted secrets.json but not instance.key. Leave no current
-                # key behind to decrypt them: every secret must be set again.
-                if (PLUGIN_INSTANCE_KEY not in names
-                        and ("notification-destinations.json" in names
-                             or any(_plugin_data_name(n) and n.split("/")[2:3] in (
-                                 ["secrets.json"], ["channels.json"]) for n in names))):
-                    key = DATA_DIR / PLUGIN_INSTANCE_KEY
-                    if key.exists():
-                        moved = rollback_dir / PLUGIN_INSTANCE_KEY
-                        os.replace(key, moved)
-                        removals.append((key, moved))
-
-                if needs_store:
-                    try:
-                        if restoring_store:
-                            store.after_restore(DATA_DIR / STORE_NAME,
-                                                active_file=persistence.ACTIVE_FILE)
-                        else:
-                            store.after_restore(
-                                DATA_DIR / STORE_NAME,
-                                history_file=persistence.HISTORY_FILE,
-                                ledger_file=persistence.LEDGER_FILE,
-                                max_entries=persistence.HISTORY_MAX_ENTRIES,
-                                active_file=persistence.ACTIVE_FILE)
-                    except Exception as e:
-                        raise RestoreError(f"The restored database could not be opened: {e}") from e
-            except Exception as e:
-                if needs_store:
-                    # after_restore may have opened the rejected live database
-                    # before failing; close it and keep the store suspended
-                    # until every old file is back.
-                    store.suspend()
-                failures = _undo_restore(swaps, removals)
-                if needs_store:
+                if name == STORE_NAME:
+                    old_sidecars = {
+                        suffix: (DATA_DIR / (STORE_NAME + suffix)).exists()
+                        for suffix in ("-wal", "-shm")}
                     for suffix, existed in old_sidecars.items():
-                        if not existed:
-                            (DATA_DIR / (STORE_NAME + suffix)).unlink(missing_ok=True)
-                    store.resume()          # never leave the server without a store
-                if failures:
-                    log.error("[Backup] Restore rollback was incomplete: %s", "; ".join(failures))
-                    raise RestoreError(
-                        f"Restore failed and could not be fully rolled back: {'; '.join(failures)}"
-                    ) from e
-                raise
-            finally:
-                _remove_stage(stage)
+                        side = DATA_DIR / (STORE_NAME + suffix)
+                        if existed:
+                            moved = rollback_dir / (STORE_NAME + suffix)
+                            os.replace(side, moved)
+                            removals.append((side, moved))
+                os.chmod(src, 0o600)
+                old = _move_aside(dest, rollback_dir, name)
+                swaps.append((dest, old))
+                os.replace(src, dest)
+
+            # An older backup has no core-owned destinations file. Drop the
+            # current one so the migrated legacy channel files are read on
+            # the next start instead of keeping today's destinations.
+            if "notification-destinations.json" not in names:
+                old_destinations = DATA_DIR / "notification-destinations.json"
+                if old_destinations.exists():
+                    moved = rollback_dir / "notification-destinations.json"
+                    os.replace(old_destinations, moved)
+                    removals.append((old_destinations, moved))
+
+            # A backup made without "Include plugin secrets" carries the
+            # encrypted secrets.json but not instance.key. Leave no current
+            # key behind to decrypt them: every secret must be set again.
+            if (PLUGIN_INSTANCE_KEY not in names
+                    and ("notification-destinations.json" in names
+                         or any(_plugin_data_name(n) and n.split("/")[2:3] in (
+                             ["secrets.json"], ["channels.json"]) for n in names))):
+                key = DATA_DIR / PLUGIN_INSTANCE_KEY
+                if key.exists():
+                    moved = rollback_dir / PLUGIN_INSTANCE_KEY
+                    os.replace(key, moved)
+                    removals.append((key, moved))
+
+            if needs_store:
+                try:
+                    if restoring_store:
+                        store.after_restore(DATA_DIR / STORE_NAME,
+                                            active_file=persistence.ACTIVE_FILE)
+                    else:
+                        store.after_restore(
+                            DATA_DIR / STORE_NAME,
+                            history_file=persistence.HISTORY_FILE,
+                            ledger_file=persistence.LEDGER_FILE,
+                            max_entries=persistence.HISTORY_MAX_ENTRIES,
+                            active_file=persistence.ACTIVE_FILE)
+                except Exception as e:
+                    raise RestoreError(f"The restored database could not be opened: {e}") from e
+        except Exception as e:
+            if needs_store:
+                # after_restore may have opened the rejected live database
+                # before failing; close it and keep the store suspended
+                # until every old file is back.
+                store.suspend()
+            failures = _undo_restore(swaps, removals)
+            if needs_store:
+                for suffix, existed in old_sidecars.items():
+                    if not existed:
+                        (DATA_DIR / (STORE_NAME + suffix)).unlink(missing_ok=True)
+                store.resume()          # never leave the server without a store
+            if failures:
+                log.error("[Backup] Restore rollback was incomplete: %s", "; ".join(failures))
+                raise RestoreError(
+                    f"Restore failed and could not be fully rolled back: {'; '.join(failures)}"
+                ) from e
+            raise
+        finally:
+            _remove_stage(stage)
 
     return manifest
 

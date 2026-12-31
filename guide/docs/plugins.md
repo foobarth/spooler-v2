@@ -379,8 +379,9 @@ is respected, and no other bundled plugin is turned on. A fresh install keeps
 bundled plugins disabled until Add printer (or Settings → Plugins) enables one.
 
 Settings → Plugins lists disabled and available catalog entries as well as
-running plugins. An admin with `plugins.install` can enable or disable a plugin
-there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
+running plugins. The Settings entry follows `plugins.install`; changing a
+plugin's settings still needs `settings.manage`. An admin with `plugins.install`
+can enable or disable a plugin there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
 over HTTP (login must be on, like install/remove) and returns the updated
 plugin view in the same shape as `GET /api/plugins`. Disabling asks for
 confirmation in Settings because the plugin's tasks, UI and driver stop, while
@@ -640,9 +641,12 @@ core.ui.clear("printer.card.status", printer_id)
   print's printer is hidden or the print is unknown. Changes are sent to
   connected browsers as `{"type": "ui_update", "contract": 1, "slots": [...]}`
   (a full filtered snapshot), never on ordinary status frames.
-- `GET /api/plugins` (permission `settings.manage`) returns
+- `GET /api/plugins` (permission `plugins.install`) returns
   `{"plugins": [settings_view, ...], "refused": [{directory, state, error}, ...]}`
   for the Settings → Plugins page (refused manifests have no settings view).
+  The settings form's `groups`/`fields`/`actions` are included only when the
+  caller also holds `settings.manage`; `GET/PATCH /api/plugins/<id>/settings`
+  still need `settings.manage`.
 - `ui_update` is sent only when the visible items change: an item set/clear,
   a plugin starting/stopping/suspending/resuming, a printer change that
   changes visibility or a `when` predicate, or a printer being added/removed.

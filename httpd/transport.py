@@ -166,7 +166,8 @@ def _is_https(request: Request) -> bool:
 
 def _client_ip(request: Request) -> str:
     client = request.scope.get("client")
-    return client[0] if client else ""
+    peer = client[0] if client else ""
+    return auth.client_ip(peer, request.headers)
 
 
 async def _read_body(request: Request, limit: int = MAX_BODY) -> bytes | None:
@@ -238,9 +239,6 @@ def _auth_status(request: Request) -> Response:
 
 
 async def _login(request: Request) -> Response:
-    ip = _client_ip(request)
-    if not auth._check_rate_limit(ip):
-        return _response_json({"error": "Too many login attempts, try again later"}, 429)
     body, error = await _json_request(request)
     if error is not None:
         return error
@@ -249,13 +247,21 @@ async def _login(request: Request) -> Response:
     password = _text_field(body, "password")
     if username is None or password is None:
         return _response_json({"error": "Bad request"}, 400)
+    ip = _client_ip(request)
+    if not auth._reserve_address_attempt(ip):
+        return _response_json({"error": "Too many login attempts, try again later"}, 429)
+    if not auth._check_rate_limit(ip, username):
+        auth._release_address_attempt(ip)
+        return _response_json({"error": "Too many login attempts, try again later"}, 429)
     try:
         ok = auth.AUTH_ENABLED and await asyncio.to_thread(users.authenticate, username, password)
     except users.UsersFileError as e:
+        auth._release_address_attempt(ip)
         return _response_json({"error": str(e)}, 503)
     if not ok:
         return _response_json({"error": "Invalid credentials"}, 401)
-    auth._reset_rate_limit(ip)
+    auth._reset_rate_limit(ip, username)
+    auth._release_address_attempt(ip)
     token = auth._create_session(username)
     return _response_json({"ok": True}, headers={
         "Set-Cookie": auth.session_cookie(token, secure=_is_https(request) or auth.SECURE_COOKIES)})
@@ -317,7 +323,13 @@ async def _change_password(request: Request) -> Response:
     if not auth.BCRYPT_AVAILABLE:
         return _response_json({"error": "bcrypt not installed on server"}, 500)
     ip = _client_ip(request)
-    if not auth._check_rate_limit(ip):
+    username = auth.current_user(request)
+    if not username:
+        return _response_json({"error": "Not signed in"}, 401)
+    if not auth._reserve_address_attempt(ip):
+        return _response_json({"error": "Too many attempts, try again later"}, 429)
+    if not auth._check_rate_limit(ip, username):
+        auth._release_address_attempt(ip)
         return _response_json({"error": "Too many attempts, try again later"}, 429)
     body, error = await _json_request(request)
     if error is not None:
@@ -331,12 +343,10 @@ async def _change_password(request: Request) -> Response:
     current = _text_field(body, "current_password")
     if not current:
         return _response_json({"error": "Current password is required"}, 400)
-    username = auth.current_user(request)
-    if not username:
-        return _response_json({"error": "Not signed in"}, 401)
     if not await asyncio.to_thread(users.authenticate, username, current):
         return _response_json({"error": "Current password is incorrect"}, 400)
-    auth._reset_rate_limit(ip)
+    auth._reset_rate_limit(ip, username)
+    auth._release_address_attempt(ip)
     try:
         await asyncio.to_thread(users.set_password, username, password)
     except users.UsersFileError as e:

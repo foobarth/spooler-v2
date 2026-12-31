@@ -87,4 +87,4 @@ Each print gets its own folder, with:
 - `pictures.jsonl`: progress and layer for each picture;
 - `job.json`: the file name, start, end and how the print ended.
 
-While a print runs, the card has two buttons, **Looks OK** and **Failing now**. Each takes a picture on the spot and keeps it with that label. Nothing is sent anywhere; whether to share pictures is up to you.
+While a print runs, the card has two buttons, **Looks OK** and **Failing now**. Each takes a picture on the spot and keeps it with that label. Nothing is sent anywhere; whether to share pictures is up to you. Labelling needs the **Run service tasks and diagnostics** permission and access to that printer.
