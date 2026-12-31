@@ -476,6 +476,9 @@ async def test_component_schemas_are_validated_and_normalized(plugins_root):
         {"component": "progress", "data": {"percent": float("inf")}},
         {"component": "button", "data": {"label": "Go", "action": "Bad Action"}},
         {"component": "text", "data": {"text": "Open", "href": "//evil.example"}},
+        {"component": "text", "data": {"text": "Open", "href": "/\\evil.example"}},
+        {"component": "text", "data": {"text": "Open", "href": "\\evil.example"}},
+        {"component": "text", "data": {"text": "Open", "href": "https://example.com/a b"}},
         {"component": "text", "data": {"text": "x", "unknown": 1}},
     ]
     for component in bad_components:
