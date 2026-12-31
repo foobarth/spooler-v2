@@ -28,6 +28,8 @@ Notifications go to named **destinations**. Each destination picks a transport a
 
 Tokens and webhook addresses are stored encrypted in Spooler's notification destinations file and never shown again in the interface. Each destination has **Send test**, **Save**, **Rename** and **Delete**.
 
+An address that redirects is refused with an error rather than followed; the error says whether it moved to another path, to https, or to a different host.
+
 **Sharing credentials.** Some transports have reusable credentials (for example the Telegram bot token or the ntfy server/access token). An admin can turn on **Share credentials with personal destinations** on one shared destination per transport. A person can then turn on **Use configured <transport>** on their own destination to borrow those credentials while keeping their own target fields (chat ID, topic, webhook address). Nothing is borrowed implicitly. Turning sharing off or deleting the sharing destination asks first when personal destinations still borrow it; those destinations show as not set up until they have their own credentials.
 
 ## Events
