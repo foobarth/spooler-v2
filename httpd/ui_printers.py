@@ -115,6 +115,16 @@ def proxy_spoolman_enabled() -> bool:
     return config.get("spoolman.proxy")
 
 
+def is_spoolman_proxy_path(path: str) -> bool:
+    """Whether this path is (or can be) served by the Spoolman proxy, so the
+    cookie-authenticated route should not get the token API's wildcard CORS."""
+    if any(path == prefix or path.startswith(prefix + "/")
+           for prefix in ("/spoolman", "/api/spoolman", "/api/v1")):
+        return True
+    return (proxy_spoolman_enabled() and not path.startswith("/api/")
+            and bool(Path(path).suffix))
+
+
 def _check_auth(request: Request) -> Response | None:
     view = _AuthRequest(request)
     if auth._auth_ok(view):
@@ -487,47 +497,6 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
 
 # ── Spoolman proxies ────────────────────────────────────────────────────────
 
-_SPOOLMAN_UI_PATCH = (
-    "<script>(function(){"
-    "if(window.location.pathname.startsWith('/spoolman')){"
-    "history.replaceState(null,'',"
-    "window.location.pathname.slice('/spoolman'.length)||'/');"
-    "}"
-    "document.addEventListener('click',function(e){"
-    "var el=e.target&&e.target.closest('a');"
-    "if(el&&(el.getAttribute('href')==='/'||el.pathname==='/')&&"
-    "el.origin===location.origin){"
-    "e.preventDefault();e.stopPropagation();"
-    "window.location.replace('/spoolman/');}},true);"
-    "function _rw(u){return(typeof u==='string'&&u.startsWith('/')&&"
-    "!u.startsWith('/spoolman')&&!u.startsWith('/api/')&&!u.startsWith('/ws'))"
-    "?'/spoolman'+u:u;}"
-    "var _f=window.fetch;"
-    "window.fetch=function(u,o){return _f.call(this,_rw(u),o);};"
-    "var _o=XMLHttpRequest.prototype.open;"
-    "XMLHttpRequest.prototype.open=function(m,u){"
-    "arguments[1]=_rw(u);return _o.apply(this,arguments);};"
-    "var _mo=new MutationObserver(function(ms){"
-    "ms.forEach(function(m){m.addedNodes.forEach(function(n){"
-    "if(n.nodeType!==1)return;"
-    "var els=[n].concat(Array.from(n.querySelectorAll('img,link')));"
-    "els.forEach(function(el){"
-    "var s=el.getAttribute('src');if(s&&el.tagName==='IMG')el.src=_rw(s);"
-    "var h=el.getAttribute('href');if(h&&el.tagName==='LINK')el.href=_rw(h);"
-    "});});});});"
-    "_mo.observe(document,{childList:true,subtree:true});"
-    "if('serviceWorker'in navigator){"
-    "navigator.serviceWorker.getRegistrations&&"
-    "navigator.serviceWorker.getRegistrations().then(function(rs){"
-    "rs.forEach(function(r){r.unregister();});});"
-    "'caches'in window&&caches.keys().then(function(ns){"
-    "ns.forEach(function(n){caches.delete(n);});});"
-    "navigator.serviceWorker.register=function(){"
-    "return Promise.resolve({scope:'/'});};"
-    "}"
-    "})();</script>"
-)
-
 
 def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response:
     if not path.startswith("/api/v1/"):
@@ -546,12 +515,10 @@ def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response
             data = resp.read()
             status = resp.status
         if not data:
-            return Response(status_code=status, headers={
-                "Access-Control-Allow-Origin": "*"})
+            return Response(status_code=status)
         return Response(content=data, status_code=status, headers={
             "Content-Type": "application/json",
             "Content-Length": str(len(data)),
-            "Access-Control-Allow-Origin": "*",
         })
     except urllib.error.HTTPError as e:
         return _json({"error": str(e)}, e.code)
@@ -581,7 +548,6 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             html = html.replace("src='/", "src='/spoolman/")
             html = html.replace('href="/', 'href="/spoolman/')
             html = html.replace("href='/", "href='/spoolman/")
-            html = html.replace("</head>", _SPOOLMAN_UI_PATCH + "</head>", 1)
             data = html.encode("utf-8")
             ct = "text/html; charset=utf-8"
         return Response(content=data, status_code=status, headers={
@@ -651,7 +617,15 @@ async def _handle_spoolman_ui(request: Request) -> Response:
     if not proxy_spoolman_enabled():
         return _redirect(get_spoolman_url() + "/")
     sm_path = _raw_target(request)[len("/spoolman"):]
-    return await _proxy_spoolman_ui("GET", sm_path or "/")
+    if sm_path in ("", "/"):
+        response = await _proxy_spoolman_ui("GET", "/")
+        if response.status_code == 200 and b"/_app/" not in response.body:
+            # Older Spoolman versions build routes from "/" and do not know the
+            # /spoolman prefix. /spool is a route they know and the fallback
+            # serves Spoolman's index for it, without injecting any script.
+            return _redirect("/spool")
+        return response
+    return await _proxy_spoolman_ui("GET", sm_path)
 
 
 async def _spoolman_write_gate(request: Request, method: str) -> Response | None:
