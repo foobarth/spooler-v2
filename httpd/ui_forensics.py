@@ -35,7 +35,6 @@ import auth
 import forensics
 from httpd import common as http_common
 import state
-import users
 
 log = logging.getLogger(__name__)
 
@@ -146,12 +145,8 @@ async def _json_body(request: Request) -> tuple[dict | None, Response | None]:
 
 
 def _visible_printer_ids_sync(view: _AuthRequest) -> set[str]:
-    if not auth.AUTH_ENABLED:
-        return set(state.printers)
-    user = auth.current_user(view)
-    if not user:
-        return set(state.printers)
-    return users.visible_printer_ids(user, list(state.printers))
+    return auth.user_visible_printer_ids(
+        auth.current_user(view), list(state.printers))
 
 
 def _broadcast_forensics_changed() -> None:

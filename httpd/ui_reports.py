@@ -139,23 +139,18 @@ async def _read_limited_body(request: Request) -> tuple[bytes | None, Response |
 
 
 def _can_see_printer_sync(view: _AuthRequest, printer_id: str) -> bool:
-    if not auth.AUTH_ENABLED:
-        return True
-    user = auth.current_user(view)
-    if not user:
-        return True
-    return users.can_see_printer(user, printer_id)
+    return auth.user_can_see(auth.current_user(view), printer_id)
 
 
 def _visible_history_printer_ids_sync(view: _AuthRequest) -> set[str] | None:
-    """The history printer ids this caller may see, or None when login is
-    off/unbound (no filtering). Derived from the history itself so removed
-    or offline printers keep their prints."""
+    """The history printer ids this caller may see, or None when login is off
+    (no filtering). Under login an empty identity sees none. Derived from the
+    history itself so removed or offline printers keep their prints."""
     if not auth.AUTH_ENABLED:
         return None
     user = auth.current_user(view)
     if not user:
-        return None
+        return set()
     # Include configured printers too: a print finishing between this query
     # and the history load on a newly seen printer must not be omitted.
     candidates = persistence.history_printer_ids() | set(state.printers)

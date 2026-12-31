@@ -44,6 +44,7 @@ async def test_renaming_or_readdressing_a_printer_leaves_last_seen_alone(monkeyp
     p.connected = True
     p.last_seen = 1000.0
     monkeypatch.setattr(state, "printers", {"a": p})
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     monkeypatch.setattr(p, "start", lambda: asyncio.sleep(0))      # no real reconnect
     sent = []
 

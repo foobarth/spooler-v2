@@ -37,7 +37,6 @@ import idle_guard
 import persistence
 import state
 import uploads
-import users
 from httpd.ui_reports import FILAMENT_MANAGE
 from spoolman import get_spoolman_url, spoolman_auth_header
 
@@ -151,24 +150,17 @@ def _feature_gate(key: str) -> Response | None:
 
 
 async def _visible_printer_ids(request: Request) -> set[str]:
-    if not auth.AUTH_ENABLED:
-        return set(state.printers)
     user = auth.current_user(_AuthRequest(request))
-    if not user:
-        return set(state.printers)
-    return await asyncio.to_thread(users.visible_printer_ids, user, list(state.printers))
+    return await asyncio.to_thread(
+        auth.user_visible_printer_ids, user, list(state.printers))
 
 
 async def _can_see_printer(request: Request, printer_id: str,
                            camera_key: dict | None = None) -> bool:
     if camera_key is not None:
         return api_tokens.covers(camera_key, printer_id)
-    if not auth.AUTH_ENABLED:
-        return True
     user = auth.current_user(_AuthRequest(request))
-    if not user:
-        return True
-    return await asyncio.to_thread(users.can_see_printer, user, printer_id)
+    return await asyncio.to_thread(auth.user_can_see, user, printer_id)
 
 
 async def _camera_gate(request: Request) -> tuple[dict | None, Response | None]:

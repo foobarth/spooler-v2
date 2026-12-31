@@ -138,12 +138,7 @@ def _feature_gate(key: str) -> Response | None:
 
 
 def _can_see_printer_sync(view: _AuthRequest, printer_id: str) -> bool:
-    if not auth.AUTH_ENABLED:
-        return True
-    user = auth.current_user(view)
-    if not user:
-        return True
-    return users.can_see_printer(user, printer_id)
+    return auth.user_can_see(auth.current_user(view), printer_id)
 
 
 async def _can_see_printer(request: Request, printer_id: str) -> bool:
