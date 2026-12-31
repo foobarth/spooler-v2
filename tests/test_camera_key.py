@@ -161,10 +161,11 @@ def test_no_credential_at_all_gets_the_basic_challenge(world):
     assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
 
 
-def test_wrong_keys_count_toward_the_lock_out(world):
+def test_wrong_keys_count_toward_their_own_lock_out(world):
     for _ in range(api_tokens.MAX_FAILURES):
         _call("GET", "/api/camera/p1", _basic("spl_wrong"))
-    assert _call("GET", "/api/camera/p1", _basic(_key()))[0] == 429
+    assert _call("GET", "/api/camera/p1", _basic("spl_wrong"))[0] == 429
+    assert _call("GET", "/api/camera/p1", _basic(_key()))[0] == 200
 
 
 def test_the_key_does_not_read_the_camera_when_api_access_is_off(world):

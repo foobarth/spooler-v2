@@ -49,7 +49,8 @@ _lock = threading.Lock()
 _last_used_flush: dict = {}       # token id -> monotonic time of the last write to disk
 FLUSH_EVERY_S = 60
 
-# Failed attempts per client address: 10 in 5 minutes locks that address out.
+# Failed attempts per (client address, presented key): 10 in 5 minutes locks
+# that key out for that client; other keys and clients keep working.
 _failures: dict = {}
 MAX_FAILURES = 10
 FAILURE_WINDOW_S = 300
@@ -309,20 +310,28 @@ def _touch(token_id: str) -> None:
 
 # ── brute-force guard ───────────────────────────────────────────────────────
 
-def is_blocked(client: str) -> bool:
-    count, since = _failures.get(client, (0, 0.0))
+def _failure_key(client: str, key: str) -> tuple[str, str]:
+    presented = key if isinstance(key, str) else ""
+    fingerprint = _hash(presented)[:16] if presented else ""
+    return (client, fingerprint)
+
+
+def is_blocked(client: str, key: str = "") -> bool:
+    failure_key = _failure_key(client, key)
+    count, since = _failures.get(failure_key, (0, 0.0))
     if time.monotonic() - since > FAILURE_WINDOW_S:
-        _failures.pop(client, None)
+        _failures.pop(failure_key, None)
         return False
     return count >= MAX_FAILURES
 
 
-def record_failure(client: str) -> None:
+def record_failure(client: str, key: str = "") -> None:
+    failure_key = _failure_key(client, key)
     now = time.monotonic()
-    count, since = _failures.get(client, (0, now))
+    count, since = _failures.get(failure_key, (0, now))
     if now - since > FAILURE_WINDOW_S:
         count, since = 0, now
-    _failures[client] = (count + 1, since)
+    _failures[failure_key] = (count + 1, since)
 
 
 def reset_failures() -> None:

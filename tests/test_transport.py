@@ -201,9 +201,61 @@ async def test_login_rejects_bad_credentials_and_is_rate_limited(client, monkeyp
     try:
         r = await client.post("/api/login", json={"username": "boss", "password": "wrong"})
         assert r.status_code == 401 and r.json() == {"error": "Invalid credentials"}
-        auth._login_attempts["127.0.0.1"] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
+        auth._login_attempts[("127.0.0.1", "boss")] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
         r2 = await client.post("/api/login", json={"username": "boss", "password": "secret12"})
         assert r2.status_code == 429
+    finally:
+        auth._login_attempts.clear()
+
+
+async def test_login_rate_limit_is_per_username_and_does_not_reset_others(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "viewer")
+    auth._login_attempts.clear()
+    try:
+        for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+            r = await client.post("/api/login", json={"username": "boss", "password": "wrong"})
+            assert r.status_code == 401
+        r = await client.post("/api/login", json={"username": "kid", "password": "secret12"})
+        assert r.status_code == 200
+        r = await client.post("/api/login", json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 429
+    finally:
+        auth._login_attempts.clear()
+
+
+async def test_trusted_proxy_uses_forwarded_client_ip_for_rate_limits(client, app, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._login_attempts.clear()
+    try:
+        monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+        for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+            r = await client.post("/api/login", headers={"X-Forwarded-For": "10.0.0.1"},
+                                  json={"username": "boss", "password": "wrong"})
+            assert r.status_code == 401
+        r = await client.post("/api/login", headers={"X-Forwarded-For": "10.0.0.1"},
+                              json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 429
+        r = await client.post("/api/login", headers={"X-Forwarded-For": "10.0.0.2"},
+                              json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 200
+
+        # A peer that is not a trusted proxy cannot choose its client IP.
+        auth._login_attempts.clear()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as other:
+            for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+                r = await other.post("/api/login", headers={"X-Forwarded-For": "10.0.0.1"},
+                                     json={"username": "boss", "password": "wrong"})
+                assert r.status_code == 401
+            r = await other.post("/api/login", headers={"X-Forwarded-For": "10.0.0.2"},
+                                 json={"username": "boss", "password": "secret12"})
+            assert r.status_code == 429
     finally:
         auth._login_attempts.clear()
 
@@ -275,7 +327,7 @@ async def test_change_password_is_rate_limited_and_keeps_the_session_and_passwor
     auth._login_attempts.clear()
     token = auth._create_session("boss")
     try:
-        auth._login_attempts["127.0.0.1"] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
+        auth._login_attempts[("127.0.0.1", "boss")] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
         r = await client.post("/api/change-password",
                               json={"current_password": "secret12", "password": "newsecret1"},
                               headers={"Cookie": f"spooler_sid={token}"})

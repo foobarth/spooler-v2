@@ -114,13 +114,14 @@ def test_requires_a_valid_key(history):
     assert status == 401 and "bearer" in hdrs["www-authenticate"].lower()
 
 
-def test_repeated_failures_lock_the_address_out(history):
+def test_repeated_failures_lock_only_that_key_and_client(history):
     enable()
     key, _ = api_tokens.create("x", "read")
     for _ in range(api_tokens.MAX_FAILURES):
         call("GET", "/api/external/v1/history", "spl_wrong", client="6.6.6.6")
-    assert call("GET", "/api/external/v1/history", key, client="6.6.6.6")[0] == 429
-    assert call("GET", "/api/external/v1/history", key, client="7.7.7.7")[0] == 200   # others unaffected
+    assert call("GET", "/api/external/v1/history", "spl_wrong", client="6.6.6.6")[0] == 429
+    assert call("GET", "/api/external/v1/history", key, client="6.6.6.6")[0] == 200
+    assert call("GET", "/api/external/v1/history", "spl_wrong", client="7.7.7.7")[0] == 401
 
 
 def test_a_key_does_not_open_the_rest_of_spooler(history):

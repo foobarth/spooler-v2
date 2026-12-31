@@ -21,6 +21,7 @@ from api_models import (
     MoonrakerStartResponse, MoonrakerUploadResponse, json_response,
 )
 import api_tokens
+import auth
 import features
 from httpd import common as http_common
 import job_queue
@@ -55,7 +56,8 @@ def _json(data: Any, status: int = 200) -> Response:
 
 def _client(request: Request) -> str:
     client = request.scope.get("client")
-    return client[0] if client else ""
+    peer = client[0] if client else ""
+    return auth.client_ip(peer, request.headers)
 
 
 def _query(request: Request) -> dict[str, list[str]]:
@@ -81,12 +83,12 @@ async def _read_bytes(request: Request, length: int) -> bytes:
 
 async def _moonraker_owner(request: Request) -> tuple[dict | None, Response | None]:
     client = _client(request)
-    if api_tokens.is_blocked(client):
+    key = (request.headers.get("X-Api-Key") or "").strip()
+    if api_tokens.is_blocked(client, key):
         return None, _json({"error": "Too many failed attempts, try again later"}, 429)
-    owner = await asyncio.to_thread(
-        api_tokens.verify, (request.headers.get("X-Api-Key") or "").strip())
+    owner = await asyncio.to_thread(api_tokens.verify, key)
     if owner is None:
-        api_tokens.record_failure(client)
+        api_tokens.record_failure(client, key)
         return None, _json({"error": "Missing or invalid API key: make one for this printer "
                                      "under Settings -> API access"}, 401)
     if not api_tokens.has_scope(owner, "print.queue"):
