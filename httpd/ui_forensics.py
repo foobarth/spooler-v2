@@ -35,11 +35,10 @@ import auth
 import forensics
 from httpd import common as http_common
 import state
-import users
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 1024 * 1024  # JSON bodies
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorResponse, "description": "Bad request"},
@@ -111,25 +110,12 @@ async def _require(request: Request, perm: str) -> Response | None:
 
 
 async def _read_limited_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return raw, None
 
 
 async def _json_body(request: Request) -> tuple[dict | None, Response | None]:
@@ -146,12 +132,8 @@ async def _json_body(request: Request) -> tuple[dict | None, Response | None]:
 
 
 def _visible_printer_ids_sync(view: _AuthRequest) -> set[str]:
-    if not auth.AUTH_ENABLED:
-        return set(state.printers)
-    user = auth.current_user(view)
-    if not user:
-        return set(state.printers)
-    return users.visible_printer_ids(user, list(state.printers))
+    return auth.user_visible_printer_ids(
+        auth.current_user(view), list(state.printers))
 
 
 def _broadcast_forensics_changed() -> None:

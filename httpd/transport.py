@@ -53,7 +53,7 @@ from spoolman import spoolman_ui_url
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 16 * 1024  # auth/setup JSON only takes a few fields
 FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
 HTTPS_PORT = int(os.getenv("HTTPS_PORT", "8443"))
 HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
@@ -237,23 +237,6 @@ def _client_ip(request: Request) -> str:
     return auth.client_ip(peer, request.headers)
 
 
-async def _read_body(request: Request, limit: int = MAX_BODY) -> bytes | None:
-    try:
-        raw_len = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        raw_len = 0
-    if raw_len > limit:
-        return None
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            return None
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 def _json_body(raw: bytes) -> dict:
     body = json.loads(raw or b"{}")
     if not isinstance(body, dict):
@@ -262,11 +245,13 @@ def _json_body(raw: bytes) -> dict:
 
 
 async def _json_request(request: Request) -> tuple[dict | None, Response | None]:
-    raw = await _read_body(request)
-    if raw is None:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _response_json({"error": "Request body too large"}, 413)
+    if error is not None:
+        return None, _response_json({"error": "Invalid Content-Length"}, 400)
     try:
-        return _json_body(raw), None
+        return _json_body(raw or b""), None
     except Exception:
         return None, _response_json({"error": "Bad request"}, 400)
 

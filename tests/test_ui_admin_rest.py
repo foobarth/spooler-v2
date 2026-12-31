@@ -1229,6 +1229,26 @@ async def test_backup_routes_native_zip_download_list_and_restore(
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
 
 
+async def test_generic_ui_json_limit_is_one_mib_and_covers_chunked_bodies(client):
+    admin = _admin()
+
+    async def big():
+        yield b'{"x":"' + b"a" * (1024 * 1024) + b'"}'
+
+    r = await client.patch("/api/features", headers=_headers(admin), content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+async def test_personal_notification_json_limit_is_64_kib(client):
+    admin = _admin()
+
+    async def big():
+        yield b'{"events":{"x":' + b"a" * (64 * 1024) + b'}}'
+
+    r = await client.post("/api/my-notifications", headers=_headers(admin), content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
 async def test_backup_temp_zip_is_cleaned_up_after_stream(client, monkeypatch):
     admin = _admin()
     data = b"PK\x05\x06" + b"\x00" * 18

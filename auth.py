@@ -32,6 +32,8 @@ log = logging.getLogger(__name__)
 
 SESSION_COOKIE = "spooler_sid"
 SESSION_TTL    = 30 * 24 * 3600  # 30 days
+MAX_SESSIONS   = 1000            # oldest sessions are dropped beyond this
+MAX_SESSIONS_PER_USER = 50       # per account, so one user cannot evict others
 
 _sessions: dict = {}  # token → {"exp": Unix epoch, "user": username}
 # Tokens that ended recently and why, so a late request or WebSocket can say
@@ -180,6 +182,8 @@ def session_end_reason(token: str) -> str:
     sess = _sessions.get(token)
     if sess is not None:
         if time.time() <= sess["exp"]:
+            if not sess.get("user"):
+                return "session_invalid"
             return ""
         _sessions.pop(token, None)
         _remember_session_end(token, "session_expired")
@@ -235,8 +239,17 @@ def _session_user(token: str) -> str:
 
 
 def _create_session(user: str = "") -> str:
+    now = time.time()
+    for old in [t for t, s in _sessions.items() if now > s["exp"]]:
+        _sessions.pop(old, None)
+        _remember_session_end(old, "session_expired")
+    owned = [t for t, s in _sessions.items() if s.get("user") == user]
+    while len(owned) >= MAX_SESSIONS_PER_USER:
+        _sessions.pop(owned.pop(0), None)
+    while len(_sessions) >= MAX_SESSIONS:
+        _sessions.pop(next(iter(_sessions)), None)
     token = secrets.token_urlsafe(32)
-    _sessions[token] = {"exp": time.time() + SESSION_TTL, "user": user}
+    _sessions[token] = {"exp": now + SESSION_TTL, "user": user}
     return token
 
 
@@ -335,24 +348,53 @@ def current_user(handler) -> str:
     return _session_user(token)
 
 
-def has_permission(handler, perm: str) -> bool:
-    """Authorisation check. Login off → everything allowed. Authenticated but
-    with no bound identity → allowed (keeps the single-admin/open case and the
-    test bypass working). Otherwise the user's role must grant `perm`."""
+def user_has_permission(user: str, perm: str) -> bool:
+    """Authorisation for a resolved user. Login off → everything allowed.
+    Under login, an empty identity has no permissions, and otherwise the
+    user's role must grant `perm`."""
     if not AUTH_ENABLED:
         return True
-    user = current_user(handler)
     if not user:
-        return True
+        return False
     import users
     return users.has_permission(user, perm)
 
 
-def permissions_for_user(user: str) -> set[str]:
-    """The permission keys a user holds; login off or no identity means all."""
+def user_can_see(user: str, printer_id: str) -> bool:
+    """Whether a resolved user may see a printer; login off allows all, and
+    under login an empty identity sees none."""
+    if not AUTH_ENABLED:
+        return True
+    if not user:
+        return False
     import users
-    if not AUTH_ENABLED or not user:
+    return users.can_see_printer(user, printer_id)
+
+
+def user_visible_printer_ids(user: str, all_ids) -> set[str]:
+    """The printer ids a resolved user may see; login off allows all, and
+    under login an empty identity sees none."""
+    if not AUTH_ENABLED:
+        return set(all_ids)
+    if not user:
+        return set()
+    import users
+    return set(users.visible_printer_ids(user, all_ids))
+
+
+def has_permission(handler, perm: str) -> bool:
+    """Authorisation check for an HTTP request (see user_has_permission)."""
+    return user_has_permission(current_user(handler), perm)
+
+
+def permissions_for_user(user: str) -> set[str]:
+    """The permission keys a user holds; login off means all, and under login
+    an empty identity has none."""
+    import users
+    if not AUTH_ENABLED:
         return set(users.PERMISSION_KEYS)
+    if not user:
+        return set()
     return users.permissions_for(user)
 
 
