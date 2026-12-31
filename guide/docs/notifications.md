@@ -18,7 +18,7 @@ Notifications go to named **destinations**. Each destination picks a transport a
 
 | Transport | How it is provided | What you need |
 |---|---|---|
-| **Browser push** | Built in | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). |
+| **Browser push** | Built in | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). Push endpoints must be public HTTPS addresses (including UnifiedPush servers); set `PUSH_ALLOWED_HOSTS` to comma-separated hosts (a leading dot allows subdomains) to allow a private or self-hosted push server. |
 | **MQTT** | Built in | The [MQTT integration](integrations.md#mqtt-and-home-assistant). Every notification is published as JSON on `spooler/notification`, so automations on your broker can act on it. |
 | **ntfy** | Plugin `spooler.notify.ntfy` | A topic on ntfy.sh or your own ntfy server, and an access token if the topic needs one. |
 | **Telegram** | Plugin `spooler.notify.telegram` | Your own bot: its token and the chat ID. For a group with topics, also the topic number. |

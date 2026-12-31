@@ -139,7 +139,8 @@
 			if (!('Notification' in window) || (await Notification.requestPermission()) !== 'granted') {
 				return void toast.error('Allow notifications in browser settings first');
 			}
-			if (!(await subscribePush())) return void toast.error('Could not register push subscription');
+			const pushResult = await subscribePush();
+			if (!pushResult.subscription) return void toast.error(pushResult.error || 'Could not register push subscription');
 			const r = await fetch('/api/push-test', { method: 'POST' }).catch(() => null);
 			const d = await r?.json().catch(() => ({}));
 			if (r?.ok) {
@@ -187,7 +188,10 @@
 			if (live.enabled('notify_webpush') && 'Notification' in window) {
 				if (anyOn) {
 					if ((await Notification.requestPermission()) !== 'granted') toast('Browser notifications are blocked — other destinations still work');
-					else if (!(await subscribePush())) toast('Push subscription failed — browser notifications may not arrive when the app is closed');
+					else {
+						const pushResult = await subscribePush();
+						if (!pushResult.subscription) toast(pushResult.error || 'Push subscription failed — browser notifications may not arrive when the app is closed');
+					}
 				} else await unsubscribePush();
 			}
 			const coreEvents = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, !!v.enabled]));
