@@ -20,7 +20,7 @@ import urllib.parse
 import urllib.request
 
 import config
-import outbound
+from httpd import outbound
 import state
 from features import is_enabled
 

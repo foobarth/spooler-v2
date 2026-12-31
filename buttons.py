@@ -16,7 +16,7 @@ import urllib.request
 import uuid
 
 import control
-import outbound
+from httpd import outbound
 from power import vendors
 from persistence import DATA_DIR, _atomic_write
 

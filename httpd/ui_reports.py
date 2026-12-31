@@ -25,7 +25,7 @@ from api_models import (
     SpoolmanDbFilament, json_response,
 )
 import auth
-import outbound
+from httpd import outbound
 import export
 import features
 from httpd import common as http_common

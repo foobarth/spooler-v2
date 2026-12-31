@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-import outbound
+from httpd import outbound
 
 log = logging.getLogger(__name__)
 

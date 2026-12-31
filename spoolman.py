@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 import config
-import outbound
+from httpd import outbound
 import features
 import state as _state
 import notify
@@ -587,6 +587,8 @@ def spoolman_use(spool_id: int, grams: float) -> dict:
         if e.code == 404:
             return {"outcome": "not_found", "message": f"Spoolman has no spool with id {spool_id} (was it deleted?)"}
         return {"outcome": "error", "message": f"Spoolman answered HTTP {e.code}"}
+    except outbound.RedirectRefused as e:
+        return {"outcome": "error", "message": str(e.reason)}
     except urllib.error.URLError as e:
         reason = e.reason
         # Only failures known to happen before a connection carried the

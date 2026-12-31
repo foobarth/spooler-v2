@@ -27,7 +27,7 @@ import auth
 import api_tokens
 import camera_hub
 import config
-import outbound
+from httpd import outbound
 import control
 import diagnostics
 import features

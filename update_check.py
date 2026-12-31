@@ -14,7 +14,7 @@ import re
 import time
 import urllib.request
 
-import outbound
+from httpd import outbound
 from features import is_enabled
 from persistence import DATA_DIR, _atomic_write, current_version, version_channel
 from project import LATEST_RELEASE_API, RELEASES_URL, moved_notice

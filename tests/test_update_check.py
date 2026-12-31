@@ -43,7 +43,7 @@ def test_fetch_reads_a_release_and_ignores_drafts_and_prereleases(monkeypatch):
     def fake(req, timeout=0):
         seen["ua"] = req.get_header("User-agent")
         return _Reply(seen["data"])
-    monkeypatch.setattr(uc.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(uc.outbound, "urlopen", fake)
     seen["data"] = _release()
     assert uc.fetch_latest()["version"] == "2.4.0"
     assert seen["ua"].startswith("Spooler/")                                    # and nothing else identifying
@@ -57,7 +57,7 @@ def test_fetch_reads_a_release_and_ignores_drafts_and_prereleases(monkeypatch):
 def test_notice_only_when_on_newer_and_not_skipped(monkeypatch, tmp_path):
     monkeypatch.setattr(uc, "_FILE", tmp_path / "update_check.json")
     monkeypatch.setattr(uc, "current_version", lambda: "2.3.0")
-    monkeypatch.setattr(uc.urllib.request, "urlopen", lambda req, timeout=0: _Reply(_release()))
+    monkeypatch.setattr(uc.outbound, "urlopen", lambda req, timeout=0: _Reply(_release()))
     features.set_enabled("update_check", False)
     uc.check_now()
     assert uc.status() is None                                                  # off: no notice
@@ -65,7 +65,7 @@ def test_notice_only_when_on_newer_and_not_skipped(monkeypatch, tmp_path):
     assert uc.status()["version"] == "2.4.0"
     uc.skip("2.4.0")
     assert uc.status() is None                                                  # skipped version stays hidden
-    monkeypatch.setattr(uc.urllib.request, "urlopen", lambda req, timeout=0: _Reply(_release(tag_name="v2.5.0")))
+    monkeypatch.setattr(uc.outbound, "urlopen", lambda req, timeout=0: _Reply(_release(tag_name="v2.5.0")))
     uc.check_now()
     assert uc.status()["version"] == "2.5.0"                                    # a newer one shows again
     monkeypatch.setattr(uc, "current_version", lambda: "2.5.0")
@@ -75,6 +75,6 @@ def test_notice_only_when_on_newer_and_not_skipped(monkeypatch, tmp_path):
 def test_github_down_is_quiet(monkeypatch, tmp_path):
     monkeypatch.setattr(uc, "_FILE", tmp_path / "update_check.json")
     def boom(req, timeout=0): raise OSError("down")
-    monkeypatch.setattr(uc.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(uc.outbound, "urlopen", boom)
     uc.check_now()                                                              # no exception
     assert uc._load()["checked_at"] > 0
