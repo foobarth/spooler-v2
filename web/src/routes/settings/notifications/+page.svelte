@@ -428,8 +428,8 @@
 			</section>
 		{/if}
 
-		<!-- Plugin switches, the plugin limit and the URL policy are saved here too. -->
-		{#if notificationsFailed || !hideEvents || pluginNotifications.length || admin}
+		<!-- Plugin switches and the admin limits are saved here too. -->
+		{#if notificationsFailed || !hideEvents || pluginNotifications.length}
 			<Button onclick={save} disabled={saving || notificationsFailed}>{saving ? 'Saving…' : 'Save'}</Button>
 		{/if}
 	</div>
