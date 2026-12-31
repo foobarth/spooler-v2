@@ -1030,18 +1030,26 @@ def _dataset_label_sync(raw: bytes | None) -> tuple[int, Any]:
 
 # ── service logbook ─────────────────────────────────────────────────────────
 
-def _service_overview_sync() -> dict:
+def _service_overview_sync(view: _AuthRequest) -> dict:
+    user = auth.current_user(view) if auth.AUTH_ENABLED else ""
+    visible = None
+    if user:
+        candidates = (set(state.printers) | service_log.printer_ids()
+                      | persistence.history_printer_ids())
+        visible = users.visible_printer_ids(user, candidates)
     return service_log.overview({
         p.id: {"name": p.name, "type": p.printer_type}
         for p in state.printers.values()
-    })
+    }, visible=visible)
 
 
-def _service_post_sync(what: str, body: dict) -> tuple[int, Any]:
+def _service_post_sync(view: _AuthRequest, what: str, body: dict) -> tuple[int, Any]:
     try:
         # The service layer validates and raises ServiceError for missing
         # fields; an absent JSON value is the same as an empty one.
         printer_id = str(body.get("printer_id") or "")
+        if printer_id and not _can_see_printer_sync(view, printer_id):
+            return 404, {"error": "Printer not found"}
         if what == "hours":
             item: dict[str, Any] = {
                 "hours": service_log.set_print_hours(printer_id, body.get("hours"))}
@@ -1058,7 +1066,12 @@ def _service_post_sync(what: str, body: dict) -> tuple[int, Any]:
     return 200, {"ok": True, "item": item}
 
 
-def _service_delete_sync(what: str, item_id: str) -> tuple[int, Any]:
+def _service_delete_sync(view: _AuthRequest, what: str, item_id: str) -> tuple[int, Any]:
+    printer_id = service_log.item_printer_id(what, item_id)
+    if printer_id is None:
+        return 404, {"error": "Not found"}
+    if printer_id and not _can_see_printer_sync(view, printer_id):
+        return 404, {"error": "Not found"}
     ok = (service_log.delete_task(item_id) if what == "tasks"
           else service_log.delete_log(item_id) if what == "log" else False)
     return (200, {"ok": True}) if ok else (404, {"error": "Not found"})
@@ -2380,13 +2393,13 @@ async def dataset_label(request: Request) -> Response:
             summary="Service logbook, reminders and error history",
             responses=ERROR_RESPONSES)
 async def service_get(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("service_log")
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_service_overview_sync))
+    return _json(await asyncio.to_thread(_service_overview_sync, _AuthRequest(request)))
 
 
 async def _service_post_common(request: Request, what: str) -> Response:
@@ -2400,7 +2413,8 @@ async def _service_post_common(request: Request, what: str) -> Response:
     if err is not None:
         return err
     assert body is not None
-    status, data = await asyncio.to_thread(_service_post_sync, what, body)
+    status, data = await asyncio.to_thread(
+        _service_post_sync, _AuthRequest(request), what, body)
     return _json(data, status)
 
 
@@ -2444,7 +2458,8 @@ async def _service_delete_common(request: Request, what: str, item_id: str) -> R
     err = _feature_gate("service_log")
     if err is not None:
         return err
-    status, data = await asyncio.to_thread(_service_delete_sync, what, item_id)
+    status, data = await asyncio.to_thread(
+        _service_delete_sync, _AuthRequest(request), what, item_id)
     return _json(data, status)
 
 
