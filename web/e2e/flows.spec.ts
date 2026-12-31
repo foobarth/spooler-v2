@@ -192,6 +192,7 @@ test('features toggle persists; an integration value saves and clears', async ({
 		await expect(page.getByRole('switch', { name: 'Print requests' })).toBeChecked();
 
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
+		await page.getByText('Show advanced', { exact: true }).click();
 		const slicerCard = page.locator('[data-slot="card"]').filter({ has: page.getByLabel('Slicer URL') });
 		await page.getByLabel('Slicer URL').fill('https://example.com/slicer');
 		await slicerCard.getByRole('button', { name: 'Save', exact: true }).click();
@@ -199,6 +200,7 @@ test('features toggle persists; an integration value saves and clears', async ({
 
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
+		await page.getByText('Show advanced', { exact: true }).click();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('https://example.com/slicer');
 		await page.getByLabel('Slicer URL').fill('');
 		await slicerCard.getByRole('button', { name: 'Save', exact: true }).click();
@@ -206,6 +208,7 @@ test('features toggle persists; an integration value saves and clears', async ({
 
 		await page.reload();
 		await expect(page.getByRole('heading', { name: 'Slicer & print requests', exact: true })).toBeVisible();
+		await page.getByText('Show advanced', { exact: true }).click();
 		await expect(page.getByLabel('Slicer URL')).toHaveValue('');
 	} finally {
 		await restore();

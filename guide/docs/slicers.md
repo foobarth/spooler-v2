@@ -54,4 +54,4 @@ This works for every printer that reports its slots and can take files, whicheve
 
 ## A slicer in the browser
 
-If you run a browser-based slicer (for example a self-hosted [OrcaSlicer](https://github.com/linuxserver/docker-orcaslicer)), paste its address under **Settings → Slicer & print requests → Slicer URL**. A **Slicer** link then appears in the side menu and opens it in a new tab.
+If you run a browser-based slicer (for example a self-hosted [OrcaSlicer](https://github.com/linuxserver/docker-orcaslicer)), paste its address under **Settings → Slicer & print requests → Slicer** → **Show advanced** → **Slicer URL**. A **Slicer** link then appears in the side menu and opens it in a new tab.
