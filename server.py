@@ -195,7 +195,7 @@ async def main() -> None:
     removed = await asyncio.to_thread(cleanup_orphan_snapshots)
     if removed:
         log.info(f"[Snapshots] Removed {removed} orphaned picture file(s)")
-    uploads.remove_stale_uploads()
+    await asyncio.to_thread(uploads.remove_stale_uploads)
 
     state.tray_map = load_tray_map()
     state.manual_links = load_manual_links()
@@ -210,6 +210,7 @@ async def main() -> None:
         log.info(f"[Config] Loaded {len(state.printers)} saved printer(s)")
 
     asyncio.create_task(session_cleanup_loop())
+    asyncio.create_task(uploads.cleanup_loop())
     asyncio.create_task(daily_backup_loop())
     asyncio.create_task(_ledger_sender())
     asyncio.create_task(spaghetti.watch_loop())
