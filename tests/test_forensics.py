@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+import diagnostics
 import forensics
 import state
 
@@ -425,6 +426,131 @@ def test_printer_names_stay_readable_locally_and_are_redacted_in_the_share_bundl
     timeline = [json.loads(line) for line in full["timeline.ndjson"].decode().splitlines()]
     rec = next(r for r in timeline if r["name"] == "note")
     assert rec["payload"]["text"] == "CC2 heater warm"
+
+
+def test_share_bundle_remaps_printer_ids_in_devices_manifest_timeline_and_notes(
+        monkeypatch, cc1_plugin):
+    from printers import make_printer
+
+    forensics.reset()
+    pid = "legacy-printer-id"
+    monkeypatch.setattr(state, "printers", {
+        pid: make_printer("cc1", pid, "192.0.2.10", "CC1")})
+    forensics.record("printer.cc1", "event", "note",
+                     {"text": f"from {pid}", "printer_id": pid}, printer_id=pid)
+    session = forensics.start_session(note=f"Check {pid}", printer_id=pid)
+    forensics.stop_session(session["id"])
+
+    share = _bundle(forensics.export_bundle(session["id"], include_raw=False))
+    manifest = json.loads(share["manifest.json"])
+    assert manifest["session"]["printer_id"] == "printer_1"
+    assert manifest["devices"][0]["printer_id"] == "printer_1"
+    timeline = [json.loads(line) for line in share["timeline.ndjson"].decode().splitlines()]
+    assert any(r.get("printer_id") == "printer_1" for r in timeline)
+    assert all(r.get("printer_id") != pid for r in timeline)
+    combined = share["manifest.json"] + share["timeline.ndjson"] + share["notes.md"]
+    assert pid.encode() not in combined
+    assert b"printer_1" in share["notes.md"]
+
+    name, _ = forensics.export_bundle_with_name(session["id"], include_raw=False, now=FIXED_NOW)
+    assert pid not in name
+
+
+def test_share_bundle_remaps_a_32_hex_printer_id(monkeypatch, cc1_plugin):
+    from printers import make_printer
+
+    forensics.reset()
+    pid = "a" * 32
+    monkeypatch.setattr(state, "printers", {
+        pid: make_printer("cc1", pid, "192.0.2.10", "CC1")})
+    forensics.record("printer.cc1", "event", "note", {"text": "hello"}, printer_id=pid)
+    session = forensics.start_session(note="probe", printer_id=pid)
+    forensics.stop_session(session["id"])
+
+    share = _bundle(forensics.export_bundle(session["id"], include_raw=False))
+    manifest = json.loads(share["manifest.json"])
+    assert manifest["session"]["printer_id"] == "printer_1"
+    assert manifest["devices"][0]["printer_id"] == "printer_1"
+    timeline = [json.loads(line) for line in share["timeline.ndjson"].decode().splitlines()]
+    assert any(r.get("printer_id") == "printer_1" for r in timeline)
+    combined = share["manifest.json"] + share["timeline.ndjson"] + share["notes.md"]
+    assert pid.encode() not in combined and b"<token>" not in combined
+
+
+def test_share_bundle_remaps_an_ip_like_id_and_redacts_device_fields(monkeypatch, cc1_plugin):
+    from printers import make_printer
+
+    diagnostics.clear_plugin_secrets()
+    forensics.reset()
+    pid = "192.0.2.10"
+    p = make_printer("cc1", pid, pid, "CC1")
+    p.attrs = {"Model": "SecretModelValue"}
+    monkeypatch.setattr(state, "printers", {pid: p})
+    diagnostics.register_plugin_secret("SecretModelValue")
+    try:
+        forensics.record("printer.cc1", "event", "note", {"text": "hello"}, printer_id=pid)
+        session = forensics.start_session(note=f"Check {pid}", printer_id=pid)
+        forensics.stop_session(session["id"])
+        share = _bundle(forensics.export_bundle(session["id"], include_raw=False))
+        manifest = json.loads(share["manifest.json"])
+        assert manifest["session"]["printer_id"] == "printer_1"
+        assert manifest["devices"][0]["printer_id"] == "printer_1"
+        timeline = [json.loads(line) for line in share["timeline.ndjson"].decode().splitlines()]
+        assert any(r.get("printer_id") == "printer_1" for r in timeline)
+        combined = share["manifest.json"] + share["timeline.ndjson"] + share["notes.md"]
+        assert b"192.0.2.10" not in combined
+        assert b"SecretModelValue" not in combined
+    finally:
+        diagnostics.clear_plugin_secrets()
+
+
+def test_printer_id_at_the_truncation_boundary_is_removed_whole(monkeypatch, cc1_plugin):
+    from printers import make_printer
+
+    forensics.reset()
+    pid = "legacy-printer-id"
+    monkeypatch.setattr(state, "printers", {
+        pid: make_printer("cc1", pid, "192.0.2.10", "CC1")})
+    text = "a" * (forensics.MAX_PAYLOAD_STR - 5) + pid
+    forensics.record("printer.cc1", "event", "note", {"text": text}, printer_id=pid)
+    stored = forensics.recent()[-1]["payload"]["text"]
+    assert pid[:8] not in stored
+    share = _bundle(forensics.export_bundle(None, include_raw=False))
+    assert pid[:8].encode() not in share["timeline.ndjson"]
+
+
+def test_plugin_secrets_and_truncation_boundaries_are_redacted():
+    diagnostics.clear_plugin_secrets()
+    try:
+        secret = "plugin-boundary-secret"
+        diagnostics.register_plugin_secret(secret)
+        forensics.reset()
+        text = "a" * (forensics.MAX_PAYLOAD_STR - 5) + secret
+        forensics.record("plugin.example", "event", "note", {"text": text}, printer_id="p1")
+        stored = forensics.recent()[-1]["payload"]["text"]
+        assert secret not in stored and "plugin-b" not in stored
+        assert secret in forensics._known_secrets()
+
+        forensics.start_session(printer_id="p1", raw=True)
+        wire = forensics.record_wire("p1", "test", "tx", "frame", decoded={"text": text})
+        assert wire is not None
+        assert secret not in json.dumps(wire) and "plugin-b" not in json.dumps(wire)
+    finally:
+        diagnostics.clear_plugin_secrets()
+
+
+def test_share_bundle_redacts_a_plugin_secret_registered_after_recording():
+    diagnostics.clear_plugin_secrets()
+    forensics.reset()
+    secret = "legacysecret"
+    forensics.record("plugin.example", "event", "note", {"text": secret}, printer_id="p1")
+    try:
+        diagnostics.register_plugin_secret(secret)
+        share = _bundle(forensics.export_bundle(None, include_raw=False))
+        assert secret.encode() not in share["timeline.ndjson"]
+        assert b"<redacted>" in share["timeline.ndjson"]
+    finally:
+        diagnostics.clear_plugin_secrets()
 
 
 def test_share_bundle_redacts_printer_names_in_manifest_session_note(
