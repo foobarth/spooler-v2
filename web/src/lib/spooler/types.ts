@@ -3065,6 +3065,11 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /**
+       * Experimental
+       * @default false
+       */
+      experimental?: boolean;
       /** Manufacturer */
       manufacturer?: string | null;
       /** Model */

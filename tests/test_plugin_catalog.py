@@ -98,7 +98,7 @@ def write_plugin(root: Path, plugin_id: str, *, name: str | None = None,
 def driver_block(driver_type="example", caps=("temp_nozzle", "layer"), *,
                  label="Manifest label", access_code_label="Manifest code",
                  access_code_required=True, access_code_hint="Manifest hint",
-                 model_hints=("manifest-m1",)) -> str:
+                 model_hints=("manifest-m1",), experimental=False) -> str:
     caps_line = ", ".join(f'"{c}"' for c in caps)
     hints = ", ".join(f'"{h}"' for h in model_hints)
     return (
@@ -106,6 +106,7 @@ def driver_block(driver_type="example", caps=("temp_nozzle", "layer"), *,
         f'label = "{label}"\naccess_code_label = "{access_code_label}"\n'
         f'access_code_required = {"true" if access_code_required else "false"}\n'
         f'access_code_hint = "{access_code_hint}"\nmodel_hints = [{hints}]\n'
+        f'experimental = {"true" if experimental else "false"}\n'
     )
 
 
@@ -164,6 +165,7 @@ async def test_bundled_driver_is_listed_from_manifest_only_without_running_code(
         "model_hints": ["manifest-m1"],
         "manufacturer": None,
         "model": None,
+        "experimental": False,
     }
     user_entry = h.catalog_entry("user-plugin")
     assert user_entry["source"] == "user" and user_entry["enabled"] is True
@@ -222,6 +224,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert cc1.driver.manufacturer == "Elegoo"
     assert cc1.driver.model == "Centauri Carbon (CC1)"
     assert cc1.driver.discovery is True
+    assert cc1.driver.experimental is False
     cc2 = manifest_mod.load(bundled / "spooler.printer.elegoo.cc2")
     assert cc2.id == "spooler.printer.elegoo.cc2"
     assert cc2.name == "CC2"
@@ -242,9 +245,11 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert cc2.driver.manufacturer == "Elegoo"
     assert cc2.driver.model == "Centauri Carbon 2 (CC2)"
     assert cc2.driver.discovery is True
+    assert cc2.driver.experimental is False
     prusa = manifest_mod.load(bundled / "spooler.printer.prusa.prusalink")
     assert prusa.id == "spooler.printer.prusa.prusalink"
     assert prusa.driver is not None and prusa.driver.type == "prusa"
+    assert prusa.driver.experimental is True
     moonraker = manifest_mod.load(bundled / "spooler.printer.klipper.moonraker")
     assert moonraker.id == "spooler.printer.klipper.moonraker"
     assert moonraker.name == "Moonraker"
@@ -257,6 +262,7 @@ async def test_default_bundled_directory_ships_the_disabled_driver_plugins(tmp_p
     assert moonraker.driver.access_code_required is False
     assert moonraker.driver.access_code_hint == "API key (optional)"
     assert moonraker.driver.model_hints == ("klipper", "voron", "ratrig")
+    assert moonraker.driver.experimental is True
     for key, plugin_id in (("ntfy", "spooler.notify.ntfy"),
                            ("telegram", "spooler.notify.telegram"),
                            ("discord", "spooler.notify.discord"),
@@ -893,17 +899,18 @@ def test_driver_manifest_metadata_is_validated_and_kept_optional(tmp_path):
     assert minimal.driver.label is None
     assert minimal.driver.access_code_required is False
     assert minimal.driver.model_hints == ()
+    assert minimal.driver.experimental is False
 
     full = base + (
         'label = "Example printer"\naccess_code_label = "PIN"\n'
         'access_code_required = true\naccess_code_hint = "On the label"\n'
-        'model_hints = ["E1", "E2"]\n')
+        'model_hints = ["E1", "E2"]\nexperimental = true\n')
     parsed = manifest_mod.parse(full.encode(), d)
     spec = parsed.driver
     assert spec is not None
     assert (spec.label, spec.access_code_label, spec.access_code_required,
-            spec.access_code_hint, spec.model_hints) == (
-        "Example printer", "PIN", True, "On the label", ("E1", "E2"))
+            spec.access_code_hint, spec.model_hints, spec.experimental) == (
+        "Example printer", "PIN", True, "On the label", ("E1", "E2"), True)
 
     bad_cases = [
         ('label = 1', "label must be a string"),
@@ -915,6 +922,7 @@ def test_driver_manifest_metadata_is_validated_and_kept_optional(tmp_path):
         ('model_hints = "E1"', "model_hints must be a list"),
         ('model_hints = [1]', "only strings"),
         ('model_hints = [""]', "empty strings"),
+        ('experimental = "yes"', "true or false"),
         ('model_hints = ["E1", "E1"]', "lists 'E1' twice"),
         (f'model_hints = [{"x" * 81!r}]', "longer than 80"),
         ('access_code_required = true\nextra = 1', "unknown key"),
@@ -988,7 +996,9 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
         tmp_path, monkeypatch):
     bundled, user = make_roots(tmp_path)
     write_plugin(bundled, "bundled-driver", name="Bundled driver",
-                 driver=driver_block(), entry=DRIVER_CODE)
+                 driver=driver_block(),
+                 entry=DRIVER_CODE.replace('    label = "Factory label"\n',
+                                           '    label = "Factory label"\n    experimental = True\n'))
     h = make_host(user, bundled)
     assert await h.load_all() == []
     monkeypatch.setattr(host_mod, "host", h)
@@ -999,6 +1009,7 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
     by_type = {item["type"]: item for item in data}
     disabled = by_type["example"]
     assert disabled["name"] == "Manifest label"
+    assert disabled["experimental"] is False
     assert disabled["capabilities"] == ["layer", "temp_nozzle"]
     assert disabled["access_code_label"] == "Manifest code"
     assert disabled["access_code_required"] is True
@@ -1026,6 +1037,7 @@ async def test_printer_types_api_lists_disabled_driver_manifests_and_factory_met
         assert active["model_hints"] == ["m1"]
         assert active["enabled"] is True and active["source"] == "bundled"
         assert active["plugin"] == "bundled-driver"
+        assert active["experimental"] is True
     finally:
         await h.disable_plugin("bundled-driver")
 

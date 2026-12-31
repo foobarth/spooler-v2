@@ -446,6 +446,7 @@ class PluginHost:
             "model_hints": list(spec.model_hints),
             "manufacturer": spec.manufacturer,
             "model": spec.model,
+            "experimental": bool(spec.experimental),
         }
 
     def _channel_field_info(self, field: manifest_mod.SettingField) -> dict:
