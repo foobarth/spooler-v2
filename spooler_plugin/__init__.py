@@ -79,6 +79,7 @@ from .uploads import (
     put_file,
     put_file_chunked,
     sanitize_filename,
+    valid_thumbnail_name,
 )
 
 __all__ = [
@@ -146,4 +147,5 @@ __all__ = [
     "sanitize_filename",
     "speed_factor",
     "state_from_status_code",
+    "valid_thumbnail_name",
 ]
