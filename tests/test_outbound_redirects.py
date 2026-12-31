@@ -15,6 +15,7 @@ import spooler_plugin
 import spoolman
 import update_check
 from httpd import ui_printers as http_ui_printers
+from httpd import ui_reports as http_ui_reports
 from power import vendors
 
 
@@ -107,6 +108,21 @@ def test_core_outbound_opener_refuses_cross_origin_redirect(redirect_pair):
     assert target.hits == []
 
 
+def test_installed_default_opener_protects_plain_urlopen(redirect_pair):
+    redirector, target = redirect_pair
+    outbound.install_default_opener()
+    req = urllib.request.Request(redirector.base + "/x",
+                                 headers={"Authorization": "Bearer s3cret"})
+    with pytest.raises(outbound.RedirectRefused):
+        urllib.request.urlopen(req, timeout=2)
+    assert target.hits == []
+
+
+def test_redirect_message_without_a_usable_target():
+    message = spooler_plugin.http._redirect_message("http://")
+    assert "another address" in message.lower()
+
+
 def test_spoolman_refuses_cross_origin_redirect(redirect_pair):
     redirector, target = redirect_pair
     config.set("spoolman.url", redirector.base)
@@ -167,4 +183,14 @@ def test_update_check_refuses_cross_origin_redirect(redirect_pair, monkeypatch):
     monkeypatch.setattr(update_check, "RELEASE_URL", redirector.base + "/release")
     with pytest.raises(outbound.RedirectRefused):
         update_check.fetch_latest(timeout=2)
+    assert target.hits == []
+
+
+def test_ui_reports_filament_import_refuses_cross_origin_redirect(redirect_pair, monkeypatch):
+    redirector, target = redirect_pair
+    monkeypatch.setattr(spoolman, "get_spoolman_url", lambda: redirector.base)
+    monkeypatch.setattr(spoolman, "get_spoolman_db", lambda: [
+        {"id": "f1", "manufacturer": "Example", "material": "PLA"}])
+    status, data = http_ui_reports._import_filaments_sync("Example")
+    assert status == 500 and "Vendor error" in data["error"]
     assert target.hits == []

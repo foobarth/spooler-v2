@@ -13,9 +13,9 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 
 import outbound
-from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,9 @@ def _request(base: str, path: str, creds: Credentials, *,
     except urllib.error.HTTPError as e:
         log.debug("[Power] %s %s -> HTTP %s", method, path, e.code)
         return e.code, None
+    except outbound.RedirectRefused as e:
+        log.info("[Power] %s %s redirect refused: %s", method, path, e.reason)
+        return None, None
     except Exception as e:
         # A TLS failure or a refused connection is the usual cause; the type
         # alone is enough and never echoes credentials.

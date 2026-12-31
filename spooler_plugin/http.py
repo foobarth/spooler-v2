@@ -12,6 +12,9 @@ import urllib.parse
 import urllib.request
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 class RedirectRefused(urllib.error.URLError):
     """The server redirected to another origin; Spooler refuses to follow it."""
 
@@ -27,7 +30,7 @@ def _origin(url: str) -> tuple[str, str, int | None] | None:
     if not scheme or not host:
         return None
     if port is None:
-        port = {"http": 80, "https": 443}.get(scheme)
+        port = _DEFAULT_PORTS.get(scheme)
     return scheme, host, port
 
 
@@ -36,7 +39,7 @@ def _redirect_message(newurl: str) -> str:
     if origin is None:
         return "The server redirects to another address. Use that address instead."
     scheme, host, port = origin
-    default = {"http": 80, "https": 443}.get(scheme)
+    default = _DEFAULT_PORTS.get(scheme)
     shown = f"{scheme}://{host}"
     if port is not None and port != default:
         shown += f":{port}"
