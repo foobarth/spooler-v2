@@ -65,22 +65,6 @@ def _query(request: Request) -> dict[str, list[str]]:
     return urllib.parse.parse_qs(qs)
 
 
-async def _read_bytes(request: Request, length: int) -> bytes:
-    if length <= 0:
-        return b""
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks)
-
-
 async def _moonraker_owner(request: Request) -> tuple[dict | None, Response | None]:
     client = _client(request)
     key = (request.headers.get("X-Api-Key") or "").strip()
@@ -169,14 +153,12 @@ async def _moonraker_upload(request: Request, owner: dict, printer) -> Response:
 
 async def _read_start_body(request: Request) -> tuple[dict | None, Response | None]:
     bad = _json({"error": 'Send JSON: {"filename": "<file on the printer>"}'}, 400)
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, bad
-    if length > START_MAX_BODY:
+    raw, error = await http_common.read_limited_body(request, START_MAX_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
+    if error is not None:
+        return None, bad
     try:
-        raw = await _read_bytes(request, length)
         body = json.loads(raw or b"{}")
     except (ValueError, json.JSONDecodeError):
         return None, bad

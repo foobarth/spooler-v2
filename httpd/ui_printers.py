@@ -609,8 +609,8 @@ async def _read_proxy_body(request: Request) -> tuple[bytes | None, Response | N
     if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
     if error is not None:
-        return None, _json({"error": "Bad request"}, 400)
-    return raw, None
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return (raw or None), None
 
 
 async def _handle_spoolman_redirect(request: Request) -> Response:

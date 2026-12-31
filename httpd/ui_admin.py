@@ -92,6 +92,7 @@ log = logging.getLogger(__name__)
 
 MAX_BODY = 100 * 1024 * 1024  # backup restore upload
 JSON_MAX_BODY = 1024 * 1024   # every other JSON body
+SMALL_JSON_MAX_BODY = 64 * 1024  # personal notifications/destinations
 PLUGIN_OP_TIMEOUT_S = 120.0  # bounded plugin install/upgrade/remove as before
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -185,12 +186,13 @@ async def _read_limited_body(request: Request, limit: int | None = None
     if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
     if error is not None:
-        return None, _json({"error": "Bad request"}, 400)
+        return None, _json({"error": "Invalid Content-Length"}, 400)
     return raw, None
 
 
-async def _json_body(request: Request) -> tuple[Any, Response | None]:
-    raw, err = await _read_limited_body(request)
+async def _json_body(request: Request, limit: int | None = None
+                     ) -> tuple[Any, Response | None]:
+    raw, err = await _read_limited_body(request, limit=limit)
     if err is not None:
         return None, err
     try:
@@ -199,8 +201,9 @@ async def _json_body(request: Request) -> tuple[Any, Response | None]:
         return None, _json({"error": "Bad request"}, 400)
 
 
-async def _object_body(request: Request) -> tuple[dict | None, Response | None]:
-    body, err = await _json_body(request)
+async def _object_body(request: Request, limit: int | None = None
+                       ) -> tuple[dict | None, Response | None]:
+    body, err = await _json_body(request, limit=limit)
     if err is not None:
         return None, err
     if not isinstance(body, dict):
@@ -1379,7 +1382,7 @@ async def my_notifications_post(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    raw, err = await _read_limited_body(request)
+    raw, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     user = auth.current_user(_AuthRequest(request))
@@ -1413,7 +1416,7 @@ async def my_channels_patch(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    raw, err = await _read_limited_body(request)
+    raw, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(
@@ -1462,7 +1465,7 @@ async def my_channel_test(request: Request, channel: str) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    _, err = await _read_limited_body(request)
+    _, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(
@@ -1564,7 +1567,7 @@ async def destination_delete(request: Request, destination_id: str) -> Response:
         return err
     query = _query(request)
     confirm = _first(query, "confirm_borrowers", "0").lower() in ("1", "true", "yes")
-    raw, err = await _read_limited_body(request)
+    raw, err = await _read_limited_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     if raw:
@@ -1625,7 +1628,7 @@ async def my_destination_create(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    body, err = await _json_body(request)
+    body, err = await _json_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(_destination_create_sync, user, body)
@@ -1645,7 +1648,7 @@ async def my_destination_update(request: Request, destination_id: str) -> Respon
     err = _feature_gate("notifications")
     if err is not None:
         return err
-    body, err = await _json_body(request)
+    body, err = await _json_body(request, limit=SMALL_JSON_MAX_BODY)
     if err is not None:
         return err
     status, data = await asyncio.to_thread(

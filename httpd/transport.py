@@ -182,7 +182,7 @@ async def _json_request(request: Request) -> tuple[dict | None, Response | None]
     if error == "too_large":
         return None, _response_json({"error": "Request body too large"}, 413)
     if error is not None:
-        return None, _response_json({"error": "Bad request"}, 400)
+        return None, _response_json({"error": "Invalid Content-Length"}, 400)
     try:
         return _json_body(raw or b""), None
     except Exception:

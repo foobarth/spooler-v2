@@ -110,14 +110,12 @@ async def _require(request: Request, perm: str) -> Response | None:
     return _json({"error": "forbidden", "need": perm}, 403)
 
 
-async def _read_limited_body(request: Request, limit: int | None = None
-                              ) -> tuple[bytes | None, Response | None]:
-    raw, error = await http_common.read_limited_body(
-        request, MAX_BODY if limit is None else limit)
+async def _read_limited_body(request: Request) -> tuple[bytes | None, Response | None]:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
     if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
     if error is not None:
-        return None, _json({"error": "Bad request"}, 400)
+        return None, _json({"error": "Invalid Content-Length"}, 400)
     return raw, None
 
 
