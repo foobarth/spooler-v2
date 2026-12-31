@@ -834,7 +834,10 @@ The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 `spooler.notify.discord`, `spooler.notify.mattermost` and `spooler.notify.webhook`. Existing shared/per-user
 plugin-data channel settings and feature flags are migrated once into
 destinations on upgrade (keeping the old files for downgrade); an install that
-was not using a channel keeps its plugin disabled. Telegram commands use the
+was not using a channel keeps its plugin disabled. The old
+`notification_channels.json` is kept for downgrading and still holds those old
+channel tokens in plain text, owner-only (`0600`); delete it after the upgrade
+if you do not need to downgrade. A backup made without secrets redacts it. Telegram commands use the
 shared Telegram destination migrated from the old channel, or an explicit
 choice made under `/api/transports/telegram`.
 
