@@ -73,7 +73,7 @@ def test_spoolman_request_sets_content_type_only_with_body():
     assert req_with_body.get_header("Content-type") == "application/json"
 
 
-@patch("spoolman.urllib.request.urlopen")
+@patch("spoolman.outbound.urlopen")
 def test_test_connection_success(mock_urlopen):
     mock_urlopen.return_value.__enter__.return_value = MagicMock()
     result = spoolman.test_spoolman_connection()
@@ -81,7 +81,7 @@ def test_test_connection_success(mock_urlopen):
     assert "ms" in result["message"]
 
 
-@patch("spoolman.urllib.request.urlopen")
+@patch("spoolman.outbound.urlopen")
 def test_test_connection_http_error(mock_urlopen):
     mock_urlopen.side_effect = urllib.error.HTTPError(
         "http://localhost:7912/api/v1/health", 401, "Unauthorized", {}, None
@@ -91,7 +91,7 @@ def test_test_connection_http_error(mock_urlopen):
     assert "401" in result["message"]
 
 
-@patch("spoolman.urllib.request.urlopen")
+@patch("spoolman.outbound.urlopen")
 def test_test_connection_network_error(mock_urlopen):
     mock_urlopen.side_effect = TimeoutError("timed out")
     result = spoolman.test_spoolman_connection()
@@ -103,7 +103,7 @@ def test_test_connection_network_error(mock_urlopen):
 
 def _use_error(exc):
     from unittest.mock import patch
-    with patch("spoolman.urllib.request.urlopen", side_effect=exc):
+    with patch("spoolman.outbound.urlopen", side_effect=exc):
         return spoolman.spoolman_use(12, 10.0)
 
 

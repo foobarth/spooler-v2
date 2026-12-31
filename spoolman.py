@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 import config
+from httpd import outbound
 import features
 import state as _state
 import notify
@@ -88,7 +89,7 @@ def test_spoolman_connection() -> dict:
     start = time.time()
     try:
         req = _spoolman_request(f"{url}/api/v1/health")
-        with urllib.request.urlopen(req, timeout=5):
+        with outbound.urlopen(req, timeout=5):
             pass
         elapsed_ms = round((time.time() - start) * 1000)
         return {"ok": True, "message": f"Connected in {elapsed_ms} ms"}
@@ -109,7 +110,7 @@ def get_spoolman_db() -> list:
     if _spoolman_db is not None and time.time() - _spoolman_db_fetched < SPOOLMAN_DB_TTL:
         return _spoolman_db
     try:
-        with urllib.request.urlopen(SPOOLMAN_DB_URL, timeout=10) as resp:
+        with outbound.urlopen(SPOOLMAN_DB_URL, timeout=10) as resp:
             _spoolman_db = json.loads(resp.read())
             _spoolman_db_fetched = time.time()
             log.info(f"[SpoolmanDB] Loaded {len(_spoolman_db)} filaments")
@@ -142,7 +143,7 @@ def fetch_spool_index() -> dict:
     logic use."""
     url = f"{get_spoolman_url()}/api/v1/spool?allow_archived=true"
     started = time.monotonic()
-    with urllib.request.urlopen(_spoolman_request(url), timeout=3) as resp:
+    with outbound.urlopen(_spoolman_request(url), timeout=3) as resp:
         data = json.loads(resp.read())
     log.debug("[Spoolman] fetched %d spool(s) in %.0f ms",
               len(data), (time.monotonic() - started) * 1000)
@@ -393,7 +394,7 @@ def fetch_spool_filament_info(spool_id) -> dict:
     try:
         base = get_spoolman_url()
         url = f"{base}/api/v1/spool/{spool_id}"
-        with urllib.request.urlopen(_spoolman_request(url), timeout=3) as resp:
+        with outbound.urlopen(_spoolman_request(url), timeout=3) as resp:
             sp = json.loads(resp.read())
         if isinstance(sp, list):
             sp = sp[0] if sp else None
@@ -461,7 +462,7 @@ def get_spool_density(printer_id: str) -> float | None:
             url = f"{base}/api/v1/spool/{int(spool_id)}"
         else:
             url = f"{base}/api/v1/spool?location={urllib.parse.quote(loc)}"
-        with urllib.request.urlopen(_spoolman_request(url), timeout=3) as resp:
+        with outbound.urlopen(_spoolman_request(url), timeout=3) as resp:
             data = json.loads(resp.read())
         if not isinstance(data, list):
             data = [data]
@@ -489,7 +490,7 @@ def find_spool_at_location(printer_id: str) -> tuple:
     loc = _printer_location(printer_id)
     try:
         url = f"{get_spoolman_url()}/api/v1/spool?location={urllib.parse.quote(loc)}"
-        with urllib.request.urlopen(_spoolman_request(url), timeout=3) as resp:
+        with outbound.urlopen(_spoolman_request(url), timeout=3) as resp:
             data = json.loads(resp.read())
     except Exception:
         return "unreachable", None
@@ -505,7 +506,7 @@ def spoolman_set_location(spool_id: int, printer_id: str) -> None:
             f"{base}/api/v1/spool/{spool_id}",
             method="PATCH", body=json.dumps({"location": loc}).encode(),
         )
-        urllib.request.urlopen(req, timeout=3).close()
+        outbound.urlopen(req, timeout=3).close()
         log.info(f"[Spoolman] Spool {spool_id} location → {loc}")
     except Exception as e:
         log.warning(f"[Spoolman] Set location skipped ({e})")
@@ -522,7 +523,7 @@ def spoolman_release(spool_id: int, printer_id: str) -> None:
     loc = _printer_location(printer_id)
     try:
         base = get_spoolman_url()
-        with urllib.request.urlopen(
+        with outbound.urlopen(
                 _spoolman_request(f"{base}/api/v1/spool/{int(spool_id)}"), timeout=3) as resp:
             spool = json.loads(resp.read())
         if (spool.get("location") or "") != loc:
@@ -531,7 +532,7 @@ def spoolman_release(spool_id: int, printer_id: str) -> None:
             f"{base}/api/v1/spool/{int(spool_id)}",
             method="PATCH", body=json.dumps({"location": ""}).encode(),
         )
-        urllib.request.urlopen(req, timeout=3).close()
+        outbound.urlopen(req, timeout=3).close()
         log.info(f"[Spoolman] Spool {spool_id} location cleared (no longer in {loc})")
     except Exception as e:
         log.warning(f"[Spoolman] Release skipped ({e})")
@@ -580,12 +581,14 @@ def spoolman_use(spool_id: int, grams: float) -> dict:
     try:
         body = json.dumps({"use_weight": round(float(grams), 1)}).encode()
         req = _spoolman_request(f"{get_spoolman_url()}/api/v1/spool/{int(spool_id)}/use", method="PUT", body=body)
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with outbound.urlopen(req, timeout=5) as resp:
             return {"outcome": "ok", "result": json.loads(resp.read())}
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return {"outcome": "not_found", "message": f"Spoolman has no spool with id {spool_id} (was it deleted?)"}
         return {"outcome": "error", "message": f"Spoolman answered HTTP {e.code}"}
+    except outbound.RedirectRefused as e:
+        return {"outcome": "error", "message": str(e.reason)}
     except urllib.error.URLError as e:
         reason = e.reason
         # Only failures known to happen before a connection carried the

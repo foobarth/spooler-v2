@@ -25,6 +25,7 @@ from api_models import (
     SpoolmanDbFilament, json_response,
 )
 import auth
+from httpd import outbound
 import export
 import features
 from httpd import common as http_common
@@ -270,7 +271,7 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
     try:
         vurl = (f"{spoolman.get_spoolman_url()}/api/v1/vendor?name="
                 f"{urllib.parse.quote(brand)}")
-        with urllib.request.urlopen(vurl, timeout=5) as r:
+        with outbound.urlopen(vurl, timeout=5) as r:
             vendors = json.loads(r.read())
         if vendors:
             vendor_id = vendors[0]["id"]
@@ -281,12 +282,12 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(vreq, timeout=5) as r:
+            with outbound.urlopen(vreq, timeout=5) as r:
                 vendor_id = json.loads(r.read())["id"]
     except Exception as e:
         return 500, {"error": f"Vendor error: {e}"}
     try:
-        with urllib.request.urlopen(
+        with outbound.urlopen(
             f"{spoolman.get_spoolman_url()}/api/v1/filament?limit=10000", timeout=5
         ) as r:
             existing = {f["article_number"] for f in json.loads(r.read()) if f.get("article_number")}
@@ -318,7 +319,7 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(freq, timeout=5) as r:
+            with outbound.urlopen(freq, timeout=5) as r:
                 r.read()
             created += 1
         except Exception:

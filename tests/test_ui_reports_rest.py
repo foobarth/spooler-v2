@@ -490,7 +490,7 @@ async def test_import_filaments_native_permissions_gates_and_flow(
             return _FakeResponse({"id": 1})
         raise AssertionError(url)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(http_ui_reports.outbound, "urlopen", fake_urlopen)
     r = await client.post("/api/import-filaments", headers={"Cookie": manager},
                           json={"brand": "Elegoo"})
     assert r.status_code == 200
@@ -525,7 +525,7 @@ async def test_import_filaments_native_permissions_gates_and_flow(
         raise AssertionError(url)
 
     monkeypatch.setattr(spoolman, "get_spoolman_db", fake_db_new)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen_new)
+    monkeypatch.setattr(http_ui_reports.outbound, "urlopen", fake_urlopen_new)
     r = await client.post("/api/import-filaments", headers={"Cookie": manager},
                           json={"brand": "NewBrand"})
     assert r.status_code == 200 and r.json() == {
@@ -539,7 +539,7 @@ async def test_import_filaments_native_permissions_gates_and_flow(
     def vendor_down(req, timeout=5):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(urllib.request, "urlopen", vendor_down)
+    monkeypatch.setattr(http_ui_reports.outbound, "urlopen", vendor_down)
     r = await client.post("/api/import-filaments", headers={"Cookie": manager},
                           json={"brand": "NewBrand"})
     assert r.status_code == 500 and r.json() == {"error": "Vendor error: boom"}
