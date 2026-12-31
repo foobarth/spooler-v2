@@ -226,6 +226,24 @@ async def test_login_rate_limit_is_per_username_and_does_not_reset_others(client
         auth._login_attempts.clear()
 
 
+async def test_login_address_limit_stops_many_usernames(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._login_attempts.clear()
+    try:
+        for i in range(auth.LOGIN_ADDRESS_MAX_ATTEMPTS):
+            r = await client.post("/api/login",
+                                  json={"username": f"ghost{i}", "password": "wrongpass"})
+            assert r.status_code == 401
+        assert len(auth._login_attempts) <= auth.LOGIN_ADDRESS_MAX_ATTEMPTS + 1
+        r = await client.post("/api/login",
+                              json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 429
+    finally:
+        auth._login_attempts.clear()
+
+
 async def test_trusted_proxy_uses_forwarded_client_ip_for_rate_limits(client, app, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     users.ensure_initialised()

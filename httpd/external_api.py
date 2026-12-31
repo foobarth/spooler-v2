@@ -189,6 +189,8 @@ async def _authorize_external(request: Request, path: str) -> tuple[dict | None,
         return None, _json({"error": "Too many failed attempts, try again later"}, 429)
     owner = await asyncio.to_thread(api_tokens.verify, key)
     if owner is None:
+        if api_tokens.is_address_blocked(client):
+            return None, _json({"error": "Too many failed attempts, try again later"}, 429)
         api_tokens.record_failure(client, key)
         return None, _json(
             {"error": "Missing or invalid API key (send 'Authorization: Bearer <key>')"}, 401,
@@ -381,6 +383,8 @@ async def _octoprint_auth(request: Request) -> tuple[dict | None, Response | Non
         return None, _octo_json({"error": "Too many failed attempts, try again later"}, 429)
     owner = await asyncio.to_thread(api_tokens.verify, key)
     if owner is None:
+        if api_tokens.is_address_blocked(client):
+            return None, _octo_json({"error": "Too many failed attempts, try again later"}, 429)
         api_tokens.record_failure(client, key)
         return None, _octo_json(
             {"error": "Missing or invalid API key: make one with the scope 'upload' "

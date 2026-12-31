@@ -88,6 +88,8 @@ async def _moonraker_owner(request: Request) -> tuple[dict | None, Response | No
         return None, _json({"error": "Too many failed attempts, try again later"}, 429)
     owner = await asyncio.to_thread(api_tokens.verify, key)
     if owner is None:
+        if api_tokens.is_address_blocked(client):
+            return None, _json({"error": "Too many failed attempts, try again later"}, 429)
         api_tokens.record_failure(client, key)
         return None, _json({"error": "Missing or invalid API key: make one for this printer "
                                      "under Settings -> API access"}, 401)

@@ -124,6 +124,28 @@ def test_repeated_failures_lock_only_that_key_and_client(history):
     assert call("GET", "/api/external/v1/history", "spl_wrong", client="7.7.7.7")[0] == 401
 
 
+def test_many_distinct_wrong_keys_are_limited_per_address_and_valid_key_still_works(history):
+    enable()
+    key, _ = api_tokens.create("x", "read")
+    client = "6.6.6.6"
+    for i in range(api_tokens.MAX_ADDRESS_FAILURES):
+        status, _, _ = call("GET", "/api/external/v1/history", f"spl_wrong{i}", client=client)
+        assert status == 401
+    assert len(api_tokens._failures) <= api_tokens.MAX_ADDRESS_FAILURES + 2
+    assert call("GET", "/api/external/v1/history", "spl_wrong_more", client=client)[0] == 429
+    # A valid key is let through even after the address limit is reached.
+    assert call("GET", "/api/external/v1/history", key, client=client)[0] == 200
+    assert call("GET", "/api/external/v1/history", "spl_wrong_more", client="7.7.7.7")[0] == 401
+
+
+def test_old_failure_entries_are_cleaned_up():
+    api_tokens.record_failure("1.2.3.4", "spl_old")
+    for failure_key, (count, since) in list(api_tokens._failures.items()):
+        api_tokens._failures[failure_key] = (count, since - api_tokens.FAILURE_WINDOW_S * 3)
+    api_tokens.cleanup_failures()
+    assert api_tokens._failures == {}
+
+
 def test_a_key_does_not_open_the_rest_of_spooler(history):
     enable()
     key, _ = api_tokens.create("x", "write")

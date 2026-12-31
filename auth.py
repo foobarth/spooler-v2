@@ -43,6 +43,7 @@ _SESSION_END_LIMIT = 512
 # in which case the X-Forwarded-For client address is used.
 _login_attempts: dict = {}
 LOGIN_MAX_ATTEMPTS = 10
+LOGIN_ADDRESS_MAX_ATTEMPTS = 50   # across all usernames from one address
 LOGIN_WINDOW_S     = 300  # 5 minutes
 
 
@@ -315,6 +316,8 @@ def camera_reader(handler, *, keys_on: bool) -> CameraReader:
         return CameraReader("refused", status=401, challenge=True)
     record = api_tokens.verify(password) if password else None
     if record is None:
+        if api_tokens.is_address_blocked(client):
+            return CameraReader("refused", status=429)
         api_tokens.record_failure(client, key_id)
         return CameraReader("refused", status=401, challenge=True)
     return CameraReader("key", key=record)
@@ -372,10 +375,30 @@ def _reset_rate_limit(ip: str, username: str) -> None:
     _login_attempts.pop((ip, username), None)
 
 
+def _address_blocked(ip: str) -> bool:
+    key = (ip, None)
+    now = time.time()
+    count, start = _login_attempts.get(key, (0, now))
+    if now - start > LOGIN_WINDOW_S:
+        _login_attempts.pop(key, None)
+        return False
+    return count >= LOGIN_ADDRESS_MAX_ATTEMPTS
+
+
+def _record_address_failure(ip: str) -> None:
+    key = (ip, None)
+    now = time.time()
+    count, start = _login_attempts.get(key, (0, now))
+    if now - start > LOGIN_WINDOW_S:
+        count, start = 0, now
+    _login_attempts[key] = (count + 1, start)
+
+
 # ── Background cleanup ─────────────────────────────────────────────────────────
 
 async def session_cleanup_loop() -> None:
     import asyncio
+    import api_tokens
     while True:
         await asyncio.sleep(3600)
         now = time.time()
@@ -390,3 +413,4 @@ async def session_cleanup_loop() -> None:
                     if now - start > LOGIN_WINDOW_S * 2]
         for key in old_keys:
             _login_attempts.pop(key, None)
+        api_tokens.cleanup_failures()
