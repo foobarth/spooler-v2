@@ -106,6 +106,24 @@ def test_stale_last_used_throttle_entries_are_cleaned_up():
         api_tokens.reset_failures()
 
 
+def test_a_user_cannot_evict_another_users_sessions(monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    monkeypatch.setattr(auth, "MAX_SESSIONS_PER_USER", 2)
+    auth._sessions.clear()
+    auth._session_ends.clear()
+    try:
+        admin = auth._create_session("boss")
+        first = auth._create_session("kid")
+        auth._create_session("kid")
+        newest = auth._create_session("kid")
+        assert admin in auth._sessions and auth._validate_session(admin)
+        assert first not in auth._sessions
+        assert auth._validate_session(newest)
+    finally:
+        auth._sessions.clear()
+        auth._session_ends.clear()
+
+
 async def test_a_websocket_with_an_empty_user_session_is_rejected(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(ws_handler, "AUTH_ENABLED", True)

@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 SESSION_COOKIE = "spooler_sid"
 SESSION_TTL    = 30 * 24 * 3600  # 30 days
 MAX_SESSIONS   = 1000            # oldest sessions are dropped beyond this
+MAX_SESSIONS_PER_USER = 50       # per account, so one user cannot evict others
 
 _sessions: dict = {}  # token → {"exp": Unix epoch, "user": username}
 # Tokens that ended recently and why, so a late request or WebSocket can say
@@ -236,6 +237,9 @@ def _create_session(user: str = "") -> str:
     for old in [t for t, s in _sessions.items() if now > s["exp"]]:
         _sessions.pop(old, None)
         _remember_session_end(old, "session_expired")
+    owned = [t for t, s in _sessions.items() if s.get("user") == user]
+    while len(owned) >= MAX_SESSIONS_PER_USER:
+        _sessions.pop(owned.pop(0), None)
     while len(_sessions) >= MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)), None)
     token = secrets.token_urlsafe(32)
