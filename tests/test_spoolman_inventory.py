@@ -32,7 +32,7 @@ FAKE_INDEX = {
 @patch("spoolman.outbound.urlopen")
 def test_spool_index_carries_initial_weight_as_total_g(mock_urlopen):
     resp = MagicMock()
-    resp.__enter__.return_value.read.return_value = json.dumps([{
+    data = json.dumps([{
         "id": 7,
         "remaining_weight": 412.5,
         "initial_weight": 1000.0,
@@ -41,6 +41,7 @@ def test_spool_index_carries_initial_weight_as_total_g(mock_urlopen):
             "vendor": {"name": "Elegoo"},
         },
     }]).encode()
+    resp.__enter__.return_value.read.side_effect = [data, b""]
     mock_urlopen.return_value = resp
 
     index = spoolman.get_spool_index(force=True)

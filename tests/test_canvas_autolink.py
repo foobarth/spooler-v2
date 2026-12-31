@@ -731,12 +731,13 @@ def test_the_spool_index_carries_spoolmans_multicolor_field(mock_urlopen):
     """Spoolman returns a multicolor filament with color_hex null and its
     colors as one comma-separated string (FilamentResponse.multi_color_hexes)."""
     resp = MagicMock()
-    resp.__enter__.return_value.read.return_value = json.dumps([{
+    data = json.dumps([{
         "id": 11, "remaining_weight": 900.0, "initial_weight": 1000.0, "archived": False,
         "filament": {"material": "PLA+", "name": "Silk Dual-Color", "color_hex": None,
                      "multi_color_hexes": "FF2020,D4AF37", "multi_color_direction": "coaxial",
                      "vendor": {"name": "SUNLU"}},
     }]).encode()
+    resp.__enter__.return_value.read.side_effect = [data, b""]
     mock_urlopen.return_value = resp
     index = spoolman.fetch_spool_index()
     assert index[11]["multi_color_hexes"] == "FF2020,D4AF37"
