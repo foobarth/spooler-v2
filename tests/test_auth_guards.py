@@ -225,7 +225,7 @@ def test_the_spoolman_proxy_still_works_when_signed_in(monkeypatch):
     _call("GET", "/api/v1/spool")
     got, _ = _call("GET", "/spoolman/")
     assert got == 302
-    assert proxied == [("GET", "/api/v1/spool")]
+    assert proxied == [("GET", "/api/v1/spool"), ("GET", "/")]
 
 
 def test_posting_to_spoolman_needs_the_proxy_switched_on(monkeypatch):
