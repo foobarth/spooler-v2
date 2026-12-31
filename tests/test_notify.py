@@ -183,6 +183,8 @@ def test_grab_jpeg_none_on_error_or_bad_url(camera):
     assert snapshot.grab_jpeg("http://127.0.0.1:1/", timeout=1) is None
     assert snapshot.grab_jpeg("", timeout=1) is None
     assert snapshot.grab_jpeg("file:///etc/passwd", timeout=1) is None
+    assert snapshot.grab_jpeg("//127.0.0.1/x", timeout=1) is None
+    assert snapshot.grab_jpeg("https://127.0.0.1:1/", timeout=1) is None
 
 
 # ── printer-side hooks ───────────────────────────────────────────────────────

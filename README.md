@@ -65,7 +65,7 @@ Open **`http://<server-ip>:8080`** in your browser. On first visit you will be p
 ### Printers
 
 - **Live status** – idle, preparing, printing, paused, complete, cancelled, error – with what the printer is doing while it prepares (heating, homing, leveling, loading filament …) and the cause and error code when a print pauses or fails
-- **Camera feed** – MJPEG stream from each printer, proxied through Spooler behind the login
+- **Camera feed** – MJPEG stream from each printer, proxied through Spooler behind the login (only the printer's own address or admin-entered `CAMERA_ALLOWED_HOSTS`; HTTPS stays HTTPS)
 - **Progress** – layer, percentage, elapsed and remaining time, and the pauses the slicer put in the file marked on the progress bar with when each comes up
 - **Temperatures** – nozzle, bed and chamber with their targets
 - **Controls** – pause, resume, stop, print speed (CC1 and CC2) and the light, with an optional [automatic light](#automatic-light)
