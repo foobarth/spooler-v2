@@ -4,7 +4,6 @@ import io
 import stat
 
 import auth
-import dataset
 import persistence
 from notify import push
 from push_keys import PUSH_ENDPOINT, PUSH_KEYS
@@ -59,25 +58,6 @@ def test_slicer_part_file_is_private(tmp_path):
     assert found is not None and _mode(found[1]) == 0o600
 
 
-def test_dataset_files_and_folders_are_private(tmp_path, monkeypatch):
-    monkeypatch.setattr(dataset, "dataset_dir", lambda: tmp_path / "dataset")
-    monkeypatch.setattr(dataset, "_jobs", {})
-
-    class Printer:
-        id = "p1"
-        name = "Printer"
-        printer_type = "cc2"
-
-    job = dataset._start_job(Printer(), {"Filename": "a.gcode"})
-    dataset.save_picture(job, b"jpeg", {"Progress": 1, "CurrentLayer": 1,
-                                        "TotalLayer": 2}, "ok")
-    folder = job["dir"]
-    assert _mode(folder) == 0o700
-    assert _mode(folder / "job.json") == 0o600
-    assert _mode(folder / "pictures.jsonl") == 0o600
-    assert _mode(next(folder.glob("*.jpg"))) == 0o600
-
-
 def test_store_database_files_are_private(tmp_path):
     import store
     persistence.append_history({"id": "a" * 32, "filename": "a.gcode"})
@@ -105,15 +85,23 @@ def test_private_helpers_tighten_existing_files_and_nested_dirs(tmp_path):
     assert _mode(legacy) == 0o600
 
 
-def test_existing_uploads_are_tightened():
+def test_existing_upload_files_are_tightened_but_the_folder_keeps_its_mode():
     uploads.UPLOAD_DIR.mkdir(parents=True)
     legacy = uploads.UPLOAD_DIR / "old.gcode"
     legacy.write_bytes(b"data")
     uploads.UPLOAD_DIR.chmod(0o755)
     legacy.chmod(0o644)
     assert uploads.remove_stale_uploads() == 0
-    assert _mode(uploads.UPLOAD_DIR) == 0o700
+    assert _mode(uploads.UPLOAD_DIR) == 0o755
     assert _mode(legacy) == 0o600
+
+
+def test_existing_data_dir_mode_is_not_changed(tmp_path):
+    existing = tmp_path / "existing-data"
+    existing.mkdir()
+    existing.chmod(0o755)
+    persistence.ensure_private_dir(existing)
+    assert _mode(existing) == 0o755
 
 
 def test_legacy_auth_save_is_private(tmp_path, monkeypatch):

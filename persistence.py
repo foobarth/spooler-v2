@@ -44,8 +44,6 @@ def ensure_private_dir(path: Path) -> None:
             log.warning("[Persistence] Could not create private directory %s: %s", directory, e)
             raise
         _restrict_dir(directory)
-    if path.exists():
-        _restrict_dir(path)
 
 
 def _restrict_dir(path: Path) -> None:
