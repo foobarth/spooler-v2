@@ -267,7 +267,7 @@ same page put on another web server, or a web shop. These endpoints go with the 
 *Allow API access*: a key with the scope `requests` works with API access switched off, and opens nothing else.
 
 **Spooler's request page.** Create a key with the scope **Ask for prints**: Spooler shows a link,
-`http://<spooler>/ask#key=<key>`. Opened once, the page keeps the key on that device. **Download the page** gives the
+`http://<spooler>/ask#key=<key>`. Opened once, the page keeps the key for that browser tab (cleared when the tab closes). **Download the page** gives the
 same page with the address and key filled in, to put on any web server (the API answers any origin).
 
 ### `POST /requests`
