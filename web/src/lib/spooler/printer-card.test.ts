@@ -167,6 +167,16 @@ describe('the printer card', () => {
 		expect(s).not.toContain('layer 110');
 	});
 
+	it('names the slot and linked spool on the next filament change, including a first-layer change', () => {
+		const s = text({
+			layer: 0, total_layer: 8, progress: 5, time_remaining: 1000,
+			gcode_events: [{ kind: 'filament_change', layer: 0, pct: 20, tool: 1, color: '#000000', material: 'PLA' }],
+			tray_spools: [{ tray_id: 1, name: 'Elegoo PLA Black', vendor: 'Elegoo', material: 'PLA', color_hex: '#000000' }]
+		});
+		expect(s).toContain('Slot 2 · Elegoo PLA Black at layer 1');
+		expect(s).toContain('Filament change to Slot 2, Elegoo PLA Black at layer 1');
+	});
+
 	it('shows status fact labels on wide cards and keeps them for screen readers on narrow cards', () => {
 		const body = render(PrinterCard, {
 			props: {

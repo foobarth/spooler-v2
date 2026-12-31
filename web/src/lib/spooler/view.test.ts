@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './models';
 import type { PrinterTypeInfo } from './printer-types';
-import { ago, autoOffCanArm, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, nozzlePowerRisk, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, vendor, type LastPrintEntry } from './view';
+import { ago, autoOffCanArm, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, fileEventTitle, nextEventText, shortEventText, nozzlePowerRisk, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, vendor, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -399,6 +399,13 @@ describe('pauses', () => {
 	// is at 29 % of the time (the slicer's M73 P) but only 12 % of the layers.
 	const file = { total_layer: 150, gcode_pauses: [{ layer: 18, pct: 29 }, { layer: 95, pct: 72 }] };
 
+	it('places a pause on the first layer (layer 0) when the file has a time position', () => {
+		const pz = pauses(printer({ total_layer: 10, gcode_pauses: [{ layer: 0, pct: 12 }], state: 'printing', layer: 0, progress: 5, time_remaining: 1000 }));
+		expect(pz.ticks.map((t) => t.at)).toEqual([12]);
+		// Still next until the printer reaches layer 1.
+		expect(pz.next).toMatchObject({ layer: 1 });
+	});
+
 	it('places the marks by the slicer’s time position when the file has one', () => {
 		expect(pauses(printer({ ...file, state: 'printing', layer: 5, progress: 10, time_remaining: 3600 })).ticks.map((t) => t.at)).toEqual([29, 72]);
 	});
@@ -572,9 +579,40 @@ describe('fileEvents', () => {
 	it('marks every event on the bar, a filament change in its filament’s colour', () => {
 		const pl = fileEvents(printer({ ...file, state: 'printing', layer: 5, progress: 10, time_remaining: 3600 }));
 		expect(pl.ticks).toEqual([
-			{ at: 20, layer: 13, kind: 'filament_change', color: '#C12E1F', material: 'PLA' },
-			{ at: 40, layer: 27, kind: 'pause', color: '', material: '' }
+			{ at: 20, layer: 13, kind: 'filament_change', color: '#C12E1F', material: 'PLA', tool: 1, spool: '' },
+			{ at: 40, layer: 27, kind: 'pause', color: '', material: '', tool: null, spool: '' }
 		]);
+	});
+
+	it('marks a filament change on the first layer (layer 0), not only later layers', () => {
+		const first = { kind: 'filament_change' as const, layer: 0, z: '0.2', pct: 20, tool: 1, color: '#000000', material: 'PLA' };
+		const pl = fileEvents(printer({ total_layer: 8, gcode_events: [first], state: 'printing', layer: 0, progress: 5, time_remaining: 1000 }));
+		expect(pl.ticks).toEqual([{ at: 20, layer: 1, kind: 'filament_change', color: '#000000', material: 'PLA', tool: 1, spool: '' }]);
+		expect(pl.next).toMatchObject({ kind: 'filament_change', layer: 1, tool: 1 });
+	});
+
+	it('still marks a first-layer change without a time map at the start of the bar', () => {
+		const first = { kind: 'filament_change' as const, layer: 0, tool: 1, color: '#000000', material: 'PLA' };
+		const pl = fileEvents(printer({ total_layer: 8, gcode_events: [first], state: 'printing', layer: 0, progress: 0, time_remaining: 1000 }));
+		expect(pl.ticks.map((t) => t.at)).toEqual([0]);
+	});
+
+	it('names the slot and the linked spool (or Canvas tray) of the filament a change goes to', () => {
+		const pl = fileEvents(printer({
+			total_layer: 8,
+			state: 'printing', layer: 0, progress: 10, time_remaining: 1000,
+			gcode_events: [{ kind: 'filament_change', layer: 1, pct: 30, tool: 1, material: 'PLA' }],
+			tray_spools: [{ tray_id: 1, name: 'Elegoo PLA Black', vendor: 'Elegoo', material: 'PLA', color_hex: '#000000' }]
+		}));
+		expect(pl.ticks[0]).toMatchObject({ tool: 1, spool: 'Elegoo PLA Black', color: '#000000' });
+		expect(pl.next).toMatchObject({ tool: 1, spool: 'Elegoo PLA Black', color: '#000000' });
+		const canvas = fileEvents(printer({
+			total_layer: 8,
+			state: 'printing', layer: 0, progress: 10, time_remaining: 1000,
+			gcode_events: [{ kind: 'filament_change', layer: 1, pct: 30, tool: 1, material: 'PLA' }],
+			canvas: { active_tray: 0, trays: [{ id: 1, material: 'PLA', name: 'PLA Basic', brand: 'Elegoo', color: '#C12E1F' }] }
+		}));
+		expect(canvas.next).toMatchObject({ tool: 1, spool: 'Elegoo PLA Basic', color: '#C12E1F' });
 	});
 
 	it('shows the nearest event of any kind next', () => {
@@ -612,6 +650,24 @@ describe('nextEventText', () => {
 	});
 	it('leaves out what it does not know', () => {
 		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: null, at: null, z: null, color: '', material: '' })).toBe('Filament change at layer 13');
+	});
+	it('names the slot and the filament, adding the material only when the spool name lacks it', () => {
+		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: 30, at, z: '2.6', color: '#000', material: 'PLA', tool: 1, spool: 'Elegoo PLA Black' })).toBe('Filament change to Slot 2, Elegoo PLA Black at layer 13 (any moment)');
+		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: 30, at, z: '2.6', color: '#000', material: 'PLA', tool: 1, spool: 'Black' })).toBe('Filament change to Slot 2, Black (PLA) at layer 13 (any moment)');
+		expect(nextEventText({ kind: 'filament_change', layer: 13, eta: 30, at, z: '2.6', color: '#000', material: 'PLA', tool: 1, spool: '' })).toBe('Filament change to Slot 2, PLA at layer 13 (any moment)');
+	});
+});
+
+describe('shortEventText and fileEventTitle', () => {
+	it('shows the slot and filament on the card line', () => {
+		expect(shortEventText({ kind: 'filament_change', layer: 13, eta: 600, material: 'PLA', tool: 1, spool: 'Elegoo PLA Black' })).toBe('Slot 2 · Elegoo PLA Black at layer 13 (~10m)');
+		expect(shortEventText({ kind: 'filament_change', layer: 13, eta: 30, material: 'PLA', tool: 1, spool: '' })).toBe('Slot 2 · PLA at layer 13 (any moment)');
+		expect(shortEventText({ kind: 'filament_change', layer: 13, eta: null, material: 'PLA', tool: null, spool: '' })).toBe('PLA at layer 13');
+		expect(shortEventText({ kind: 'pause', layer: 27, eta: 600, material: '' })).toBe('Layer 27 (~10m)');
+	});
+	it('names the slot and filament on the progress mark', () => {
+		expect(fileEventTitle({ kind: 'filament_change', layer: 13, material: 'PLA', tool: 1, spool: 'Elegoo PLA Black' })).toBe('Filament change to Slot 2, Elegoo PLA Black at layer 13');
+		expect(fileEventTitle({ kind: 'pause', layer: 27, material: '' })).toBe('Pause at layer 27');
 	});
 });
 

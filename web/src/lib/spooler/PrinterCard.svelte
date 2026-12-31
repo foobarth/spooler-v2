@@ -6,7 +6,7 @@
 	import Controls from './Controls.svelte';
 	import PluginItem from './PluginItem.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
-	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette } from '@lucide/svelte';
+	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import type { Printer, Spool } from './models';
@@ -20,7 +20,7 @@
 	import { ask } from './confirm.svelte';
 	import { queueCall } from './queue-api';
 	import { toast } from 'svelte-sonner';
-	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, singleSpool, slots, stateOf, tempView } from './view';
+	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, fileEventTitle, nextEventText, shortEventText, offlineText, reasonText, singleSpool, slots, stateOf, tempView } from './view';
 	import { cameraFeed } from './camera-feed.svelte';
 	import { cardPrefs, type TimeView } from './card-prefs.svelte';
 
@@ -146,13 +146,6 @@
 		FAN_DEFS.filter((f) => (p.capabilities ?? []).includes(f.key) || p[f.key] != null)
 			.map((f) => ({ label: f.label, now: p[f.key] ?? null }))
 	);
-	// The bar's icon carries the kind of planned event; the visible value stays short.
-	const shortEvent = (e: { kind: string; layer: number; eta: number | null; material: string }) => {
-		const when = e.eta == null ? '' : e.eta < 60 ? ' (any moment)' : ` (~${duration(e.eta)})`;
-		return e.kind === 'pause'
-			? `Layer ${e.layer}${when}`
-			: `${e.material || 'Filament change'} at layer ${e.layer}${when}`;
-	};
 	const heat = (t: (typeof temps)[number]) => {
 		const v = tempView(t.now, t.target, active);
 		const tone = !p.connected ? 'text-muted-foreground' : v.tone === 'own' ? t.tone : v.tone === 'hot' ? 'text-warning' : '';
@@ -211,10 +204,10 @@
 				{/if}
 				{#if active && pl.next}
 					<div class="fact" title={nextEventText(pl.next)}>
-						{#if pl.next.kind === 'pause'}<CirclePause class="size-4" />{:else}<Palette class="size-4" />{/if}
+						{#if pl.next.kind === 'pause'}<CirclePause class="size-4" />{:else}<span class="swatch size-3.5 shrink-0" style:--swatch={pl.next.color || null} aria-hidden="true"></span>{/if}
 						<span class={factLabel}>{'Next: '}</span>
 						<span class="sr-only">{nextEventText(pl.next)}</span>
-						<span class="tabular-nums" aria-hidden="true">{shortEvent(pl.next)}</span>
+						<span class="tabular-nums" aria-hidden="true">{shortEventText(pl.next)}</span>
 					</div>
 				{/if}
 				{#if isPaused(p)}
@@ -412,7 +405,7 @@
 								<span class="tick left-(--at) bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
 							{:else}
 								<!-- A filament change, in the colour it changes to (#396). -->
-								<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
+								<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title={fileEventTitle(t)}></span>
 							{/if}
 						{/each}
 					</div>
