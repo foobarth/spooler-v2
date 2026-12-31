@@ -571,7 +571,11 @@ async def _fallback(request: Request) -> Response:
     if method in ("GET", "HEAD"):
         response = await asyncio.to_thread(_native_static, request, raw_path)
         if response is None and method == "GET":
-            response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
+            if not _auth_ok(request):
+                if not raw_path.split("?", 1)[0].startswith("/api/"):
+                    response = _redirect(auth.login_location(request, raw_path))
+            else:
+                response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
         if response is not None:
             if method == "HEAD":
                 headers = dict(response.headers)

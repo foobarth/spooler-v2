@@ -871,6 +871,68 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
 
 # ── service logbook ─────────────────────────────────────────────────────────
 
+async def test_service_overview_hides_hidden_printers_and_needs_view(client, printers):
+    import service as service_log
+    admin = _admin()
+    worker = _role_user("worker", ["view"], printers=["p1"])
+    empty = _role_user("noview", [])
+    service_log.add_task("p1", "Lube p1", 10)
+    service_log.add_task("p2", "Lube p2", 10)
+    service_log.add_log("p2", "nozzle", "hidden note")
+    persistence.append_history({
+        "id": "e" * 32, "timestamp": "2026-01-01T10:00:00", "printer_id": "p2",
+        "printer_name": "Printer p2", "filename": "hidden.gcode", "end_state": "error",
+        "error_code": 704, "error_message": "Hidden error",
+    })
+
+    r = await client.get("/api/service", headers=_headers(worker))
+    assert r.status_code == 200
+    book = r.json()
+    assert [p["id"] for p in book["printers"]] == ["p1"]
+    assert [t["name"] for t in book["tasks"]] == ["Lube p1"]
+    assert book["log"] == [] and book["errors"] == []
+    assert "p2" not in str(book)
+
+    r = await client.get("/api/service", headers=_headers(admin))
+    book = r.json()
+    assert {p["id"] for p in book["printers"]} == {"p1", "p2"}
+    assert {t["name"] for t in book["tasks"]} == {"Lube p1", "Lube p2"}
+    assert book["errors"][0]["error_message"] == "Hidden error"
+
+    r = await client.get("/api/service", headers=_headers(empty))
+    assert r.status_code == 403 and r.json() == {"error": "forbidden", "need": "view"}
+
+
+async def test_service_writes_respect_printer_visibility(client, printers):
+    import service as service_log
+    admin = _admin()
+    worker = _role_user("worker", ["view", "maintenance"], printers=["p1"])
+    p2_task = service_log.add_task("p2", "Hidden", 10)
+    p2_log = service_log.add_log("p2", "other", "hidden note")
+
+    for path, body in (
+        ("/api/service/tasks", {"printer_id": "p2", "name": "x", "interval": 10}),
+        ("/api/service/log", {"printer_id": "p2", "kind": "other", "note": "x"}),
+        ("/api/service/hours", {"printer_id": "p2", "hours": 99}),
+    ):
+        r = await client.post(path, headers=_headers(worker), json=body)
+        assert r.status_code == 404 and r.json() == {"error": "Printer not found"}, path
+    assert service_log.print_hours("p2") == 0
+    assert [t["name"] for t in service_log.overview({"p2": "CC1"})["tasks"]] == ["Hidden"]
+
+    for what, item_id in (("tasks", p2_task["id"]), ("log", p2_log["id"])):
+        r = await client.delete(f"/api/service/{what}/{item_id}", headers=_headers(worker))
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}
+    assert service_log.item_printer_id("tasks", p2_task["id"]) == "p2"
+    assert service_log.item_printer_id("log", p2_log["id"]) == "p2"
+
+    r = await client.post("/api/service/tasks", headers=_headers(worker),
+                          json={"printer_id": "p1", "name": "Mine", "interval": 10})
+    assert r.status_code == 200
+    r = await client.delete(f"/api/service/tasks/{p2_task['id']}", headers=_headers(admin))
+    assert r.status_code == 200
+
+
 async def test_service_routes_native_permission_models_and_errors(client, printers):
     admin = _admin()
     kid = _role_user("kid", ["view"])

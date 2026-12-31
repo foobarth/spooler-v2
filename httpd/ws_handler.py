@@ -164,10 +164,14 @@ async def browser_handler(websocket) -> None:
     state.browser_clients.add(websocket)
     log.info(f"[Browser] Client connected ({len(state.browser_clients)} total)")
 
-    for p in state.printers.values():
-        if _ws_can_see(websocket, p.id):
-            await websocket.send(json.dumps({"type": "printer_update", "printer": p.to_dict()}))
-    await websocket.send(json.dumps({"type": "tray_map", "tray_map": state.tray_map}))
+    if _ws_has(websocket, "view"):
+        for p in state.printers.values():
+            if _ws_can_see(websocket, p.id):
+                await websocket.send(json.dumps({"type": "printer_update", "printer": p.to_dict()}))
+    await websocket.send(json.dumps({
+        "type": "tray_map",
+        "tray_map": state.tray_map_for_user(_ws_user(websocket)),
+    }))
 
     try:
         iterator = websocket.__aiter__()

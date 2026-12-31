@@ -167,10 +167,20 @@ def _insert(jobs: list, job: dict) -> None:
     jobs.append(job)
 
 
-def list_jobs() -> list:
+def _job_in_scope(job: dict, visible: set[str] | None) -> bool:
+    """A job is visible when neither its target nor its assigned printer is
+    outside the caller's visible set (a job with no printer is visible)."""
+    if visible is None:
+        return True
+    return all(not pid or str(pid) in visible
+               for pid in (job.get("printer_id"), job.get("assigned_printer_id")))
+
+
+def list_jobs(visible_printers: set[str] | None = None) -> list:
     """Jobs on a printer first, then the waiting ones in queue order (next one
     first), finished ones last. Uploaded files queued before their print info
-    was kept get it now."""
+    was kept get it now. With visible_printers, jobs on hidden printers are
+    left out and ready-on/override choices only name visible printers."""
     with _lock:
         jobs = _load()
         missing = [j for j in jobs if j.get("source") == "upload"
@@ -185,24 +195,30 @@ def list_jobs() -> list:
             j["thumbnail"] = _save_thumbnail(j["id"], path) if path.exists() else None
         if missing:
             _save(jobs)
+    if visible_printers is not None:
+        jobs = [j for j in jobs if _job_in_scope(j, visible_printers)]
     queued = {j["id"]: i for i, j in enumerate(_queue_order(jobs))}
     finished = sorted((j for j in jobs if j["status"] not in _LIST_RANK),
                       key=lambda j: j.get("finished_at") or "", reverse=True)    # newest first
     active = sorted((j for j in jobs if j["status"] in _LIST_RANK),
                     key=lambda j: (_LIST_RANK[j["status"]], queued.get(j["id"], 0)))
-    _mark_ready_on(active)
+    _mark_ready_on(active, visible_printers)
     return active + finished
 
 
-def _mark_ready_on(jobs: list) -> None:
+def _mark_ready_on(jobs: list, visible_printers: set[str] | None = None) -> None:
     """Give each waiting job the computed fields list_jobs() shows: "ready_on"
     (a free printer it can start on now instead of the job ready there, see
     _take_instead), the quiet-hours wait reason and the printer a manual
     override can start it on. Only in the list, never saved."""
+    def allowed(pid) -> bool:
+        return visible_printers is None or str(pid) in visible_printers
+
     free = [state.printers[j["assigned_printer_id"]] for j in jobs
-            if j["status"] == "assigned" and j["assigned_printer_id"] in state.printers]
+            if j["status"] == "assigned" and j["assigned_printer_id"] in state.printers
+            and allowed(j["assigned_printer_id"])]
     idle_printers = [p for p in state.printers.values()
-                     if getattr(p, "connected", False)
+                     if allowed(p.id) and getattr(p, "connected", False)
                      and p.to_dict().get("state") in ("idle", "complete", "cancelled")]
     now = time.time()
     window = quiet_hours.load_queue_window()
@@ -217,7 +233,8 @@ def _mark_ready_on(jobs: list) -> None:
             continue
         if window is not None:
             if j["status"] == "assigned":
-                printer = state.printers.get(j.get("assigned_printer_id"))
+                printer = (state.printers.get(j.get("assigned_printer_id"))
+                           if allowed(j.get("assigned_printer_id")) else None)
                 j["quiet_hours_wait"] = _quiet_block(j, printer, now, window)
             else:
                 candidates = ([p for p in idle_printers if _matches(j, p)]
