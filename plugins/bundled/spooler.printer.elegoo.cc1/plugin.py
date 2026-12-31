@@ -20,6 +20,7 @@ import time
 import urllib.parse
 from typing import Any
 
+from spooler_plugin import valid_thumbnail_name
 from spooler_plugin import (
     CC1_UPLOAD_CHUNK, CMD_ATTRS, CMD_CAMERA, CMD_CANVAS, CMD_DELETE_FILES,
     CMD_HOME_AXIS, CMD_LIGHT, CMD_LIST_FILES, CMD_MOVE_AXIS, CMD_PAUSE,
@@ -561,12 +562,16 @@ class CC1Driver(PrinterDriver):
 
     async def fetch_thumbnail_data(self, filename: str) -> tuple[bytes, str] | None:
         """The CC1 web UI serves /thumbnail/<name> on port 80."""
+        if not valid_thumbnail_name(filename):
+            log.warning("[thumb] ignoring invalid thumbnail name: it is empty, too long, "
+                        "or contains path separators or control characters")
+            return None
         loop = asyncio.get_running_loop()
 
         def _fetch():
             conn = None
             try:
-                path = f"/thumbnail/{urllib.parse.quote(filename)}"
+                path = f"/thumbnail/{urllib.parse.quote(filename, safe='')}"
                 conn = http.client.HTTPConnection(self.ip, 80, timeout=5)
                 conn.request("GET", path, headers={})
                 resp = conn.getresponse()

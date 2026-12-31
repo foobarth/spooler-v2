@@ -5,6 +5,7 @@ import json
 import pytest
 
 import config
+import persistence
 from config import ConfigError, clear, get, on_change, set as config_set
 
 
@@ -220,3 +221,29 @@ def test_record_and_read_test_result():
     assert result["ok"] is True
     assert result["message"] == "Connected in 10 ms"
     assert "at" in result
+
+
+@pytest.mark.parametrize("key,url", [
+    ("spoolman.url", "http://user:pass@spoolman.example:7912"),
+    ("spoolman.external_url", "https://user@spoolman.example"),
+    ("slicer.url", "http://user:pass@slicer.example"),
+    ("spaghetti.url", "http://user@detector.example"),
+    ("mqtt.url", "mqtt://user:pass@broker.example:1883"),
+])
+def test_url_fields_reject_userinfo(key, url):
+    with pytest.raises(ConfigError, match="username or password"):
+        config_set(key, url)
+
+
+def test_short_config_secret_is_accepted_but_not_registered_and_stored_secrets_register_at_load(monkeypatch):
+    config_set("mqtt.password", "1234")
+    assert get("mqtt.password") == "1234"
+    import diagnostics
+    assert "1234" not in diagnostics.plugin_secrets()
+    assert diagnostics.redact("printer layer 12 of 30") == "printer layer 12 of 30"
+    monkeypatch.setattr(config, "INTEGRATIONS_FILE", persistence.DATA_DIR / "integrations.json")
+    config.INTEGRATIONS_FILE.write_text(json.dumps({"spaghetti.token": "stored-token-secret"}))
+    import diagnostics
+    diagnostics.clear_plugin_secrets()
+    config._register_known_secrets()
+    assert "stored-token-secret" not in diagnostics.redact("error stored-token-secret")

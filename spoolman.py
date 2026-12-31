@@ -16,6 +16,7 @@ import urllib.parse
 import urllib.request
 
 import config
+import diagnostics
 from httpd import outbound
 import features
 import state as _state
@@ -80,12 +81,28 @@ def _spoolman_request(url: str, method: str = "GET", body: bytes | None = None) 
     return urllib.request.Request(url, data=body, headers=headers, method=method)
 
 
+def _display_url(url: str) -> str:
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        if not parts.scheme or not host:
+            return "Spoolman"
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = host + (f":{parts.port}" if parts.port else "")
+        return urllib.parse.urlunsplit(
+            (parts.scheme, netloc, parts.path, parts.query, ""))
+    except ValueError:
+        return "Spoolman"
+
+
 def test_spoolman_connection() -> dict:
     """GET /api/v1/health -- verified directly against a real running Spoolman
     instance (not guessed), returns {"status": "healthy"}. Lightest possible
     check that still proves the URL, network path, and basic auth (if any)
     all actually work."""
     url = get_spoolman_url()
+    shown = _display_url(url)
     start = time.time()
     try:
         req = _spoolman_request(f"{url}/api/v1/health")
@@ -94,9 +111,9 @@ def test_spoolman_connection() -> dict:
         elapsed_ms = round((time.time() - start) * 1000)
         return {"ok": True, "message": f"Connected in {elapsed_ms} ms"}
     except urllib.error.HTTPError as e:
-        return {"ok": False, "message": f"HTTP {e.code} from {url}"}
+        return {"ok": False, "message": f"HTTP {e.code} from {shown}"}
     except Exception as e:
-        return {"ok": False, "message": f"Could not reach {url}: {e}"}
+        return {"ok": False, "message": f"Could not reach {shown}: {diagnostics.redact(str(e))}"}
 
 
 SPOOLMAN_DB_TTL  = 3600  # re-fetch at most once per hour
