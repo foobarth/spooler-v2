@@ -57,8 +57,9 @@ starts fresh as well.
 - Print start decisions on CC2 include the requested and cleaned `slot_map`, the exact
   sent `1020` config, the cached file metadata (`filament_colour`, `filament_type`, …),
   Canvas slot summaries and the active tray.
-- `SPOOLER_DEBUG_RAW=1` also writes raw traffic to `DATA_DIR/raw/` as before (now both
-  directions for CC2); keep either raw source private.
+- `SPOOLER_DEBUG_RAW=1` also writes raw traffic (both directions, labelled) to
+  `DATA_DIR/raw/` as owner-only files, rotated to `.1` at 8 MiB per printer (one previous file kept); a single
+  oversized message is truncated with a marker. Keep either raw source private.
 - While a capture targets a printer (or all printers), the maintenance user's printer card
   shows a red **Capturing** pill; it follows starts/stops live.
 

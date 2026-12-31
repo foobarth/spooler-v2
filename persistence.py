@@ -4,6 +4,7 @@ File-backed persistence: printers list, print history, filament utilities.
 
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import re
@@ -140,26 +141,60 @@ def version_channel() -> str | None:
 # a printer owner's hardware for tests/fixtures/ — never enabled by default,
 # since messages may contain serial numbers or access codes.
 DEBUG_RAW = os.getenv("SPOOLER_DEBUG_RAW", "").lower() in ("1", "true", "yes")
+RAW_MAX_FILE_BYTES = 8 * 1024 * 1024
+RAW_MAX_LINE_CHARS = 1_000_000
 _RAW_LOCK = threading.Lock()
 
 
-def dump_raw_message(printer_id: str, source: str, raw) -> None:
-    """Append one raw printer message to RAW_DIR/<printer_id>.ndjson.
+def _raw_filename(printer_id: str) -> str:
+    """A safe flat file name for a printer id (no path separators or dots).
+    An id that needed changing gets a short hash so distinct ids cannot
+    collide after sanitizing."""
+    raw_id = str(printer_id)
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", raw_id)[:64]
+    if safe and safe == raw_id:
+        name = safe
+    else:
+        digest = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()[:8]
+        name = f"{safe or 'printer'}-{digest}"
+    return f"{name}.ndjson"
+
+
+def dump_raw_message(printer_id: str, source: str, raw,
+                     direction: str = "") -> None:
+    """Append one raw printer message to RAW_DIR/<safe printer id>.ndjson.
 
     No-op unless SPOOLER_DEBUG_RAW is set. Best-effort: never raises, so a
     debug-dump failure can't take down the printer connection it's attached to.
-    """
+    Each file is capped and rotated to `.1` when full; an oversized single
+    message is truncated with a visible marker."""
     if not DEBUG_RAW:
         return
     try:
         ensure_private_dir(RAW_DIR)
+        _restrict_dir(RAW_DIR)
         text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
-        line = json.dumps({"ts": time.time(), "source": source, "raw": text})
-        path = RAW_DIR / f"{printer_id}.ndjson"
-        with _RAW_LOCK, open_private(path, append=True) as f:
-            f.write((line + "\n").encode("utf-8"))
-    except Exception:
-        pass
+        if len(text) > RAW_MAX_LINE_CHARS:
+            text = f"{text[:RAW_MAX_LINE_CHARS]}…<truncated {len(text)} chars>"
+        entry = {"ts": time.time(), "source": source, "raw": text}
+        if direction:
+            entry["direction"] = direction
+        data = (json.dumps(entry) + "\n").encode("utf-8")
+        path = RAW_DIR / _raw_filename(printer_id)
+        with _RAW_LOCK:
+            try:
+                restrict_private_file(path)
+                full = path.stat().st_size + len(data) > RAW_MAX_FILE_BYTES
+            except FileNotFoundError:
+                full = False
+            if full:
+                backup = path.with_name(path.name + ".1")
+                restrict_private_file(backup)
+                os.replace(path, backup)
+            with open_private(path, append=True) as f:
+                f.write(data)
+    except Exception as e:
+        log.warning("[Persistence] Could not write raw debug dump: %s", e)
 
 FILAMENT_DENSITY    = 1.24   # g/cm³ for 1.75 mm PLA (default)
 FILAMENT_RADIUS_CM  = 0.175 / 2  # 1.75 mm → cm
