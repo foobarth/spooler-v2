@@ -36,6 +36,9 @@ from plugins import host as plugin_host
 MAX = http_ui_admin.MAX_BODY
 
 
+from push_keys import PUSH_ENDPOINT, PUSH_KEYS
+
+
 class _Printer:
     def __init__(self, pid="p1", name=None):
         self.id = pid
@@ -119,9 +122,9 @@ async def test_me_profile_is_native_own_data_visibility_and_model(client, printe
     assert (await client.get("/api/me")).status_code == 401
     admin = _admin()
     worker = _role_user("worker", ["view"], printers=["p1"])
-    push.add_subscription({"endpoint": "https://push.example.org/a", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "a", "keys": PUSH_KEYS},
                           owner="worker", device="Worker phone")
-    push.add_subscription({"endpoint": "https://push.example.org/b", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "b", "keys": PUSH_KEYS},
                           owner="boss", device="Boss phone")
     persistence.append_history({
         "id": "a" * 32, "timestamp": "2026-12-09T10:00:00", "printer_id": "p1",
@@ -156,12 +159,12 @@ async def test_me_profile_is_native_own_data_visibility_and_model(client, printe
 async def test_me_devices_own_user_only_and_sign_out_others(client, monkeypatch):
     boss = _admin()
     worker = _role_user("worker", ["view"], printers=["p1"])
-    push.add_subscription({"endpoint": "https://push.example.org/w", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "w", "keys": PUSH_KEYS},
                           owner="worker", device="Worker phone")
-    push.add_subscription({"endpoint": "https://push.example.org/b", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "b", "keys": PUSH_KEYS},
                           owner="boss", device="Boss phone")
     import me as me_mod
-    dev_worker = me_mod.device_id("https://push.example.org/w")
+    dev_worker = me_mod.device_id(PUSH_ENDPOINT + "w")
 
     # Another user cannot remove the worker's device.
     r = await client.delete(f"/api/me/devices/{dev_worker}", headers=_headers(boss))
@@ -342,14 +345,28 @@ async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch,
 
 
 async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
+    monkeypatch.setattr(push.socket, "getaddrinfo",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("no DNS")))
     admin = _admin()
     kid = _role_user("kid", ["view"])
     assert (await client.post("/api/push-subscribe", json={"endpoint": "x"})).status_code == 401
     r = await client.post("/api/push-subscribe", headers=_headers(kid), json={})
     assert r.status_code == 400 and r.json() == {"error": "Missing endpoint"}
+    for bad in (
+        {"endpoint": "http://fcm.googleapis.com/fcm/send/kid", "keys": PUSH_KEYS},
+        {"endpoint": "https://127.0.0.1/push", "keys": PUSH_KEYS},
+        {"endpoint": "https://192.0.2.10/push", "keys": PUSH_KEYS},
+        {"endpoint": "https://push.invalid/kid", "keys": PUSH_KEYS},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/kid", "keys": {"p256dh": "a"}},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/kid"},
+        {"endpoint": "https://user@fcm.googleapis.com/fcm/send/kid", "keys": PUSH_KEYS},
+    ):
+        r = await client.post("/api/push-subscribe", headers=_headers(kid), json=bad)
+        assert r.status_code == 400, bad
+    assert push._push_subs == []
     r = await client.post("/api/push-subscribe",
                           headers={"Cookie": kid, "User-Agent": "Mozilla/5.0 Chrome/120"},
-                          json={"endpoint": "https://push.example.org/kid", "keys": {"p256dh": "a"}})
+                          json={"endpoint": PUSH_ENDPOINT + "kid", "keys": PUSH_KEYS})
     assert r.status_code == 200 and r.json() == {"ok": True}
     api_models.PushResponse.model_validate(r.json())
     assert push._push_subs[-1]["owner"] == "kid"
@@ -369,12 +386,12 @@ async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
     assert r.status_code == 503
 
     r = await client.post("/api/push-unsubscribe", headers=_headers(kid),
-                          json={"endpoint": "https://push.example.org/kid"})
+                          json={"endpoint": PUSH_ENDPOINT + "kid"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert push._push_subs == []
     features.set_enabled("notify_webpush", False)
     r = await client.post("/api/push-subscribe", headers=_headers(kid),
-                          json={"endpoint": "https://push.example.org/x"})
+                          json={"endpoint": PUSH_ENDPOINT + "x", "keys": PUSH_KEYS})
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "notify_webpush"}
 

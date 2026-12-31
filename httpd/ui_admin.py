@@ -695,10 +695,10 @@ def _push_test_sync(owner: str) -> tuple[int, Any]:
 
 
 def _push_subscribe_sync(body: dict, owner: str, device: str) -> tuple[int, Any]:
-    endpoint = body.get("endpoint", "")
-    if not endpoint:
-        return 400, {"error": "Missing endpoint"}
-    add_subscription(body, owner=owner, device=device)
+    try:
+        add_subscription(body, owner=owner, device=device)
+    except ValueError as e:
+        return 400, {"error": str(e)}
     return 200, {"ok": True}
 
 
