@@ -38,7 +38,7 @@ export const SLICER_GROUP: IntegrationGroup = {
 	title: 'Slicer',
 	prefix: 'slicer.',
 	test: null,
-	advanced: ['slicer.url'],
+	feature: 'slicer_upload',
 	help: ''
 };
 

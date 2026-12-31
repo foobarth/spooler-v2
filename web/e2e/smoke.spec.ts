@@ -168,6 +168,7 @@ test('feature setup is shown only while on, with Show advanced and Review when c
 		await page.request.patch('/api/features', { data: { key: 'notify_mqtt', enabled: true } });
 		await page.request.patch('/api/features', { data: { key: 'dataset_collection', enabled: false } });
 		await page.request.patch('/api/features', { data: { key: 'spoolman', enabled: false } });
+		await page.request.patch('/api/features', { data: { key: 'slicer_upload', enabled: false } });
 		await page.request.patch('/api/integrations', { data: { clear: ['spaghetti.url', 'spaghetti.spooler_url', 'spaghetti.token', 'dataset.dir', 'spoolman.auth_user', 'spoolman.auth_pass'] } });
 	};
 	try {
@@ -216,9 +217,11 @@ test('feature setup is shown only while on, with Show advanced and Review when c
 
 		await page.goto('/settings/slicer');
 		await page.waitForLoadState('networkidle');
-		await expect(page.getByLabel('Slicer URL', { exact: true })).toBeHidden();
-		await page.getByText('Show advanced', { exact: true }).click();
+		await expect(page.getByLabel('Slicer URL', { exact: true })).toHaveCount(0);
+		await page.getByRole('switch', { name: 'Upload from slicer', exact: true }).click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Enable' }).click();
 		await expect(page.getByLabel('Slicer URL', { exact: true })).toBeVisible();
+		await expect(page.locator('main details')).toHaveCount(0);
 		await expect(page.getByLabel('Start (HH:MM)', { exact: true })).toHaveCount(0);
 		await page.getByRole('switch', { name: 'Quiet hours window enabled', exact: true }).click();
 		await expect(page.getByLabel('Start (HH:MM)', { exact: true })).toBeVisible();

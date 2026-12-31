@@ -40,7 +40,7 @@
 							<div class="text-sm font-medium">{f.name}</div>
 							<div class="text-muted-foreground text-xs">{f.description}</div>
 							{#if f.locked}<div class="mt-1 text-xs text-warning">{f.lock_reason || 'Locked off by server configuration'}</div>
-							{:else if f.missing}<div class="mt-1 text-xs text-warning">Needs settings on this page first.</div>{/if}
+							{:else if f.missing}<div class="mt-1 text-xs text-warning">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}
 						</div>
 						{#key rev[k] ?? 0}
 							<Switch checked={f.enabled} disabled={f.locked} aria-label={f.name} onCheckedChange={(v) => toggle(f, v)} />

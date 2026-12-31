@@ -52,4 +52,14 @@ describe('the inline feature switch panel', () => {
 		expect(body).toContain('Needs settings on this page first.');
 		expect(body).not.toContain('unknown_key');
 	});
+
+	it('asks to switch a feature on when its settings are missing and the fields are hidden', () => {
+		live.perms = ['settings.manage'];
+		live.features = {
+			mqtt_integration: feature({ key: 'mqtt_integration', name: 'MQTT integration', enabled: false, missing: true })
+		};
+		const body = show(['mqtt_integration']);
+		expect(body).toContain('Switch on to enter its settings on this page.');
+		expect(body).not.toContain('Needs settings on this page first.');
+	});
 });

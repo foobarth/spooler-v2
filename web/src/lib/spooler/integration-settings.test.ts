@@ -41,7 +41,7 @@ describe('integration settings disclosure', () => {
 	it('shares the off / gate predicates between rendering and saving', () => {
 		expect(featureOff(OBICO_GROUP, true)).toBe(false);
 		expect(featureOff(OBICO_GROUP, false)).toBe(true);
-		expect(featureOff(SLICER_GROUP, false)).toBe(false);
+		expect(featureOff(SLICER_GROUP, false)).toBe(true);
 		expect(groupGateOff(QUIET_HOURS_GROUP, { 'quiet_hours.enabled': false })).toBe(true);
 		expect(groupGateOff(QUIET_HOURS_GROUP, { 'quiet_hours.enabled': true })).toBe(false);
 		expect(groupGateOff(OBICO_GROUP, {})).toBe(false);
@@ -51,7 +51,7 @@ describe('integration settings disclosure', () => {
 		expect(configVisible(OBICO_GROUP, false, false)).toBe(false);
 		expect(configVisible(OBICO_GROUP, true, false)).toBe(true);
 		expect(configVisible(OBICO_GROUP, false, true)).toBe(true);
-		expect(configVisible(SLICER_GROUP, false, false)).toBe(true);
+		expect(configVisible(SLICER_GROUP, false, false)).toBe(false);
 		expect(showConfiguredSummary(OBICO_GROUP, false, false)).toBe(false);
 		expect(showConfiguredSummary(OBICO_GROUP, false, true)).toBe(true);
 		expect(showConfiguredSummary(OBICO_GROUP, true, true)).toBe(false);
@@ -80,8 +80,8 @@ describe('integration settings disclosure', () => {
 		expect(basic.map((f) => f.key)).toEqual(['spaghetti.url']);
 		expect(advanced.map((f) => f.key)).toEqual(['spaghetti.threshold', 'spaghetti.frames', 'spaghetti.interval_s']);
 		expect(splitAdvanced([field({ key: 'slicer.url', type: 'url', source: 'default', value: '' })], SLICER_GROUP)).toEqual({
-			basic: [],
-			advanced: [expect.objectContaining({ key: 'slicer.url' })]
+			basic: [expect.objectContaining({ key: 'slicer.url' })],
+			advanced: []
 		});
 		expect(splitAdvanced([field({ key: 'quiet_hours.start', type: 'text', source: 'default', value: '22:00' })], QUIET_HOURS_GROUP)).toEqual({
 			basic: [expect.objectContaining({ key: 'quiet_hours.start' })],
