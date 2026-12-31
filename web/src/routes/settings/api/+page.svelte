@@ -144,7 +144,7 @@
 				{:else if created.scope === 'upload'}
 					<p class="text-muted-foreground text-xs">In the slicer, add a physical printer: Host Type "Octo/Klipper" (OctoPrint), URL <code class="text-foreground">{origin}/octoprint</code>, and this key as the API key. Upload sends a file to the queue's Inbox; Upload and print puts it straight in the queue.</p>
 				{:else if created.scope === 'requests'}
-					<p class="text-muted-foreground text-xs">The request page: share this link. Opened once, the page remembers the key on that device. Anyone with it can ask for prints and follow their own; they land in the queue's Inbox.</p>
+					<p class="text-muted-foreground text-xs">The request page: share this link. Opened once, the page keeps the key for that browser tab (cleared when the tab closes). Anyone with it can ask for prints and follow their own; they land in the queue's Inbox.</p>
 					<div class="flex items-center gap-2"><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{askLink}</code><Button size="sm" variant="secondary" onclick={() => copy(askLink, 'Link')}><Copy />Copy link</Button></div>
 					<p class="text-muted-foreground text-xs">Or put the page on another web server: download it with this key and address filled in. A web shop uses the same API: POST /api/external/v1/requests with this key.</p>
 					<Button size="sm" variant="secondary" class="self-start" onclick={downloadAskPage}>Download the page</Button>
