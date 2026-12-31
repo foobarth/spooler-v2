@@ -184,7 +184,7 @@
 					{/each}
 					<Button type="button" size="sm" variant={preset === 'custom' ? 'default' : 'secondary'} aria-pressed={preset === 'custom'} onclick={chooseEvents}>Choose events</Button>
 				</div>
-				<p class="text-muted-foreground px-1 text-xs">{presetDescription(preset)}</p>
+				<p class="text-muted-foreground px-1 text-xs">{presetDescription(preset, coreEvents, pluginTotal > 0)}</p>
 				{#each GROUPS as g (g.key)}
 					{@const open = openGroups[g.key] ?? false}
 					<div class="space-y-1.5">

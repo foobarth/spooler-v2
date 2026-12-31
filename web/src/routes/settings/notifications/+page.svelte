@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Notifications: a person's own destinations (browser push devices and
 	// personal destinations), their personal event choices, and plugin templates.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -47,6 +47,7 @@
 	let transports = $state<NotificationTransport[]>([]);
 	let addOpen = $state(false);
 	let previewEvents = $state(false);
+	let presetRow = $state<HTMLElement | null>(null);
 	let openGroups = $state<Record<string, boolean>>({ [GROUPS[0].key]: true });
 
 	const myOn = $derived(devices.length + destinations.filter((d) => d.active).length);
@@ -171,6 +172,12 @@
 
 	function usePreset(p: EventPreset) {
 		applyPreset(s, eventKeys, p, pluginEvents);
+	}
+	// The button that was pressed goes away, so keyboard focus moves to the first preset.
+	async function showEvents() {
+		previewEvents = true;
+		await tick();
+		presetRow?.querySelector('button')?.focus();
 	}
 	function chooseEvents() {
 		openGroups = Object.fromEntries(GROUPS.map((g) => [g.key, true]));
@@ -311,17 +318,17 @@
 						{#if ownChannels || live.enabled('notify_webpush')}Your event choices apply to every personal device and destination. Add one above, or preview the events now.
 						{:else}Ask an admin to switch on a transport or give you permission to add a destination. You can still preview the events.{/if}
 					</p>
-					<Button size="sm" variant="secondary" onclick={() => (previewEvents = true)}>Preview events</Button>
+					<Button size="sm" variant="secondary" onclick={showEvents}>Preview events</Button>
 				</Card.Content></Card.Root>
 			{:else}
-				<div class="flex flex-wrap items-center gap-x-2 gap-y-2">
+				<div bind:this={presetRow} class="flex flex-wrap items-center gap-x-2 gap-y-2">
 					<span class="text-xs font-medium">Start from</span>
 					{#each EVENT_PRESETS as p (p.key)}
 						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} onclick={() => usePreset(p.key)}>{p.label}</Button>
 					{/each}
 					<Button type="button" size="sm" variant={preset === 'custom' ? 'default' : 'secondary'} aria-pressed={preset === 'custom'} onclick={chooseEvents}>Choose events</Button>
 				</div>
-				<p class="text-muted-foreground px-1 text-xs">{presetDescription(preset)}</p>
+				<p class="text-muted-foreground px-1 text-xs">{presetDescription(preset, allEvents, pluginEvents.length > 0)}</p>
 				{#each visibleGroups as g (g.key)}
 					{@const open = openGroups[g.key] ?? false}
 					<div class="space-y-1.5">
@@ -403,7 +410,10 @@
 			</section>
 		{/if}
 
-		<Button onclick={save} disabled={saving || notificationsFailed}>{saving ? 'Saving…' : 'Save'}</Button>
+		<!-- Plugin switches and the plugin limit are saved here too. -->
+		{#if notificationsFailed || !hideEvents || pluginNotifications.length}
+			<Button onclick={save} disabled={saving || notificationsFailed}>{saving ? 'Saving…' : 'Save'}</Button>
+		{/if}
 	</div>
 {/if}
 

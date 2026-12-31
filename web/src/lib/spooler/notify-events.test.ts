@@ -50,9 +50,14 @@ describe('notification event presets', () => {
 		const before = structuredClone(events);
 		applyPreset(events, keys, 'custom');
 		expect(events).toEqual(before);
-		expect(presetDescription('custom')).toContain('individual');
-		expect(presetDescription('important')).toContain('Print complete');
-		expect(presetDescription('everything')).toContain('Every event');
+		expect(presetDescription('custom', [])).toContain('individual');
+	});
+
+	it('describes a preset by the events the person can see', () => {
+		const seen = EVENT_GROUPS.flatMap((g) => g.events).filter((e) => ['finished', 'layer', 'error', 'service'].includes(e.key));
+		expect(presetDescription('important', seen)).toBe('Print complete, print error and service due.');
+		expect(presetDescription('everything', seen)).toBe('Every event below.');
+		expect(presetDescription('everything', seen, true)).toBe('Every event below, and the plugin events.');
 	});
 
 	it('matches presets only against the events a person can see', () => {

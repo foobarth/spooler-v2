@@ -72,8 +72,12 @@ export function applyPreset<T extends EventChoice>(
 	for (const event of extra) event.enabled = preset === 'everything';
 }
 
-export function presetDescription(preset: EventPreset): string {
-	if (preset === 'important') return 'Print complete, paused, nozzle overheat, errors, filament runout, possible print failure, printer offline and service due.';
-	if (preset === 'everything') return 'Every event below, including layers, cooling, firmware, requests and plugin events.';
+/** What a preset switches on, named from the events this page shows. */
+export function presetDescription(preset: EventPreset, events: readonly NotifyEvent[], plugins = false): string {
+	if (preset === 'important') {
+		const names = events.filter((e) => IMPORTANT_SET.has(e.key)).map((e, i) => (i ? e.label[0].toLowerCase() + e.label.slice(1) : e.label));
+		return `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('')}.`;
+	}
+	if (preset === 'everything') return plugins ? 'Every event below, and the plugin events.' : 'Every event below.';
 	return 'Your own mix. Pick individual events below.';
 }

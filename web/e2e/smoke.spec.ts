@@ -232,7 +232,11 @@ test('Notifications starts with a destination empty state and previews collapsed
 	await expect(page.getByText('Choose where your notifications go', { exact: true })).toBeVisible();
 	await expect(page.getByText('These events apply to all of your destinations.', { exact: false })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Preview events', exact: true }).click();
+	// Nothing to save while the events are hidden.
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Preview events', exact: true }).press('Enter');
+	await expect(page.getByRole('button', { name: 'Important only', exact: true })).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Important only', exact: true }).click();
