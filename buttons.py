@@ -516,7 +516,8 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
             status = resp.status
             # Only a power button's answer is read: it may carry the switch
             # state. Everything else keeps the old behaviour (status only).
-            payload = resp.read(MAX_RESPONSE_BYTES) if is_power else b""
+            payload = (outbound.read_bounded(resp, MAX_RESPONSE_BYTES, timeout=FIRE_TIMEOUT)
+                       if is_power else b"")
     except urllib.error.HTTPError as e:
         return done({"ok": False, "status": e.code,
                      "error": f"The target answered HTTP {e.code}"})

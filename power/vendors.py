@@ -84,7 +84,7 @@ def _request(base: str, path: str, creds: Credentials, *,
     try:
         opener = _opener(creds) if auth else outbound.build_opener()
         with opener.open(req, timeout=TIMEOUT) as resp:
-            raw = resp.read(MAX_RESPONSE_BYTES)
+            raw = outbound.read_bounded(resp, MAX_RESPONSE_BYTES, timeout=TIMEOUT)
             status = resp.status
     except urllib.error.HTTPError as e:
         log.debug("[Power] %s %s -> HTTP %s", method, path, e.code)

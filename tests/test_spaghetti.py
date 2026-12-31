@@ -62,9 +62,13 @@ def test_detector_call_sends_token_and_a_one_time_address(monkeypatch):
     seen = {}
 
     class Resp:
+        def __init__(self):
+            self._data = json.dumps({"detections": [["failure", 0.8, [1, 2, 3, 4]]]}).encode()
         def __enter__(self): return self
         def __exit__(self, *a): pass
-        def read(self, n): return json.dumps({"detections": [["failure", 0.8, [1, 2, 3, 4]]]}).encode()
+        def read(self, n):
+            data, self._data = self._data, b""
+            return data if n is None or n < 0 else data[:n]
 
     def fake_open(req, timeout):
         seen["url"], seen["auth"] = req.full_url, req.get_header("Authorization")

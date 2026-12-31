@@ -584,8 +584,10 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
         })
     except urllib.error.HTTPError as e:
         try:
-            body_err = outbound.read_bounded(e, 64 * 1024, timeout=1)
-        except (outbound.ResponseTooLarge, TimeoutError, OSError):
+            body_err = outbound.read_bounded(e, 64 * 1024, timeout=10)
+        except (outbound.ResponseTooLarge, OSError) as read_error:
+            log.warning("[Spoolman] error response body not read: %s",
+                        diagnostics.redact(str(read_error)))
             body_err = b""
         return Response(content=body_err, status_code=e.code, headers={
             "Content-Type": "application/json",

@@ -18,6 +18,8 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+from .http import ResponseTooLarge, read_bounded
+
 CHUNK = 256 * 1024
 # The Centauri Carbon resets the connection on a single multipart POST of a few MB
 # (8.5 MB, 29.11.2026); 1 MB pieces go through.
@@ -122,7 +124,11 @@ def post_multipart_file(host: str, port: int, path: str, fields: dict, file_fiel
                 left -= len(chunk)
         conn.send(tail)
         resp = conn.getresponse()
-        return resp.status, resp.read(MAX_RESPONSE_BYTES)
+        try:
+            body = read_bounded(resp, MAX_RESPONSE_BYTES, timeout=timeout)
+        except (ResponseTooLarge, TimeoutError, OSError) as e:
+            raise UploadError(f"Could not read the printer's reply: {e}") from e
+        return resp.status, body
     finally:
         conn.close()
 
@@ -172,7 +178,11 @@ def put_file(host: str, port: int, path: str, local_path: Path, headers: dict | 
             for chunk in iter(lambda: f.read(CHUNK), b""):
                 conn.send(chunk)
         resp = conn.getresponse()
-        return resp.status, resp.read(MAX_RESPONSE_BYTES)
+        try:
+            body = read_bounded(resp, MAX_RESPONSE_BYTES, timeout=timeout)
+        except (ResponseTooLarge, TimeoutError, OSError) as e:
+            raise UploadError(f"Could not read the printer's reply: {e}") from e
+        return resp.status, body
     finally:
         conn.close()
 
@@ -212,7 +222,10 @@ def put_file_chunked(host: str, port: int, path: str, local_path: Path, remote_n
                     "User-Agent": "ElegooLink/1.3.6",
                 })
                 resp = conn.getresponse()
-                body = resp.read(MAX_RESPONSE_BYTES)
+                try:
+                    body = read_bounded(resp, MAX_RESPONSE_BYTES, timeout=timeout)
+                except (ResponseTooLarge, TimeoutError, OSError) as e:
+                    raise UploadError(f"Could not read the printer's reply: {e}") from e
                 text = body.decode("utf-8", errors="replace")[:300]
                 if resp.status != 200:
                     raise UploadError(f"Printer rejected the upload (HTTP {resp.status}): {text}")

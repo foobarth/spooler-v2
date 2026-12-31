@@ -762,8 +762,10 @@ class _Upstream:
         self.headers = type("Headers", (), {"get": lambda s, k, d=None: ctype})()
         self.url = "http://spoolman"
 
-    def read(self):
-        return self.body
+    def read(self, n=-1):
+        data = self.body
+        self.body = b""
+        return data if n is None or n < 0 else data[:n]
 
     def __enter__(self):
         return self

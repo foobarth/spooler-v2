@@ -186,8 +186,12 @@ def test_moonraker_and_prusa_requests_use_sdk_opener_with_api_key(
     from printers import make_printer
 
     class Reply:
-        def read(self):
-            return b"{}"
+        def __init__(self):
+            self._data = b"{}"
+
+        def read(self, n=-1):
+            data, self._data = self._data, b""
+            return data if n is None or n < 0 else data[:n]
 
         def __enter__(self):
             return self

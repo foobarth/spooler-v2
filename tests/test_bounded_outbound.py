@@ -1,8 +1,6 @@
 """Outbound HTTP responses are size-capped and read against a wall-clock
 deadline, so a huge or trickling server cannot exhaust memory or hold a worker."""
 
-import time
-
 import pytest
 
 import spooler_plugin
@@ -12,13 +10,10 @@ import spoolman
 
 
 class _Response:
-    def __init__(self, chunks, delay=0.0):
+    def __init__(self, chunks):
         self.chunks = list(chunks)
-        self.delay = delay
 
     def read1(self, n):
-        if self.delay:
-            time.sleep(self.delay)
         if not self.chunks:
             return b""
         chunk = self.chunks[0][:n]
@@ -51,12 +46,25 @@ def test_read_bounded_refuses_a_response_over_the_limit():
         spooler_plugin.read_bounded(_Response([b"x" * 100]), 10)
 
 
-def test_read_bounded_enforces_a_wall_clock_deadline_on_a_trickle():
-    started = time.monotonic()
+def test_read_bounded_enforces_a_wall_clock_deadline_on_a_trickle(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(spooler_plugin.http.time, "monotonic", lambda: clock[0])
+
+    class _Trickle:
+        def read1(self, n):
+            clock[0] += 1.0
+            return b"x"
+
     with pytest.raises(TimeoutError):
-        spooler_plugin.read_bounded(_Response([b"x"] * 1000, delay=0.01),
-                                    1000, timeout=0.03)
-    assert time.monotonic() - started < 0.5
+        spooler_plugin.read_bounded(_Trickle(), 1000, timeout=3)
+    assert clock[0] == 4.0
+
+
+def test_read_bounded_validates_its_limits():
+    with pytest.raises(ValueError):
+        spooler_plugin.read_bounded(_Response([b"x"]), 10, chunk_size=0)
+    with pytest.raises(ValueError):
+        spooler_plugin.read_bounded(_Response([b"x"]), -1)
 
 
 def test_a_notification_plugin_refuses_an_oversized_response(bundled_channel_host, monkeypatch):
@@ -76,7 +84,7 @@ def test_a_notification_plugin_refuses_an_oversized_response(bundled_channel_hos
             return b"x" * 1024 * 1024
 
     monkeypatch.setattr(module, "_open", lambda req, timeout: _Big())
-    with pytest.raises(module.ChannelError):
+    with pytest.raises(module.ChannelError, match="too large"):
         module._request("https://example.org/hook")
 
 

@@ -106,7 +106,7 @@ def ask_detector(jpeg: bytes, s: dict | None = None, timeout: float = 15.0) -> l
         if s["token"]:
             req.add_header("Authorization", f"Bearer {s['token']}")
         with outbound.urlopen(req, timeout=timeout) as r:
-            data = json.loads(r.read(1_000_000))
+            data = json.loads(outbound.read_bounded(r, 1_000_000, timeout=timeout))
         return data["detections"]
     except urllib.error.HTTPError as e:
         raise DetectError("The detector refused the access token." if e.code == 401

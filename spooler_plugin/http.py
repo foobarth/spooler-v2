@@ -32,6 +32,8 @@ def read_bounded(resp, max_bytes: int, *, timeout: float | None = None,
     trickling server could otherwise hold a worker far longer)."""
     if max_bytes < 0:
         raise ValueError("max_bytes must not be negative")
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be positive")
     deadline = None if timeout is None else time.monotonic() + timeout
     read1 = getattr(resp, "read1", None)
     reader: Any = read1 if callable(read1) else resp.read
@@ -41,20 +43,13 @@ def read_bounded(resp, max_bytes: int, *, timeout: float | None = None,
         if deadline is not None and time.monotonic() > deadline:
             raise TimeoutError("Reading the response took too long")
         size = min(chunk_size, max_bytes - total + 1)
-        fallback_once = False
-        try:
-            chunk = reader(size)
-        except TypeError:
-            chunk = resp.read()
-            fallback_once = True
+        chunk = reader(size)
         if not chunk:
             break
         total += len(chunk)
         if total > max_bytes:
             raise ResponseTooLarge(f"Response is larger than {max_bytes} bytes")
         chunks.append(chunk)
-        if fallback_once:
-            break
     return b"".join(chunks)
 
 

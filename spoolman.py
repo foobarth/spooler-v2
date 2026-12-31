@@ -501,6 +501,8 @@ def get_spool_density(printer_id: str) -> float | None:
             density = filament.get("density")
             if density and float(density) > 0:
                 return float(density)
+    except outbound.ResponseTooLarge as e:
+        log.warning("[Spoolman] density lookup response refused: %s", e)
     except Exception:
         pass
     return None
@@ -515,6 +517,9 @@ def find_spool_at_location(printer_id: str) -> tuple:
         with outbound.urlopen(_spoolman_request(url), timeout=3) as resp:
             data = json.loads(outbound.read_bounded(
                 resp, SPOOLMAN_MAX_RESPONSE_BYTES, timeout=3))
+    except outbound.ResponseTooLarge as e:
+        log.warning("[Spoolman] spool lookup response refused: %s", e)
+        return "unreachable", None
     except Exception:
         return "unreachable", None
     return ("found", data[0].get("id")) if data else ("none", None)
