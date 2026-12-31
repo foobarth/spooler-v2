@@ -200,8 +200,17 @@ test('finished jobs archive without deleting files, stay out of the board, and u
 		await page.getByRole('button', { name: 'Archive finished', exact: true }).click();
 		await expect(jobCard(page, 'archive-one.gcode')).toBeHidden();
 		await expect(jobCard(page, 'archive-two.gcode')).toBeHidden();
+		// The button is gone; focus moves to the Archived toggle instead of the page top.
 		const archivedToggle = page.getByRole('button', { name: /Archived/ });
 		await expect(archivedToggle).toContainText('2 jobs');
+		await expect(archivedToggle).toBeFocused();
+		// Undo puts them back, then archive again for the rest of the flow.
+		await page.getByRole('button', { name: 'Undo', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
+		await page.getByRole('button', { name: 'Archive finished', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeHidden();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeHidden();
 		await archivedToggle.click();
 		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
 		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
@@ -222,6 +231,19 @@ test('finished jobs archive without deleting files, stay out of the board, and u
 		expect(byId[ids[0]].status).toBe('cancelled');
 		expect(byId[ids[0]].archived_at).toBeFalsy();
 		expect(byId[ids[1]].archived_at).toBeTruthy();
+		// Remove is offered on an archived job only, warns that the file goes, and deletes it.
+		const two = jobCard(page, 'archive-two.gcode');
+		await expect(two.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+		await two.getByRole('button', { name: 'Remove', exact: true }).click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog).toContainText('file and thumbnail are deleted');
+		await expect(dialog).toContainText('print history and outcome stay');
+		await expect(dialog).toContainText("Print again will not work afterwards");
+		await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+		await expect(jobCard(page, 'archive-two.gcode')).toHaveCount(0);
+		const after = await asJson<{ jobs: { id: string }[] }>(await page.request.get('/api/queue'));
+		expect(after.jobs.map((j) => j.id)).not.toContain(ids[1]);
+		await expect(jobCard(page, 'archive-one.gcode').getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
 	} finally {
 		for (const id of ids) await page.request.delete(`/api/queue/${id}`).catch(() => {});
 	}

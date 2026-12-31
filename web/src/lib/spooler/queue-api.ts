@@ -42,6 +42,15 @@ export async function archiveJobs(ids: string[], archived = true): Promise<numbe
 	}
 }
 
+export async function removeJob(id: string) {
+	try {
+		await queueCall('DELETE', jobPath(id));
+	} catch (e) {
+		toast.error((e as Error).message);
+	}
+	await live.loadQueue();
+}
+
 export async function printAgain(id: string) {
 	try {
 		const d = await queueCall<{ job: QueueJob }>('POST', `${jobPath(id)}/again`);

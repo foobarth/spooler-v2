@@ -115,7 +115,7 @@ A finished job shows the picture taken when the print ended; tap it for the full
 
 - **✓ OK** or **✗ Failed** is your verdict on how it came out. It goes into the print's history too. **Clear verdict** moves the print back to Check it.
 - **Print again** queues the same file once more, with its project, reference number and note.
-- **Archive** hides a finished job from the active queue and board without deleting anything; its file, thumbnail, outcome and history stay. **Archive finished** does the same for the finished jobs you may change. In the list, open **Archived** to see hidden jobs and **Unarchive** one. Queued files are only deleted explicitly from the file manager later.
+- **Archive** hides a finished job from the active queue and board without deleting anything; its file, thumbnail, outcome and history stay. **Archive finished** does the same for the finished jobs you may change, and the message offers **Undo**. In the list, open **Archived** to see hidden jobs, **Unarchive** one, or **Remove** one to delete its file and thumbnail; the print history and outcome stay, but Print again no longer works for it.
 
 ### The board
 

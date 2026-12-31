@@ -2,7 +2,7 @@
 	// The print queue, as the previous interface: jobs wait until a matching printer
 	// is free, and nothing starts by itself. Add a file, see when each printer is
 	// done with its share, filter, and act on each job.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -45,6 +45,7 @@
 	// List or board, remembered on this device (the same key as before the new interface).
 	let view = $state<'list' | 'board'>(typeof localStorage !== 'undefined' && localStorage.getItem('spooler.queueView') === 'board' ? 'board' : 'list');
 	let archivedOpen = $state(false);
+	let archivedTrigger = $state<HTMLElement | null>(null);
 	$effect(() => {
 		try {
 			localStorage.setItem('spooler.queueView', view);
@@ -58,7 +59,22 @@
 		const ids = jobs.filter((j) => canArchiveJob(j, live.user, live.perms)).map((j) => j.id);
 		if (!ids.length) return;
 		const changed = await archiveJobs(ids, true);
-		if (changed != null) toast(changed === 1 ? 'Archived 1 finished job' : `Archived ${changed} finished jobs`);
+		if (changed == null) return;
+		const message = changed === 1 ? 'Archived 1 finished job' : `Archived ${changed} finished jobs`;
+		toast(message, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					void (async () => {
+						const restored = await archiveJobs(ids, false);
+						if (restored != null) toast(restored === 1 ? 'Restored 1 job' : `Restored ${restored} jobs`);
+					})();
+				}
+			}
+		});
+		// The button that was pressed may be gone now; keep keyboard focus nearby.
+		await tick();
+		if (view === 'list' && (document.activeElement === document.body || !document.activeElement)) archivedTrigger?.focus();
 	}
 
 	// ── Filters, kept while the page is open ──
@@ -316,7 +332,7 @@
 {#if s.finished.length}{@render section('Finished', '', s.finished, false, archivableFinished)}{/if}
 {#if s.archived.length}
 	<Collapsible.Root bind:open={archivedOpen} class="mt-5">
-		<Collapsible.Trigger class="mb-2 flex w-full items-center gap-2 px-0.5 text-left">
+		<Collapsible.Trigger bind:ref={archivedTrigger} class="mb-2 flex w-full items-center gap-2 px-0.5 text-left">
 			<h2 class="text-sm font-semibold">Archived</h2>
 			<span class="text-muted-foreground text-xs">{s.archived.length} job{s.archived.length === 1 ? '' : 's'} · files kept</span>
 			<ChevronDown class="text-muted-foreground ml-auto size-4 transition-transform {archivedOpen ? 'rotate-180' : ''}" />
