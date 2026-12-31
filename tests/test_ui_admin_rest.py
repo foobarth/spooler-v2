@@ -456,7 +456,9 @@ async def test_api_tokens_routes_native_models_rotation_and_revoke(client, print
     admin = _admin()
     viewer = _role_user("viewer1", ["view"])
     assert (await client.get("/api/api-tokens")).status_code == 401
-    assert (await client.get("/api/api-tokens", headers=_headers(viewer))).status_code == 403
+    r = await client.get("/api/api-tokens", headers=_headers(viewer))
+    assert r.status_code == 200 and r.json() == {
+        "tokens": [], "max": api_tokens.MAX_TOKENS}
     r = await client.get("/api/api-tokens", headers=_headers(admin))
     assert r.status_code == 200
     listing = r.json()
@@ -501,6 +503,62 @@ async def test_api_tokens_routes_native_models_rotation_and_revoke(client, print
         "/api/api-tokens",
         headers={"Cookie": admin, "Content-Length": str(MAX + 1)}, content=b"{}")
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+async def test_api_keys_people_see_and_rotate_their_own_admins_see_all(client, printers):
+    admin = _admin()
+    viewer = _role_user("viewer1", ["view"])
+    other = _role_user("other1", ["view", "history.edit", "print.request"])
+    manager = _role_user("manager1", ["view", "apitokens.manage"])
+
+    r = await client.post("/api/api-tokens", headers=_headers(viewer),
+                          json={"name": "mine", "scope": "read"})
+    assert r.status_code == 200
+    mine = r.json()["token"]
+    assert mine["owner"] == "viewer1"
+    # A key cannot grant more than its creator may do.
+    r = await client.post("/api/api-tokens", headers=_headers(viewer),
+                          json={"name": "too much", "scope": "upload"})
+    assert r.status_code == 403
+    r = await client.post("/api/api-tokens", headers=_headers(admin),
+                          json={"name": "boss-key", "scope": "read"})
+    assert r.status_code == 200
+    boss_key = r.json()["token"]
+
+    # Someone else sees none of them and cannot rotate or revoke them.
+    r = await client.get("/api/api-tokens", headers=_headers(other))
+    assert r.status_code == 200 and r.json()["tokens"] == []
+    for method, path in (("post", f"/api/api-tokens/{mine['id']}/rotate"),
+                         ("delete", f"/api/api-tokens/{mine['id']}"),
+                         ("post", f"/api/api-tokens/{boss_key['id']}/rotate"),
+                         ("delete", f"/api/api-tokens/{boss_key['id']}")):
+        r = await client.request(method, path, headers=_headers(other))
+        assert r.status_code == 404 and r.json() == {"error": "No such key"}
+
+    r = await client.get("/api/api-tokens", headers=_headers(viewer))
+    assert [t["id"] for t in r.json()["tokens"]] == [mine["id"]]
+    r = await client.get("/api/api-tokens", headers=_headers(admin))
+    assert {t["id"] for t in r.json()["tokens"]} == {mine["id"], boss_key["id"]}
+    r = await client.get("/api/api-tokens", headers=_headers(manager))
+    assert {t["id"] for t in r.json()["tokens"]} == {mine["id"], boss_key["id"]}
+
+    # People rotate and revoke their own keys.
+    r = await client.post(f"/api/api-tokens/{mine['id']}/rotate", headers=_headers(viewer))
+    assert r.status_code == 200
+    rotated = r.json()["token"]
+    assert rotated["owner"] == "viewer1"
+    r = await client.delete(f"/api/api-tokens/{rotated['id']}", headers=_headers(viewer))
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+    # A key with no recorded owner (made before v3) is only for admins.
+    _, legacy = api_tokens.create("legacy", "read")
+    r = await client.get("/api/api-tokens", headers=_headers(viewer))
+    assert all(t["id"] != legacy["id"] for t in r.json()["tokens"])
+    r = await client.get("/api/api-tokens", headers=_headers(manager))
+    assert legacy["id"] in [t["id"] for t in r.json()["tokens"]]
+    r = await client.post(f"/api/api-tokens/{legacy['id']}/rotate",
+                          headers=_headers(viewer))
+    assert r.status_code == 404
 
 
 # ── plugins and plugin UI ───────────────────────────────────────────────────
@@ -589,8 +647,21 @@ def _multipart(data: bytes):
 async def test_plugins_list_ui_settings_actions_and_models(client, plugin_env, printers):
     viewer = _role_user("viewer1", ["view"])
     admin = _admin()
+    installer = _role_user("installer1", ["view", "plugins.install"])
+    setter = _role_user("setter1", ["view", "settings.manage"])
     assert (await client.get("/api/plugins")).status_code == 401
     r = await client.get("/api/plugins", headers=_headers(viewer))
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "plugins.install"}
+
+    # The Plugins page entry follows plugins.install; settings.manage can also
+    # read the list (its settings form needs it).
+    for who in (installer, setter):
+        r = await client.get("/api/plugins", headers=_headers(who))
+        assert r.status_code == 200
+        assert [p["id"] for p in r.json()["plugins"]] == ["example"]
+    r = await client.patch("/api/plugins/example/settings", headers=_headers(installer),
+                           json={"values": {"url": "https://nope.example"}})
     assert r.status_code == 403 and r.json() == {
         "error": "forbidden", "need": "settings.manage"}
 
@@ -830,6 +901,11 @@ async def test_update_status_and_skip_native_feature_and_validation(client, monk
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "update_check"}
     features.set_enabled("update_check", True)
+    viewer = _role_user("viewer1", ["view"])
+    r = await client.post("/api/update-skip", headers=_headers(viewer),
+                          json={"version": "3.1.0"})
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "settings.manage"}
     skipped = []
     monkeypatch.setattr(http_ui_admin.update_check, "skip", skipped.append)
     r = await client.post("/api/update-skip", headers=_headers(admin),
@@ -849,6 +925,15 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "dataset_collection"}
     features.set_enabled("dataset_collection", True)
+    viewer = _role_user("viewer1", ["view"])
+    r = await client.post("/api/dataset/label", headers=_headers(viewer),
+                          json={"printer_id": "p1", "label": "ok"})
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "maintenance"}
+    maint = _role_user("maint1", ["view", "maintenance"], printers=["p1"])
+    r = await client.post("/api/dataset/label", headers=_headers(maint),
+                          json={"printer_id": "p2", "label": "ok"})
+    assert r.status_code == 404 and r.json() == {"error": "Unknown printer"}
     r = await client.post("/api/dataset/label", headers=_headers(admin), json=[])
     assert r.status_code == 400 and r.json() == {"error": "Bad request"}
     r = await client.post("/api/dataset/label", headers=_headers(admin),
@@ -861,6 +946,10 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
                           json={"printer_id": "p1", "label": "ok"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert labelled == [("p1", "ok")]
+    r = await client.post("/api/dataset/label", headers=_headers(maint),
+                          json={"printer_id": "p1", "label": "ok"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert labelled[-1] == ("p1", "ok")
     monkeypatch.setattr(http_ui_admin.dataset, "label_now",
                         lambda printer, label: (_ for _ in ()).throw(
                             dataset.DatasetError("Not printing")))

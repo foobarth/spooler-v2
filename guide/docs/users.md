@@ -44,7 +44,7 @@ Change Operator, Viewer and Family to fit, or make your own roles by ticking per
 | Set up own notification channels | get **My destinations** (see [Notifications](notifications.md#per-person)) |
 | Run service tasks and diagnostics | use the service logbook, forensics and [storage](storage.md) |
 | Create and restore backups | handle [backups](backup.md) |
-| Manage external API tokens | create and revoke [API keys](#api-keys) |
+| Manage external API tokens | see, rotate and revoke everyone's [API keys](#api-keys) (everyone sees and rotates their own) |
 | Manage users and roles | everything on this page |
 | Install, upgrade and remove plugins | manage [plugins](plugins.md) |
 
@@ -100,7 +100,7 @@ Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spo
 
 ## API keys
 
-Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. Switch on **Allow API access** first.
+Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. An admin with **Change settings** switches on **Allow API access** first. Everyone sees, rotates and revokes their own keys; an admin with **Manage external API tokens** sees everyone's.
 
 Give the key a name (the program that will use it) and a scope:
 

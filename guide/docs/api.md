@@ -26,8 +26,8 @@ Every request needs a key:
 Authorization: Bearer spl_xxxxxxxxxxxxxxxx
 ```
 
-**Creating a key.** Settings → **API access** → switch on **Allow API access**, then under
-**Create a key** give it a name (the program that will use it) and a scope:
+**Creating a key.** Settings → **API access** → an admin switches on **Allow API access**, then under
+**Create a key** give it a name (the program that will use it) and a scope. Everyone sees and rotates their own keys; an admin with *Manage external API tokens* sees everyone's:
 
 | Scope | Can |
 |---|---|

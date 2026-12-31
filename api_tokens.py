@@ -171,17 +171,21 @@ def create(name: str, scope: str, printers=None, owner=None) -> tuple[str, dict]
 
 
 def rotate(token_id: str, grace_s: int = ROTATION_GRACE_S, *,
-           owner: str | None = None) -> tuple[str, dict, dict] | None:
+           owner: str | None = None, by: str | None = None,
+           manage_all: bool = True) -> tuple[str, dict, dict] | None:
     """Replace one key. Returns (new key, new public record, old public record)
     or None when the key is not there. The old key keeps working until its
     `expires_at` (now + `grace_s`, 24 h by default), so a client can swap.
     A key that is already expiring is refused rather than given a fresh day.
     The replacement keeps the key's creator; `owner` fills it in only for an
-    old key that has none recorded."""
+    old key that has none recorded. Unless `manage_all` is set, only a key
+    owned by `by` can be rotated (someone else's looks absent)."""
     with _lock:
         tokens = _load_active()
         old = next((t for t in tokens if t.get("id") == token_id), None)
         if old is None:
+            return None
+        if not manage_all and (not by or old.get("owner") != by):
             return None
         if old.get("expires_at") is not None:
             raise ValueError("This key is already being replaced.")
@@ -266,12 +270,16 @@ def get_token(token_id: str) -> dict | None:
     return None
 
 
-def revoke(token_id: str) -> bool:
+def revoke(token_id: str, *, by: str | None = None,
+           manage_all: bool = True) -> bool:
+    """Revoke one key. Unless `manage_all` is set, only a key owned by `by`
+    can be revoked (someone else's looks absent)."""
     with _lock:
         tokens = _load_active()
-        kept = [t for t in tokens if t.get("id") != token_id]
-        if len(kept) == len(tokens):
+        match = next((t for t in tokens if t.get("id") == token_id), None)
+        if match is None or (not manage_all and (not by or match.get("owner") != by)):
             return False
+        kept = [t for t in tokens if t.get("id") != token_id]
         _save(kept)
         return True
 

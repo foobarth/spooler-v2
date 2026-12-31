@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isSettingsPathActive, settingsGroupsFor } from './settings-sections';
 
-const admin = ['settings.manage', 'users.manage', 'apitokens.manage', 'backup.manage', 'maintenance'];
+const admin = ['settings.manage', 'users.manage', 'apitokens.manage', 'backup.manage', 'maintenance', 'plugins.install'];
 const allFeatures = () => true;
 const familyFeatures = (key: string) => key === 'notifications' || key === 'webhook_buttons';
 
@@ -21,7 +21,7 @@ describe('settingsGroupsFor', () => {
 		expect(groups.find((g) => g.title === 'Personal')?.items.map((i) => i.label)).toEqual(['Account', 'Appearance', 'Notifications']);
 		expect(groups.find((g) => g.title === 'Printers')?.items.map((i) => i.label)).toEqual(['Printers']);
 		expect(groups.find((g) => g.title === 'Integrations')?.items).toEqual([]);
-		expect(groups.find((g) => g.title === 'Access')?.items).toEqual([]);
+		expect(groups.find((g) => g.title === 'Access')?.items.map((i) => i.label)).toEqual(['API access']);
 		expect(groups.find((g) => g.title === 'System')?.items).toEqual([]);
 	});
 
@@ -37,6 +37,18 @@ describe('settingsGroupsFor', () => {
 		const groups = settingsGroupsFor(['view'], () => false);
 		const labels = groups.flatMap((g) => g.items.map((i) => i.label));
 		expect(labels).not.toContain('Notifications');
+	});
+
+	it('shows Plugins for plugins.install and API access for everyone', () => {
+		const withInstall = settingsGroupsFor(['view', 'plugins.install'], () => true);
+		const installLabels = withInstall.flatMap((g) => g.items.map((i) => i.label));
+		expect(installLabels).toContain('Plugins');
+		expect(installLabels).toContain('API access');
+		const withSettings = settingsGroupsFor(['view', 'settings.manage'], () => true);
+		const settingsLabels = withSettings.flatMap((g) => g.items.map((i) => i.label));
+		expect(settingsLabels).not.toContain('Plugins');
+		const viewerLabels = settingsGroupsFor(['view'], () => true).flatMap((g) => g.items.map((i) => i.label));
+		expect(viewerLabels).toContain('API access');
 	});
 });
 

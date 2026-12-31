@@ -51,6 +51,7 @@
 	// A print planned to start later here (#313), and whether this user may call it off.
 	const planned = $derived(plannedText(p));
 	const canStart = $derived(live.perms.includes('print.start') || !live.user);
+	const canLabel = $derived(live.perms.includes('maintenance') || !live.user);
 	async function cancelPlan() {
 		if (!(await ask({ title: 'Cancel the planned start?', description: `${p.planned?.filename.split('/').pop() ?? ''} · ${planned}`, action: 'Cancel start' }))) return;
 		try {
@@ -258,8 +259,10 @@
 		{#if isPrinting(p) && p.dataset}
 			<li class="flex-wrap" title="Pictures saved for the failure-detection data">
 				<span class="text-muted-foreground flex-1">Collecting pictures ({p.dataset.pictures})</span>
-				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'ok')}>Looks OK</Button>
-				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'failed')}>Failing now</Button>
+				{#if canLabel}
+					<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'ok')}>Looks OK</Button>
+					<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'failed')}>Failing now</Button>
+				{/if}
 			</li>
 		{/if}
 	</ul>
