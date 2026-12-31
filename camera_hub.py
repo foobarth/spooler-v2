@@ -21,6 +21,7 @@ import http.client
 import ipaddress
 import logging
 import os
+import socket
 import threading
 import time
 import urllib.parse
@@ -58,11 +59,34 @@ def _host_allowed(host: str, entries) -> bool:
     return False
 
 
+def _host_addresses(host: str) -> set[str]:
+    """IP addresses a host literal or name stands for (blocking DNS for names)."""
+    if not host:
+        return set()
+    try:
+        return {str(ipaddress.ip_address(host))}
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return set()
+    out = set()
+    for info in infos:
+        try:
+            out.add(str(ipaddress.ip_address(info[4][0])))
+        except (IndexError, ValueError):
+            continue
+    return out
+
+
 def validate_camera_url(url, printer_ip: str | None = None, allowed_hosts=None) -> str | None:
     """A safe camera URL, or None. Only http/https without credentials or a
-    fragment, whose host is the printer's own address or an admin-entered
-    CAMERA_ALLOWED_HOSTS entry (hostname, leading-dot suffix, IP or CIDR).
-    An HTTPS URL is returned as HTTPS and never downgraded."""
+    fragment, whose host is the printer's own address (its configured name or
+    an address that name resolves to) or an admin-entered CAMERA_ALLOWED_HOSTS
+    entry (hostname, leading-dot suffix, IP or CIDR). An HTTPS URL is returned
+    as HTTPS and never downgraded. DNS resolution can block, so async callers
+    run this in a worker thread."""
     if not isinstance(url, str):
         return None
     raw = url.strip()
@@ -86,6 +110,13 @@ def validate_camera_url(url, printer_ip: str | None = None, allowed_hosts=None) 
     entries = allowed_hosts if allowed_hosts is not None else _allowed_camera_hosts()
     if _host_allowed(host, entries):
         return raw
+    if own:
+        printer_addresses = _host_addresses(own)
+        if host in printer_addresses:
+            return raw
+        camera_addresses = _host_addresses(host)
+        if printer_addresses & camera_addresses:
+            return raw
     return None
 
 

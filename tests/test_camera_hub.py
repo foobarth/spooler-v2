@@ -97,6 +97,37 @@ def test_camera_url_must_point_at_the_printer_or_an_allowed_host(monkeypatch):
     assert validate("http://other.example.com/live", "192.0.2.10") is None
 
 
+def test_camera_url_accepts_an_address_the_printer_name_resolves_to(monkeypatch):
+    import ipaddress
+    validate = camera_hub.validate_camera_url
+    monkeypatch.setattr(camera_hub, "_host_addresses", lambda host: {
+        "192.0.2.10"} if host == "cc1.lan" else {str(ipaddress.ip_address(host))})
+    assert validate("http://192.0.2.10:8080/mjpeg", "cc1.lan") == "http://192.0.2.10:8080/mjpeg"
+    assert validate("http://192.0.2.11:8080/mjpeg", "cc1.lan") is None
+    assert validate("http://cc1.lan:8080/mjpeg", "cc1.lan") == "http://cc1.lan:8080/mjpeg"
+
+
+def test_core_resolves_the_printer_name_off_the_event_loop(monkeypatch):
+    import threading
+    from printers.base import PrinterConnection
+    seen = []
+
+    def fake_validate(url, ip):
+        seen.append((url, ip, threading.current_thread() is not threading.main_thread()))
+        return url
+
+    monkeypatch.setattr(camera_hub, "validate_camera_url", fake_validate)
+    p = PrinterConnection("p1", "cc1.lan", "Bench")
+
+    async def run():
+        await p._set_camera_url_async("http://192.0.2.10:8080/mjpeg")
+        assert p.camera_url == "http://192.0.2.10:8080/mjpeg"
+
+    import asyncio
+    asyncio.run(run())
+    assert seen == [("http://192.0.2.10:8080/mjpeg", "cc1.lan", True)]
+
+
 def test_core_ignores_a_camera_url_for_another_host(monkeypatch):
     from printers.base import PrinterConnection
     p = PrinterConnection("p1", "192.0.2.10", "Bench")

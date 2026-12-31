@@ -14,7 +14,7 @@ Spooler keeps **one connection per camera**, however many people are watching. P
 
 Switch cameras off for everyone under **Settings → Camera & monitoring → Camera**.
 
-A camera URL reported by a printer is only used when it points at that printer's own address or a host an admin allows: set `CAMERA_ALLOWED_HOSTS` to comma-separated hostnames, IPs or CIDR ranges (a leading dot allows subdomains). HTTPS camera URLs stay HTTPS and are never downgraded to HTTP.
+A camera URL reported by a printer is only used when it points at that printer's own address or a host an admin allows: set `CAMERA_ALLOWED_HOSTS` to comma-separated hostnames, IPs or CIDR ranges (a leading dot allows subdomains). HTTPS camera URLs stay HTTPS and are never downgraded to HTTP. Spooler verifies the camera's TLS certificate, so a camera with a self-signed certificate will not show over HTTPS.
 
 ## Print pictures
 
