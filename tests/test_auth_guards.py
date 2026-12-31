@@ -313,9 +313,32 @@ def test_deleting_a_user_revokes_their_api_keys(accounts):
 
 def test_an_orphaned_api_key_fails_closed(accounts):
     features.set_enabled("external_api", True)
-    key, _record = api_tokens.create("orphan", "read", owner="ghost")
+    key, record = api_tokens.create("orphan", "read", owner="ghost")
     assert api_tokens.verify(key) is None
+    assert all(t["id"] != record["id"] for t in api_tokens.list_tokens())
     assert _external_get_as_key("/api/external/v1/printers", key).status_code == 401
+
+
+def test_an_orphaned_key_does_not_revive_when_the_name_is_recreated(accounts):
+    key, record = api_tokens.create("orphan", "read", owner="ghost")
+    assert api_tokens.verify(key) is None
+    accounts.create_user("ghost", "secret12", "viewer")
+    assert api_tokens.verify(key) is None
+    assert api_tokens.get_token(record["id"]) is None
+    assert all(t["id"] != record["id"] for t in api_tokens.list_tokens())
+
+
+def test_revoke_orphans_removes_only_keys_without_an_owner(accounts):
+    orphan_key, orphan = api_tokens.create("orphan", "read", owner="ghost")
+    live_key, live = api_tokens.create("live", "read", owner="boss")
+    unowned_key, unowned = api_tokens.create("legacy", "read")
+    assert api_tokens.revoke_orphans() == 1
+    assert api_tokens.verify(orphan_key) is None
+    assert api_tokens.get_token(orphan["id"]) is None
+    assert api_tokens.verify(live_key) is not None
+    assert api_tokens.verify(unowned_key) is not None
+    assert api_tokens.get_token(live["id"]) is not None
+    assert api_tokens.get_token(unowned["id"]) is not None
 
 
 def test_an_admin_password_reset_ends_the_users_sessions(accounts):
