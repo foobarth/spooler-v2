@@ -78,8 +78,8 @@ def test_verify_revoke_and_garbage():
     assert api_tokens.verify(key)["id"] == rec["id"]
     for bad in ("", "spl_nope", "nothing", None, 5, "spl_" + "x" * 500):
         assert api_tokens.verify(bad) is None
-    assert api_tokens.revoke(rec["id"]) and api_tokens.verify(key) is None
-    assert not api_tokens.revoke("deadbeef")
+    assert api_tokens.revoke(rec["id"], manage_all=True) and api_tokens.verify(key) is None
+    assert not api_tokens.revoke("deadbeef", manage_all=True)
 
 
 def test_create_validation_and_limit():

@@ -173,18 +173,26 @@ def create(name: str, scope: str, printers=None, owner=None) -> tuple[str, dict]
     return key, _public(record)
 
 
+def owned_by(record: dict, by: str | None, manage_all: bool) -> bool:
+    """Whether `by` may manage this key: a manager sees all keys, everyone
+    else only keys whose recorded owner is themselves."""
+    return bool(manage_all or (by and record.get("owner") == by))
+
+
 def rotate(token_id: str, grace_s: int = ROTATION_GRACE_S, *,
-           owner: str | None = None) -> tuple[str, dict, dict] | None:
+           owner: str | None = None, by: str | None = None,
+           manage_all: bool) -> tuple[str, dict, dict] | None:
     """Replace one key. Returns (new key, new public record, old public record)
     or None when the key is not there. The old key keeps working until its
     `expires_at` (now + `grace_s`, 24 h by default), so a client can swap.
     A key that is already expiring is refused rather than given a fresh day.
     The replacement keeps the key's creator; `owner` fills it in only for an
-    old key that has none recorded."""
+    old key that has none recorded. Only a manager (`manage_all=True`) or the
+    key's owner (`by`) may rotate it; someone else's looks absent."""
     with _lock:
         tokens = _load_active()
         old = next((t for t in tokens if t.get("id") == token_id), None)
-        if old is None:
+        if old is None or not owned_by(old, by, manage_all):
             return None
         if old.get("expires_at") is not None:
             raise ValueError("This key is already being replaced.")
@@ -308,12 +316,16 @@ def revoke_orphans() -> int:
         return len(current) - len(kept)
 
 
-def revoke(token_id: str) -> bool:
+def revoke(token_id: str, *, by: str | None = None,
+           manage_all: bool) -> bool:
+    """Revoke one key. Only a manager (`manage_all=True`) or the key's owner
+    (`by`) may revoke it; someone else's looks absent."""
     with _lock:
         tokens = _load_active()
-        kept = [t for t in tokens if t.get("id") != token_id]
-        if len(kept) == len(tokens):
+        match = next((t for t in tokens if t.get("id") == token_id), None)
+        if match is None or not owned_by(match, by, manage_all):
             return False
+        kept = [t for t in tokens if t.get("id") != token_id]
         _save(kept)
         return True
 

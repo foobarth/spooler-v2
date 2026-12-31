@@ -326,7 +326,7 @@ def test_ui_endpoint_needs_login_and_filters_by_user_and_printer(tmp_path, use_t
     assert status == 200 and data["slots"] == []
 
 
-def test_plugin_list_needs_settings_manage_and_includes_plugins_without_settings(
+def test_plugin_list_needs_plugins_install_and_includes_plugins_without_settings(
         tmp_path, use_temp_host, login):
     use_temp_host(_make_ui_plugin(tmp_path, with_refused=True))
 
