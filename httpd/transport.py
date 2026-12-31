@@ -298,7 +298,9 @@ async def _setup(request: Request) -> Response:
     if len(password) < 8:
         return _response_json({"error": "Password must be at least 8 characters"}, 400)
     try:
-        await asyncio.to_thread(users.create_user, username, password, users.ADMIN_ROLE)
+        await asyncio.to_thread(users.create_first_admin, username, password)
+    except users.AlreadyConfigured:
+        return _response_json({"error": "Already configured"}, 403)
     except users.UsersFileError as e:
         return _response_json({"error": str(e)}, 503)
     except ValueError as e:

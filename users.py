@@ -381,6 +381,40 @@ def _valid_username(name: str) -> str:
     return name
 
 
+class AlreadyConfigured(ValueError):
+    """First-time setup ran after another request already created the first admin."""
+
+
+def _user_record(password: str, role: str, printers=None) -> dict:
+    return {
+        "pw_hash": hash_password(password),
+        "role": role,
+        "printers": None if printers is None else visibility.clean_printers(printers),
+        "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+
+
+def create_first_admin(username: str, password: str) -> dict:
+    """Create the first admin only if the user list is still empty, atomically.
+
+    Setup checks any_users() before reading the request body; re-checking under
+    the same lock as the write prevents two concurrent setups (or a stalled
+    request racing the owner) from creating a second admin."""
+    username = _valid_username(username)
+    if not password or len(password) < 8:
+        raise ValueError("Password must be at least 8 characters.")
+    with _lock:
+        data = _load()
+        if data["users"]:
+            raise AlreadyConfigured("Already configured")
+        if ADMIN_ROLE not in data["roles"]:
+            data["roles"][ADMIN_ROLE] = dict(DEFAULT_ROLES[ADMIN_ROLE])
+        record = _user_record(password, ADMIN_ROLE)
+        data["users"][username] = record
+        _save(data)
+        return _public_user(username, record)
+
+
 def create_user(username: str, password: str, role: str, printers=None) -> dict:
     username = _valid_username(username)
     if not password or len(password) < 6:
@@ -393,14 +427,10 @@ def create_user(username: str, password: str, role: str, printers=None) -> dict:
             raise ValueError(f"At most {MAX_USERS} users.")
         if role not in data["roles"]:
             raise ValueError("Unknown role.")
-        data["users"][username] = {
-            "pw_hash": hash_password(password),
-            "role": role,
-            "printers": None if printers is None else visibility.clean_printers(printers),
-            "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        }
+        record = _user_record(password, role, printers)
+        data["users"][username] = record
         _save(data)
-        return _public_user(username, data["users"][username])
+        return _public_user(username, record)
 
 
 def delete_user(username: str) -> None:
