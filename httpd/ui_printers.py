@@ -614,7 +614,15 @@ async def _handle_spoolman_ui(request: Request) -> Response:
     if not proxy_spoolman_enabled():
         return _redirect(get_spoolman_url() + "/")
     sm_path = _raw_target(request)[len("/spoolman"):]
-    return await _proxy_spoolman_ui("GET", sm_path or "/")
+    if sm_path in ("", "/"):
+        err = _feature_gate("spoolman")
+        if err is not None:
+            return err
+        # Older Spoolman versions build routes from "/" and do not know the
+        # /spoolman prefix. /spool is a route they know and the fallback serves
+        # Spoolman's index for it, without injecting any script into the page.
+        return _redirect("/spool")
+    return await _proxy_spoolman_ui("GET", sm_path)
 
 
 async def _spoolman_write_gate(request: Request, method: str) -> Response | None:
