@@ -214,3 +214,15 @@ def test_record_and_read_test_result():
     assert result["ok"] is True
     assert result["message"] == "Connected in 10 ms"
     assert "at" in result
+
+
+@pytest.mark.parametrize("key,url", [
+    ("spoolman.url", "http://user:pass@spoolman.example:7912"),
+    ("spoolman.external_url", "https://user@spoolman.example"),
+    ("slicer.url", "http://user:pass@slicer.example"),
+    ("spaghetti.url", "http://user@detector.example"),
+    ("mqtt.url", "mqtt://user:pass@broker.example:1883"),
+])
+def test_url_fields_reject_userinfo(key, url):
+    with pytest.raises(ConfigError, match="username or password"):
+        config_set(key, url)

@@ -742,7 +742,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def _unhandled_exception(request: Request, exc: Exception):
         log.error("[HTTP] %s %s failed: %s: %s", request.method,
-                  request.url.path, type(exc).__name__, exc)
+                  request.url.path, type(exc).__name__, diagnostics.redact(str(exc)))
         _record_error(500, request.method, request.url.path)
         return _response_json({"error": "Internal server error"}, 500)
 

@@ -219,6 +219,12 @@ def source_of(key: str) -> str:
     return "default"
 
 
+def _register_secret(field: Field, value) -> None:
+    if field.type == "secret" and isinstance(value, str) and value:
+        import diagnostics
+        diagnostics.register_plugin_secret(value)
+
+
 def get(key: str):
     if key not in FIELDS:
         raise ConfigError(f"Unknown config key: {key!r}")
@@ -226,15 +232,18 @@ def get(key: str):
 
     if LOCK_CONFIG:
         env_val = _env_value(field)
-        return env_val if env_val is not None else field.default
+        value = env_val if env_val is not None else field.default
+        _register_secret(field, value)
+        return value
 
     overrides = _load_overrides()
     if key in overrides:
-        return overrides[key]
-    env_val = _env_value(field)
-    if env_val is not None:
-        return env_val
-    return field.default
+        value = overrides[key]
+    else:
+        env_val = _env_value(field)
+        value = env_val if env_val is not None else field.default
+    _register_secret(field, value)
+    return value
 
 
 def _validate(field: Field, value, check_pair: bool = True):
@@ -263,13 +272,20 @@ def _validate(field: Field, value, check_pair: bool = True):
     if field.type == "url":
         if value == "":
             return value  # clearing an optional URL field is fine
-        parsed = urllib.parse.urlparse(value)
+        try:
+            parsed = urllib.parse.urlparse(value)
+        except ValueError:
+            raise ConfigError(f"{field.label}: not a valid URL.") from None
         if parsed.scheme not in field.schemes:
             raise ConfigError(
                 f"{field.label}: URL must start with {' or '.join(field.schemes)}://"
             )
         if not parsed.netloc:
             raise ConfigError(f"{field.label}: not a valid URL.")
+        if parsed.username is not None or parsed.password is not None:
+            raise ConfigError(
+                f"{field.label}: URL must not include a username or password; "
+                "use the separate credential fields.")
         return value.rstrip("/")
     if field.type == "path":
         value = str(value).strip()
@@ -298,6 +314,7 @@ def set(key: str, value, *, check_pair: bool = True) -> None:
         raise ConfigError(f"{FIELDS[key].label} is locked by SPOOLER_LOCK_CONFIG.")
     field = FIELDS[key]
     validated = _validate(field, value, check_pair=check_pair)
+    _register_secret(field, validated)
     with _lock:
         overrides = _load_overrides()
         overrides[key] = validated

@@ -43,6 +43,7 @@ _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b")
 _LONG_TOKEN = re.compile(r"\b[0-9A-Za-z_\-]{24,}\b")
 _COOKIE = re.compile(r"(?i)(token|cookie|authorization|api[_-]?key|password|access[_-]?code)(\"?\s*[:=]\s*\"?)[^\s\"',;}]+")
+_URL_USERINFO = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+(?::[^/\s@]*)?@")
 _SENSITIVE_ATTR_KEYS = ("serial", "mainboard", "hostname", "mac", "uuid", "sn")
 
 # Literal plugin secret values (at most 4096 each) registered by the plugin
@@ -136,6 +137,7 @@ def redact(text: str, secrets: list | None = None) -> str:
     home = str(Path.home())
     if len(home) > 2:
         text = text.replace(home, "<home>")
+    text = _URL_USERINFO.sub(lambda m: f"{m.group(1)}<redacted>@", text)
     text = _COOKIE.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
     text = _MAC.sub("<mac>", text)
     text = _IPV4.sub("<ip>", text)
