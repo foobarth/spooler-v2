@@ -117,14 +117,31 @@ def test_raw_debug_dumps_rotate_and_sanitize_printer_ids(tmp_path, monkeypatch):
     monkeypatch.setattr(persistence, "RAW_MAX_FILE_BYTES", 200)
     persistence.dump_raw_message("../../etc/passwd", "sdcp", b"x" * 100)
     files = sorted(f.name for f in persistence.RAW_DIR.iterdir())
-    assert files == ["______etc_passwd.ndjson"]
+    assert len(files) == 1
+    assert files[0].startswith("______etc_passwd-") and files[0].endswith(".ndjson")
+    base = files[0]
     for _ in range(4):
         persistence.dump_raw_message("../../etc/passwd", "sdcp", b"x" * 100)
     files = sorted(f.name for f in persistence.RAW_DIR.iterdir())
-    assert files == ["______etc_passwd.ndjson", "______etc_passwd.ndjson.1"]
+    assert files == [base, base + ".1"]
     assert all(f.stat().st_size <= persistence.RAW_MAX_FILE_BYTES
                for f in persistence.RAW_DIR.iterdir())
     assert all(_mode(f) == 0o600 for f in persistence.RAW_DIR.iterdir())
+
+
+def test_raw_debug_dumps_tighten_existing_raw_dir_and_file_modes(tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence, "DEBUG_RAW", True)
+    raw = tmp_path / "raw"
+    raw.mkdir(mode=0o755)
+    old = raw / "p1.ndjson"
+    old.write_text("")
+    old.chmod(0o644)
+    monkeypatch.setattr(persistence, "RAW_DIR", raw)
+    persistence.dump_raw_message("p1", "sdcp", b"{}", direction="tx")
+    assert _mode(raw) == 0o700
+    assert _mode(old) == 0o600
+    import json
+    assert json.loads(old.read_text())["direction"] == "tx"
 
 
 def test_raw_debug_dumps_cap_a_single_huge_message(tmp_path, monkeypatch):
@@ -133,4 +150,4 @@ def test_raw_debug_dumps_cap_a_single_huge_message(tmp_path, monkeypatch):
     monkeypatch.setattr(persistence, "RAW_MAX_LINE_CHARS", 50)
     persistence.dump_raw_message("p1", "sdcp", b"y" * 500)
     line = (persistence.RAW_DIR / "p1.ndjson").read_text().strip()
-    assert len(line) < 200 and "y" * 60 not in line
+    assert len(line) < 300 and "y" * 60 not in line and "truncated 500 chars" in line

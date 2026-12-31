@@ -313,7 +313,8 @@ class _DriverHost:
         p = self.printer
         direction = str(meta.get("direction", "rx"))
         try:
-            dump_raw_message(p.id, meta.get("dump_surface", surface), payload)
+            dump_raw_message(p.id, meta.get("dump_surface", surface), payload,
+                             direction=direction)
             forensics.record_wire(
                 p.id, surface, direction, payload,
                 decoded=meta.get("decoded"),
