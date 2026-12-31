@@ -299,7 +299,7 @@
 			</div>
 			<p class="text-muted-foreground px-1 text-xs">
 				{#if meUser === ''}Login is off, so these are the shared notification events.
-				{:else}One list for all of your destinations above. These are your own choices.{/if}
+				{:else}These events apply to all of your destinations.{/if}
 				{#if admin} Shared destinations have their own events under <a class="underline" href={resolve('/settings/shared-destinations')}>Shared destinations</a>.{/if}
 			</p>
 			{#if notificationsFailed}
