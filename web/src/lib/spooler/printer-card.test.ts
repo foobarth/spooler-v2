@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import PrinterCard from './PrinterCard.svelte';
 import { history } from './history.svelte';
 import { live } from './live.svelte';
+import { pluginUi } from './plugin-ui.svelte';
 import type { Printer } from './models';
 
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -94,6 +95,58 @@ describe('the printer card', () => {
 			expect(capturePill).not.toContain('bg-danger');
 		} finally {
 			live.forensicsActive = previous;
+		}
+	});
+
+	it('puts warnings and non-OK Obico above facts and keeps quiet Obico after them', () => {
+		const now = Date.now() / 1000;
+		const body = (state: string) =>
+			render(PrinterCard, {
+				props: {
+					p: printer({
+						filament_notice: 'Too little filament: test spool has 10 g left, this print needs 20 g.',
+						planned: { start_at: now + 3600, finish_at: now + 7200, filename: 'next.gcode' },
+						spaghetti: { state, at: 1_700_000_000 },
+						dataset: { pictures: 3 }
+					}),
+					spools: []
+				}
+			}).body;
+		const warn = body('suspect').replace(/<!--.*?-->/g, '').replace(/<(?:"[^"]*"|[^>"])*>/g, ' ').replace(/\s+/g, ' ');
+		before(warn, 'Too little filament:', 'Layer 51 / 120');
+		before(warn, 'Obico check: looks off', 'Layer 51 / 120');
+		before(warn, 'Obico check: looks off', 'Starts ');
+		before(warn, 'Starts ', 'Layer 51 / 120');
+		before(warn, 'Layer 51 / 120', 'Collecting pictures (3)');
+		const ok = body('ok').replace(/<!--.*?-->/g, '').replace(/<(?:"[^"]*"|[^>"])*>/g, ' ').replace(/\s+/g, ' ');
+		before(ok, 'Layer 51 / 120', 'Obico check OK');
+		before(ok, 'Obico check OK', 'Collecting pictures (3)');
+		const raw = body('suspect');
+		const collecting = raw.slice(raw.lastIndexOf('<li', raw.indexOf('Collecting pictures (3)')), raw.indexOf('Collecting pictures (3)'));
+		expect(collecting).toContain('lucide-image');
+	});
+
+	it('renders plugin status in the same compact status-line style', () => {
+		try {
+			pluginUi.apply({
+				contract: 1,
+				slots: [{
+					slot: 'printer.card.status', plugin_id: 'dryer', key: 'p1', permission: 'view',
+					components: [
+						{ component: 'text', data: { text: 'Drying spool', tone: 'info', icon: 'wind' } },
+						{ component: 'badge', data: { text: 'Warm', tone: 'warning' } }
+					]
+				}]
+			});
+			const body = render(PrinterCard, { props: { p: printer(), spools: [] } }).body;
+			const start = body.indexOf('Drying spool');
+		expect(start).toBeGreaterThan(-1);
+			expect(body).toContain('class="space-y-1.5 border-t px-4 py-2 text-xs"');
+			expect(body).toContain('gap-2 text-xs break-words text-info');
+			expect(body).toContain('lucide-wind');
+			expect(body).toContain('Warm');
+		} finally {
+			pluginUi.apply(null);
 		}
 	});
 

@@ -8,22 +8,14 @@
 	import { live } from './live.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
 	import { pluginIcon } from './plugin-icons';
-	import type { UIComponent, UIItem } from './plugin-ui';
+	import type { UIComponent } from './plugin-ui';
 	import type { Printer } from './models';
 	import { SPEED_MODES, effectiveSpeed, isActive, isPaused, isPrinting, powerButtonHint, speed } from './view';
 
-	type CardAction = { item: UIItem; data: Extract<UIComponent, { component: 'button' }>['data'] };
+	type CardAction = { key: string; label: string; icon?: string; title?: string; disabled: boolean; run: () => void };
 
 	// children sit between the controls and the rest: messages below the row, so it keeps its place.
 	let { p, children }: { p: Printer; children?: Snippet } = $props();
-
-	const pluginActions = $derived(
-		pluginUi.of('printer.card.actions', p.id).flatMap((item) =>
-			item.components
-				.filter((c): c is Extract<UIComponent, { component: 'button' }> => c.component === 'button')
-				.map((c) => ({ item, data: c.data }))
-		)
-	);
 
 	const printing = $derived(isPrinting(p));
 	const paused = $derived(isPaused(p));
@@ -56,6 +48,30 @@
 	const webhooks = $derived(
 		live.enabled('webhook_buttons') ? live.buttons.filter((b) => (b.kind ?? 'webhook') !== 'power' && b.placement === p.id) : []
 	);
+	// Plugin actions and webhook buttons share one strip, with the same overflow menu on narrow cards.
+	const cardActions = $derived.by((): CardAction[] => [
+		...pluginUi.of('printer.card.actions', p.id).flatMap((item) =>
+			item.components
+				.filter((c): c is Extract<UIComponent, { component: 'button' }> => c.component === 'button')
+				.map((c) => {
+					const id = `${item.plugin_id}/${c.data.action}/${item.key}`;
+					return {
+						key: id,
+						label: c.data.label,
+						icon: c.data.icon,
+						disabled: !!pluginUi.busy[id],
+						run: () => pluginUi.press(item, c.data.action, c.data.label, c.data.confirm)
+					};
+				})
+		),
+		...webhooks.map((b) => ({
+			key: `webhook:${b.id}`,
+			label: b.label,
+			title: b.confirm ? 'Asks for confirmation' : undefined,
+			disabled: false,
+			run: () => live.runButton(b.id, p.id)
+		}))
+	]);
 	// The power button stays usable while the printer is offline: switching it on is the point.
 	// It is muted during a print: Stop is the explicit action, not cutting the plug.
 	const power = $derived(live.enabled('webhook_buttons') ? live.buttons.find((b) => b.kind === 'power' && b.placement === p.id) : undefined);
@@ -72,11 +88,9 @@
 </script>
 
 {#snippet actionButton(a: CardAction)}
-	{@const Icon = pluginIcon(a.data.icon)}
-	{@const id = `${a.item.plugin_id}/${a.data.action}/${a.item.key}`}
-	<Button variant="secondary" size="sm" class="rounded-sm" disabled={pluginUi.busy[id]}
-		onclick={() => pluginUi.press(a.item, a.data.action, a.data.label, a.data.confirm)}>
-		{#if Icon}<Icon aria-hidden="true" />{/if}{a.data.label}
+	{@const Icon = pluginIcon(a.icon)}
+	<Button variant="secondary" size="sm" class="rounded-sm" disabled={a.disabled} title={a.title} onclick={a.run}>
+		{#if Icon}<Icon aria-hidden="true" />{/if}{a.label}
 	</Button>
 {/snippet}
 
@@ -168,16 +182,16 @@
 
 {@render children?.()}
 
-{#if pluginActions.length}
+{#if cardActions.length}
 	<div class="border-t px-4 py-2">
-		<div class="plugin-actions-wide flex flex-wrap items-center gap-1.5">
-			{#each pluginActions as a (a.item.plugin_id + '/' + a.data.action)}
+		<div class="card-actions-wide flex flex-wrap items-center gap-1.5">
+			{#each cardActions as a (a.key)}
 				{@render actionButton(a)}
 			{/each}
 		</div>
-		<div class="plugin-actions-compact">
-			{@render actionButton(pluginActions[0])}
-			{#if pluginActions.length > 1}
+		<div class="card-actions-compact">
+			{@render actionButton(cardActions[0])}
+			{#if cardActions.length > 1}
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
@@ -185,25 +199,16 @@
 						{/snippet}
 					</DropdownMenu.Trigger>
 					<DropdownMenu.Content align="end">
-						{#each pluginActions.slice(1) as a (a.item.plugin_id + '/' + a.data.action)}
-							{@const Icon = pluginIcon(a.data.icon)}
-							{@const id = `${a.item.plugin_id}/${a.data.action}/${a.item.key}`}
-							<DropdownMenu.Item disabled={pluginUi.busy[id]} onSelect={() => pluginUi.press(a.item, a.data.action, a.data.label, a.data.confirm)}>
-								{#if Icon}<Icon aria-hidden="true" />{/if}{a.data.label}
+						{#each cardActions.slice(1) as a (a.key)}
+							{@const Icon = pluginIcon(a.icon)}
+							<DropdownMenu.Item disabled={a.disabled} onSelect={() => a.run()}>
+								{#if Icon}<Icon aria-hidden="true" />{/if}{a.label}
 							</DropdownMenu.Item>
 						{/each}
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			{/if}
 		</div>
-	</div>
-{/if}
-
-{#if webhooks.length}
-	<div class="flex flex-wrap gap-1.5 border-t px-4 py-2">
-		{#each webhooks as b (b.id)}
-			<Button variant="secondary" size="sm" class="rounded-sm" title={b.confirm ? 'Asks for confirmation' : undefined} onclick={() => live.runButton(b.id, p.id)}>{b.label}</Button>
-		{/each}
 	</div>
 {/if}
 
@@ -218,7 +223,7 @@
 		}
 	}
 
-	.plugin-actions-compact {
+	.card-actions-compact {
 		display: none;
 		align-items: center;
 		gap: 0.375rem;
@@ -226,11 +231,11 @@
 
 	/* On a phone card, one plugin action stays out and the rest sit in the "⋯" menu. */
 	@container (max-width: 419px) {
-		.plugin-actions-wide {
+		.card-actions-wide {
 			display: none;
 		}
 
-		.plugin-actions-compact {
+		.card-actions-compact {
 			display: flex;
 		}
 	}

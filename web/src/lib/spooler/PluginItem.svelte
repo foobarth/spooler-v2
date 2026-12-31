@@ -9,16 +9,16 @@
 	import { pluginIcon } from './plugin-icons';
 	import { pluginUi } from './plugin-ui.svelte';
 
-	let { item, class: className = '' }: { item: UIItem; class?: string } = $props();
+	let { item, class: className = '', status = false }: { item: UIItem; class?: string; status?: boolean } = $props();
 
 </script>
 
-<div class="flex flex-col gap-3 {className}">
+<div class="flex flex-col {status ? 'gap-1.5' : 'gap-3'} {className}">
 	{#each item.components as c, i (i)}
 		{#if c.component === 'text'}
 			{@const Icon = pluginIcon(c.data.icon)}
-			<p class="flex items-start gap-1.5 text-sm break-words {c.data.tone ? TONE_TEXT[c.data.tone] : ''}">
-				{#if Icon}<Icon class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{/if}
+			<p class="flex items-start {status ? 'gap-2 text-xs' : 'gap-1.5 text-sm'} break-words {c.data.tone ? TONE_TEXT[c.data.tone] : ''}">
+				{#if Icon}<Icon class="{status ? '' : 'mt-0.5 '}size-4 shrink-0" aria-hidden="true" />{:else if status}<span class="size-4 shrink-0" aria-hidden="true"></span>{/if}
 				{#if c.data.href && isExternal(c.data.href)}
 					<a href={c.data.href} target="_blank" rel="noopener noreferrer external" class="underline underline-offset-4">{c.data.text}<ExternalLink class="ml-1 inline size-3" aria-label="(opens in a new tab)" /></a>
 				{:else if c.data.href}
@@ -29,9 +29,18 @@
 			</p>
 		{:else if c.component === 'badge'}
 			{@const Icon = pluginIcon(c.data.icon)}
-			<Badge variant="secondary" class="max-w-full {TONE_BADGE[c.data.tone ?? 'neutral']}">
-				{#if Icon}<Icon aria-hidden="true" />{/if}<span class="truncate">{c.data.text}</span>
-			</Badge>
+			{#if status}
+				<div class="flex items-center gap-2">
+					{#if Icon}<Icon class="size-4 shrink-0" aria-hidden="true" />{:else}<span class="size-4 shrink-0" aria-hidden="true"></span>{/if}
+					<Badge variant="secondary" class="max-w-full {TONE_BADGE[c.data.tone ?? 'neutral']}">
+						<span class="truncate">{c.data.text}</span>
+					</Badge>
+				</div>
+			{:else}
+				<Badge variant="secondary" class="max-w-full {TONE_BADGE[c.data.tone ?? 'neutral']}">
+					{#if Icon}<Icon aria-hidden="true" />{/if}<span class="truncate">{c.data.text}</span>
+				</Badge>
+			{/if}
 		{:else if c.component === 'kv'}
 			<dl class="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
 				{#each c.data.rows as row, r (r)}

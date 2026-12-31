@@ -6,7 +6,7 @@
 	import Controls from './Controls.svelte';
 	import PluginItem from './PluginItem.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
-	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette, CircleCheck, EyeOff } from '@lucide/svelte';
+	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette, CircleCheck, EyeOff, Image } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import type { Printer, Spool } from './models';
 	import { live } from './live.svelte';
@@ -88,6 +88,11 @@
 		alert: { icon: TriangleAlert, tone: 'text-danger', label: 'Obico check: failure detected' },
 		unavailable: { icon: EyeOff, tone: 'text-muted-foreground', label: 'Obico detector unreachable' }
 	};
+	const spaghetti = $derived.by(() => {
+		if (!isPrinting(p) || !p.spaghetti) return null;
+		const key = p.spaghetti.state in SPAGHETTI ? p.spaghetti.state : 'unavailable';
+		return { ...SPAGHETTI[key], key, bad: p.spaghetti.bad, frames: p.spaghetti.frames, at: p.spaghetti.at };
+	});
 	// A print on the card: a running one, or one that just ended and still names its file.
 	const shown = $derived(active || (!!p.filename && ['complete', 'cancelled', 'error'].includes(p.state)));
 	// The time in the corner of the picture cycles on click: finish time, elapsed, time left.
@@ -150,6 +155,18 @@
 	const codeHref = (code: string | number) => `${resolve('/service/printer')}?id=${encodeURIComponent(p.id)}&code=${encodeURIComponent(String(code))}`;
 </script>
 
+{#snippet spaghettiLine()}
+	{#if spaghetti}
+		{@const sp = spaghetti}
+		{@const checked = new Date(sp.at * 1000)}
+		<li class={sp.tone} title="Last check {checked.toLocaleTimeString()}">
+			<sp.icon aria-hidden="true" />
+			<span class="min-w-0 flex-1">{sp.label}{sp.key === 'suspect' && sp.frames ? ` (${sp.bad} of ${sp.frames} checks)` : ''}</span>
+			<span class="text-muted-foreground tabular-nums">{checked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+		</li>
+	{/if}
+{/snippet}
+
 {#snippet notices()}
 	{#if reason && p.state_reason}
 		<div class="mx-4 mb-3 rounded-sm border p-2.5 text-xs {p.state_reason.kind === 'error' ? 'border-danger/40 bg-danger/10' : 'border-warning/40 bg-warning/10'}">
@@ -173,10 +190,19 @@
 		</div>
 	{/if}
 
-	<!-- What is worth knowing now, one line each; a line shows only when it applies. -->
+	<!-- What is worth knowing now, most urgent first; a line shows only when it applies. -->
 	<ul class="lines space-y-1.5 border-t px-4 py-2 text-xs">
 		{#if stale && p.last_seen}
 			<li class="text-warning"><TriangleAlert />Last updated {ago(live.serverNow() - p.last_seen)}</li>
+		{/if}
+		{#if p.filament_notice}<li class="text-warning"><TriangleAlert />{p.filament_notice}</li>{/if}
+		{#if spaghetti && spaghetti.key !== 'ok'}{@render spaghettiLine()}{/if}
+		{#if planned}
+			<li>
+				<CalendarClock class="text-info" />
+				<span class="min-w-0 flex-1"><span class="font-medium">{planned}</span><span class="text-muted-foreground block truncate">{p.planned?.filename.split('/').pop()}</span></span>
+				{#if canStart}<Button size="xs" variant="secondary" aria-label="Cancel the planned start" onclick={cancelPlan}>Cancel</Button>{/if}
+			</li>
 		{/if}
 		{#if shown}
 			<li class="facts text-muted-foreground">
@@ -205,7 +231,7 @@
 					</div>
 				{/if}
 				{#if isPaused(p)}
-					<div class="fact">finish time updates when the print resumes</div>
+					<div class="fact"><CirclePause class="size-4" /><span>finish time updates when the print resumes</span></div>
 				{/if}
 			</li>
 		{:else if last}
@@ -233,25 +259,10 @@
 				{/if}
 			</li>
 		{/if}
-		{#if planned}
-			<li>
-				<CalendarClock class="text-info" />
-				<span class="min-w-0 flex-1"><span class="font-medium">{planned}</span><span class="text-muted-foreground block truncate">{p.planned?.filename.split('/').pop()}</span></span>
-				{#if canStart}<Button size="xs" variant="secondary" aria-label="Cancel the planned start" onclick={cancelPlan}>Cancel</Button>{/if}
-			</li>
-		{/if}
-		{#if p.filament_notice}<li class="text-warning"><TriangleAlert />{p.filament_notice}</li>{/if}
-		{#if isPrinting(p) && p.spaghetti}
-			{@const sp = SPAGHETTI[p.spaghetti.state] ?? SPAGHETTI.unavailable}
-			{@const checked = new Date(p.spaghetti.at * 1000)}
-			<li class={sp.tone} title="Last check {checked.toLocaleTimeString()}">
-				<sp.icon aria-hidden="true" />
-				<span class="min-w-0 flex-1">{sp.label}{p.spaghetti.state === 'suspect' && p.spaghetti.frames ? ` (${p.spaghetti.bad} of ${p.spaghetti.frames} checks)` : ''}</span>
-				<span class="text-muted-foreground tabular-nums">{checked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
-			</li>
-		{/if}
+		{#if spaghetti?.key === 'ok'}{@render spaghettiLine()}{/if}
 		{#if isPrinting(p) && p.dataset}
 			<li class="flex-wrap" title="Pictures saved for the failure-detection data">
+				<Image class="size-4" />
 				<span class="text-muted-foreground flex-1">Collecting pictures ({p.dataset.pictures})</span>
 				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'ok')}>Looks OK</Button>
 				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'failed')}>Failing now</Button>
@@ -260,9 +271,9 @@
 	</ul>
 
 	{#if pluginStatus.length}
-		<div class="space-y-1.5 border-t px-4 py-2">
+		<div class="space-y-1.5 border-t px-4 py-2 text-xs">
 			{#each pluginStatus as item (item.plugin_id)}
-				<PluginItem {item} />
+				<PluginItem {item} status />
 			{/each}
 		</div>
 	{/if}
