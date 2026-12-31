@@ -179,6 +179,39 @@ async def test_printers_payload_matches_the_model(client, monkeypatch):
 
 # ── printer types ───────────────────────────────────────────────────────────
 
+async def test_spoolman_proxy_paths_require_view_and_login(client, two_printers, monkeypatch):
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    called = []
+
+    async def proxy(method, path, body=None):
+        called.append(path)
+        return api_models.json_response({"path": path})
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", proxy)
+    empty = _role_user("noview", [])
+    for path in ("/spoolman", "/spoolman/", "/spoolman/show/3", "/spool/anything"):
+        r = await client.get(path, headers={"Cookie": empty, "Accept": "text/html"},
+                             follow_redirects=False)
+        assert r.status_code == 403 and r.json() == {
+            "error": "forbidden", "need": "view"}, path
+    assert called == []
+
+    # /octoprint/... bypasses the static auth check in _native_static; an
+    # unauthenticated request must not reach the Spoolman proxy fallback.
+    r = await client.get("/octoprint/not-a-route", headers={"Accept": "text/html"},
+                         follow_redirects=False)
+    assert r.status_code in (302, 401, 403) and called == []
+
+
+async def test_read_routes_require_view(client, two_printers, monkeypatch):
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    empty = _role_user("noview", [])
+    for path in ("/api/printers", "/api/camera/p1", f"/api/snapshot/{'a' * 32}",
+                 "/api/thumbnail/p1/x.png", "/api/spoolman/api/v1/spool", "/api/v1/spool"):
+        r = await client.get(path, headers={"Cookie": empty})
+        assert r.status_code == 403, path
+        assert r.json() == {"error": "forbidden", "need": "view"}, path
+
+
 async def test_printer_types_requires_view_and_matches_the_model(client, cc2_plugin):
     r = await client.get("/api/printer-types")
     assert r.status_code == 401 and r.json() == {"error": "Unauthorized"}

@@ -394,6 +394,12 @@ def _user_record(password: str, role: str, printers=None) -> dict:
     }
 
 
+def _drop_orphaned_keys(username: str) -> None:
+    """A recreated username must not inherit keys left by an old deleted user."""
+    from api_tokens import revoke_for_owner
+    revoke_for_owner(username)
+
+
 def create_first_admin(username: str, password: str) -> dict:
     """Create the first admin only if the user list is still empty, atomically.
 
@@ -412,7 +418,9 @@ def create_first_admin(username: str, password: str) -> dict:
         record = _user_record(password, ADMIN_ROLE)
         data["users"][username] = record
         _save(data)
-        return _public_user(username, record)
+        result = _public_user(username, record)
+    _drop_orphaned_keys(username)
+    return result
 
 
 def create_user(username: str, password: str, role: str, printers=None) -> dict:
@@ -430,7 +438,9 @@ def create_user(username: str, password: str, role: str, printers=None) -> dict:
         record = _user_record(password, role, printers)
         data["users"][username] = record
         _save(data)
-        return _public_user(username, record)
+        result = _public_user(username, record)
+    _drop_orphaned_keys(username)
+    return result
 
 
 def delete_user(username: str) -> None:
@@ -501,7 +511,9 @@ def reset_admin_password(username: str, password: str) -> bool:
             }
             created = True
         _save(data)
-        return created
+    if created:
+        _drop_orphaned_keys(username)
+    return created
 
 
 def reset_admin_cli(

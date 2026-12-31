@@ -818,7 +818,11 @@ def setup(core):
   `POST /api/integrations/<channel>/test`, `GET/PATCH /api/my-channels`,
   `POST /api/my-channels/<channel>/test`) remain as compatibility shims over
   the single destination for that transport/owner and return `409` when more
-  than one exists. They are removed after the 3.0 compatibility minor.
+  than one exists. `GET /api/notification-settings` returns shared channel
+  details (fields and values) only to users with `settings.manage`; other
+  signed-in users get only each channel's `key` and `label` (type and name),
+  while the shared event settings stay readable as before. They are removed
+  after the 3.0 compatibility minor.
 
 The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 (notification send plus the read-only Telegram command bot),

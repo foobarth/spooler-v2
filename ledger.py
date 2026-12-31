@@ -105,8 +105,9 @@ def unsent() -> list:
     return [e for e in all_entries() if e.get("status") in UNSENT]
 
 
-def summary() -> dict:
-    items = unsent()
+def summary(entries: list | None = None) -> dict:
+    items = [e for e in (entries if entries is not None else all_entries())
+             if e.get("status") in UNSENT]
     attention = [e for e in items if e["status"] == "failed" and (e.get("attempts", 0) >= ATTENTION_AFTER
                                                                    or e.get("next_try_at") is None)]
     return {"unsent": len(items), "attention": len(attention)}

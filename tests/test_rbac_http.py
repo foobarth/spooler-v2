@@ -822,7 +822,9 @@ def test_queue_picture_needs_a_login_and_serves_the_png(people, tmp_path):
     import features
     features.set_enabled("job_queue", True)
     features.set_enabled("file_upload", True)
-    job_id = "a" * 32
+    source = tmp_path / "thumb.gcode"
+    source.write_bytes(b"; generated\nG28\n")
+    job_id = job_queue.add_job(source, "thumb.gcode", {})["id"]
     job_queue.QUEUE_DIR.mkdir(parents=True, exist_ok=True)
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
     (job_queue.QUEUE_DIR / f"{job_id}.thumb.png").write_bytes(png)

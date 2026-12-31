@@ -176,6 +176,56 @@ def test_control_log_endpoint_needs_advanced_and_hides_other_printers(setup, mon
     assert st == 200 and [e["printer_id"] for e in d] == ["a"]
 
 
+async def test_initial_snapshot_and_tray_map_follow_view_and_visibility(setup, monkeypatch):
+    p, _calls = setup
+    pb = make_printer("cc1", "b", "10.0.0.2", "B")
+    pb.connected = True
+    monkeypatch.setattr(state, "printers", {"a": p, "b": pb})
+    monkeypatch.setattr(state, "tray_map", {"a": {"0": 1}, "b": {"0": 2}})
+    users.create_role("only-a", ["view"], printers=["a"])
+    users.create_user("onlya", "secret1", "only-a")
+    users.create_role("no-view", [], printers="*")
+    users.create_user("noview", "secret1", "no-view")
+
+    class ConnectSocket:
+        def __init__(self, user):
+            token = auth._create_session(user)
+            self.request_headers = {"cookie": f"{auth.SESSION_COOKIE}={token}"}
+            self.sent = []
+
+        async def send(self, data):
+            self.sent.append(json.loads(data))
+
+        async def close(self, code=1000, reason=""):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    async def connect(user):
+        ws = ConnectSocket(user)
+        await ws_handler.browser_handler(ws)
+        return ws.sent
+
+    frames = await connect("onlya")
+    assert [f["printer"]["id"] for f in frames if f["type"] == "printer_update"] == ["a"]
+    tray = next(f for f in frames if f["type"] == "tray_map")
+    assert tray["tray_map"] == {"a": {"0": 1}}
+
+    frames = await connect("boss")
+    assert {f["printer"]["id"] for f in frames if f["type"] == "printer_update"} == {"a", "b"}
+    tray = next(f for f in frames if f["type"] == "tray_map")
+    assert tray["tray_map"] == {"a": {"0": 1}, "b": {"0": 2}}
+
+    frames = await connect("noview")
+    assert not [f for f in frames if f["type"] == "printer_update"]
+    tray = next(f for f in frames if f["type"] == "tray_map")
+    assert tray["tray_map"] == {}
+
+
 @pytest.fixture(autouse=True)
 def _load_cc1_plugin(cc1_plugin):
     return cc1_plugin

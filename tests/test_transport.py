@@ -40,22 +40,15 @@ def _cookie(response) -> str:
 
 # ── native health, public and auth routes ──────────────────────────────────
 
-async def test_health_reports_liveness_without_auth(client, monkeypatch):
-    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    r = await client.get("/api/health")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["status"] == "ok" and body["version"] == persistence.current_version()
-    assert body["printers"] == []
-
-
-async def test_health_names_printers_without_addresses(client, monkeypatch):
+async def test_health_reports_liveness_and_version_only_without_auth(client, monkeypatch):
     class Fake:
         id, name, printer_type, connected = "p1", "Bench", "cc1", True
 
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(state, "printers", {"p1": Fake()})
     r = await client.get("/api/health")
-    assert r.json()["printers"] == [{"id": "p1", "name": "Bench", "type": "cc1", "connected": True}]
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok", "version": persistence.current_version()}
 
 
 async def test_native_route_500_is_recorded_without_the_query_string(app, monkeypatch):

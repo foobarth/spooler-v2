@@ -143,6 +143,13 @@ def test_a_revoked_key_is_refused_at_once(world):
     assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
 
 
+def test_a_key_whose_owner_no_longer_exists_is_refused(world):
+    key, _record = api_tokens.create("Home Assistant", "read", printers=["p1"], owner="ghost")
+    status, headers, _ = _call("GET", "/api/camera/p1", _basic(key))
+    assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
+    assert world == []
+
+
 @pytest.mark.parametrize("authorization", [
     "Basic not-base64!!",
     "Basic " + base64.b64encode(b"no colon here").decode(),

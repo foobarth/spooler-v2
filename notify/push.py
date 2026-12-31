@@ -2,20 +2,28 @@
 Web Push (VAPID) support — key management, subscriptions, and send helpers.
 """
 
+import base64
+import binascii
+import ipaddress
 import json
 import logging
-import time
 import os
+import re
+import socket
+import time
+import urllib.parse
+
+from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives.asymmetric.ec import (
+    EllipticCurvePublicKey, SECP256R1, generate_private_key,
+)
+from cryptography.hazmat.primitives.serialization import (
+    Encoding, PrivateFormat, PublicFormat, NoEncryption,
+)
 
 try:
     from pywebpush import webpush, WebPushException
     from py_vapid import Vapid02
-    from cryptography.hazmat.primitives.asymmetric.ec import generate_private_key, SECP256R1
-    from cryptography.hazmat.backends import default_backend
-    from cryptography.hazmat.primitives.serialization import (
-        Encoding, PrivateFormat, PublicFormat, NoEncryption,
-    )
-    import base64 as _b64
     WEBPUSH_AVAILABLE = True
 except ImportError:
     WEBPUSH_AVAILABLE = False
@@ -28,6 +36,30 @@ log = logging.getLogger(__name__)
 # Contact address sent to push services (RFC 8292 "sub" claim). Set VAPID_CONTACT
 # to e.g. mailto:you@example.org if you want push providers to be able to reach you.
 VAPID_CONTACT = os.getenv("VAPID_CONTACT", "mailto:admin@example.com")
+
+# Well-known browser push services (no DNS lookup needed) and public HTTPS
+# addresses for UnifiedPush and other browser push services. Private, loopback,
+# link-local and metadata addresses are refused unless an admin lists the host
+# in PUSH_ALLOWED_HOSTS (comma-separated; a leading dot allows subdomains).
+PUSH_ENDPOINT_HOSTS = frozenset({
+    "fcm.googleapis.com",
+    "android.googleapis.com",
+    "updates.push.services.mozilla.com",
+    "push.services.mozilla.com",
+    "web.push.apple.com",
+})
+PUSH_ENDPOINT_SUFFIXES = (".notify.windows.com", ".push.apple.com",
+                          ".push.services.mozilla.com")
+PUSH_TIMEOUT_S = 10
+_B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
+
+
+class PushHostError(ValueError):
+    """The endpoint host is not a public push host (or is blocked by policy)."""
+
+    def __init__(self, host: str, message: str):
+        super().__init__(message)
+        self.host = host
 
 VAPID_FILE          = DATA_DIR / "vapid_keys.json"
 PUSH_SUBS_FILE      = DATA_DIR / "push_subscriptions.json"
@@ -57,7 +89,7 @@ def init_vapid() -> None:
                 Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
             ).decode()
             pub = pk.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
-            _vapid_public_key = _b64.urlsafe_b64encode(pub).rstrip(b"=").decode()
+            _vapid_public_key = base64.urlsafe_b64encode(pub).rstrip(b"=").decode()
             _atomic_write(VAPID_FILE, json.dumps({
                 "private_pem": private_pem,
                 "public_key":  _vapid_public_key,
@@ -83,15 +115,108 @@ def _save_subs() -> None:
     PUSH_SUBS_FILE.write_text(json.dumps(_push_subs))
 
 
+def _allowed_push_host(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return (host in PUSH_ENDPOINT_HOSTS
+            or any(host.endswith(suffix) for suffix in PUSH_ENDPOINT_SUFFIXES))
+
+
+def _admin_allowed_push_host(host: str) -> bool:
+    for entry in os.getenv("PUSH_ALLOWED_HOSTS", "").split(","):
+        entry = entry.strip().lower().rstrip(".")
+        if not entry:
+            continue
+        if entry.startswith(".") and host.endswith(entry):
+            return True
+        if host == entry:
+            return True
+    return False
+
+
+def _check_public_host(host: str) -> None:
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError as e:
+        raise PushHostError(host, f"Could not resolve push endpoint host {host}") from e
+    addresses = [info[4][0] for info in infos if info and info[4]]
+    if not addresses:
+        raise PushHostError(host, f"Could not resolve push endpoint host {host}")
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(str(address).split("%", 1)[0])
+        except ValueError as e:
+            raise PushHostError(host, f"Push endpoint host {host} has an invalid address") from e
+        if not ip.is_global or ip.is_multicast:
+            raise PushHostError(
+                host, f"Push endpoint host {host} is not a public address")
+
+
+def _validate_endpoint(endpoint) -> str:
+    if not isinstance(endpoint, str) or not endpoint:
+        raise ValueError("Missing endpoint")
+    if len(endpoint) > 2048:
+        raise ValueError("Endpoint is too long")
+    try:
+        parts = urllib.parse.urlsplit(endpoint)
+        port = parts.port
+    except ValueError as e:
+        raise ValueError("Invalid endpoint URL") from e
+    if (parts.scheme != "https" or not parts.hostname
+            or parts.username is not None or parts.password is not None
+            or parts.fragment):
+        raise ValueError("Endpoint must be an https Web Push service URL")
+    if port not in (None, 443):
+        raise ValueError("Endpoint must use the standard HTTPS port")
+    host = parts.hostname.lower().rstrip(".")
+    if not (_allowed_push_host(host) or _admin_allowed_push_host(host)):
+        _check_public_host(host)
+    return endpoint
+
+
+def _decode_b64url(value, what: str) -> bytes:
+    if not isinstance(value, str) or not value or not _B64URL_RE.fullmatch(value):
+        raise ValueError(f"Invalid {what} key")
+    try:
+        return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except (binascii.Error, ValueError) as e:
+        raise ValueError(f"Invalid {what} key") from e
+
+
+def validate_subscription(sub: dict) -> tuple[str, dict]:
+    """A checked (endpoint, keys) pair for a browser push subscription, or
+    ValueError. The endpoint must be HTTPS on a public host (or an allowlisted
+    host) and the keys valid P-256/auth keys. PushHostError marks a host-only
+    refusal (kept, not deleted, when it happens at send time)."""
+    if not isinstance(sub, dict):
+        raise ValueError("Invalid subscription")
+    endpoint = _validate_endpoint(sub.get("endpoint"))
+    keys = sub.get("keys")
+    if not isinstance(keys, dict):
+        raise ValueError("Missing subscription keys")
+    p256dh = keys.get("p256dh")
+    auth = keys.get("auth")
+    point = _decode_b64url(p256dh, "p256dh")
+    if len(point) != 65 or point[0] != 4:
+        raise ValueError("Invalid p256dh key")
+    try:
+        EllipticCurvePublicKey.from_encoded_point(SECP256R1(), point)
+    except ValueError as e:
+        raise ValueError("Invalid p256dh key") from e
+    secret = _decode_b64url(auth, "auth")
+    if len(secret) != 16:
+        raise ValueError("Invalid auth key")
+    return endpoint, {"p256dh": p256dh, "auth": auth}
+
+
 def add_subscription(sub: dict, owner: str = "", device: str = "") -> None:
     """Store a browser's subscription as belonging to `owner` (the signed-in
     user; "" when login is off). Re-subscribing moves it to the new owner.
     `device` ("Chrome on Android" ...) and the time it was first added are kept
     for the user's own device list."""
-    endpoint = sub.get("endpoint", "")
+    endpoint, keys = validate_subscription(sub)
     old: dict = next((s for s in _push_subs if s.get("endpoint") == endpoint), {})
     _push_subs[:] = [s for s in _push_subs if s.get("endpoint") != endpoint]
-    _push_subs.append({"endpoint": endpoint, "keys": sub.get("keys") or {}, "owner": owner or "",
+    _push_subs.append({"endpoint": endpoint, "keys": keys, "owner": owner or "",
                        "device": device or old.get("device", ""), "added": old.get("added") or int(time.time())})
     _save_subs()
 
@@ -219,11 +344,22 @@ def send_push_all(title: str, body: str, key: str | None = None, printer_id: str
         if not _allowed(who):
             continue
         try:
+            endpoint, keys = validate_subscription(sub)
+        except PushHostError as e:
+            log.warning("[Push] Skipping subscription for host %s (%s); set "
+                        "PUSH_ALLOWED_HOSTS to allow it", e.host, e)
+            continue
+        except ValueError:
+            log.warning("[Push] Dropping a stored subscription with an invalid endpoint or keys")
+            dead.append(sub)
+            continue
+        try:
             webpush(
-                subscription_info={"endpoint": sub.get("endpoint"), "keys": sub.get("keys") or {}},
+                subscription_info={"endpoint": endpoint, "keys": keys},
                 data=json.dumps({"title": title, "body": body}),
                 vapid_private_key=_vapid,
                 vapid_claims={"sub": VAPID_CONTACT},
+                timeout=PUSH_TIMEOUT_S,
             )
         except WebPushException as e:
             # `is not None`: a requests.Response is falsy for 4xx/5xx, so `if e.response` never matched.

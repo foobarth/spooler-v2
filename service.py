@@ -114,7 +114,9 @@ def _task_view(t: dict, hours: float, now: float | None = None) -> dict:
             "remaining": round(interval - since, 1), "due": since >= interval}
 
 
-def error_history(history: list, printer_id: str | None = None, limit: int = MAX_ERROR_HISTORY) -> list:
+def error_history(history: list, printer_id: str | None = None,
+                  limit: int = MAX_ERROR_HISTORY,
+                  visible: set[str] | None = None) -> list:
     """Past prints that ended in a printer error, most recent first -- the
     service page's error log. Reads what printers/base.py already saves to
     history.json on a failed print (error_code/error_message); records
@@ -129,7 +131,9 @@ def error_history(history: list, printer_id: str | None = None, limit: int = MAX
             "error_message": e.get("error_message"),
         }
         for e in history
-        if end_state_of(e) == "error" and (printer_id is None or e.get("printer_id") == printer_id)
+        if end_state_of(e) == "error"
+        and (printer_id is None or e.get("printer_id") == printer_id)
+        and (visible is None or not e.get("printer_id") or str(e.get("printer_id")) in visible)
     ]
     out.sort(key=lambda x: x["timestamp"] or "", reverse=True)
     return out[:limit]
@@ -152,16 +156,31 @@ def _error_code_reference(printer_type: str) -> list:
     return [dict(item) for item in descriptor.metadata.error_codes]
 
 
-def overview(printers: dict | None = None) -> dict:
+def printer_ids() -> set[str]:
+    """Every printer id that has a service task or log entry."""
+    d = _load()
+    return {str(x.get("printer_id")) for x in d["tasks"] + d["log"] if x.get("printer_id")}
+
+
+def _entry_visible(entry: dict, visible: set[str] | None) -> bool:
+    return visible is None or not entry.get("printer_id") or str(entry["printer_id"]) in visible
+
+
+def overview(printers: dict | None = None, visible: set[str] | None = None) -> dict:
     """Everything the page shows. `printers` maps id -> {"name", "type"}
     (type picks the driver descriptor's error code reference table; missing or
-    unknown types get an empty list)."""
+    unknown types get an empty list). With `visible`, only those printers,
+    their tasks/log entries and their error history are returned."""
     d = _load()
     hist = load_history()
     data = d
     printers = printers or {}
+    if visible is not None:
+        printers = {pid: info for pid, info in printers.items() if pid in visible}
+    tasks = [t for t in d["tasks"] if _entry_visible(t, visible)]
+    log_entries = [e for e in d["log"] if _entry_visible(e, visible)]
     ids = list(printers)
-    for x in d["tasks"] + d["log"]:
+    for x in tasks + log_entries:
         if x.get("printer_id") not in ids:
             ids.append(x.get("printer_id"))
     hours = {pid: print_hours(pid, hist, data) for pid in ids}
@@ -172,9 +191,10 @@ def overview(printers: dict | None = None) -> dict:
         "printers": [{"id": pid, "name": _printer_info(printers, pid).get("name") or pid,
                       "type": _printer_info(printers, pid).get("type"),
                       "hours": hours[pid]} for pid in ids],
-        "tasks": [_task_view(t, hours.get(t["printer_id"], 0.0)) for t in d["tasks"]],
-        "log": sorted(d["log"], key=lambda e: (e.get("date", ""), e.get("created_at", 0)), reverse=True),
-        "errors": error_history(hist),
+        "tasks": [_task_view(t, hours.get(t["printer_id"], 0.0)) for t in tasks],
+        "log": sorted(log_entries, key=lambda e: (e.get("date", ""), e.get("created_at", 0)),
+                      reverse=True),
+        "errors": error_history(hist, visible=visible),
         "error_code_reference": {t: _error_code_reference(t) for t in types_in_use},
     }
 
@@ -206,6 +226,14 @@ def add_task(printer_id: str, name: str, interval, kind: str = "other", unit: st
         d["tasks"].append(t)
         _save(d)
     return t
+
+
+def item_printer_id(what: str, item_id: str) -> str | None:
+    """The printer of a service task or log entry, or None when it does not exist."""
+    d = _load()
+    items = d["tasks"] if what == "tasks" else d["log"] if what == "log" else []
+    item = next((x for x in items if x.get("id") == item_id), None)
+    return None if item is None else str(item.get("printer_id") or "")
 
 
 def delete_task(task_id: str) -> bool:
