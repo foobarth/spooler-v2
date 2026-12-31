@@ -72,7 +72,7 @@ def fetch_latest(timeout: float = 10.0) -> dict | None:
     req = urllib.request.Request(RELEASE_URL, headers={
         "User-Agent": f"Spooler/{current_version()}", "Accept": "application/vnd.github+json"})
     with outbound.urlopen(req, timeout=timeout) as r:
-        data = json.loads(r.read(1_000_000))
+        data = json.loads(outbound.read_bounded(r, 1_000_000, timeout=timeout))
     if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
         return None
     version = str(data.get("tag_name") or "").lstrip("v")

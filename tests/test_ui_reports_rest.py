@@ -429,10 +429,11 @@ async def test_ledger_actions_native_permissions_features_and_broadcast(
 
 class _FakeResponse:
     def __init__(self, payload):
-        self._payload = payload
+        self._data = json.dumps(payload).encode()
 
-    def read(self):
-        return json.dumps(self._payload).encode()
+    def read(self, n=-1):
+        data, self._data = self._data, b""
+        return data if n is None or n < 0 else data[:n]
 
     def __enter__(self):
         return self

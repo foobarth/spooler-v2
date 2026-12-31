@@ -254,7 +254,8 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
         vurl = (f"{spoolman.get_spoolman_url()}/api/v1/vendor?name="
                 f"{urllib.parse.quote(brand)}")
         with outbound.urlopen(vurl, timeout=5) as r:
-            vendors = json.loads(r.read())
+            vendors = json.loads(outbound.read_bounded(
+                r, spoolman.SPOOLMAN_MAX_RESPONSE_BYTES, timeout=5))
         if vendors:
             vendor_id = vendors[0]["id"]
         else:
@@ -265,14 +266,17 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
                 method="POST",
             )
             with outbound.urlopen(vreq, timeout=5) as r:
-                vendor_id = json.loads(r.read())["id"]
+                vendor_id = json.loads(outbound.read_bounded(
+                    r, spoolman.SPOOLMAN_MAX_RESPONSE_BYTES, timeout=5))["id"]
     except Exception as e:
         return 500, {"error": f"Vendor error: {e}"}
     try:
         with outbound.urlopen(
             f"{spoolman.get_spoolman_url()}/api/v1/filament?limit=10000", timeout=5
         ) as r:
-            existing = {f["article_number"] for f in json.loads(r.read()) if f.get("article_number")}
+            existing = {f["article_number"] for f in json.loads(outbound.read_bounded(
+                r, spoolman.SPOOLMAN_MAX_RESPONSE_BYTES, timeout=5))
+                if f.get("article_number")}
     except Exception:
         existing = set()
     created = skipped = 0
@@ -302,7 +306,7 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
                 method="POST",
             )
             with outbound.urlopen(freq, timeout=5) as r:
-                r.read()
+                outbound.read_bounded(r, 1024 * 1024, timeout=5)
             created += 1
         except Exception:
             skipped += 1

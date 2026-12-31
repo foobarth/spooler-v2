@@ -883,14 +883,18 @@ def test_telegram_api_uses_the_no_redirect_opener(monkeypatch):
     seen = []
 
     class _Resp:
+        def __init__(self):
+            self._data = b'{"ok": true}'
+
         def __enter__(self):
             return self
 
         def __exit__(self, *a):
             return False
 
-        def read(self):
-            return b'{"ok": true}'
+        def read(self, n=-1):
+            data, self._data = self._data, b""
+            return data if n is None or n < 0 else data[:n]
 
     def fake_open(req, timeout=None):
         seen.append((req.full_url, timeout))
@@ -980,14 +984,18 @@ def test_provider_requests_identify_as_spooler_and_keep_explicit_user_agent(
     seen = []
 
     class _Resp:
+        def __init__(self):
+            self._data = b"{}"
+
         def __enter__(self):
             return self
 
         def __exit__(self, *a):
             return False
 
-        def read(self):
-            return b"{}"
+        def read(self, n=-1):
+            data, self._data = self._data, b""
+            return data if n is None or n < 0 else data[:n]
 
     def fake_urlopen(req, timeout=None):
         seen.append(req)

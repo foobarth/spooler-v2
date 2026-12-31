@@ -26,8 +26,10 @@ def test_version_order(latest, current, newer):
 
 
 class _Reply:
-    def __init__(self, data): self.data = json.dumps(data).encode()
-    def read(self, n=-1): return self.data
+    def __init__(self, data): self._data = json.dumps(data).encode()
+    def read(self, n=-1):
+        data, self._data = self._data, b""
+        return data if n is None or n < 0 else data[:n]
     def __enter__(self): return self
     def __exit__(self, *a): return False
 

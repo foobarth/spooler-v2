@@ -17,11 +17,12 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from spooler_plugin import ChannelError, ChannelNotification
+from spooler_plugin import ChannelError, ChannelNotification, ResponseTooLarge, read_bounded
 
 log = logging.getLogger(__name__)
 
 TIMEOUT = 10.0
+MAX_RESPONSE_BYTES = 256 * 1024
 
 
 def _redirect_error(req, newurl: str) -> str:
@@ -119,7 +120,11 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
     try:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         with _open(req, TIMEOUT) as r:
-            return r.read()
+            return read_bounded(r, MAX_RESPONSE_BYTES, timeout=TIMEOUT)
+    except ResponseTooLarge:
+        raise ChannelError("The service sent a response that is too large.") from None
+    except TimeoutError:
+        raise ChannelError("The service took too long to answer.") from None
     except (http.client.InvalidURL, ValueError):
         raise ChannelError("The service address or token is not valid (check for unsupported characters).") from None
     except urllib.error.HTTPError as e:
@@ -268,9 +273,13 @@ def _api(token: str, method: str, data: bytes | None = None,
                                  headers={"Content-Type": ctype, "User-Agent": "Spooler"})
     try:
         with _open(req, timeout) as r:
-            return json.loads(r.read() or b"{}")
+            return json.loads(read_bounded(r, MAX_RESPONSE_BYTES, timeout=timeout) or b"{}")
     except ChannelError as e:
         raise TelegramError(str(e)) from None
+    except ResponseTooLarge:
+        raise TelegramError("Telegram sent a response that is too large.") from None
+    except TimeoutError:
+        raise TelegramError("Telegram took too long to answer.") from None
     except urllib.error.HTTPError as e:
         raise TelegramError(f"Telegram answered HTTP {e.code} on {method}.") from None
     except (urllib.error.URLError, OSError, ValueError) as e:

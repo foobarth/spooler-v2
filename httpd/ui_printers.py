@@ -514,6 +514,9 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
 
 # ── Spoolman proxies ────────────────────────────────────────────────────────
 
+SPOOLMAN_PROXY_MAX_BYTES = 8 * 1024 * 1024
+SPOOLMAN_UI_MAX_BYTES = 16 * 1024 * 1024
+
 
 def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response:
     if not path.startswith("/api/v1/"):
@@ -529,7 +532,7 @@ def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response
             method=method,
         )
         with outbound.urlopen(req, timeout=5) as resp:
-            data = resp.read()
+            data = outbound.read_bounded(resp, SPOOLMAN_PROXY_MAX_BYTES, timeout=5)
             status = resp.status
         if not data:
             return Response(status_code=status)
@@ -556,7 +559,7 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             method=method,
         )
         with outbound.urlopen(req, timeout=10) as resp:
-            data = resp.read()
+            data = outbound.read_bounded(resp, SPOOLMAN_UI_MAX_BYTES, timeout=10)
             status = resp.status
             ct = resp.headers.get("Content-Type", "application/octet-stream")
         if "text/html" in ct:
@@ -572,7 +575,12 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             "Content-Length": str(len(data)),
         })
     except urllib.error.HTTPError as e:
-        body_err = e.read()
+        try:
+            body_err = outbound.read_bounded(e, 64 * 1024, timeout=10)
+        except (outbound.ResponseTooLarge, OSError) as read_error:
+            log.warning("[Spoolman] error response body not read: %s",
+                        diagnostics.redact(str(read_error)))
+            body_err = b""
         return Response(content=body_err, status_code=e.code, headers={
             "Content-Type": "application/json",
             "Content-Length": str(len(body_err)),
