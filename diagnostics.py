@@ -56,17 +56,12 @@ _plugin_secrets_lock = threading.Lock()
 MIN_SECRET_LENGTH = 6
 
 
-def register_secret(value: str | None, *, min_length: int = MIN_SECRET_LENGTH) -> None:
-    """Make a secret literal part of the report/record redaction."""
-    if not isinstance(value, str) or len(value) < min_length:
+def register_plugin_secret(value: str | None) -> None:
+    """Make a plugin secret literal part of the report/record redaction."""
+    if not isinstance(value, str) or len(value) < MIN_SECRET_LENGTH:
         return
     with _plugin_secrets_lock:
         _plugin_secrets.add(value)
-
-
-def register_plugin_secret(value: str | None) -> None:
-    """Make a plugin secret literal part of the report/record redaction."""
-    register_secret(value)
 
 
 def clear_plugin_secrets() -> None:

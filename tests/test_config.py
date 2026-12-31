@@ -229,9 +229,12 @@ def test_url_fields_reject_userinfo(key, url):
         config_set(key, url)
 
 
-def test_short_config_secret_is_refused_and_stored_secrets_register_at_load(monkeypatch):
-    with pytest.raises(ConfigError, match="at least 6"):
-        config_set("mqtt.password", "abc")
+def test_short_config_secret_is_accepted_but_not_registered_and_stored_secrets_register_at_load(monkeypatch):
+    config_set("mqtt.password", "1234")
+    assert get("mqtt.password") == "1234"
+    import diagnostics
+    assert "1234" not in diagnostics.plugin_secrets()
+    assert diagnostics.redact("printer layer 12 of 30") == "printer layer 12 of 30"
     monkeypatch.setattr(config, "INTEGRATIONS_FILE", persistence.DATA_DIR / "integrations.json")
     config.INTEGRATIONS_FILE.write_text(json.dumps({"spaghetti.token": "stored-token-secret"}))
     import diagnostics
