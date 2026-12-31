@@ -151,7 +151,7 @@ async def test_a_websocket_with_an_empty_user_session_is_rejected(monkeypatch):
         auth._session_ends.clear()
 
 
-async def test_a_successful_login_does_not_reset_the_rate_bucket(monkeypatch):
+async def test_a_successful_login_resets_the_rate_bucket(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     auth._login_attempts.clear()
     auth._sessions.clear()
@@ -172,9 +172,10 @@ async def test_a_successful_login_does_not_reset_the_rate_bucket(monkeypatch):
             r = await c.post("/api/login",
                              json={"username": "boss", "password": "secret12"})
             assert r.status_code == 200
-            r = await c.post("/api/login",
-                             json={"username": "boss", "password": "secret12"})
-            assert r.status_code == 429
+            for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+                r = await c.post("/api/login",
+                                 json={"username": "boss", "password": "secret12"})
+                assert r.status_code == 200
     finally:
         auth._login_attempts.clear()
         auth._sessions.clear()

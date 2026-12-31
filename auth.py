@@ -412,6 +412,10 @@ def _check_rate_limit(ip: str, username: str) -> bool:
     return True
 
 
+def _reset_rate_limit(ip: str, username: str) -> None:
+    _login_attempts.pop((ip, username), None)
+
+
 def _reserve_address_attempt(ip: str) -> bool:
     """Count an address attempt before the password check; False when blocked.
     A successful login releases its attempt so concurrent attempts cannot
