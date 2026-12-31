@@ -190,6 +190,16 @@ async def test_security_headers_on_api_and_https_only(app, client, monkeypatch):
         r = await https.get("/api/health")
         assert r.headers["strict-transport-security"] == "max-age=31536000"
 
+    monkeypatch.setenv("FRAME_ANCESTORS", "http://homeassistant.local:8123, https://homepage.example/")
+    r = await client.get("/api/health")
+    assert r.headers["content-security-policy"] == (
+        "frame-ancestors http://homeassistant.local:8123 https://homepage.example")
+    assert "x-frame-options" not in r.headers
+    monkeypatch.setenv("FRAME_ANCESTORS", "javascript:alert(1), http://ok.example")
+    r = await client.get("/api/health")
+    assert r.headers["content-security-policy"] == "frame-ancestors http://ok.example"
+    monkeypatch.delenv("FRAME_ANCESTORS", raising=False)
+
     monkeypatch.setattr(transport, "FORCE_HTTPS", False)
     monkeypatch.setattr(transport.users, "any_users",
                         lambda: (_ for _ in ()).throw(RuntimeError("boom")))

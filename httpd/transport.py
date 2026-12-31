@@ -215,12 +215,39 @@ def _https_redirect_location(request: Request) -> str | None:
     return f"https://{host}{request.url.path}" + (f"?{query}" if query else "")
 
 
+def _frame_ancestors() -> list[str]:
+    """Origins allowed to frame Spooler, from FRAME_ANCESTORS (comma-separated)."""
+    allowed: list[str] = []
+    for raw in os.getenv("FRAME_ANCESTORS", "").split(","):
+        origin = raw.strip().rstrip("/")
+        if not origin:
+            continue
+        try:
+            parsed = urllib.parse.urlsplit(origin)
+            _ = parsed.port
+        except ValueError:
+            parsed = None
+        if (parsed is None or parsed.scheme not in ("http", "https")
+                or not parsed.netloc or parsed.username is not None
+                or parsed.password is not None or parsed.path not in ("", "/")
+                or parsed.query or parsed.fragment or any(c.isspace() for c in origin)):
+            log.warning("[HTTP] Ignoring invalid FRAME_ANCESTORS entry %r", origin[:100])
+            continue
+        allowed.append(origin)
+    return allowed
+
+
 def _apply_security_headers(request: Request, response: Response) -> Response:
     headers = response.headers
     headers.setdefault("X-Content-Type-Options", "nosniff")
-    headers.setdefault("X-Frame-Options", "DENY")
+    ancestors = _frame_ancestors()
+    if ancestors:
+        headers.setdefault("Content-Security-Policy",
+                           "frame-ancestors " + " ".join(ancestors))
+    else:
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     headers.setdefault("Referrer-Policy", "no-referrer")
-    headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     path = request.url.path
     if path in ("/login", "/login/"):
         headers["Cache-Control"] = "no-store"
