@@ -54,6 +54,9 @@ from spoolman import spoolman_ui_url
 log = logging.getLogger(__name__)
 
 MAX_BODY = 16 * 1024  # auth/setup JSON only takes a few fields
+FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
+HTTPS_PORT = int(os.getenv("HTTPS_PORT", "8443"))
+HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
 
 CERT_FILE = persistence.DATA_DIR / "cert.pem"
 KEY_FILE = persistence.DATA_DIR / "key.pem"
@@ -160,8 +163,99 @@ def _serve_not_built() -> Response:
     })
 
 
+def _secure_connection(scheme: str, headers, peer: str) -> bool:
+    if scheme in ("https", "wss"):
+        return True
+    proto = (headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+    return proto == "https" and auth.is_trusted_proxy(peer)
+
+
 def _is_https(request: Request) -> bool:
-    return request.url.scheme == "https" or bool(getattr(request, "_is_https", False))
+    if bool(getattr(request, "_is_https", False)):
+        return True
+    client = request.scope.get("client")
+    peer = client[0] if client else ""
+    return _secure_connection(request.url.scheme, request.headers, peer)
+
+
+def _safe_host_header(host_header: str) -> tuple[str, int | None] | None:
+    if not host_header or any(c in host_header for c in "/\\?#@ \t\r\n"):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(f"//{host_header}")
+        hostname = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        return None
+    if not hostname or (port is not None and not 1 <= port <= 65535):
+        return None
+    if ":" in hostname:
+        import ipaddress
+        try:
+            ipaddress.IPv6Address(hostname)
+        except ValueError:
+            return None
+    elif not all(c.isalnum() or c in ".-" for c in hostname):
+        return None
+    return hostname, port
+
+
+def _https_redirect_location(request: Request) -> str | None:
+    host_header = request.headers.get("host") or ""
+    parsed = _safe_host_header(host_header)
+    if parsed is None:
+        return None
+    hostname, port = parsed
+    if port == HTTP_PORT:
+        shown = f"[{hostname}]" if ":" in hostname else hostname
+        host = f"{shown}:{HTTPS_PORT}" if HTTPS_PORT != 443 else shown
+    else:
+        host = host_header
+    query = request.url.query
+    return f"https://{host}{request.url.path}" + (f"?{query}" if query else "")
+
+
+def _frame_ancestors() -> list[str]:
+    """Origins allowed to frame Spooler, from FRAME_ANCESTORS (comma-separated)."""
+    allowed: list[str] = []
+    for raw in os.getenv("FRAME_ANCESTORS", "").split(","):
+        origin = raw.strip().rstrip("/")
+        if not origin:
+            continue
+        try:
+            parsed = urllib.parse.urlsplit(origin)
+            _ = parsed.port
+        except ValueError:
+            parsed = None
+        if (parsed is None or parsed.scheme not in ("http", "https")
+                or not parsed.netloc or parsed.username is not None
+                or parsed.password is not None or parsed.path not in ("", "/")
+                or parsed.query or parsed.fragment or any(c.isspace() for c in origin)):
+            log.warning("[HTTP] Ignoring invalid FRAME_ANCESTORS entry %r", origin[:100])
+            continue
+        allowed.append(origin)
+    return allowed
+
+
+def _apply_security_headers(request: Request, response: Response) -> Response:
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    ancestors = _frame_ancestors()
+    if ancestors:
+        headers.setdefault("Content-Security-Policy",
+                           "frame-ancestors " + " ".join(ancestors))
+    else:
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    path = request.url.path
+    if path in ("/login", "/login/"):
+        headers["Cache-Control"] = "no-store"
+    elif path.startswith("/api/"):
+        headers.setdefault("Cache-Control", "no-store")
+    if FORCE_HTTPS and _is_https(request):
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 
 
 def _client_ip(request: Request) -> str:
@@ -706,7 +800,15 @@ def create_app() -> FastAPI:
             log.warning("[HTTP] Refused a cross-origin %s %s from %s: it is not this "
                         "Spooler's address. Behind a proxy, pass the Host header on, or "
                         "add the address to WS_ALLOWED_ORIGINS.", request.method, path, origin)
-            return _response_json({"error": "Origin not allowed"}, 403)
+            return _apply_security_headers(
+                request, _response_json({"error": "Origin not allowed"}, 403))
+        if FORCE_HTTPS and not _is_https(request):
+            location = _https_redirect_location(request)
+            if location is None:
+                return _apply_security_headers(
+                    request, _response_json({"error": "Invalid Host header"}, 400))
+            return _apply_security_headers(
+                request, Response(status_code=308, headers={"Location": location}))
         if request.method == "OPTIONS":
             headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -714,11 +816,13 @@ def create_app() -> FastAPI:
             }
             if not http_ui_printers.is_spoolman_proxy_path(request.url.path):
                 headers["Access-Control-Allow-Origin"] = "*"
-            return Response(status_code=200, headers=headers)
+            return _apply_security_headers(
+                request, Response(status_code=200, headers=headers))
         response = await call_next(request)
         if (request.url.path.startswith("/api/external/")
                 and "access-control-allow-origin" not in response.headers):
             response.headers["Access-Control-Allow-Origin"] = "*"
+        _apply_security_headers(request, response)
         if response.status_code >= 500:
             _record_error(response.status_code, request.method, request.url.path)
         return response
@@ -741,7 +845,8 @@ def create_app() -> FastAPI:
         log.error("[HTTP] %s %s failed: %s: %s", request.method,
                   request.url.path, type(exc).__name__, diagnostics.redact(str(exc)))
         _record_error(500, request.method, request.url.path)
-        return _response_json({"error": "Internal server error"}, 500)
+        return _apply_security_headers(
+            request, _response_json({"error": "Internal server error"}, 500))
 
     app.add_api_route("/api/health", lambda: _health(), methods=["GET"])
     app.add_api_route("/api/auth-status", _auth_status, methods=["GET"])

@@ -69,7 +69,7 @@ Settings is grouped into **Personal** (Account, Appearance, Notifications), **Pr
 
 ## Logging in
 
-Logins are on by default. If a session ends — it expires, Spooler restarts, you sign out elsewhere, your password changes or your account is removed — any open page returns you to sign-in with a short note saying why, and sends you back to the same page after you sign in. After 10 wrong passwords in 5 minutes for one username from one client address, Spooler refuses further login and password-change tries for that username from that address until the 5 minutes are up; other accounts keep working. Behind a reverse proxy, set `TRUSTED_PROXIES` to the proxy's address(es) so Spooler uses the real client address from `X-Forwarded-For` for this limit.
+Logins are on by default. If a session ends — it expires, Spooler restarts, you sign out elsewhere, your password changes or your account is removed — any open page returns you to sign-in with a short note saying why, and sends you back to the same page after you sign in. After 10 wrong passwords in 5 minutes for one username from one client address, Spooler refuses further login and password-change tries for that username from that address until the 5 minutes are up; other accounts keep working. Behind a reverse proxy, set `TRUSTED_PROXIES` to the proxy's address(es) so Spooler uses the real client address from `X-Forwarded-For` for this limit and marks session cookies `Secure` when that proxy sends `X-Forwarded-Proto: https`; otherwise set `SECURE_COOKIES=true` when TLS ends in front of Spooler. Set `FORCE_HTTPS=true` to redirect plain HTTP requests to HTTPS.
 
 To keep the login outside Spooler's data folder (for Docker secrets, for example), generate a password hash:
 

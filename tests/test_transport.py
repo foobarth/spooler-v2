@@ -173,6 +173,61 @@ async def test_setup_still_works_when_the_users_file_is_missing(client, monkeypa
     assert path.exists()
 
 
+async def test_security_headers_on_api_and_https_only(app, client, monkeypatch):
+    r = await client.get("/api/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["cache-control"] == "no-store"
+    assert "strict-transport-security" not in r.headers
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="https://test") as https:
+        r = await https.get("/api/health")
+        assert "strict-transport-security" not in r.headers
+        monkeypatch.setattr(transport, "FORCE_HTTPS", True)
+        r = await https.get("/api/health")
+        assert r.headers["strict-transport-security"] == "max-age=31536000"
+
+    monkeypatch.setenv("FRAME_ANCESTORS", "http://homeassistant.local:8123, https://homepage.example/")
+    r = await client.get("/api/health")
+    assert r.headers["content-security-policy"] == (
+        "frame-ancestors http://homeassistant.local:8123 https://homepage.example")
+    assert "x-frame-options" not in r.headers
+    monkeypatch.setenv("FRAME_ANCESTORS", "javascript:alert(1), http://ok.example")
+    r = await client.get("/api/health")
+    assert r.headers["content-security-policy"] == "frame-ancestors http://ok.example"
+    monkeypatch.delenv("FRAME_ANCESTORS", raising=False)
+
+    monkeypatch.setattr(transport, "FORCE_HTTPS", False)
+    monkeypatch.setattr(transport.users, "any_users",
+                        lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test") as raw:
+        r = await raw.get("/api/auth-status")
+    assert r.status_code == 500 and r.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_force_https_redirects_http_requests(client, monkeypatch):
+    monkeypatch.setattr(transport, "FORCE_HTTPS", True)
+    r = await client.get("/api/health?x=1", headers={"Host": "spooler.example:8080"})
+    assert r.status_code == 308
+    assert r.headers["location"] == "https://spooler.example:8443/api/health?x=1"
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+    r = await client.get("/api/health", headers={
+        "Host": "spooler.example", "X-Forwarded-Proto": "https"})
+    assert r.status_code == 200
+    r = await client.get("/api/health", headers={"Host": "evil.example/path"})
+    assert r.status_code == 400
+    r = await client.get("/api/health", headers={
+        "Host": "spooler.example", "Origin": "https://evil.example"})
+    assert r.status_code == 403
+
+
 async def test_native_auth_body_limit_answers_413(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     r = await client.post("/api/login", content=b"x",

@@ -7,6 +7,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import os
 import uuid
 
 import control
@@ -19,8 +20,8 @@ import state
 import buttons
 import features
 from auth import (AUTH_ENABLED, _parse_sid, _session_user, _validate_session,
-                  permissions_for_user, unauthorized_close_reason, user_can_see,
-                  user_has_permission)
+                  is_trusted_proxy, permissions_for_user, unauthorized_close_reason,
+                  user_can_see, user_has_permission)
 from httpd.common import origin_allowed
 import users
 
@@ -90,6 +91,7 @@ from tray_links import set_tray_link
 log = logging.getLogger(__name__)
 
 MAX_WS_MSG = 1 * 1024 * 1024  # 1 MB
+FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
 SESSION_CHECK_S = 30.0  # how often an idle authenticated socket rechecks its session
 
 
@@ -121,6 +123,16 @@ async def browser_handler(websocket) -> None:
                         "add the address to WS_ALLOWED_ORIGINS.")
         await websocket.close(1008, "Origin not allowed")
         return
+    if FORCE_HTTPS:
+        scheme = getattr(getattr(websocket, "url", None), "scheme", "") or "ws"
+        client = getattr(websocket, "client", None) or ()
+        peer = client[0] if client else ""
+        proto = (headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+        if scheme not in ("https", "wss") and not (
+                proto == "https" and is_trusted_proxy(peer)):
+            log.info("[Browser] Refused a plain WebSocket: HTTPS is required")
+            await websocket.close(1008, "HTTPS required")
+            return
     token = ""
     if AUTH_ENABLED:
         cookie_header = headers.get("cookie", "")

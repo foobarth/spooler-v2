@@ -30,6 +30,8 @@ What Spooler publishes:
 
 Spooler only reads from the printers for this; nothing on MQTT can control a printer. When you switch the integration off (**Settings → MQTT**) or change the broker, Spooler removes what it published, so the entities disappear from Home Assistant instead of going stale.
 
+To show Spooler itself in a Home Assistant dashboard card or another start page, Spooler refuses framing by default; set `FRAME_ANCESTORS` to the comma-separated origins allowed to frame it (for example `FRAME_ANCESTORS=http://homeassistant.local:8123`).
+
 For a camera in Home Assistant with a live picture, see [Camera](camera.md#a-camera-for-home-assistant).
 
 ## Webhook buttons {#webhook-buttons}

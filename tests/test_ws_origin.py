@@ -75,3 +75,15 @@ async def test_an_origin_listed_in_ws_allowed_origins_is_let_in(monkeypatch):
     monkeypatch.setenv("WS_ALLOWED_ORIGINS", "https://dash.example.com, https://other.example")
     ws = await _connect({"Host": "spooler-backend.example:8080", "Origin": "https://dash.example.com"})
     assert ws.closed is None and ws.sent
+
+
+async def test_force_https_refuses_a_plain_websocket(monkeypatch):
+    monkeypatch.setattr(ws_handler, "FORCE_HTTPS", True)
+    ws = await _connect({"Host": "spooler.local:8080"})
+    assert ws.closed == (1008, "HTTPS required") and ws.sent == []
+
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+    ws = FakeSocket({"Host": "spooler.local", "X-Forwarded-Proto": "https"})
+    ws.client = ("127.0.0.1", 1234)
+    await ws_handler.browser_handler(ws)
+    assert ws.closed is None and ws.sent
