@@ -89,6 +89,13 @@ def test_every_config_field_type_has_a_control_branch():
                 f"(expected `{pattern}`); a {typ} field would show as the wrong control")
 
 
+def test_settings_search_features_are_registered():
+    source = (_LIB / "settings-sections.ts").read_text()
+    for block in re.findall(r"searchFeatures: \[([^\]]*)\]", source):
+        for key in re.findall(r"'([a-z_0-9]+)'", block):
+            assert key in features.FEATURES, f"settings search feature {key!r} is not registered"
+
+
 def test_the_guide_and_the_app_name_settings_pages_as_the_menu_does():
     """"Settings → Webhook buttons" sends a reader looking for a page called something else."""
     menu = set(re.findall(r"label: '([^']+)'", (_LIB / "settings-sections.ts").read_text()))
