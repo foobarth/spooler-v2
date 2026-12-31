@@ -2,6 +2,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Check, ChevronRight, Search, X } from '@lucide/svelte';
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -27,6 +28,13 @@
 		query = value;
 		active = 0;
 	}
+	function moveActive(next: number) {
+		active = next;
+		void tick().then(() => {
+			const match = matches[next];
+			if (match) document.getElementById(optionId(match.item.id))?.scrollIntoView({ block: 'nearest' });
+		});
+	}
 	function clearSearch() {
 		setQuery('');
 	}
@@ -38,11 +46,11 @@
 		if (event.key === 'ArrowDown') {
 			if (!matches.length) return;
 			event.preventDefault();
-			active = Math.min(current + 1, matches.length - 1);
+			moveActive(Math.min(current + 1, matches.length - 1));
 		} else if (event.key === 'ArrowUp') {
 			if (!matches.length) return;
 			event.preventDefault();
-			active = Math.max(current - 1, 0);
+			moveActive(Math.max(current - 1, 0));
 		} else if (event.key === 'Enter') {
 			if (current < 0) return;
 			event.preventDefault();

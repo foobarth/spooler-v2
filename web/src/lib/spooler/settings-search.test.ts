@@ -16,6 +16,10 @@ describe('settings search', () => {
 		expect(paths('quiet')[0]).toBe('/settings/slicer');
 		expect(paths('obico')).toContain('/settings/camera');
 		expect(paths('new version notice')).toContain('/settings/server');
+		expect(paths('dark mode')).toContain('/settings/appearance');
+		expect(paths('timezone')).toContain('/settings/slicer');
+		expect(paths('time zone')).toContain('/settings/slicer');
+		expect(paths('delete')).toContain('/settings/api');
 		expect(paths('users and roles')).toContain('/settings/users');
 		expect(paths('zzzz')).toEqual([]);
 		expect(paths('   ')).toEqual([]);

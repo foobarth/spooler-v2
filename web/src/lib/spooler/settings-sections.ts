@@ -58,19 +58,19 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 	{
 		id: 'appearance', group: 'personal', label: 'Appearance', path: '/settings/appearance', icon: Sun,
 		description: 'Theme, light, dark and display.',
-		keywords: ['theme', 'light', 'dark', 'system', 'colours', 'display']
+		keywords: ['theme', 'light', 'dark', 'dark mode', 'system', 'colours', 'display']
 	},
 	{
 		id: 'notifications', group: 'personal', label: 'Notifications', path: '/settings/notifications', icon: Bell,
 		description: 'Your destinations and the events you hear about.',
-		keywords: ['events', 'alerts', 'notify', 'push', 'ntfy', 'telegram', 'discord', 'mattermost', 'webhook', 'browser push'],
+		keywords: ['events', 'alerts', 'notify', 'push', 'ntfy', 'telegram', 'discord', 'mattermost', 'webhook', 'browser push', 'delete'],
 		feature: 'notifications',
 		searchFeatures: ['notifications', 'notify_webpush', 'notify_mqtt']
 	},
 	{
 		id: 'printers', group: 'printers', label: 'Printers', path: '/settings/printers', icon: Printer,
 		description: 'Add, edit and remove printers.',
-		keywords: ['add printer', 'ip', 'scan', 'network', 'firmware', 'automatic light', 'advanced control', 'moonraker', 'prusa', 'klipper', 'cc1', 'cc2'],
+		keywords: ['add printer', 'ip', 'scan', 'network', 'firmware', 'automatic light', 'advanced control', 'moonraker', 'prusa', 'klipper', 'cc1', 'cc2', 'delete'],
 		searchFeatures: ['advanced_control']
 	},
 	{
@@ -98,7 +98,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 	{
 		id: 'slicer', group: 'integrations', label: 'Slicer & print requests', path: '/settings/slicer', icon: ListOrdered,
 		description: 'Queue, slicer upload, print requests and quiet hours.',
-		keywords: ['queue', 'job queue', 'octoprint', 'octoslicer', 'orcaslicer', 'prusaslicer', 'print requests', 'quiet hours', 'scheduler'],
+		keywords: ['queue', 'job queue', 'octoprint', 'octoslicer', 'orcaslicer', 'prusaslicer', 'print requests', 'quiet hours', 'scheduler', 'time zone', 'timezone'],
 		permission: 'settings.manage',
 		searchFeatures: ['job_queue', 'slicer_upload', 'print_requests']
 	},
@@ -125,14 +125,14 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 	{
 		id: 'api', group: 'access', label: 'API access', path: '/settings/api', icon: Code,
 		description: 'API keys for other programs, slicers and request pages.',
-		keywords: ['keys', 'token', 'external api', 'octoprint', 'moonraker', 'camera', 'home assistant', 'requests'],
+		keywords: ['keys', 'token', 'external api', 'octoprint', 'moonraker', 'camera', 'home assistant', 'requests', 'delete'],
 		permission: 'apitokens.manage',
 		searchFeatures: ['external_api']
 	},
 	{
 		id: 'plugins', group: 'system', label: 'Plugins', path: '/settings/plugins', icon: Puzzle,
 		description: 'Transports, printer drivers and installed plugins.',
-		keywords: ['telegram', 'discord', 'ntfy', 'webhook', 'mattermost', 'matrix', 'printer drivers', 'transports', 'install plugin'],
+		keywords: ['telegram', 'discord', 'ntfy', 'webhook', 'mattermost', 'matrix', 'printer drivers', 'transports', 'install plugin', 'delete'],
 		permission: 'settings.manage'
 	},
 	{
@@ -159,7 +159,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 	{
 		id: 'forensics', group: 'system', label: 'Forensics & diagnostics', path: '/settings/forensics', icon: FileSearch,
 		description: 'Diagnostics, raw captures and recording.',
-		keywords: ['diagnostics', 'logs', 'capture', 'raw', 'debug', 'bundle', 'report'],
+		keywords: ['diagnostics', 'logs', 'capture', 'raw', 'debug', 'bundle', 'report', 'delete'],
 		permission: 'maintenance'
 	},
 	{

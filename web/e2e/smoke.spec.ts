@@ -155,6 +155,18 @@ test('Settings search finds pages by keyword and feature, with keyboard navigati
 	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
 	await input.press('ArrowDown');
 	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+	await input.fill('e');
+	const many = results.getByRole('option');
+	const count = await many.count();
+	expect(count).toBeGreaterThan(12);
+	await input.press('ArrowUp');
+	await input.press('ArrowDown');
+	for (let i = 0; i < count; i++) await input.press('ArrowDown');
+	const activeBox = (await many.nth(count - 1).boundingBox())!;
+	expect(activeBox.y + activeBox.height).toBeLessThanOrEqual(900);
+	await input.fill('camera');
+	await input.press('ArrowDown');
+	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
 	await input.press('ArrowUp');
 	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
 	await input.fill('obico');
