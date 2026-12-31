@@ -20,7 +20,6 @@ import socket
 import ssl
 import subprocess
 import threading
-import time
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -47,7 +46,6 @@ from httpd import ui_reports as http_ui_reports
 import moonraker_host
 import persistence
 import spaghetti
-import state
 import users
 from api_models import ErrorResponse
 from notify.push import WEBPUSH_AVAILABLE, get_public_key
@@ -357,16 +355,6 @@ def _health() -> Response:
     return _response_json({
         "status": "ok",
         "version": persistence.current_version(),
-        "uptime_s": round(time.time() - state.START_TIME),
-        "printers": [
-            {
-                "id": p.id,
-                "name": p.name,
-                "type": p.printer_type,
-                "connected": p.connected,
-            }
-            for p in state.printers.values()
-        ],
     })
 
 

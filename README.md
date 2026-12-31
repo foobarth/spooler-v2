@@ -441,7 +441,7 @@ pytest
 
 The pages live in [`web/`](web/README.md): `cd web && npm ci`, then `npm run check` (types), `npm test` (Vitest) and `npm run build`. `ruff check .` lints the Python with the rules in [`ruff.toml`](ruff.toml). Tests run offline against fixtures — no real printer or Spoolman instance needed. CI runs the same lint and suite on every pull request and on pushes to `dev`/`main`; the Docker image is only built and published once tests pass.
 
-`GET /api/health` reports version, uptime, and per-printer connection status (name/type/connected, no IPs or access codes). No login required — it's what the Docker `HEALTHCHECK` and any external uptime monitoring hit.
+`GET /api/health` reports only `status` and `version` (no login required) — it's what the Docker `HEALTHCHECK` and any external uptime monitoring hit. It no longer lists printers: for printer status, use `/api/printers` while signed in, or `/api/external/v1/printers` with an API key (the external API contract is in [`guide/docs/api.md`](guide/docs/api.md)).
 
 ## Tested firmware
 
