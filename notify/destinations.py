@@ -144,9 +144,15 @@ def _load() -> dict:
     raw_destinations = data.get("destinations", [])
     if not isinstance(raw_destinations, list):
         raw_destinations = []
+    seen_ids: set[str] = set()
     for index, item in enumerate(raw_destinations):
         parsed = _parse_destination(item)
-        if parsed is not None:
+        if parsed is not None and parsed.id in seen_ids:
+            log.warning("[Notify] ignoring duplicate destination id %r; "
+                        "it is kept for repair", parsed.id)
+            invalid.append(item)
+        elif parsed is not None:
+            seen_ids.add(parsed.id)
             destinations.append(parsed)
         else:
             ident = item.get("id") if isinstance(item, dict) else None
@@ -377,8 +383,42 @@ def _is_present(field: manifest_mod.SettingField, value: Any) -> bool:
     return True
 
 
-def _secret_scope(dest_id: str, key: str) -> str:
+def _secret_scope(dest: Destination, key: str) -> str:
+    """AAD scope binding a destination secret to its id, owner and transport."""
+    return f"destination:{dest.id}:{dest.owner}:{dest.transport}:{key}"
+
+
+def _legacy_secret_scope(dest_id: str, key: str) -> str:
+    """Scope used before owner/transport were bound; read only for migration."""
     return f"destination:{dest_id}:{key}"
+
+
+def _persist_secret_migration(dest_id: str, key: str, envelope: dict) -> None:
+    with _lock:
+        data = _load()
+        for stored in data["destinations"]:
+            if stored.id == dest_id and key in stored.secrets:
+                stored.secrets[key] = envelope
+                _save(data)
+                return
+
+
+def _decrypt_value(dest: Destination, key: str, envelope: object) -> str:
+    """Decrypt a secret with the bound scope, migrating a legacy envelope once."""
+    try:
+        return data_mod.decrypt_secret(SECRET_OWNER, _secret_scope(dest, key), envelope)
+    except data_mod.PluginDataError:
+        value = data_mod.decrypt_secret(
+            SECRET_OWNER, _legacy_secret_scope(dest.id, key), envelope)
+        try:
+            new_envelope = data_mod.encrypt_secret(
+                SECRET_OWNER, _secret_scope(dest, key), value)
+            dest.secrets[key] = new_envelope
+            _persist_secret_migration(dest.id, key, new_envelope)
+        except Exception as e:
+            log.warning("[Notify] could not migrate legacy secret %r for destination %s: %s",
+                        key, dest.id, diagnostics.redact(str(e)))
+        return value
 
 
 def _decrypt(dest: Destination, field: manifest_mod.SettingField) -> str | None:
@@ -386,7 +426,7 @@ def _decrypt(dest: Destination, field: manifest_mod.SettingField) -> str | None:
     if envelope is None:
         return None
     try:
-        value = data_mod.decrypt_secret(SECRET_OWNER, _secret_scope(dest.id, field.key), envelope)
+        value = _decrypt_value(dest, field.key, envelope)
     except data_mod.PluginDataError as e:
         log.warning("[Notify] destination %s secret %r: %s", dest.id, field.key, e)
         return None
@@ -430,7 +470,7 @@ def _patch_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, ..
             validated = _validate_value(field_def, raw)
             _check_url_value(validated, dest.owner)
             dest.secrets[key] = data_mod.encrypt_secret(
-                SECRET_OWNER, _secret_scope(dest.id, key), str(validated))
+                SECRET_OWNER, _secret_scope(dest, key), str(validated))
             diagnostics.register_plugin_secret(str(validated))
             changed.append(key)
             continue
@@ -587,8 +627,7 @@ def _field_view(field_def: manifest_mod.SettingField, dest: Destination | None,
             entry["error"] = None
         else:
             try:
-                value = data_mod.decrypt_secret(
-                    SECRET_OWNER, _secret_scope(dest.id, field_def.key), envelope)
+                value = _decrypt_value(dest, field_def.key, envelope)
                 diagnostics.register_plugin_secret(value)
                 entry["set"] = True
                 entry["error"] = None
@@ -600,9 +639,7 @@ def _field_view(field_def: manifest_mod.SettingField, dest: Destination | None,
             shared_envelope = shared_dest.secrets.get(field_def.key)
             if shared_envelope is not None:
                 try:
-                    data_mod.decrypt_secret(
-                        SECRET_OWNER, _secret_scope(shared_dest.id, field_def.key),
-                        shared_envelope)
+                    _decrypt_value(shared_dest, field_def.key, shared_envelope)
                     entry["fallback_set"] = bool(dest.use_shared_credentials)
                     entry["borrowed"] = bool(dest.use_shared_credentials)
                 except data_mod.PluginDataError:
@@ -1353,7 +1390,7 @@ def migrate_from_channels(found, host_obj=None) -> int:
                         _patch_fields(dest, tuple(spec.shared_fields), shared_values, [], host_obj)
                         for key, value in shared_secrets.items():
                             dest.secrets[key] = data_mod.encrypt_secret(
-                                SECRET_OWNER, _secret_scope(dest.id, key), str(value))
+                                SECRET_OWNER, _secret_scope(dest, key), str(value))
                             diagnostics.register_plugin_secret(str(value))
                         data["destinations"].append(dest)
                         migrated_shared_id = dest.id
@@ -1416,7 +1453,7 @@ def migrate_from_channels(found, host_obj=None) -> int:
                     _patch_fields(dest, tuple(spec.user_fields), values, [], host_obj)
                     for key, value in secrets.items():
                         dest.secrets[key] = data_mod.encrypt_secret(
-                            SECRET_OWNER, _secret_scope(dest.id, key), str(value))
+                            SECRET_OWNER, _secret_scope(dest, key), str(value))
                         diagnostics.register_plugin_secret(str(value))
                     data["destinations"].append(dest)
                     marker["users"][user] = True

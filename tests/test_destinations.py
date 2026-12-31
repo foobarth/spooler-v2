@@ -1108,3 +1108,74 @@ def test_shared_notifications_rejects_unknown_events_and_non_booleans(
     status, data = _call("POST", "/api/shared-notifications", boss,
                          {"events": {"layer": {"enabled": True, "layer": "1"}}})
     assert status == 400 and "layer" in data["error"]
+
+
+def test_duplicate_destination_ids_are_rejected_and_preserved_for_repair(bundled_channel_host, login):
+    boss = login["boss"]
+    status, data = _create(boss, "ntfy", "First", values={"topic": "one"})
+    assert status == 200, data
+    first = data["destination"]["id"]
+    path = destinations.destinations_path()
+    raw = json.loads(path.read_text())
+    duplicate = dict(raw["destinations"][-1])
+    duplicate["name"] = "Duplicate"
+    duplicate["values"] = {"topic": "two"}
+    raw["destinations"].append(duplicate)
+    path.write_text(json.dumps(raw))
+    loaded = destinations.shared_destinations()
+    assert [d.name for d in loaded if d.id == first] == ["First"]
+    invalid = destinations._load()["invalid_destinations"]
+    assert any(item.get("name") == "Duplicate" for item in invalid)
+
+
+def test_destination_secret_aad_binds_owner_and_transport(bundled_channel_host, login):
+    from plugins import data as data_mod
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Mine",
+        "values": {"topic": "t", "token": "secret-token"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    path = destinations.destinations_path()
+    raw = json.loads(path.read_text())
+    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
+    envelope = record["secrets"]["token"]
+    # The stored envelope only decrypts for the owner/transport it was made for.
+    assert data_mod.decrypt_secret(
+        destinations.SECRET_OWNER,
+        f"destination:{dest_id}:kid:ntfy:token", envelope) == "secret-token"
+    record["owner"] = "boss"
+    path.write_text(json.dumps(raw))
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+    assert destinations._decrypt(stored, token_field) is None
+    raw = json.loads(path.read_text())
+    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
+    record["owner"] = "kid"
+    record["transport"] = "webhook"
+    path.write_text(json.dumps(raw))
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    assert destinations._decrypt(stored, token_field) is None
+
+
+def test_legacy_destination_secret_scope_is_migrated_on_read(bundled_channel_host, login):
+    from plugins import data as data_mod
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Legacy", "values": {"topic": "t"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    path = destinations.destinations_path()
+    raw = json.loads(path.read_text())
+    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
+    record["secrets"]["token"] = data_mod.encrypt_secret(
+        destinations.SECRET_OWNER, f"destination:{dest_id}:token", "legacy-token")
+    path.write_text(json.dumps(raw))
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+    assert destinations._decrypt(stored, token_field) == "legacy-token"
+    raw = json.loads(path.read_text())
+    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
+    assert data_mod.decrypt_secret(
+        destinations.SECRET_OWNER,
+        f"destination:{dest_id}:kid:ntfy:token", record["secrets"]["token"]) == "legacy-token"
