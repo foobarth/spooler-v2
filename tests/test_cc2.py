@@ -756,6 +756,12 @@ def test_start_print_sends_a_valid_slot_map(printer, monkeypatch):
     assert cfg["slot_map"] == [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
 
 
+def test_start_print_keeps_the_slot_map_for_the_running_print(printer, monkeypatch):
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
+    _start_with(printer, monkeypatch, slot_map)
+    assert printer._pending_slot_map == slot_map
+
+
 @pytest.mark.parametrize("bad", [
     [{"t": 0, "canvas_id": 0, "tray_id": 9}],                      # tray does not exist
     [{"t": 0, "canvas_id": 0, "tray_id": "1"}],                    # wrong type

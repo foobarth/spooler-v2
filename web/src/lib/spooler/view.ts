@@ -216,14 +216,20 @@ export function badgeText(p: Printer): string {
 
 type Planned = {
 	kind: GcodeEvent['kind']; layer: number; z?: number | string | null; pct?: number | null;
-	color: string; material: string; tool: number | null; spool: string;
+	color: string; material: string; slot: number | null; spool: string;
 };
-type PlannedTick = { at: number; layer: number; kind: Planned['kind']; color: string; material: string; tool: number | null; spool: string };
+type PlannedTick = { at: number; layer: number; kind: Planned['kind']; color: string; material: string; slot: number | null; spool: string };
 
-/** The linked spool (or Canvas tray filament) for a tool, for a planned filament change. */
-function toolFilament(p: Printer, tool: number): { name: string; color: string } {
-	const linked = p.tray_spools?.find((t) => t.tray_id === tool);
-	const tray = p.canvas?.trays.find((t) => t.id === tool);
+/** The Canvas tray the print's saved slot map uses for a file tool, if known. */
+function trayForTool(p: Printer, tool: number): number | null {
+	const entry = p.slot_map?.find((x) => x.t === tool);
+	return typeof entry?.tray_id === 'number' ? entry.tray_id : null;
+}
+
+/** The linked spool (or Canvas tray filament) for a Canvas tray. */
+function trayFilament(p: Printer, trayId: number): { name: string; color: string } {
+	const linked = p.tray_spools?.find((t) => t.tray_id === trayId);
+	const tray = p.canvas?.trays.find((t) => t.id === trayId);
 	return {
 		name: linked?.name || (tray ? [tray.brand, tray.name].filter(Boolean).join(' ') : ''),
 		color: linked?.color_hex || tray?.color || ''
@@ -240,16 +246,20 @@ export function fileEvents(p: Printer, now = Date.now() / 1000) {
 	const events: Planned[] = Array.isArray(p.gcode_events)
 		? p.gcode_events.map((e) => {
 			const tool = typeof e.tool === 'number' ? e.tool : null;
-			const filament = tool != null ? toolFilament(p, tool) : { name: '', color: '' };
-			return { ...e, color: e.color || filament.color, material: e.material ?? '', tool, spool: filament.name };
+			const tray = tool != null ? trayForTool(p, tool) : null;
+			const filament = tray != null ? trayFilament(p, tray) : { name: '', color: '' };
+			return {
+				...e, color: e.color || filament.color, material: e.material ?? '',
+				slot: tray != null ? tray + 1 : null, spool: filament.name
+			};
 		})
-		: (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', tool: null, spool: '' }));
+		: (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', slot: null, spool: '' }));
 	return timeline(p, events, now);
 }
 
 /** The slicer's pauses alone, as fileEvents() treats them. */
 export function pauses(p: Printer, now = Date.now() / 1000) {
-	const { ticks, next } = timeline(p, (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', tool: null, spool: '' })), now);
+	const { ticks, next } = timeline(p, (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', slot: null, spool: '' })), now);
 	return { ticks: ticks.map(({ at, layer }) => ({ at, layer })), next: next && { layer: next.layer, eta: next.eta, at: next.at, z: next.z } };
 }
 
@@ -262,7 +272,7 @@ function timeline(p: Printer, events: Planned[], now: number) {
 		.map((x): PlannedTick | null => {
 			const at = pos(x);
 			return at != null && at >= 0 && at < 100
-				? { at, layer: x.layer + 1, kind: x.kind, color: x.color, material: x.material, tool: x.tool, spool: x.spool }
+				? { at, layer: x.layer + 1, kind: x.kind, color: x.color, material: x.material, slot: x.slot, spool: x.spool }
 				: null;
 		})
 		.filter((t): t is PlannedTick => t !== null);
@@ -292,13 +302,13 @@ function timeline(p: Printer, events: Planned[], now: number) {
 		// Past its time mark but not yet reached: due any moment, not "in the past".
 		const eta = raw == null ? null : Math.max(0, raw);
 		// The file's events count layers from 0; the printer and the slicer from 1.
-		return { kind: x.kind, layer: x.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: x.z ?? null, color: x.color, material: x.material, tool: x.tool, spool: x.spool };
+		return { kind: x.kind, layer: x.layer + 1, eta, at: eta == null ? null : clockText(p, eta, now), z: x.z ?? null, color: x.color, material: x.material, slot: x.slot, spool: x.spool };
 	};
 	const upcoming = ahead.slice(0, 2).map(timedEvent);
 	return { ticks, next: upcoming[0] ?? null, upcoming };
 }
 
-type EventText = { kind: Planned['kind']; layer: number; material: string; tool?: number | null; spool?: string };
+type EventText = { kind: Planned['kind']; layer: number; material: string; slot?: number | null; spool?: string };
 
 /** The filament a change goes to: the linked spool name when known, plus the
  *  material only when the name does not already say it. */
@@ -315,7 +325,7 @@ function etaWhen(eta: number | null): string {
 /** The progress-bar mark's tooltip, and the start of the next-event line. */
 export function fileEventTitle(e: EventText): string {
 	if (e.kind === 'pause') return `Pause at layer ${e.layer}`;
-	const slot = e.tool != null ? `Slot ${e.tool + 1}` : '';
+	const slot = e.slot != null ? `Slot ${e.slot}` : '';
 	const name = filamentLabel(e.spool ?? '', e.material);
 	const to = [slot, name].filter(Boolean).join(', ');
 	return to ? `Filament change to ${to} at layer ${e.layer}` : `Filament change at layer ${e.layer}`;
@@ -333,7 +343,7 @@ export function shortEventText(e: EventText & { eta: number | null }): string {
 	const when = etaWhen(e.eta);
 	const suffix = when ? ` (${when})` : '';
 	if (e.kind === 'pause') return `Layer ${e.layer}${suffix}`;
-	const slot = e.tool != null ? `Slot ${e.tool + 1}` : '';
+	const slot = e.slot != null ? `Slot ${e.slot}` : '';
 	const name = filamentLabel(e.spool ?? '', e.material);
 	const what = [slot, name].filter(Boolean).join(' · ');
 	return `${what || 'Filament change'} at layer ${e.layer}${suffix}`;

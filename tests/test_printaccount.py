@@ -17,3 +17,11 @@ def test_the_owner_survives_the_accounting_round_trip():
     a = PrintAccounting(job_id="job-1", owner="alice")
     assert PrintAccounting.from_dict(a.to_dict()).owner == "alice"
     assert PrintAccounting.from_dict(PrintAccounting().to_dict()).owner is None
+
+
+def test_the_slot_map_survives_the_accounting_round_trip():
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
+    a = PrintAccounting(slot_map=slot_map)
+    assert PrintAccounting.from_dict(a.to_dict()).slot_map == slot_map
+    assert PrintAccounting().slot_map is None
+    assert PrintAccounting(slot_map="nonsense").slot_map is None

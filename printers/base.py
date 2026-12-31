@@ -48,7 +48,7 @@ import dataset
 import spaghetti
 from printaccount import (
     PrintAccounting, PrintFinishingError, begin_finish, begin_finish_from_store,
-    clear_active, load_active, save_active_data,
+    clean_slot_map, clear_active, load_active, save_active_data,
 )
 from spoolman import (get_spool_density, last_spool_info, lookup_spool_filament_info,
                       spool_filament_info, spoolman_set_location)
@@ -595,6 +595,7 @@ class PrinterConnection:
         self._pending_labels: dict | None = None  # that job's reference/project/note, carried at start
         self._pending_started_by: str | None = None  # who pressed start on that queue job
         self._pending_leveling: bool | None = None   # the levelling a Spooler start asked for (#315)
+        self._pending_slot_map: list[dict] | None = None  # the tool -> Canvas tray map a Spooler start sent
         self._pending_via: str | None = None          # the API key name it came through, when one sent it
         self._current_print_owner: str | None = None
         self._current_print_via: str | None = None
@@ -919,6 +920,7 @@ class PrinterConnection:
             "gcode_pauses":       pauses,
             "gcode_layers":       pause_layers,
             "gcode_events":       self._events(filename),
+            "slot_map":           [dict(x) for x in self._acct.slot_map] if self._acct is not None and self._acct.slot_map else None,
             "eta":                self._eta_view(pauses),
             "warmup":             state.warmups.get(self.id),
             "planned":            state.planned.get(self.id),
@@ -1938,6 +1940,7 @@ class PrinterConnection:
         self._pending_labels = None
         self._pending_started_by = None
         self._pending_leveling = None
+        self._pending_slot_map = None
         self._pending_via = None
 
     # How long an edit waits for the printer's loop to take the labels before
@@ -2322,7 +2325,16 @@ class PrinterConnection:
         return await self._driver_op("learn_file", filename)
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
-        return await self._driver_op("start_file", filename, print_opts)
+        # Set before the driver call: the printer may report the start before it returns.
+        self._pending_slot_map = clean_slot_map(print_opts.get("slot_map")) if isinstance(print_opts, dict) else None
+        try:
+            ok = await self._driver_op("start_file", filename, print_opts)
+        except Exception:
+            self._pending_slot_map = None
+            raise
+        if not ok:
+            self._pending_slot_map = None
+        return ok
 
     async def delete_files(self, names: list[str]) -> bool:
         return await self._driver_op("delete_files", names)
@@ -2969,6 +2981,7 @@ class PrinterConnection:
             self._pending_labels = None
             started_by, self._pending_started_by = self._pending_started_by, None
             leveling, self._pending_leveling = self._pending_leveling, None
+            slot_map, self._pending_slot_map = self._pending_slot_map, None
             self._print_start_time = time.time()
             self._max_total_layer   = total_value
             self._max_current_layer = layer_value
@@ -2981,7 +2994,8 @@ class PrinterConnection:
             acct = PrintAccounting(current_spool=self._tray_spool(), filename=filename,
                                    started_at=self._print_start_time, job_id=job_id,
                                    owner=self._current_print_owner, labels=labels,
-                                   started_by=started_by, via=self._current_print_via)
+                                   started_by=started_by, via=self._current_print_via,
+                                   slot_map=slot_map)
             self._acct = acct
             state.publish("print_started", printer_id=self.id, printer=self.to_dict(),
                           data={"filename": filename,
