@@ -41,6 +41,7 @@
 	let pluginNotifications = $state<PluginNotify[]>([]);
 	const consentCount = $derived(consentedPluginCount(pluginNotifications));
 	let ceiling = $state<string | number>('');
+	let allowLocal = $state<boolean | null>(null);
 	let devices = $state<MeProfile['devices']>([]);
 	let thisDevice = $state<string | null>(null);
 	let destinations = $state<NotificationDestination[]>([]);
@@ -94,12 +95,14 @@
 			transports = [];
 			destinations = [];
 		}
-		if (admin && ceiling === '') {
+		if (admin && (ceiling === '' || allowLocal === null)) {
 			const ir = await fetch('/api/integrations').catch(() => null);
 			if (ir?.ok) {
 				const fields = ((await ir.json()).fields ?? []) as { key: string; value?: unknown }[];
 				const f = fields.find((x) => x.key === 'notify.plugin_per_hour');
 				if (f) ceiling = String(f.value ?? '');
+				const lf = fields.find((x) => x.key === 'notify.allow_local_urls');
+				if (lf) allowLocal = lf.value !== false;
 			}
 		}
 		await currentDeviceId().then((id) => (thisDevice = id));
@@ -215,13 +218,18 @@
 				}).catch(() => null);
 			}
 			if (!r?.ok) return void toast.error('Failed to save notification settings');
-			if (admin && ceiling !== '') {
-				const cr = await fetch('/api/integrations', {
-					method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-					body: JSON.stringify({ values: { 'notify.plugin_per_hour': Number(ceiling) } })
-				}).catch(() => null);
-				const cd = await cr?.json().catch(() => ({}));
-				if (!cr?.ok) return void toast.error(cd?.error || 'Could not save the plugin notification limit');
+			if (admin) {
+				const values: Record<string, unknown> = {};
+				if (ceiling !== '') values['notify.plugin_per_hour'] = Number(ceiling);
+				if (allowLocal !== null) values['notify.allow_local_urls'] = allowLocal;
+				if (Object.keys(values).length) {
+					const cr = await fetch('/api/integrations', {
+						method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ values })
+					}).catch(() => null);
+					const cd = await cr?.json().catch(() => ({}));
+					if (!cr?.ok) return void toast.error(cd?.error || 'Could not save the notification limits');
+				}
 			}
 			toast('Notification settings saved');
 			await load(false);
@@ -366,13 +374,20 @@
 				</div>
 				<p class="text-muted-foreground px-1 text-xs">{admin ? 'Plugins ask Spooler to notify people; consent is off by default. Enabling a plugin seeds its templates as events (on), which you can switch off below or people can change for their own devices.' : 'Events from installed plugins.'}</p>
 				{#if admin}
-					<Card.Root class="gap-0 py-0">
+					<Card.Root class="gap-0 divide-y py-0">
 						<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 							<div class="min-w-0 flex-1">
 								<Label for="plugin-ceiling" class="text-sm font-medium">Maximum per plugin per hour</Label>
 								<div class="text-muted-foreground text-xs">Caps notifications from any one plugin. Default 60.</div>
 							</div>
 							<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" value={ceiling} oninput={(e) => (ceiling = e.currentTarget.value)} />
+						</div>
+						<div class="flex flex-wrap items-center gap-3 px-4 py-3">
+							<div class="min-w-0 flex-1">
+								<Label for="allow-local-urls" class="text-sm font-medium">Allow private and LAN addresses for personal destinations</Label>
+								<div class="text-muted-foreground text-xs">When off, only shared destinations and admins' own destinations may send to private or local network addresses. Link-local and metadata addresses are always refused.</div>
+							</div>
+							<Switch id="allow-local-urls" checked={allowLocal ?? true} aria-label="Allow private and LAN addresses for personal destinations" onCheckedChange={(v) => (allowLocal = v)} />
 						</div>
 					</Card.Root>
 				{/if}
