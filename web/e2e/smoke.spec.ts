@@ -122,7 +122,8 @@ test('a user without the permission gets "no access" on admin pages and does not
 	}
 	await page.goto('/settings');
 	await expect(page.getByText('Users and roles')).toHaveCount(0);
-	await expect(page.getByText('API access')).toHaveCount(1);
+	const nav = page.getByRole('navigation', { name: 'Settings sections' }).filter({ visible: true });
+	await expect(nav.getByRole('link', { name: 'API access' })).toHaveCount(1);
 	// People see their own API keys, but only API-key managers can create them.
 	await page.goto('/settings/api');
 	await expect(page.getByRole('heading', { name: 'API access', exact: true })).toBeVisible();
