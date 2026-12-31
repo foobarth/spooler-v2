@@ -279,6 +279,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
 
     if action == "list_buttons":
         full = _ws_has(ws, "settings.manage")
+        skips = await loop.run_in_executor(None, power.saved_skips)
         listing = []
         for b in buttons.list_buttons():
             placement = b.get("placement")
@@ -292,6 +293,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 # see the button gets it, so all browsers show the same state.
                 entry = {**entry, "state": buttons.get_state(b["id"]),
                          "auto_off_state": power.state_for(b["id"]),
+                         "auto_off_skipped": (placement, b["id"]) in skips,
                          "auto_off_mode": b.get("auto_off_mode") or "always"}
             listing.append(entry)
         threshold = await loop.run_in_executor(None, power.threshold)
@@ -474,6 +476,10 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         if b.get("kind") != "power" or not b.get("auto_off"):
             await ws.send(json.dumps({"type": "error", "message": "Auto-off is not enabled for this button"}))
             return
+        skip = msg.get("skip", True)              # False undoes an earlier skip
+        if not isinstance(skip, bool):
+            await ws.send(json.dumps({"type": "error", "message": "Bad request"}))
+            return
         pid = printer_id or b.get("placement")
         printer = state.printers.get(pid)
         if not printer or not _ws_can_see(ws, printer.id):
@@ -485,9 +491,12 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         if control.display_state(printer) not in control.BUSY_STATES:
             await ws.send(json.dumps({"type": "error", "message": "No print is running on this printer"}))
             return
-        await loop.run_in_executor(None, power.skip_for_print, printer.id, b["id"])
+        await loop.run_in_executor(
+            None, power.skip_for_print if skip else power.undo_skip, printer.id, b["id"])
+        await power.broadcast_skipped(b["id"], skip)
         await ws.send(json.dumps({"type": "info",
-                                  "message": "Auto-off will be skipped after this print"}))
+                                  "message": "Auto-off will be skipped after this print" if skip
+                                             else "Auto-off will run after this print"}))
         return
 
     if action == "set_auto_off":

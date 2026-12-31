@@ -22,6 +22,7 @@ afterEach(() => {
 	live.buttons = [];
 	live.buttonStates = {};
 	live.autoOffStates = {};
+	live.autoOffSkipped = {};
 	live.quietHours = null;
 	live.nozzleCooledThreshold = 50;
 });
@@ -48,6 +49,15 @@ describe('the printer card power button', () => {
 		expect(source).toContain('Skip auto-off after this print');
 		expect(source).toContain('Cancel automatic switch-off');
 		expect(source).toContain('Turn off auto-off in general');
+	});
+
+	it('says that auto-off is skipped for this print, and no longer promises to switch off', () => {
+		live.buttons = [{ ...button, vendor: 'home_assistant' as const }];
+		live.buttonStates = { b1: 'on' };
+		live.autoOffSkipped = { b1: true };
+		const { body } = render(Controls, { props: { p: printer({ state: 'printing' }) } });
+		expect(body).toContain('Power: on · auto-off is skipped for this print · press for auto-off options');
+		expect(body).not.toContain('switches off 5 min after');
 	});
 
 	it('does not promise auto-off during a print when quiet hours are closed', () => {

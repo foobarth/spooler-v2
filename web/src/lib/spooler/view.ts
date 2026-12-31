@@ -94,7 +94,8 @@ export function powerButtonHint(
 	autoOffEnabled: boolean,
 	delayMin: number | null | undefined,
 	locked: boolean,
-	quietHoursOnly = false
+	quietHoursOnly = false,
+	skipped = false
 ): string {
 	const shown = state === 'unknown' ? 'state unknown' : state;
 	if (locked) return `${shown} · stop the print before switching the power off`;
@@ -105,9 +106,11 @@ export function powerButtonHint(
 				? 'switching off after the cooldown'
 				: autoOff === 'switching_off'
 					? 'switching off now'
-					: autoOffEnabled
-						? `switches off ${delayMin ?? 5} min after the nozzle cools${quietHoursOnly ? ' (quiet hours only)' : ''}`
-						: '';
+					: skipped
+						? 'auto-off is skipped for this print'
+						: autoOffEnabled
+							? `switches off ${delayMin ?? 5} min after the nozzle cools${quietHoursOnly ? ' (quiet hours only)' : ''}`
+							: '';
 	return [shown, pending].filter(Boolean).join(' · ');
 }
 

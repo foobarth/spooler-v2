@@ -1054,6 +1054,52 @@ class TestWsPowerActions:
         assert power.has_skip("a", b["id"])
         assert any("skipped" in m.get("message", "").lower() for m in ws.sent)
 
+    async def test_a_skipped_auto_off_is_shown_to_everyone_and_can_be_undone(self, ws_env, monkeypatch):
+        sent = []
+
+        async def broadcast(msg):
+            sent.append(msg)
+        monkeypatch.setattr(state, "broadcast_to_browsers", broadcast)
+        b = self._vendor()
+        ws_env._code = 2
+
+        async def listed():
+            ws = await _do("boss", action="list_buttons")
+            msg = next(m for m in ws.sent if m.get("type") == "buttons")
+            return next(x for x in msg["buttons"] if x["id"] == b["id"])["auto_off_skipped"]
+
+        assert await listed() is False
+        await _do("boss", action="skip_auto_off", button_id=b["id"])
+        assert await listed() is True
+        assert sent[-1] == {"type": "button_state", "button_id": b["id"], "auto_off_skipped": True}
+        ws = await _do("boss", action="skip_auto_off", button_id=b["id"], skip=False)
+        assert any("will run after this print" in m.get("message", "") for m in ws.sent)
+        assert await listed() is False
+        assert sent[-1] == {"type": "button_state", "button_id": b["id"], "auto_off_skipped": False}
+
+    async def test_the_saved_skips_are_not_read_on_the_event_loop(self, ws_env, monkeypatch):
+        b = self._vendor()
+        power.skip_for_print("a", b["id"])
+        power.reset()                       # after a restart the first list reads the file
+        readers = []
+
+        class SkipsFile:
+            def read_text(self):
+                readers.append(threading.current_thread())
+                return json.dumps([{"printer_id": "a", "button_id": b["id"]}])
+        monkeypatch.setattr(power, "SKIPS_FILE", SkipsFile())
+        ws = await _do("boss", action="list_buttons")
+        listed = next(m for m in ws.sent if m.get("type") == "buttons")["buttons"]
+        assert next(x for x in listed if x["id"] == b["id"])["auto_off_skipped"] is True
+        assert readers and threading.current_thread() not in readers
+
+    async def test_a_skip_that_is_not_true_or_false_is_refused(self, ws_env):
+        b = self._vendor()
+        ws_env._code = 2
+        ws = await _do("boss", action="skip_auto_off", button_id=b["id"], skip="no")
+        assert any(m.get("message") == "Bad request" for m in ws.sent)
+        assert not power.has_skip("a", b["id"])
+
     async def test_set_auto_off_requires_settings_manage_and_disarms_pending(self, ws_env, monkeypatch):
         b = self._vendor()
         published = []

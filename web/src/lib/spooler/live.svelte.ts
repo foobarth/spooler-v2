@@ -64,6 +64,8 @@ class Live {
 	picker = $state<{ printerId: string; trayId: number | null } | null>(null);
 	buttonStates = $state<Record<string, string>>({});
 	autoOffStates = $state<Record<string, string>>({});
+	// Buttons whose auto-off is skipped for the running print.
+	autoOffSkipped = $state<Record<string, boolean>>({});
 	connected = $state(false);
 	// The server's clock minus the browser's (seconds), from server_time in every
 	// printer message: last_seen is server time. And a tick for "x ago" and staleness.
@@ -248,9 +250,11 @@ class Live {
 				}
 				this.buttonStates = {};
 				this.autoOffStates = {};
+				this.autoOffSkipped = {};
 				for (const b of this.buttons) {
 					if (b.state) this.buttonStates[b.id] = b.state;
 					if (b.auto_off_state) this.autoOffStates[b.id] = b.auto_off_state;
+					if (b.auto_off_skipped) this.autoOffSkipped[b.id] = true;
 				}
 				break;
 			}
@@ -292,6 +296,7 @@ class Live {
 					if (msg.auto_off_state) this.autoOffStates[id] = msg.auto_off_state as string;
 					else delete this.autoOffStates[id];
 				}
+				if (id && typeof msg.auto_off_skipped === 'boolean') this.autoOffSkipped[id] = msg.auto_off_skipped;
 				break;
 			}
 			case 'features_changed':
@@ -361,8 +366,9 @@ class Live {
 		this.send({ action: 'set_power', button_id: id, printer_id: printerId, on });
 	}
 
-	skipAutoOff(id: string, printerId: string | null) {
-		this.send({ action: 'skip_auto_off', button_id: id, printer_id: printerId });
+	/** Skip auto-off after the running print, or take that back (skip = false). */
+	skipAutoOff(id: string, printerId: string | null, skip = true) {
+		this.send({ action: 'skip_auto_off', button_id: id, printer_id: printerId, skip });
 	}
 
 	setAutoOff(id: string, autoOff: boolean) {

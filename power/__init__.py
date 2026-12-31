@@ -131,8 +131,20 @@ def skip_for_print(printer_id: str, button_id: str) -> bool:
     return True
 
 
+def undo_skip(printer_id: str, button_id: str) -> None:
+    """Take back skip_for_print: auto-off runs after this print as usual."""
+    _skips_loaded().discard((printer_id, button_id))
+    _save_skips()
+
+
 def has_skip(printer_id: str, button_id: str) -> bool:
     return (printer_id, button_id) in _skips_loaded()
+
+
+def saved_skips() -> frozenset[tuple[str, str]]:
+    """Every (printer id, button id) whose auto-off is skipped. The first call after a
+    start reads the file, so the event loop asks for this in a thread."""
+    return frozenset(_skips_loaded())
 
 
 def _take_skips(printer_id: str) -> set[str]:
@@ -145,12 +157,14 @@ def _take_skips(printer_id: str) -> set[str]:
     return taken
 
 
-def _clear_skips_for_button(button_id: str) -> None:
+def _clear_skips_for_button(button_id: str) -> bool:
+    """Forget the button's skips; True when there were any."""
     skips = _skips_loaded()
     remove = {(pid, bid) for pid, bid in skips if bid == button_id}
     if remove:
         skips.difference_update(remove)
         _save_skips()
+    return bool(remove)
 
 
 def wire() -> None:
@@ -212,6 +226,8 @@ async def _on_print_end(payload: dict) -> None:
     # A print that ended any way consumes its skip, including a cancel Spooler
     # sent, so the next print does not inherit it.
     skipped = _take_skips(printer_id)
+    for button_id in skipped:
+        await broadcast_skipped(button_id, False)
     if payload.get("event") == "print_cancelled" and payload.get("data", {}).get("initiated_by") == "spooler":
         return
     if not features.is_enabled("webhook_buttons"):
@@ -409,8 +425,8 @@ async def _on_buttons_changed(payload: dict) -> None:
     """A save or delete can retarget or remove a button: nothing pending for
     that button survives, while other printers' switch-offs stay armed."""
     button_id = payload.get("data", {}).get("button_id") or ""
-    if button_id:
-        _clear_skips_for_button(button_id)
+    if button_id and _clear_skips_for_button(button_id):
+        await broadcast_skipped(button_id, False)
     for key in [k for k in _machines if not button_id or k[1] == button_id]:
         await _disarm(key, "the button was changed")
 
@@ -422,6 +438,13 @@ async def _disarm(key: tuple[str, str], reason: str) -> None:
     log.info("[Power] auto-off cancelled for %s (%s)", key[1], reason)
     await state.broadcast_to_browsers({
         "type": "button_state", "button_id": key[1], "auto_off_state": None,
+    })
+
+
+async def broadcast_skipped(button_id: str, skipped: bool) -> None:
+    """Tell every browser whether the running print's auto-off is skipped."""
+    await state.broadcast_to_browsers({
+        "type": "button_state", "button_id": button_id, "auto_off_skipped": skipped,
     })
 
 

@@ -1283,6 +1283,43 @@ test('a custom power button warns about a hot nozzle before sending', async ({ p
 	}
 });
 
+test('skipping auto-off for a print shows on the power button and can be undone', async ({ page }) => {
+	// The mock has no smart plug: give its CC1 a print and a power button, and answer as the server does.
+	const sent: Record<string, unknown>[] = [];
+	const plug = { id: 'plug', label: 'Plug', kind: 'power', vendor: 'home_assistant', placement: 'mock-cc1', state: 'on', auto_off: true, auto_off_delay_min: 5, auto_off_mode: 'always' };
+	await page.routeWebSocket(/\/ws$/, (ws) => {
+		const server = ws.connectToServer();
+		ws.onMessage((m) => {
+			const msg = JSON.parse(String(m));
+			if (msg.action !== 'skip_auto_off') return server.send(m);
+			sent.push(msg);
+			ws.send(JSON.stringify({ type: 'button_state', button_id: 'plug', auto_off_skipped: msg.skip }));
+		});
+		server.onMessage((m) => {
+			const msg = JSON.parse(String(m));
+			if (msg.type === 'buttons') msg.buttons = [plug];
+			for (const p of [msg.printer, ...(msg.printers ?? [])]) if (p?.id === 'mock-cc1') Object.assign(p, { state: 'printing', connected: true });
+			ws.send(JSON.stringify(msg));
+		});
+	});
+	await signIn(page, 'boss');
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.goto('/');
+	const power = page.getByRole('button', { name: /^Plug:/ });
+	await expect(power).toHaveAccessibleName(/switches off 5 min after the nozzle cools/);
+	await power.click();
+	await page.getByRole('menuitem', { name: /Skip auto-off after this print/ }).click();
+	await expect(power).toHaveAccessibleName(/auto-off is skipped for this print/);
+
+	await power.click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toContainText('Auto-off skipped for this print');
+	await expect(menu.getByRole('menuitem', { name: /Skip auto-off after this print/ })).toHaveCount(0);
+	await menu.getByRole('menuitem', { name: /Undo skip/ }).click();
+	await expect(power).toHaveAccessibleName(/switches off 5 min after the nozzle cools/);
+	expect(sent.map((m) => m.skip)).toEqual([true, false]);
+});
+
 // The service worker is blocked so page.route can answer /api/me.
 test.describe('the Me page on a phone', () => {
 	test.use({ serviceWorkers: 'block', viewport: { width: 360, height: 800 } });

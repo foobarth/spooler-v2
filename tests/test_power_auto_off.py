@@ -152,6 +152,22 @@ async def test_a_spooler_cancelled_print_consumes_its_skip():
     assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
 
 
+@pytest.mark.parametrize("clear", ["print_end", "button_changed"])
+async def test_browsers_hear_when_a_skip_is_used_up(monkeypatch, clear):
+    sent = []
+
+    async def broadcast(msg):
+        sent.append(msg)
+    monkeypatch.setattr(state, "broadcast_to_browsers", broadcast)
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    if clear == "print_end":
+        await _end()
+    else:
+        await power._on_buttons_changed({"data": {"button_id": b["id"]}})
+    assert {"type": "button_state", "button_id": b["id"], "auto_off_skipped": False} in sent
+
+
 async def test_changing_another_button_leaves_this_printers_auto_off_pending():
     b = _button()
     other = buttons.add_button("Other", "http://127.0.0.1:1/hook", kind="power",

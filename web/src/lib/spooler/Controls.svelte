@@ -4,7 +4,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import type { Snippet } from 'svelte';
-	import { Pause, Play, Square, Lightbulb, Power, Timer, SlidersHorizontal, Ellipsis, FolderOpen, Gauge, Settings } from '@lucide/svelte';
+	import { Pause, Play, Square, Lightbulb, Power, Timer, TimerOff, SlidersHorizontal, Ellipsis, FolderOpen, Gauge, Settings, Undo2 } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { ask } from './confirm.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
@@ -68,9 +68,10 @@
 	const busy = $derived(isActive(p));
 	const autoOffAvailable = $derived(!!power && vendorPower && autoOffCanArm(power.auto_off, power.auto_off_mode, live.quietHours?.open));
 	const powerMenu = $derived<'busy' | 'pending' | 'state' | null>(autoOff ? 'pending' : busy ? (autoOffAvailable ? 'busy' : null) : vendorPower && powerState === 'unknown' ? 'state' : null);
+	const autoOffSkipped = $derived(!!power && powerMenu === 'busy' && !!live.autoOffSkipped[power.id]);
 	const powerDisabled = $derived(busy && !powerMenu);
 	const powerHint = $derived.by(() => {
-		const base = powerButtonHint(powerState, autoOff, autoOffEnabled, power?.auto_off_delay_min, powerDisabled, quietHoursOnly);
+		const base = powerButtonHint(powerState, autoOff, autoOffEnabled, power?.auto_off_delay_min, powerDisabled, quietHoursOnly, autoOffSkipped);
 		if (powerMenu === 'busy') return `${base} · press for auto-off options`;
 		if (powerMenu === 'state') return `${base} · press to choose`;
 		if (powerDisabled && autoOffEnabled && vendorPower && quietHoursOnly) return `${base} · auto-off runs only if this print ends inside quiet hours`;
@@ -165,7 +166,7 @@
 
 {#snippet powerFace()}
 	<Power class="size-4 {powerState === 'on' ? 'text-success' : powerState === 'off' ? 'text-muted-foreground' : ''}" />
-	{#if autoOffEnabled || autoOff}<Timer aria-hidden="true" class="absolute -right-1.5 -top-1.5 size-3.5 rounded-full p-0.5 {autoOff ? 'bg-warning text-background' : 'bg-muted text-muted-foreground'}" />{/if}
+	{#if autoOffEnabled || autoOff}{@const Badge = autoOffSkipped ? TimerOff : Timer}<Badge aria-hidden="true" class="absolute -right-1.5 -top-1.5 size-3.5 rounded-full p-0.5 {autoOff ? 'bg-warning text-background' : 'bg-muted text-muted-foreground'}" />{/if}
 {/snippet}
 
 <!-- Power at the far left, light and advanced control at the far right; what the print needs sits next to it. -->
@@ -182,7 +183,13 @@
 				</DropdownMenu.Trigger>
 				<DropdownMenu.Content align="start" class="w-72">
 					<DropdownMenu.Label class="text-muted-foreground px-2 py-1.5 text-xs font-semibold">{p.name} · {powerMenu === 'busy' ? 'Printing' : powerMenu === 'pending' ? 'Automatic switch-off pending' : 'Switch state unknown'}</DropdownMenu.Label>
-					{#if powerMenu === 'busy'}
+					{#if autoOffSkipped}
+						<DropdownMenu.Label class="flex items-center gap-2 px-2 py-1.5 text-sm font-medium"><TimerOff class="text-muted-foreground size-4" aria-hidden="true" />Auto-off skipped for this print</DropdownMenu.Label>
+						<DropdownMenu.Item onSelect={() => power && live.skipAutoOff(power.id, p.id, false)}>
+							<Undo2 class="text-muted-foreground size-4" aria-hidden="true" />
+							<span class="flex min-w-0 flex-col"><span>Undo skip</span><span class="text-muted-foreground text-2xs">Run auto-off after this print as usual</span></span>
+						</DropdownMenu.Item>
+					{:else if powerMenu === 'busy'}
 						<DropdownMenu.Item onSelect={() => power && live.skipAutoOff(power.id, p.id)}>
 							<Timer class="text-muted-foreground size-4" aria-hidden="true" />
 							<span class="flex min-w-0 flex-col"><span>Skip auto-off after this print</span><span class="text-muted-foreground text-2xs">Keep the plug on when this print ends; auto-off stays on for later prints</span></span>
