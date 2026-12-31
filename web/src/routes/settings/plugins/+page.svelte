@@ -8,6 +8,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { TriangleAlert } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
@@ -25,6 +26,8 @@
 	let failed = $state(false);
 	let uploadEnabled = $state(true);
 	let busy = $state<string | null>(null);
+	let filter = $state<'all' | 'transports' | 'drivers' | 'others'>('all');
+	const showSection = (key: 'transports' | 'drivers' | 'others') => filter === 'all' || filter === key;
 	const canInstall = $derived(live.perms.includes('plugins.install') || !live.user);
 	const canManageSettings = $derived(live.perms.includes('settings.manage'));
 	const drivers = $derived((plugins ?? []).filter((p) => !!p.driver));
@@ -127,6 +130,17 @@
 	{:else if plugins === null}
 		<p class="text-muted-foreground text-sm">Loading…</p>
 	{:else}
+		{#if transports.length || drivers.length || others.length}
+			<ToggleGroup.Root type="single" variant="outline" size="sm" value={filter}
+				onValueChange={(v) => v && (filter = v as typeof filter)} aria-label="Plugin categories" class="h-auto max-w-full flex-wrap">
+				<ToggleGroup.Item value="all">All</ToggleGroup.Item>
+				<ToggleGroup.Item value="transports" disabled={!transports.length}>Transports {transports.length}</ToggleGroup.Item>
+				<ToggleGroup.Item value="drivers" disabled={!drivers.length}>Printer drivers {drivers.length}</ToggleGroup.Item>
+				<ToggleGroup.Item value="others" disabled={!others.length}>Other plugins {others.length}</ToggleGroup.Item>
+			</ToggleGroup.Root>
+		{/if}
+
+		{#if showSection('transports') && transports.length}
 		<section class="space-y-2">
 			<div class="flex items-baseline justify-between gap-3 px-1">
 				<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Transports</h2>
@@ -183,7 +197,9 @@
 			</Card.Root>
 		</section>
 
-		{#if drivers.length}
+		{/if}
+
+		{#if showSection('drivers') && drivers.length}
 			<section class="space-y-2">
 				<div class="flex items-baseline justify-between gap-3 px-1">
 					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Printer drivers</h2>
@@ -197,10 +213,10 @@
 			</section>
 		{/if}
 
-		{#if others.length}
+		{#if showSection('others') && others.length}
 			<section class="space-y-2">
 				<div class="flex items-baseline justify-between gap-3 px-1">
-					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Features and plugin settings</h2>
+					<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Other plugins</h2>
 					<span class="text-muted-foreground text-xs">{others.length} plugin{others.length === 1 ? '' : 's'}</span>
 				</div>
 				<Card.Root class="gap-0 divide-y py-0">

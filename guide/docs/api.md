@@ -27,7 +27,8 @@ Authorization: Bearer spl_xxxxxxxxxxxxxxxx
 ```
 
 **Creating a key.** Settings → **API access** → switch on **Allow API access**, then under
-**Create a key** give it a name (the program that will use it) and a scope:
+**Create a key** give it a name (the program that will use it) and a scope. With no keys yet,
+**Create a key** is the first card on the page; once keys exist they are listed just above it.
 
 | Scope | Can |
 |---|---|

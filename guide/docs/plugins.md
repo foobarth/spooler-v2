@@ -368,7 +368,9 @@ is respected, and no other bundled plugin is turned on. A fresh install keeps
 bundled plugins disabled until Add printer (or Settings → Plugins) enables one.
 
 Settings → Plugins lists disabled and available catalog entries as well as
-running plugins. An admin with `plugins.install` can enable or disable a plugin
+running plugins, with an **All / Transports / Printer drivers / Other plugins**
+filter. Each plugin row stays compact; open it to see and change its settings.
+An admin with `plugins.install` can enable or disable a plugin
 there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
 over HTTP (login must be on, like install/remove) and returns the updated
 plugin view in the same shape as `GET /api/plugins`. Disabling asks for

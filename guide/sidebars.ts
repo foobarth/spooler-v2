@@ -20,6 +20,7 @@ const sidebars: SidebarsConfig = {
 		'history',
 		'backup',
 		'storage',
+		'forensics',
 		'testing-printers'
 	]
 };

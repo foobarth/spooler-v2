@@ -72,7 +72,7 @@
 			'print.start': ['slicer_upload', 'Upload from slicer is still switched off under Settings → Slicer & print requests'],
 			requests: ['print_requests', 'Print requests are still switched off under Settings → Slicer & print requests']
 		};
-		const [feature, why] = needs[scope] ?? ['external_api', 'API access is still switched off above'];
+		const [feature, why] = needs[scope] ?? ['external_api', 'API access is still switched off; switch on Allow API access'];
 		if (!live.enabled(feature)) toast.error(`The key is created, but ${why}`);
 	}
 
@@ -113,9 +113,35 @@
 	}
 </script>
 
+{#snippet createKeyCard()}
+		<Card.Root>
+			<Card.Header class="flex flex-wrap items-center justify-between gap-2"><Card.Title class="text-base">Create a key</Card.Title><a class="text-xs underline underline-offset-4" href="https://spooler-v2.github.io/guide/api/" target="_blank" rel="noopener">API guide</a></Card.Header>
+			<Card.Content>
+				<form class="flex flex-wrap items-center gap-2" onsubmit={create}>
+					<Input class="min-w-48 flex-1" maxlength={60} placeholder="Name, e.g. the program using it" bind:value={name} aria-label="Key name" />
+					<Select.Root type="single" bind:value={scope}>
+						<Select.Trigger class="min-w-0 max-w-full" aria-label="What the key may do"><span class="truncate">{SCOPES.find(([v]) => v === scope)?.[1]}</span></Select.Trigger>
+						<Select.Content>{#each SCOPES as [v, l] (v)}<Select.Item value={v}>{l}</Select.Item>{/each}</Select.Content>
+					</Select.Root>
+					{#if choices.length}
+						<Select.Root type="single" bind:value={printer}>
+							<Select.Trigger class="min-w-0 max-w-full" aria-label="Printer the key is for"><span class="truncate">{choices.find((c) => c.id === printer)?.name ?? 'Pick a printer'}</span></Select.Trigger>
+							<Select.Content>{#each choices as c (c.id)}<Select.Item value={c.id} disabled={c.disabled}>{c.name}</Select.Item>{/each}</Select.Content>
+						</Select.Root>
+					{/if}
+					<Button type="submit"><Plus />Create</Button>
+				</form>
+			</Card.Content>
+		</Card.Root>
+{/snippet}
+
 <SettingsHeader title="API access" description="Keys for other programs: a key opens only this API (a reading key also its printers’ cameras), nothing else in Spooler." />
 
 <div class="max-w-2xl space-y-4">
+	{#if tokens.length === 0 && !created}
+		{@render createKeyCard()}
+	{/if}
+
 	<Card.Root>
 		<Card.Content class="flex flex-row items-center justify-start gap-4">
 			<div class="min-w-0 flex-1">
@@ -131,27 +157,33 @@
 			<Card.Content class="space-y-3">
 				<div><div class="font-medium">Key for "{created.token.name}" — copy it now</div><div class="text-muted-foreground text-xs">This is the only time it is shown. If you lose it, revoke it and create a new one.</div></div>
 				<div class="flex items-center gap-2"><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{created.key}</code><Button size="sm" variant="secondary" onclick={() => copy(created!.key, 'Key')}><Copy />Copy</Button></div>
-				{#if isMoonrakerKey(created.token)}
-					<p class="text-muted-foreground text-xs">In OrcaSlicer, add a physical printer for <span class="text-foreground">{live.printers[created.token.printers?.[0] ?? '']?.name ?? 'this printer'}</span>: Host Type "Moonraker" (Klipper), host <code class="text-foreground">{location.host}</code> with no path, and this key as the API key. Orca then reads the filament in each slot from Spooler.
-					{#if created.scope === 'print.start'}Upload sends the file to the printer; Upload and print also starts it.{:else}Upload sends a file to the queue's Inbox for this printer; Upload and print puts it straight in its queue, to start once the plate is clear.{/if}
-					Make one key, and one printer in Orca, per printer and per choice (queue or direct).</p>
-				{:else if created.scope === 'upload'}
-					<p class="text-muted-foreground text-xs">In the slicer, add a physical printer: Host Type "Octo/Klipper" (OctoPrint), URL <code class="text-foreground">{origin}/octoprint</code>, and this key as the API key. Upload sends a file to the queue's Inbox; Upload and print puts it straight in the queue.</p>
-				{:else if created.scope === 'requests'}
-					<p class="text-muted-foreground text-xs">The request page: share this link. Opened once, the page remembers the key on that device. Anyone with it can ask for prints and follow their own; they land in the queue's Inbox.</p>
-					<div class="flex items-center gap-2"><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{askLink}</code><Button size="sm" variant="secondary" onclick={() => copy(askLink, 'Link')}><Copy />Copy link</Button></div>
-					<p class="text-muted-foreground text-xs">Or put the page on another web server: download it with this key and address filled in. A web shop uses the same API: POST /api/external/v1/requests with this key.</p>
-					<Button size="sm" variant="secondary" class="self-start" onclick={downloadAskPage}>Download the page</Button>
-				{:else if cameras.length}
-					<p class="text-muted-foreground text-xs">For a camera in Home Assistant, add the MJPEG IP Camera integration with the address below, Basic authentication, user name <code class="text-foreground">spooler</code> and this key as the password. Sent that way, the key opens nothing but the cameras.</p>
-					{#each cameras as c (c.url)}
-						<div class="flex items-center gap-2"><span class="shrink-0 text-xs">{c.name}</span><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{c.url}</code><Button size="sm" variant="secondary" aria-label={`Copy the camera address for ${c.name}`} onclick={() => copy(c.url, 'Address')}><Copy />Copy</Button></div>
-					{/each}
-				{/if}
+				<details class="rounded-lg border px-3 py-2">
+					<summary class="cursor-pointer text-xs font-medium">How to connect this key</summary>
+					<div class="text-muted-foreground mt-2 space-y-2 text-xs">
+					{#if isMoonrakerKey(created.token)}
+						<p class="text-muted-foreground text-xs">In OrcaSlicer, add a physical printer for <span class="text-foreground">{live.printers[created.token.printers?.[0] ?? '']?.name ?? 'this printer'}</span>: Host Type "Moonraker" (Klipper), host <code class="text-foreground">{location.host}</code> with no path, and this key as the API key. Orca then reads the filament in each slot from Spooler.
+						{#if created.scope === 'print.start'}Upload sends the file to the printer; Upload and print also starts it.{:else}Upload sends a file to the queue's Inbox for this printer; Upload and print puts it straight in its queue, to start once the plate is clear.{/if}
+						Make one key, and one printer in Orca, per printer and per choice (queue or direct).</p>
+					{:else if created.scope === 'upload'}
+						<p class="text-muted-foreground text-xs">In the slicer, add a physical printer: Host Type "Octo/Klipper" (OctoPrint), URL <code class="text-foreground">{origin}/octoprint</code>, and this key as the API key. Upload sends a file to the queue's Inbox; Upload and print puts it straight in the queue.</p>
+					{:else if created.scope === 'requests'}
+						<p class="text-muted-foreground text-xs">The request page: share this link. Opened once, the page remembers the key on that device. Anyone with it can ask for prints and follow their own; they land in the queue's Inbox.</p>
+						<div class="flex items-center gap-2"><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{askLink}</code><Button size="sm" variant="secondary" onclick={() => copy(askLink, 'Link')}><Copy />Copy link</Button></div>
+						<p class="text-muted-foreground text-xs">Or put the page on another web server: download it with this key and address filled in. A web shop uses the same API: POST /api/external/v1/requests with this key.</p>
+						<Button size="sm" variant="secondary" class="self-start" onclick={downloadAskPage}>Download the page</Button>
+					{:else if cameras.length}
+						<p class="text-muted-foreground text-xs">For a camera in Home Assistant, add the MJPEG IP Camera integration with the address below, Basic authentication, user name <code class="text-foreground">spooler</code> and this key as the password. Sent that way, the key opens nothing but the cameras.</p>
+						{#each cameras as c (c.url)}
+							<div class="flex items-center gap-2"><span class="shrink-0 text-xs">{c.name}</span><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{c.url}</code><Button size="sm" variant="secondary" aria-label={`Copy the camera address for ${c.name}`} onclick={() => copy(c.url, 'Address')}><Copy />Copy</Button></div>
+						{/each}
+					{/if}
+					</div>
+				</details>
 			</Card.Content>
 		</Card.Root>
 	{/if}
 
+	{#if tokens.length}
 	<Card.Root class="gap-0 py-0">
 		<div class="text-muted-foreground border-b px-4 py-2 text-xs font-medium uppercase tracking-wider">API keys</div>
 		<div class="divide-y">
@@ -167,29 +199,13 @@
 						<Button size="sm" variant="secondary" onclick={() => revoke(t)}>Revoke</Button>
 					</div>
 				</div>
-			{:else}
-				<p class="text-muted-foreground px-4 py-6 text-sm">No keys yet.</p>
 			{/each}
 		</div>
 	</Card.Root>
+	{/if}
 
-	<Card.Root>
-		<Card.Header><Card.Title class="text-base">Create a key</Card.Title></Card.Header>
-		<Card.Content>
-			<form class="flex flex-wrap items-center gap-2" onsubmit={create}>
-				<Input class="min-w-48 flex-1" maxlength={60} placeholder="Name, e.g. the program using it" bind:value={name} aria-label="Key name" />
-				<Select.Root type="single" bind:value={scope}>
-					<Select.Trigger class="min-w-0 max-w-full" aria-label="What the key may do"><span class="truncate">{SCOPES.find(([v]) => v === scope)?.[1]}</span></Select.Trigger>
-					<Select.Content>{#each SCOPES as [v, l] (v)}<Select.Item value={v}>{l}</Select.Item>{/each}</Select.Content>
-				</Select.Root>
-				{#if choices.length}
-					<Select.Root type="single" bind:value={printer}>
-						<Select.Trigger class="min-w-0 max-w-full" aria-label="Printer the key is for"><span class="truncate">{choices.find((c) => c.id === printer)?.name ?? 'Pick a printer'}</span></Select.Trigger>
-						<Select.Content>{#each choices as c (c.id)}<Select.Item value={c.id} disabled={c.disabled}>{c.name}</Select.Item>{/each}</Select.Content>
-					</Select.Root>
-				{/if}
-				<Button type="submit"><Plus />Create</Button>
-			</form>
-		</Card.Content>
-	</Card.Root>
+
+	{#if tokens.length > 0 || created}
+		{@render createKeyCard()}
+	{/if}
 </div>

@@ -33,6 +33,11 @@
 	const enabled = $derived(view.enabled !== false);
 	const isBundled = $derived(view.source === 'bundled');
 	const sourceLabel = $derived(isBundled ? 'Bundled' : view.source === 'user' ? 'User plugin' : '');
+	const capability = $derived(
+		view.driver ? `Printer driver · ${view.driver.type} · ${view.driver.capabilities.length} capabilit${view.driver.capabilities.length === 1 ? 'y' : 'ies'}`
+			: view.channel ? `Notification transport · ${view.channel.supports_image === false ? 'text only' : 'text + picture'}`
+				: view.notify ? 'Plugin notifications' : view.actions.length ? 'Plugin actions' : 'Plugin'
+	);
 	// An optional choice left empty: the select needs a value of its own for "none".
 	const NONE = '\u0000none';
 	$effect.pre(() => {
@@ -123,8 +128,8 @@
 <Collapsible.Root bind:open>
 	<Collapsible.Trigger class="hover:bg-accent flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left">
 		<span class="min-w-0 flex-1">
-			<span class="font-medium break-words">{view.name}</span>
-			<span class="text-muted-foreground ml-1 text-xs">{view.version}{sourceLabel ? ` · ${sourceLabel}` : ''}</span>
+			<span class="block"><span class="font-medium break-words">{view.name}</span><span class="text-muted-foreground ml-1 text-xs">{view.version}{sourceLabel ? ` · ${sourceLabel}` : ''}</span></span>
+			<span class="text-muted-foreground mt-0.5 block truncate text-xs">{capability}</span>
 		</span>
 		<Badge variant="secondary" class={TONE_BADGE[stateOf(view.state).tone]}>{stateOf(view.state).label}</Badge>
 		<ChevronRight class="text-muted-foreground size-4 shrink-0 transition-transform {open ? 'rotate-90' : ''}" aria-hidden="true" />
