@@ -32,6 +32,7 @@ class ErrorResponse(BaseModel):
     need: str | None = None
     feature: str | None = None
     fields: dict[str, str] | None = None
+    reason: str | None = None
 
 
 # ── UI REST: printers, control, camera and proxy (#184 slice 4 group 1) ─────

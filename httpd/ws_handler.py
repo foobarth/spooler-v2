@@ -17,7 +17,7 @@ from power import vendors
 import state
 import buttons
 import features
-from auth import AUTH_ENABLED, _parse_sid, _session_user, _validate_session, permissions_for_user
+from auth import AUTH_ENABLED, _parse_sid, _session_user, _validate_session, permissions_for_user, unauthorized_close_reason
 import users
 
 
@@ -84,6 +84,7 @@ from tray_links import set_tray_link
 log = logging.getLogger(__name__)
 
 MAX_WS_MSG = 1 * 1024 * 1024  # 1 MB
+SESSION_CHECK_S = 30.0  # how often an idle authenticated socket rechecks its session
 
 
 def _valid_ip_or_host(value: str) -> bool:
@@ -141,6 +142,7 @@ async def browser_handler(websocket) -> None:
                         "add the address to WS_ALLOWED_ORIGINS.")
         await websocket.close(1008, "Origin not allowed")
         return
+    token = ""
     if AUTH_ENABLED:
         cookie_header = headers.get("cookie", "")
         token = _parse_sid(cookie_header)
@@ -149,7 +151,7 @@ async def browser_handler(websocket) -> None:
             # No token material here: even an 8-character prefix is a secret
             # fragment, and a stale cookie after a restart is routine.
             log.info("[Browser][Auth] Rejected WS connection — no valid session")
-            await websocket.close(1008, "Unauthorized")
+            await websocket.close(1008, unauthorized_close_reason(token))
             return
 
     websocket._spooler_user = _session_user(token) if AUTH_ENABLED else ""
@@ -162,7 +164,25 @@ async def browser_handler(websocket) -> None:
     await websocket.send(json.dumps({"type": "tray_map", "tray_map": state.tray_map}))
 
     try:
-        async for raw in websocket:
+        iterator = websocket.__aiter__()
+        while True:
+            try:
+                if AUTH_ENABLED and token:
+                    raw = await asyncio.wait_for(iterator.__anext__(), timeout=SESSION_CHECK_S)
+                else:
+                    raw = await iterator.__anext__()
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                if not _validate_session(token):
+                    log.info("[Browser][Auth] Closing WS — session is no longer valid")
+                    await websocket.close(1008, unauthorized_close_reason(token))
+                    return
+                continue
+            if AUTH_ENABLED and token and not _validate_session(token):
+                log.info("[Browser][Auth] Closing WS — session is no longer valid")
+                await websocket.close(1008, unauthorized_close_reason(token))
+                return
             if len(raw) > MAX_WS_MSG:
                 await websocket.send(json.dumps({"type": "error", "message": "Message too large"}))
                 continue

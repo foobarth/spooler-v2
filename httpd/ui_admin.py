@@ -153,11 +153,12 @@ def _cookie(request: Request) -> str:
 
 
 def _check_auth(request: Request) -> Response | None:
-    if auth._auth_ok(_AuthRequest(request)):
+    view = _AuthRequest(request)
+    if auth._auth_ok(view):
         return None
     if _raw_path(request).startswith("/api/"):
-        return _json({"error": "Unauthorized"}, 401)
-    return Response(status_code=302, headers={"Location": "/login"})
+        return _json(auth.unauthorized_body(view), 401)
+    return Response(status_code=302, headers={"Location": auth.login_location(view, _raw_path(request))})
 
 
 async def _require(request: Request, perm: str) -> Response | None:
@@ -724,7 +725,7 @@ def _users_update_sync(username: str, body: dict, cookie: str) -> tuple[int, Any
     try:
         if body.get("password"):
             users.set_password(username, body["password"])
-            auth.sign_out_other_sessions(username, auth._parse_sid(cookie))
+            auth.sign_out_other_sessions(username, auth._parse_sid(cookie), reason="password_changed")
         if body.get("role"):
             users.set_role(username, body["role"])
         if "printers" in body:
@@ -737,7 +738,7 @@ def _users_update_sync(username: str, body: dict, cookie: str) -> tuple[int, Any
 def _users_delete_sync(username: str) -> tuple[int, Any]:
     try:
         users.delete_user(username)
-        auth.sign_out_other_sessions(username, "")
+        auth.sign_out_other_sessions(username, "", reason="account_removed")
         push.remove_owner(username)
         user_channels.remove_user(username)
     except ValueError as e:

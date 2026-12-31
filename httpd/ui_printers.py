@@ -115,11 +115,12 @@ def proxy_spoolman_enabled() -> bool:
 
 
 def _check_auth(request: Request) -> Response | None:
-    if auth._auth_ok(_AuthRequest(request)):
+    view = _AuthRequest(request)
+    if auth._auth_ok(view):
         return None
     if _raw_path(request).startswith("/api/"):
-        return _json({"error": "Unauthorized"}, 401)
-    return _redirect("/login")
+        return _json(auth.unauthorized_body(view), 401)
+    return _redirect(auth.login_location(view, _raw_path(request)))
 
 
 async def _require(request: Request, perm: str) -> Response | None:
@@ -166,7 +167,7 @@ async def _camera_gate(request: Request) -> tuple[dict | None, Response | None]:
         if reader.status == 429:
             return None, _json({"error": "Too many failed attempts, try again later"}, 429)
         headers = {"WWW-Authenticate": 'Basic realm="Spooler"'} if reader.challenge else None
-        return None, _json({"error": "Unauthorized"}, 401, headers=headers)
+        return None, _json(auth.unauthorized_body(_AuthRequest(request)), 401, headers=headers)
     if reader.kind == "key":
         if not await asyncio.to_thread(api_tokens.has_scope, reader.key or {}, "view"):
             return None, _json(

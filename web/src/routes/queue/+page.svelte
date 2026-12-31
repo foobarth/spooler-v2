@@ -104,6 +104,7 @@
 			} catch {
 				/* not JSON */
 			}
+			if (live.sessionResponse(xhr.status, body)) return;
 			if (xhr.status === 200 && body.ok) {
 				upload = { pct: 100, text: 'Added to queue', failed: false };
 				q.note = q.reference = q.due = q.not_before = q.finish_by = '';

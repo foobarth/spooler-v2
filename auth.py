@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import time
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +28,11 @@ SESSION_COOKIE = "spooler_sid"
 SESSION_TTL    = 30 * 24 * 3600  # 30 days
 
 _sessions: dict = {}  # token → {"exp": Unix epoch, "user": username}
+# Tokens that ended recently and why, so a late request or WebSocket can say
+# "expired", "signed out elsewhere", "password changed" or "account removed".
+# In memory only; cleared on restart (an unknown cookie then reads as invalid).
+_session_ends: dict[str, tuple[str, float]] = {}
+_SESSION_END_LIMIT = 512
 
 # Rate limiting: ip → (attempt_count, window_start_timestamp)
 _login_attempts: dict = {}
@@ -100,14 +106,72 @@ def _parse_sid(cookie_header: str) -> str:
     return ""
 
 
-def _validate_session(token: str) -> bool:
+def _remember_session_end(token: str, reason: str) -> None:
+    now = time.time()
+    _session_ends[token] = (reason, now)
+    if len(_session_ends) > _SESSION_END_LIMIT:
+        oldest = sorted(_session_ends.items(), key=lambda item: item[1][1])[: len(_session_ends) - _SESSION_END_LIMIT]
+        for old_token, _ in oldest:
+            _session_ends.pop(old_token, None)
+
+
+def session_end_reason(token: str) -> str:
+    """Why a session cookie is not valid now, or "" when it is valid or absent.
+
+    A cookie that was never seen on this process reads as "session_invalid":
+    after a restart in-memory sessions are gone, so expired and restarted look
+    the same and the sign-in note says so.
+    """
     if not token:
-        return False
+        return ""
     sess = _sessions.get(token)
-    if not sess or time.time() > sess["exp"]:
+    if sess is not None:
+        if time.time() <= sess["exp"]:
+            return ""
         _sessions.pop(token, None)
-        return False
-    return True
+        _remember_session_end(token, "session_expired")
+        return "session_expired"
+    ended = _session_ends.get(token)
+    if ended is not None:
+        return ended[0]
+    return "session_invalid"
+
+
+def session_failure(handler) -> str:
+    """The reason for an unauthenticated browser request, or "" when none is known."""
+    if not AUTH_ENABLED:
+        return ""
+    return session_end_reason(_parse_sid(handler.headers.get("Cookie", "")))
+
+
+def unauthorized_body(handler) -> dict:
+    """Spooler's 401 body, with a reason code only when a cookie was sent."""
+    body: dict = {"error": "Unauthorized"}
+    reason = session_failure(handler)
+    if reason:
+        body["reason"] = reason
+    return body
+
+
+def unauthorized_close_reason(token: str) -> str:
+    """The WebSocket close reason (code 1008) saying why a session was refused."""
+    reason = session_end_reason(token) if token else ""
+    return f"Unauthorized: {reason}" if reason else "Unauthorized"
+
+
+def login_location(handler, next_path: str = "") -> str:
+    """The sign-in address for a redirect, with the way back and a known reason."""
+    params: list[str] = []
+    if next_path:
+        params.append("next=" + urllib.parse.quote(next_path, safe="/"))
+    reason = session_failure(handler)
+    if reason:
+        params.append("reason=" + urllib.parse.quote(reason, safe=""))
+    return "/login" + ("?" + "&".join(params) if params else "")
+
+
+def _validate_session(token: str) -> bool:
+    return bool(token) and session_end_reason(token) == ""
 
 
 def _session_user(token: str) -> str:
@@ -123,8 +187,9 @@ def _create_session(user: str = "") -> str:
     return token
 
 
-def _invalidate_session(token: str) -> None:
-    _sessions.pop(token, None)
+def _invalidate_session(token: str, *, reason: str = "signed_out") -> None:
+    if _sessions.pop(token, None) is not None:
+        _remember_session_end(token, reason)
 
 
 def user_session_count(user: str) -> int:
@@ -132,11 +197,12 @@ def user_session_count(user: str) -> int:
     return sum(1 for s in list(_sessions.values()) if s.get("user") == user and now <= s["exp"])
 
 
-def sign_out_other_sessions(user: str, keep_token: str) -> int:
+def sign_out_other_sessions(user: str, keep_token: str, *, reason: str = "signed_out_elsewhere") -> int:
     """End every session of `user` except `keep_token`. Returns how many ended."""
     gone = [t for t, s in list(_sessions.items()) if s.get("user") == user and t != keep_token]
     for t in gone:
         _sessions.pop(t, None)
+        _remember_session_end(t, reason)
     return len(gone)
 
 
@@ -267,6 +333,10 @@ async def session_cleanup_loop() -> None:
         expired = [t for t, s in list(_sessions.items()) if now > s["exp"]]
         for t in expired:
             _sessions.pop(t, None)
+            _remember_session_end(t, "session_expired")
+        for t, (_, ended_at) in list(_session_ends.items()):
+            if now - ended_at > SESSION_TTL:
+                _session_ends.pop(t, None)
         old_ips = [ip for ip, (_, start) in list(_login_attempts.items())
                    if now - start > LOGIN_WINDOW_S * 2]
         for ip in old_ips:

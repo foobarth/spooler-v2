@@ -20,6 +20,7 @@ test('signing in with a wrong password shows an error; a protected page returns 
 	await page.getByRole('button', { name: /sign in/i }).click();
 	await expect(page.getByRole('alert')).toHaveText('Wrong username or password.');
 	await expect(page).toHaveURL(/\/login\?next=/);
+	await expect(page.getByRole('status')).toHaveCount(0);
 
 	const faults = watch(page);
 	await page.getByLabel(/password/i).first().fill(PASSWORD);
@@ -28,6 +29,66 @@ test('signing in with a wrong password shows an error; a protected page returns 
 	await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
 	await page.waitForLoadState('networkidle');
 	expect(faults).toEqual([]);
+});
+
+test('a stale session cookie sends you to sign in with the reason and back to the page', async ({ page, context }) => {
+	await page.goto('/login');
+	const origin = new URL(page.url()).origin;
+	await context.addCookies([{ name: 'spooler_sid', value: 'stale-session-cookie', url: origin }]);
+	await page.goto('/queue');
+	await expect(page).toHaveURL(/\/login\?next=(%2F|\/)queue&reason=session_invalid/);
+	await expect(page.getByRole('status')).toContainText('Your session is no longer valid. Spooler may have restarted; sign in again.');
+	await page.getByLabel(/user/i).fill('boss');
+	await page.getByLabel(/password/i).first().fill(PASSWORD);
+	await page.getByRole('button', { name: /sign in/i }).click();
+	await expect(page).toHaveURL(/\/queue$/);
+	await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
+});
+
+test('opening sign in directly with an unknown cookie does not guess a reason', async ({ page, context }) => {
+	await page.goto('/login');
+	const origin = new URL(page.url()).origin;
+	await context.addCookies([{ name: 'spooler_sid', value: 'unknown-cookie', url: origin }]);
+	await page.goto('/login');
+	await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+	await expect(page.getByRole('status')).toHaveCount(0);
+});
+
+test('an upload that gets 401 sends you to sign in with the reason', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	await page.goto('/queue');
+	await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
+	const other = await browser.newContext();
+	const otherPage = await other.newPage();
+	try {
+		await signIn(otherPage, 'boss');
+		expect((await otherPage.request.post('/api/me/sign-out-others')).ok()).toBeTruthy();
+		await page.getByRole('button', { name: /Add to queue/ }).click();
+		await page.locator('input[type=file]').setInputFiles({ name: 'expired.gcode', mimeType: 'text/plain', buffer: Buffer.from('; test\nG1 X0 Y0\n') });
+		await expect(page).toHaveURL(/\/login\?next=(%2F|\/)queue&reason=signed_out_elsewhere/);
+		await expect(page.getByRole('status')).toContainText('You were signed out somewhere else. Sign in again to continue.');
+	} finally {
+		await other.close();
+	}
+});
+
+test('a session ended elsewhere sends any page to sign in with the reason', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Printers', exact: true })).toBeVisible();
+	const other = await browser.newContext();
+	const otherPage = await other.newPage();
+	try {
+		await signIn(otherPage, 'boss');
+		const r = await otherPage.request.post('/api/me/sign-out-others');
+		expect(r.ok()).toBeTruthy();
+		// The first page is still open; its next API call gets 401 and leaves the page.
+		await page.evaluate(() => fetch('/api/queue').catch(() => null));
+		await expect(page).toHaveURL(/\/login\?next=(%2F|\/)&reason=signed_out_elsewhere/);
+		await expect(page.getByRole('status')).toContainText('You were signed out somewhere else. Sign in again to continue.');
+	} finally {
+		await other.close();
+	}
 });
 
 test('a signed-in user can sign out and is sent back to sign in', async ({ page }) => {
