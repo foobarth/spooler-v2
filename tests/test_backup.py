@@ -5,6 +5,7 @@ import os
 import stat
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -144,6 +145,121 @@ def test_validate_rejects_missing_declared_file():
 
 
 # ── restore_from_zip ─────────────────────────────────────────────────────────
+
+HEXID = "a" * 32
+
+
+def test_backup_skips_symlinked_optional_and_fixed_files(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    link = persistence.DATA_DIR / "queue" / f"{HEXID}.gcode"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    fixed = persistence.DATA_DIR / "printers.json"
+    fixed.symlink_to(outside)
+    manifest = backup.create_backup_zip(persistence.DATA_DIR / "b.zip",
+                                        include_secrets=True, include_files=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert f"queue/{HEXID}.gcode" not in names
+    assert "printers.json" not in names
+
+
+def test_validate_rejects_backup_over_member_size_and_ratio_caps(monkeypatch):
+    _write("printers.json", [{"id": "p1"}])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 1)
+    with pytest.raises(backup.RestoreError, match="too many files"):
+        backup.validate_backup_zip(zip_path)
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 100)
+    monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 1)
+    with pytest.raises(backup.RestoreError, match="too large"):
+        backup.validate_backup_zip(zip_path)
+    monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 100_000_000)
+
+    big = persistence.DATA_DIR / "big.zip"
+    _write("queue/queue.json", [{"id": HEXID}])
+    (persistence.DATA_DIR / f"queue/{HEXID}.gcode").write_bytes(b"0" * 2_000_000)
+    backup.create_backup_zip(big, include_secrets=True, include_files=True)
+    monkeypatch.setattr(backup, "MAX_COMPRESSION_RATIO", 5)
+    with pytest.raises(backup.RestoreError, match="compressed too heavily"):
+        backup.validate_backup_zip(big)
+
+
+@pytest.mark.parametrize("manifest", [
+    ["not", "a", "dict"],
+    {"spooler_version": "1.0.0", "files": [{"name": ["x"], "sha256": "x"}]},
+    {"spooler_version": "1.0.0", "files": [{"name": "printers.json", "sha256": ["x"]}]},
+    {"spooler_version": ["1.0.0"], "files": []},
+    {"spooler_version": "not-a-version", "files": []},
+])
+def test_validate_rejects_malformed_manifests_with_a_restore_error(manifest):
+    path = persistence.DATA_DIR / "b.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+    with pytest.raises(backup.RestoreError):
+        backup.validate_backup_zip(path)
+
+
+def test_restore_refuses_a_symlinked_live_parent(tmp_path):
+    _write("queue/queue.json", [{"id": HEXID}])
+    (persistence.DATA_DIR / f"queue/{HEXID}.gcode").write_bytes(b"G28\n")
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True, include_files=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    queue = persistence.DATA_DIR / "queue"
+    for item in list(queue.iterdir()):
+        item.unlink()
+    queue.rmdir()
+    queue.symlink_to(outside)
+    with pytest.raises(backup.RestoreError, match="symlink"):
+        backup.restore_from_zip(zip_path)
+    assert list(outside.iterdir()) == []
+
+
+def test_restore_rejects_unsafe_request_file_names():
+    _write("requests/requests.json", [
+        {"id": HEXID, "files": [{"name": "../../../x"}]}])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    with pytest.raises(backup.RestoreError, match="unsafe file name"):
+        backup.restore_from_zip(zip_path)
+
+
+def test_restore_opens_the_backup_zip_once(monkeypatch):
+    _write("printers.json", [{"id": "p1"}])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    real = zipfile.ZipFile
+    opens = []
+
+    def counting(*args, **kwargs):
+        if args and Path(args[0]) == zip_path:
+            opens.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(backup.zipfile, "ZipFile", counting)
+    backup.restore_from_zip(zip_path)
+    assert len(opens) == 1
+
+
+@pytest.mark.parametrize("name,payload", [
+    ("requests/requests.json", [{"id": "../../escape"}]),
+    ("requests/requests.json", [{"id": HEXID, "job_id": "../x"}]),
+    ("queue/queue.json", [{"id": "a/../../escape"}]),
+    ("queue/queue.json", [{"id": HEXID, "run_of": "a\\b"}]),
+])
+def test_restore_rejects_unsafe_ids_in_requests_and_queue(name, payload):
+    _write("printers.json", [{"id": "live"}])
+    _write(name, payload)
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    _write("printers.json", [{"id": "untouched"}])
+    with pytest.raises(backup.RestoreError, match="unsafe"):
+        backup.restore_from_zip(zip_path)
+    assert json.loads((persistence.DATA_DIR / "printers.json").read_text()) == [{"id": "untouched"}]
+
 
 def test_restore_round_trip_produces_identical_content():
     _write("printers.json", [{"id": "p1", "name": "Printer A"}])
@@ -709,6 +825,7 @@ def test_files_come_along_when_asked_and_are_restored():
     backup.restore_from_zip(zip_path)
     for name, data in files.items():
         assert (persistence.DATA_DIR / name).read_bytes() == data
+        assert stat.S_IMODE((persistence.DATA_DIR / name).stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize("name", [
