@@ -153,7 +153,7 @@ def _load() -> dict:
             parsed = _parse_destination(item)
             if parsed is not None and parsed.id in seen_ids:
                 log.warning("[Notify] ignoring duplicate destination id %r; "
-                            "it is kept for repair", parsed.id)
+                            "keeping the first one", parsed.id)
                 invalid.append(item)
             elif parsed is not None:
                 seen_ids.add(parsed.id)
@@ -200,7 +200,10 @@ def _load() -> dict:
                         changed = True
             result["secret_aad_version"] = SECRET_AAD_VERSION
             if changed:
-                _save(result)
+                try:
+                    _save(result)
+                except DestinationError as e:
+                    log.warning("[Notify] could not save migrated destination secrets: %s", e)
         return result
 
 

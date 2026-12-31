@@ -1187,3 +1187,32 @@ def test_legacy_destination_secret_scope_is_migrated_on_load(bundled_channel_hos
     _mutate_destination(path, dest_id, lambda r: r.update(owner="boss"))
     stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
     assert destinations._decrypt(stored, token_field) is None
+
+
+def test_a_failed_migration_save_keeps_destinations_readable(bundled_channel_host, login, monkeypatch, caplog):
+    from plugins import data as data_mod
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Legacy", "values": {"topic": "t"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    path = destinations.destinations_path()
+
+    def make_legacy(record):
+        record["secrets"]["token"] = data_mod.encrypt_secret(
+            destinations.SECRET_OWNER, f"destination:{dest_id}:token", "legacy-token")
+    _mutate_destination(path, dest_id, make_legacy)
+    raw = json.loads(path.read_text())
+    raw.pop("secret_aad_version", None)
+    path.write_text(json.dumps(raw))
+    original = path.read_text()
+
+    def fail_write(*args, **kwargs):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(destinations.persistence, "_atomic_write", fail_write)
+    with caplog.at_level("WARNING"):
+        stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+    assert destinations._decrypt(stored, token_field) == "legacy-token"
+    assert "could not save" in caplog.text.lower()
+    assert path.read_text() == original
