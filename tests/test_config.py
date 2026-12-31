@@ -54,6 +54,12 @@ def test_bool_field_coerces_env_string(monkeypatch):
     assert get("spoolman.proxy") is True
 
 
+def test_notification_local_urls_default_is_on():
+    assert get("notify.allow_local_urls") is True
+    config_set("notify.allow_local_urls", False)
+    assert get("notify.allow_local_urls") is False
+
+
 def test_bool_field_set_accepts_native_bool():
     config_set("spoolman.proxy", False)
     assert get("spoolman.proxy") is False

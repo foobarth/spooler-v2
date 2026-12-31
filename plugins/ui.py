@@ -198,8 +198,10 @@ def _href(value, where: str) -> str:
     href = value.strip()
     if len(href) > MAX_HREF:
         raise UIError(f"{where} is longer than {MAX_HREF} characters")
-    if any(ord(ch) < 32 for ch in href):
-        raise UIError(f"{where} contains control characters")
+    if any(ord(ch) < 32 or ch.isspace() for ch in href):
+        raise UIError(f"{where} must not contain whitespace or control characters")
+    if "\\" in href:
+        raise UIError(f"{where} must not contain backslashes")
     if href.startswith("/") and not href.startswith("//"):
         return href
     parsed = urlsplit(href)

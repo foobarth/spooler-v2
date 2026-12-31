@@ -755,7 +755,7 @@ async def test_spoolman_proxy_upstream_headers_cors_and_errors(client, monkeypat
         requests.append((req.get_method(), req.full_url, req.data, timeout))
         return responses.pop(0)
 
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", fake_urlopen)
     r = await client.get("/api/spoolman/api/v1/spool/1?x=1", headers={"Cookie": admin})
     assert r.status_code == 200 and r.content == b'{"id": 1}'
     assert r.headers["content-type"] == "application/json"
@@ -770,14 +770,14 @@ async def test_spoolman_proxy_upstream_headers_cors_and_errors(client, monkeypat
 
     def http_error(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 418, "Teapot", {}, None)
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", http_error)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", http_error)
     r = await client.get("/api/spoolman/api/v1/spool", headers={"Cookie": admin})
     assert r.status_code == 418 and "error" in r.json()
     assert "access-control-allow-origin" not in r.headers
 
     def unreachable(req, timeout=0):
         raise OSError("down")
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", unreachable)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", unreachable)
     r = await client.get("/api/spoolman/api/v1/spool", headers={"Cookie": admin})
     assert r.status_code == 502 and r.json()["error"].startswith("Spoolman unreachable:")
 
@@ -788,7 +788,7 @@ async def test_spoolman_ui_proxy_rewrites_html_and_forwards_errors(client, monke
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     admin = _admin()
     monkeypatch.setattr(
-        http_ui_printers.urllib.request, "urlopen",
+        http_ui_printers.outbound, "urlopen",
         lambda req, timeout=0: _Upstream(
             b'<html><head></head><body><img src="/a.png"></body></html>',
             ctype="text/html"))
@@ -802,7 +802,7 @@ async def test_spoolman_ui_proxy_rewrites_html_and_forwards_errors(client, monke
         err = urllib.error.HTTPError(req.full_url, 404, "Not found", {}, None)
         err.read = lambda: b'{"detail": "gone"}'
         raise err
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", http_error)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", http_error)
     r = await client.get("/api/v1/page", headers={"Cookie": admin})
     assert r.status_code == 404 and r.content == b'{"detail": "gone"}'
     assert r.headers["content-type"] == "application/json"

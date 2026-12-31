@@ -30,6 +30,8 @@ Tokens and webhook addresses are stored encrypted in Spooler's notification dest
 
 An address that redirects is refused with an error rather than followed; the error says whether it moved to another path, to https, to another port, or to a different host.
 
+Private and LAN addresses work by default, so ntfy and Home Assistant on your own network keep working. An admin can switch **Allow private and LAN addresses for personal destinations** off under **Settings → Notifications** (the admin section near the plugin list): ordinary users then need a public address, while shared destinations and admins' own destinations may still use private ones. Link-local and cloud metadata addresses are always refused, and existing destinations are checked again when sending (the address is resolved at check time, not pinned to the connection).
+
 **Sharing credentials.** Some transports have reusable credentials (for example the Telegram bot token or the ntfy server/access token). An admin can turn on **Share credentials with personal destinations** on one shared destination per transport. A person can then turn on **Use configured <transport>** on their own destination to borrow those credentials while keeping their own target fields (chat ID, topic, webhook address). Nothing is borrowed implicitly. Turning sharing off or deleting the sharing destination asks first when personal destinations still borrow it; those destinations show as not set up until they have their own credentials.
 
 ## Events

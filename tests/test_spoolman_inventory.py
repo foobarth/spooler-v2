@@ -29,7 +29,7 @@ FAKE_INDEX = {
 
 # ── get_spool_index(): the total behind the percentage ───────────────────────
 
-@patch("spoolman.urllib.request.urlopen")
+@patch("spoolman.outbound.urlopen")
 def test_spool_index_carries_initial_weight_as_total_g(mock_urlopen):
     resp = MagicMock()
     resp.__enter__.return_value.read.return_value = json.dumps([{

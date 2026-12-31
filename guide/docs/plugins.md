@@ -308,6 +308,10 @@ What `spooler_plugin` exports:
   `CHUNK`, `CC1_UPLOAD_CHUNK`, `CC2_UPLOAD_CHUNK`, `post_multipart_file`,
   `post_multipart_chunked`, `put_file`, `put_file_chunked` and
   `get_file_from_cc2`.
+- **HTTP helpers** (`spooler_plugin.http`): `urlopen`, `build_opener`,
+  `SameOriginRedirectHandler` and `RedirectRefused`. They follow same-origin
+  redirects only and refuse a redirect to another origin, so credentials in
+  headers are never forwarded to another host.
 - **Channel notification contract** (`spooler_plugin.channel`):
   `ChannelNotification`, `ChannelError`, `notification_payload` and
   `WEBHOOK_SCHEMA_VERSION`.

@@ -221,6 +221,18 @@ async def test_cc2_camera_url_response_reaches_the_core_snapshot(cc2_plugin):
 
 
 @pytest.mark.asyncio
+async def test_cc2_camera_url_for_another_host_is_ignored(cc2_plugin):
+    p = make_printer("cc2", "p1", "192.0.2.10", "Bench")
+    p.connected = True
+    p.driver._mqtt_serial = "SN1"
+    p.driver._mqtt_client_id = "cli1"
+    await p.driver._handle_mqtt_message(_Msg(
+        "elegoo/SN1/cli1/api_response",
+        {"method": 1042, "result": {"url": "http://127.0.0.1:9/cam"}}))
+    assert p.to_dict()["camera_url"] is None
+
+
+@pytest.mark.asyncio
 async def test_cc2_semantic_commands_flow_through_the_driver(cc2_plugin, monkeypatch):
     cc2_mod = plugin_module(cc2_plugin)
     p = make_printer("cc2", "p1", "192.0.2.10", "Bench")

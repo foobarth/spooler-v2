@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import camera_hub
 import config
 import eta
 import forensics
@@ -280,9 +281,10 @@ class _DriverHost:
             mbid = attrs.get("MainboardID")
             if mbid and not p.mainboard_id:
                 p.mainboard_id = mbid
-        for key in ("camera_url", "camera_connected"):
-            if key in fields:
-                setattr(p, key, fields[key])
+        if "camera_url" in fields:
+            p._schedule_camera_url(fields.get("camera_url"))
+        if "camera_connected" in fields:
+            p.camera_connected = fields["camera_connected"]
 
     async def file_list(self, files: list, error: str | None = None) -> None:
         msg = {"type": "file_list", "printer_id": self.printer.id, "files": list(files)}
@@ -510,6 +512,9 @@ class PrinterConnection:
         self.status: dict = {}
         self.attrs: dict  = {}
         self.camera_url: str | None = None
+        self._bad_camera_url: str | None = None
+        self._camera_checked_ip: str | None = None
+        self._camera_tasks: set[asyncio.Task] = set()
         # True/False when the protocol actually reports whether a camera
         # module is physically connected (currently CC2 only, via
         # external_device.camera); None when the protocol doesn't report
@@ -652,6 +657,54 @@ class PrinterConnection:
                     return code
         return None
 
+    def _apply_camera_url(self, raw, url) -> None:
+        if url is None:
+            if raw and raw != self._bad_camera_url:
+                log.warning("[Printer %s] Ignoring a camera URL that is not this printer's "
+                            "address or an allowed camera host", self.id)
+            self._bad_camera_url = raw or None
+            self.camera_url = None
+            self._camera_checked_ip = self.ip if raw else None
+            return
+        self._bad_camera_url = None
+        self.camera_url = url
+        self._camera_checked_ip = self.ip
+
+    def _set_camera_url(self, raw) -> None:
+        if not raw:
+            self._apply_camera_url(None, None)
+            return
+        if raw == self.camera_url and self._camera_checked_ip == self.ip:
+            return
+        if raw == self._bad_camera_url and self._camera_checked_ip == self.ip:
+            return
+        url = camera_hub.validate_camera_url(raw, self.ip)
+        self._apply_camera_url(raw, url)
+
+    async def _set_camera_url_async(self, raw) -> None:
+        if not raw:
+            self._apply_camera_url(None, None)
+            return
+        if raw == self.camera_url and self._camera_checked_ip == self.ip:
+            return
+        if raw == self._bad_camera_url and self._camera_checked_ip == self.ip:
+            return
+        url = await asyncio.to_thread(camera_hub.validate_camera_url, raw, self.ip)
+        self._apply_camera_url(raw, url)
+
+    def _schedule_camera_url(self, raw) -> None:
+        if not raw:
+            self._apply_camera_url(None, None)
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._set_camera_url(raw)
+            return
+        task = loop.create_task(self._set_camera_url_async(raw))
+        self._camera_tasks.add(task)
+        task.add_done_callback(self._camera_tasks.discard)
+
     async def _apply_snapshot(self, snapshot: dict, *, check_transition: bool = True) -> None:
         """Core reaction to one driver snapshot: store it, update the legacy
         browser shape, run the state machine and broadcast."""
@@ -666,7 +719,7 @@ class PrinterConnection:
             if mbid and not self.mainboard_id:
                 self.mainboard_id = mbid
         if "camera_url" in incoming:
-            self.camera_url = snap.get("camera_url")
+            await self._set_camera_url_async(snap.get("camera_url"))
         if "camera_connected" in incoming:
             self.camera_connected = snap.get("camera_connected")
         self.phase = snap.get("phase") or ""
