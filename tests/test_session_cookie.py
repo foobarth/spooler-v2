@@ -68,4 +68,6 @@ def test_forwarded_https_from_a_trusted_proxy_makes_the_cookie_secure(monkeypatc
                                 json={"username": "boss", "password": "secret12"})
 
     assert "; Secure" in asyncio.run(go("127.0.0.1", "https")).headers["set-cookie"]
+    assert "; Secure" in asyncio.run(go("127.0.0.1", "http, https")).headers["set-cookie"]
+    assert "; Secure" not in asyncio.run(go("127.0.0.1", "https, http")).headers["set-cookie"]
     assert "; Secure" not in asyncio.run(go("10.0.0.9", "https")).headers["set-cookie"]

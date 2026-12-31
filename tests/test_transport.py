@@ -199,6 +199,11 @@ async def test_force_https_redirects_http_requests(client, monkeypatch):
     r = await client.get("/api/health", headers={
         "Host": "spooler.example", "X-Forwarded-Proto": "https"})
     assert r.status_code == 200
+    r = await client.get("/api/health", headers={"Host": "evil.example/path"})
+    assert r.status_code == 400
+    r = await client.get("/api/health", headers={
+        "Host": "spooler.example", "Origin": "https://evil.example"})
+    assert r.status_code == 403
 
 
 async def test_native_auth_body_limit_answers_413(client, monkeypatch):

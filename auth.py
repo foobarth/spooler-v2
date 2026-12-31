@@ -81,15 +81,9 @@ def client_ip(peer: str, headers) -> str:
     """The caller's IP for rate limiting. X-Forwarded-For is trusted only when
     the direct peer is in the admin-configured TRUSTED_PROXIES list; the
     rightmost address that is not a trusted proxy is the client."""
+    if not is_trusted_proxy(peer):
+        return peer
     networks = _trusted_proxy_networks()
-    if not networks:
-        return peer
-    try:
-        peer_addr = ipaddress.ip_address(peer)
-    except ValueError:
-        return peer
-    if not any(peer_addr in network for network in networks):
-        return peer
     getlist = getattr(headers, "getlist", None)
     lines = getlist("x-forwarded-for") if callable(getlist) else [headers.get("x-forwarded-for") or ""]
     forwarded = ",".join(line for line in lines if line)

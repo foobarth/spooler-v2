@@ -166,7 +166,7 @@ def _serve_not_built() -> Response:
 def _is_https(request: Request) -> bool:
     if request.url.scheme == "https" or bool(getattr(request, "_is_https", False)):
         return True
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
     if proto != "https":
         return False
     client = request.scope.get("client")
@@ -174,18 +174,39 @@ def _is_https(request: Request) -> bool:
     return auth.is_trusted_proxy(peer)
 
 
-def _https_redirect_location(request: Request) -> str:
-    host_header = request.headers.get("host") or ""
-    host = host_header
+def _safe_host_header(host_header: str) -> tuple[str, int | None] | None:
+    if not host_header or any(c in host_header for c in "/\\?#@ \t\r\n"):
+        return None
     try:
         parsed = urllib.parse.urlsplit(f"//{host_header}")
         hostname = parsed.hostname or ""
         port = parsed.port
     except ValueError:
-        hostname, port = "", None
-    if hostname and port == HTTP_PORT:
+        return None
+    if not hostname or (port is not None and not 1 <= port <= 65535):
+        return None
+    if ":" in hostname:
+        import ipaddress
+        try:
+            ipaddress.IPv6Address(hostname)
+        except ValueError:
+            return None
+    elif not all(c.isalnum() or c in ".-" for c in hostname):
+        return None
+    return hostname, port
+
+
+def _https_redirect_location(request: Request) -> str | None:
+    host_header = request.headers.get("host") or ""
+    parsed = _safe_host_header(host_header)
+    if parsed is None:
+        return None
+    hostname, port = parsed
+    if port == HTTP_PORT:
         shown = f"[{hostname}]" if ":" in hostname else hostname
         host = f"{shown}:{HTTPS_PORT}" if HTTPS_PORT != 443 else shown
+    else:
+        host = host_header
     query = request.url.query
     return f"https://{host}{request.url.path}" + (f"?{query}" if query else "")
 
@@ -756,9 +777,6 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def _origin_and_cors(request: Request, call_next):
         path = request.url.path
-        if FORCE_HTTPS and not _is_https(request):
-            return _apply_security_headers(request, Response(
-                status_code=308, headers={"Location": _https_redirect_location(request)}))
         if not _origin_exempt(path) and not http_common.origin_allowed(request.headers):
             origin = str(request.headers.get("origin") or "")[:200]
             log.warning("[HTTP] Refused a cross-origin %s %s from %s: it is not this "
@@ -766,6 +784,13 @@ def create_app() -> FastAPI:
                         "add the address to WS_ALLOWED_ORIGINS.", request.method, path, origin)
             return _apply_security_headers(
                 request, _response_json({"error": "Origin not allowed"}, 403))
+        if FORCE_HTTPS and not _is_https(request):
+            location = _https_redirect_location(request)
+            if location is None:
+                return _apply_security_headers(
+                    request, _response_json({"error": "Invalid Host header"}, 400))
+            return _apply_security_headers(
+                request, Response(status_code=308, headers={"Location": location}))
         if request.method == "OPTIONS":
             headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
