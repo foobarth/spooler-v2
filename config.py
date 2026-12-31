@@ -222,7 +222,7 @@ def source_of(key: str) -> str:
 def _register_secret(field: Field, value) -> None:
     if field.type == "secret" and isinstance(value, str) and value:
         import diagnostics
-        diagnostics.register_plugin_secret(value)
+        diagnostics.register_secret(value, min_length=1)
 
 
 def get(key: str):
@@ -287,6 +287,11 @@ def _validate(field: Field, value, check_pair: bool = True):
                 f"{field.label}: URL must not include a username or password; "
                 "use the separate credential fields.")
         return value.rstrip("/")
+    if field.type == "secret":
+        text = str(value)
+        if text and len(text) < 6:
+            raise ConfigError(f"{field.label}: must be at least 6 characters.")
+        return text
     if field.type == "path":
         value = str(value).strip()
         if value and (not value.startswith("/") or ".." in value.split("/")):
@@ -385,3 +390,17 @@ def describe_all() -> list:
             entry["value"] = value
         out.append(entry)
     return out
+
+
+def _register_known_secrets() -> None:
+    """Register stored/env secret values at startup, before any log/record."""
+    for key, field in FIELDS.items():
+        if field.type == "secret":
+            try:
+                value = get(key)
+            except ConfigError:
+                continue
+            _register_secret(field, value)
+
+
+_register_known_secrets()

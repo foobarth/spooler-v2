@@ -580,7 +580,8 @@ class PluginHost:
                 "source": source,
                 "enabled": self._is_enabled(p.id, source, overrides),
                 "state": str(p.state),
-                "error": _without_path(p.error, p.manifest.directory) if p.error else None,
+                "error": _redacted_plugin_error(p.error, p.manifest.directory)
+                if p.error else None,
                 "suspended_reason": p.suspended_reason,
                 "refused": False,
                 "driver": self._driver_info(p.manifest),
@@ -595,7 +596,7 @@ class PluginHost:
         known = {p.manifest.directory for p in self.plugins.values()}
         refused = [
             {"id": None, "directory": path.name, "state": "refused",
-             "error": _without_path(message, path)}
+             "error": _redacted_plugin_error(message, path)}
             for path, message in self.errors if path not in known
         ]
         return {
@@ -1204,7 +1205,8 @@ class PluginHost:
             failure = f"{checks.SIGNAL} timed out after {self.short_timeout:g}s"
             breaker = "a check timed out"
         except Exception as e:
-            detail = _without_path(f"{type(e).__name__}: {e}", loaded.manifest.directory)
+            detail = _redacted_plugin_error(f"{type(e).__name__}: {e}",
+                                            loaded.manifest.directory)
             failure = f"{checks.SIGNAL} failed: {detail}"
         else:
             try:
@@ -1293,9 +1295,10 @@ class PluginHost:
         """Count one handler's failure; True when the plugin should be disabled now."""
         count = loaded.failures.get(key, 0) + 1
         loaded.failures[key] = count
-        loaded.error = reason
+        loaded.error = diagnostics.redact(reason)
         loaded.error_key = key
-        log.warning("[Plugins] %s: %s (%d/%d)", loaded.id, reason, count, self.failure_limit)
+        log.warning("[Plugins] %s: %s (%d/%d)", loaded.id, loaded.error,
+                    count, self.failure_limit)
         return count >= self.failure_limit and loaded.state in (STARTED, LOADED)
 
     async def _disable(self, loaded: LoadedPlugin, reason: str) -> None:

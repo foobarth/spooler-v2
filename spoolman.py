@@ -84,14 +84,15 @@ def _display_url(url: str) -> str:
     try:
         parts = urllib.parse.urlsplit(url)
         host = parts.hostname or ""
+        if not parts.scheme or not host:
+            return "Spoolman"
         if ":" in host and not host.startswith("["):
             host = f"[{host}]"
-        port = f":{parts.port}" if parts.port else ""
-        if parts.scheme and host:
-            return f"{parts.scheme}://{host}{port}"
+        netloc = host + (f":{parts.port}" if parts.port else "")
+        return urllib.parse.urlunsplit(
+            (parts.scheme, netloc, parts.path, parts.query, ""))
     except ValueError:
-        pass
-    return "Spoolman"
+        return "Spoolman"
 
 
 def test_spoolman_connection() -> dict:

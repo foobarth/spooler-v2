@@ -43,7 +43,7 @@ _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b")
 _LONG_TOKEN = re.compile(r"\b[0-9A-Za-z_\-]{24,}\b")
 _COOKIE = re.compile(r"(?i)(token|cookie|authorization|api[_-]?key|password|access[_-]?code)(\"?\s*[:=]\s*\"?)[^\s\"',;}]+")
-_URL_USERINFO = re.compile(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@]+(?::[^/\s@]*)?@")
+_URL_USERINFO = re.compile(r"(?i)((?:[a-z][a-z0-9+.-]*:)?//)[^/\s]*@")
 _SENSITIVE_ATTR_KEYS = ("serial", "mainboard", "hostname", "mac", "uuid", "sn")
 
 # Literal plugin secret values (at most 4096 each) registered by the plugin
@@ -56,12 +56,17 @@ _plugin_secrets_lock = threading.Lock()
 MIN_SECRET_LENGTH = 6
 
 
-def register_plugin_secret(value: str | None) -> None:
-    """Make a plugin secret literal part of the report/record redaction."""
-    if not isinstance(value, str) or len(value) < MIN_SECRET_LENGTH:
+def register_secret(value: str | None, *, min_length: int = MIN_SECRET_LENGTH) -> None:
+    """Make a secret literal part of the report/record redaction."""
+    if not isinstance(value, str) or len(value) < min_length:
         return
     with _plugin_secrets_lock:
         _plugin_secrets.add(value)
+
+
+def register_plugin_secret(value: str | None) -> None:
+    """Make a plugin secret literal part of the report/record redaction."""
+    register_secret(value)
 
 
 def clear_plugin_secrets() -> None:

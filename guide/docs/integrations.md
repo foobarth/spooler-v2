@@ -75,7 +75,7 @@ The Docker install connects Spooler and Spoolman for you. To use another Spoolma
 Set `SPOOLER_LOCK_CONFIG=1` in `.env` to make the environment win every time. The fields on the integration pages are then read-only.
 :::
 
-Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder.
+Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder. Put the basic-auth credentials in the username and password fields, not in the Spoolman URL: URLs with an embedded username or password are refused. Configured secrets (Spoolman password, MQTT password, Obico token) are redacted from logs and diagnostics.
 
 ## The external API
 

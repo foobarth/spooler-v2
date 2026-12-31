@@ -182,14 +182,15 @@ def test_plugin_error_surfaces_redact_registered_secrets(tmp_path):
     (bad / "plugin.toml").write_text(
         'id = "bad"\nname = "Bad"\nversion = "1.0.0"\napi_version = 1\nentry = "plugin.py"\n')
     (bad / "plugin.py").write_text('raise RuntimeError("plugin-secret-value")\n')
+    diagnostics.register_plugin_secret("plugin-secret-value")
     h = host_mod.PluginHost(root, bundled_directory=root / "bundled",
                             long_timeout=1, short_timeout=1)
     asyncio.run(h.load_all())
-    diagnostics.register_plugin_secret("plugin-secret-value")
     import json
     assert "plugin-secret-value" not in json.dumps(h.refused_plugins())
     view = h.settings_view("bad")
     assert "plugin-secret-value" not in json.dumps(view)
+    assert "plugin-secret-value" not in json.dumps(h.status())
     entry = h.catalog_entry("bad")
-    if entry is not None:
-        assert "plugin-secret-value" not in json.dumps(entry)
+    assert entry is not None
+    assert "plugin-secret-value" not in json.dumps(entry)

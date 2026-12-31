@@ -149,8 +149,9 @@ def test_connection_errors_do_not_echo_url_credentials(monkeypatch):
     result = spoolman.test_spoolman_connection()
     assert result["ok"] is False
     assert "Could not reach" in result["message"]
-    for secret in ("user", "pass", "secret-path"):
+    for secret in ("user", "pass"):
         assert secret not in result["message"]
+    assert "spoolman.example:7912/secret-path" in result["message"]
 
     import urllib.error
     monkeypatch.setattr(spoolman.urllib.request, "urlopen",
@@ -158,5 +159,5 @@ def test_connection_errors_do_not_echo_url_credentials(monkeypatch):
                             urllib.error.HTTPError(req.full_url, 401, "No", {}, None)))
     result = spoolman.test_spoolman_connection()
     assert result["ok"] is False and "401" in result["message"]
-    for secret in ("user", "pass", "secret-path"):
+    for secret in ("user", "pass"):
         assert secret not in result["message"]

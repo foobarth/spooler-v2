@@ -46,8 +46,9 @@ reason is visible without the log: it becomes a `plugin/refused`,
 (**Report bug** at the foot of every page) has a `Plugins` section with each plugin's state
 and, when it is not running, the error that stopped it. Both are shown to a
 user with the `maintenance` permission only: a plugin error can name a file or
-a printer, like the log tee. A removed or renamed plugin id is not mistaken for
-a failure (uninstall is explicit).
+a printer, like the log tee; registered secrets and addresses are redacted from
+these errors and logs. A removed or renamed plugin id is not mistaken for a
+failure (uninstall is explicit).
 
 ## The core object
 

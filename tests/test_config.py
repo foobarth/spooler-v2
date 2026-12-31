@@ -5,6 +5,7 @@ import json
 import pytest
 
 import config
+import persistence
 from config import ConfigError, clear, get, on_change, set as config_set
 
 
@@ -226,3 +227,14 @@ def test_record_and_read_test_result():
 def test_url_fields_reject_userinfo(key, url):
     with pytest.raises(ConfigError, match="username or password"):
         config_set(key, url)
+
+
+def test_short_config_secret_is_refused_and_stored_secrets_register_at_load(monkeypatch):
+    with pytest.raises(ConfigError, match="at least 6"):
+        config_set("mqtt.password", "abc")
+    monkeypatch.setattr(config, "INTEGRATIONS_FILE", persistence.DATA_DIR / "integrations.json")
+    config.INTEGRATIONS_FILE.write_text(json.dumps({"spaghetti.token": "stored-token-secret"}))
+    import diagnostics
+    diagnostics.clear_plugin_secrets()
+    config._register_known_secrets()
+    assert "stored-token-secret" not in diagnostics.redact("error stored-token-secret")
