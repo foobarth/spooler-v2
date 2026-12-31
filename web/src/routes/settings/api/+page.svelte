@@ -4,6 +4,7 @@
 	// external API, the slicer upload or the request page, nothing else.
 	import { onMount } from 'svelte';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
@@ -12,6 +13,7 @@
 	import { Copy, KeyRound, Plus, RotateCw } from '@lucide/svelte';
 	import SettingsHeader from '#lib/spooler/SettingsHeader.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
+	import { WARNING_BADGE } from '#lib/spooler/badges.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
 	import { cameraUrls, isMoonrakerKey, printerChoices } from '#lib/spooler/slicerKeys.js';
 	import { canRotate, rotatedTokens, type ApiKey as Token } from '#lib/spooler/apiKeys.js';
@@ -42,6 +44,7 @@
 	let created = $state<{ key: string; token: Token; scope: string } | null>(null);
 	const origin = typeof location !== 'undefined' ? location.origin : '';
 	const apiOn = $derived(live.enabled('external_api'));
+	const apiRisky = $derived(live.features.external_api?.risky === true);
 
 	async function load() {
 		const r = await fetch('/api/api-tokens').catch(() => null);
@@ -119,7 +122,10 @@
 	<Card.Root>
 		<Card.Content class="flex flex-row items-center justify-start gap-4">
 			<div class="min-w-0 flex-1">
-				<div class="text-sm font-medium">Allow API access</div>
+				<div class="flex flex-wrap items-center gap-2">
+					<span class="text-sm font-medium">Allow API access</span>
+					{#if apiRisky}<Badge variant="secondary" class={WARNING_BADGE}>Risky</Badge>{/if}
+				</div>
 				<div class="text-muted-foreground text-xs">Lets another program read your print history, pictures and statistics, and change reference numbers. Address: <code class="text-foreground">{origin}/api/external/v1/</code> · see <a class="underline" href="https://spooler-v2.github.io/guide/api/" target="_blank" rel="noopener">the API guide</a></div>
 			</div>
 			<Switch checked={apiOn} aria-label="Allow API access" onCheckedChange={setApi} />

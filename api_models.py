@@ -261,6 +261,7 @@ class PrinterTypeInfo(BaseModel):
     model: str | None = None
     enabled: bool = True
     source: str | None = None
+    experimental: bool = False
 
 
 class ControlLogEntry(BaseModel):

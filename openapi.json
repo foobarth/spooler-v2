@@ -8207,6 +8207,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "experimental": {
+            "default": false,
+            "title": "Experimental",
+            "type": "boolean"
+          },
           "manufacturer": {
             "anyOf": [
               {

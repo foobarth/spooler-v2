@@ -622,6 +622,25 @@ test('old Services and data links redirect to MQTT settings', async ({ page }) =
 	await expect(page.getByRole('heading', { name: 'MQTT', exact: true })).toBeVisible();
 });
 
+test('risky modules and experimental printer types are marked', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/printers');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Advanced control', { exact: true }).locator('..')).toContainText('Risky');
+	await page.getByRole('button', { name: 'Add printer', exact: true }).click();
+	await page.getByRole('combobox', { name: 'Printer type' }).click();
+	await expect(page.getByRole('option', { name: /Klipper – Moonraker HTTP API.*Experimental/ })).toBeVisible();
+	await expect(page.getByRole('option', { name: /CC2.*Centauri Carbon 2/ })).not.toContainText('Experimental');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await page.goto('/settings/slicer');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Upload from slicer', { exact: true }).locator('..')).toContainText('Risky');
+	await page.goto('/settings/api');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Allow API access', { exact: true }).locator('..')).toContainText('Risky');
+});
+
 test('a risky feature asks before it is enabled', async ({ page }) => {
 	await signIn(page, 'boss');
 	const all = (await (await page.request.get('/api/features')).json()) as { key: string; enabled: boolean }[];
@@ -803,6 +822,19 @@ test.describe('at 360 px no control is cut off', () => {
 		await page.getByRole('tab', { name: 'Prints', exact: true }).click();
 		await expect(page.locator('a[href^="/stats/print?id="]').first()).toBeVisible();
 		expect(await cutOff(page)).toEqual([]);
+	});
+
+	test('in Add printer with an experimental type', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/printers');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Add printer', exact: true }).click();
+		await page.getByRole('combobox', { name: 'Printer type' }).click();
+		const option = page.getByRole('option', { name: /Klipper – Moonraker HTTP API.*Experimental/ });
+		await expect(option).toBeVisible();
+		const box = (await option.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(360);
 	});
 
 	test('on the integration pages, Optional modules and Server', async ({ page }) => {

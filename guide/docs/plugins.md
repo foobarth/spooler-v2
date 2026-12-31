@@ -154,12 +154,13 @@ access_code_label = "Access code"
 access_code_required = true
 access_code_hint = "From the printer"
 model_hints = ["Example"]
+experimental = false             # optional: mark an experimental driver in Settings
 discovery = true                 # optional: the factory offers a network scan
 ```
 
 The optional `label`, `manufacturer`, `model`, `access_code_label`,
-`access_code_required`, `access_code_hint`, `model_hints` and `discovery`
-fields let the catalog show a bundled driver that is still disabled (manifest
+`access_code_required`, `access_code_hint`, `model_hints`, `experimental` and
+`discovery` fields let the catalog show a bundled driver that is still disabled (manifest
 metadata only, no plugin code runs). After the plugin starts, the factory's own
 descriptor metadata remains authoritative. `discovery = true` means the driver
 factory implements the optional `discover(known_ips)` hook described below; a
@@ -231,7 +232,7 @@ Optional descriptor metadata is read from attributes on the factory: `label`
 (the type-list display name),
 `limits`, `controls_verified`, `estimated_filament`, `tray_slots`,
 `silence_timeout_s`, `retry_backoff`, `access_code_label`,
-`access_code_required`, `access_code_hint`, `model_hints`,
+`access_code_required`, `access_code_hint`, `model_hints`, `experimental`,
 `levelling_statuses`, `upload_unsupported_reason`, `firmware_tested`,
 `firmware_notes` and `error_codes`. Optional `manufacturer` and `model` describe
 the device for integrations such as Home Assistant. `retry_backoff` defaults to `true`; set it
@@ -328,7 +329,7 @@ configs.
 by Settings → Printers:
 `[{type, name, capabilities, access_code_label, access_code_required,
 access_code_hint, builtin, plugin, model_hints, manufacturer, model, enabled,
-source}]`. `manufacturer` and `model` come from the driver factory metadata
+source, experimental}]`. `manufacturer` and `model` come from the driver factory metadata
 when active, or the manifest metadata while a bundled driver is still disabled
 (the cards, bug report and Home Assistant use them when a protocol does not
 report a vendor/model itself). The Add printer dialog's types, labels and

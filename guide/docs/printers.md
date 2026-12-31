@@ -15,7 +15,7 @@ The printers Spooler supports, what each printer's card shows, and what you can 
 | Klipper (Moonraker) | Moonraker's HTTP API (port 7125) | Experimental |
 | Prusa (PrusaLink) | PrusaLink's HTTP API | Experimental |
 
-**Experimental** means status, the file list and the basic controls work, but they haven't been tested on many real printers, and some features are missing. [Getting started](getting-started.md#add-your-printers) shows how to add each type. Have one of these? [Help test Klipper and Prusa](testing-printers.md).
+**Experimental** means status, the file list and the basic controls work, but they haven't been tested on many real printers, and some features are missing. These types carry an **Experimental** pill where you pick the printer type and on the printer's settings row. [Getting started](getting-started.md#add-your-printers) shows how to add each type. Have one of these? [Help test Klipper and Prusa](testing-printers.md).
 
 CC1, CC2, PrusaLink and Klipper (Moonraker) are shipped as bundled driver plugins, disabled on a fresh install. Picking the printer type under **Add printer** enables the matching plugin automatically, and an existing configured CC1, CC2, Prusa or Moonraker printer enables it on upgrade. You can also switch any of them on or off under **Settings → Plugins**; a printer using it must be removed or changed before the plugin can be disabled. See [Writing a plugin](plugins.md#printer-drivers).
 

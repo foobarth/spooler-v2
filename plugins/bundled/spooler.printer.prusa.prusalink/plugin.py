@@ -67,6 +67,7 @@ class PrusaDriver(PrinterDriver):
     access_code_label = "API key"
     access_code_required = True
     access_code_hint = "API key from PrusaLink settings"
+    experimental = True
     # HTTP polling keeps the old fixed retry cadence.
     retry_backoff = False
 

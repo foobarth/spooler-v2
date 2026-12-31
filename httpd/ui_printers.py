@@ -226,6 +226,7 @@ async def _handle_printer_types(request: Request) -> Response:
                 "model_hints": list(d.metadata.model_hints),
                 "manufacturer": d.metadata.manufacturer,
                 "model": d.metadata.model,
+                "experimental": bool(d.metadata.experimental),
                 "enabled": True,
                 "source": source,
             })
@@ -250,6 +251,7 @@ async def _handle_printer_types(request: Request) -> Response:
                 "model_hints": list(driver.get("model_hints") or ()),
                 "manufacturer": driver.get("manufacturer"),
                 "model": driver.get("model"),
+                "experimental": bool(driver.get("experimental")),
                 "enabled": bool(entry["enabled"]),
                 "source": entry["source"],
             })

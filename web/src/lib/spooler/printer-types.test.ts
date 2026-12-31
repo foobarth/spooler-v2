@@ -4,6 +4,7 @@ import {
 	accessCodeLabel,
 	parsePrinterTypes,
 	typeEnabled,
+	typeExperimental,
 	typeHasCapability,
 	typeLabel,
 	typeNeedsAccessCode,
@@ -22,7 +23,8 @@ const types: PrinterTypeInfo[] = [
 	},
 	{
 		type: 'moonraker', name: 'Klipper – Moonraker HTTP API', capabilities: ['temp_nozzle'],
-		access_code_label: 'API key', access_code_required: false, access_code_hint: 'API key (optional)', builtin: true, plugin: null
+		access_code_label: 'API key', access_code_required: false, access_code_hint: 'API key (optional)', builtin: true, plugin: null,
+		experimental: true
 	},
 	{
 		type: 'example', name: 'Example driver', capabilities: ['temp_nozzle'],
@@ -63,6 +65,20 @@ describe('printer types', () => {
 		expect(item).toMatchObject({ manufacturer: 'Elegoo', model: 'Centauri Carbon 2 (CC2)' });
 		const [bare] = parsePrinterTypes([{ type: 'bare', name: 'Bare', capabilities: [], access_code_required: false, manufacturer: 3 }]);
 		expect(bare).toMatchObject({ manufacturer: null, model: null });
+	});
+
+	it('reads the experimental flag from the server list', () => {
+		const [experimental, normal, malformed] = parsePrinterTypes([
+			{ type: 'moonraker', name: 'Moonraker', capabilities: [], access_code_required: false, experimental: true },
+			{ type: 'cc2', name: 'CC2', capabilities: [], access_code_required: true, experimental: false },
+			{ type: 'bare', name: 'Bare', capabilities: [], access_code_required: false, experimental: 'yes' }
+		]);
+		expect(experimental.experimental).toBe(true);
+		expect(normal.experimental).toBe(false);
+		expect(malformed.experimental).toBe(false);
+		expect(typeExperimental(types, 'moonraker')).toBe(true);
+		expect(typeExperimental(types, 'cc2')).toBe(false);
+		expect(typeExperimental(types, 'unknown')).toBe(false);
 	});
 
 	it('reads labels, access-code fields and capabilities from the registry list', () => {

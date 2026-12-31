@@ -38,6 +38,7 @@ class ExampleDriver:
     limits = {"nozzle": {"max": 300, "assumed": True}}
     controls_verified = True
     estimated_filament = False
+    experimental = True
     tray_slots = 0
     silence_timeout_s = 30
     access_code_label = "Access code"
@@ -157,6 +158,7 @@ async def test_example_plugin_driver_loads_starts_a_printer_and_survives_suspend
         assert descriptor.plugin == "example-driver" and descriptor.builtin is False
         assert descriptor.metadata.label == "Example - simulated printer"
         assert descriptor.metadata.controls_verified is True
+        assert descriptor.metadata.experimental is False
         assert descriptor.metadata.access_code_label == "Access code"
         assert descriptor.metadata.access_code_required is True
         assert descriptor.capabilities == frozenset({
@@ -170,6 +172,7 @@ async def test_example_plugin_driver_loads_starts_a_printer_and_survives_suspend
         assert p._driver_metadata.label == "Example - simulated printer"
         assert p._driver_metadata.limits == {"nozzle": {"max": 300, "assumed": True}}
         assert p._driver_metadata.controls_verified is True
+        assert p._driver_metadata.experimental is False
         assert p._driver_metadata.access_code_label == "Access code"
         assert p._driver_metadata.access_code_required is True
         assert p._driver_metadata.model_hints == ("example",)
@@ -329,12 +332,16 @@ def test_printer_types_api_lists_bundled_and_plugin_drivers(plugins_root, monkey
         assert cc1["enabled"] is False and cc1["source"] == "bundled"
         assert cc1["manufacturer"] == "Elegoo"
         assert cc1["model"] == "Centauri Carbon (CC1)"
+        assert cc1["experimental"] is False
         cc2 = by_type["cc2"]
         assert cc2["builtin"] is False and cc2["enabled"] is False
         assert cc2["plugin"] == "spooler.printer.elegoo.cc2"
         assert cc2["source"] == "bundled"
         assert cc2["manufacturer"] == "Elegoo"
         assert cc2["model"] == "Centauri Carbon 2 (CC2)"
+        assert cc2["experimental"] is False
+        assert by_type["moonraker"]["experimental"] is True
+        assert by_type["prusa"]["experimental"] is True
         assert cc2["access_code_label"] == "MQTT password"
         assert cc2["access_code_required"] is True
         assert cc2["access_code_hint"] == "12345"
@@ -343,6 +350,7 @@ def test_printer_types_api_lists_bundled_and_plugin_drivers(plugins_root, monkey
         assert plugin["name"] == "Example - simulated printer"
         assert plugin["plugin"] == "example-driver" and plugin["builtin"] is False
         assert plugin["capabilities"] == ["layer", "temp_nozzle"]
+        assert plugin["experimental"] is True
         assert plugin["access_code_label"] == "Access code"
         assert plugin["access_code_required"] is True
     finally:
@@ -478,6 +486,7 @@ def test_printer_types_api_requires_the_view_permission(monkeypatch):
     ({"limits": []}, "limits"),
     ({"controls_verified": "yes"}, "true or false"),
     ({"estimated_filament": 1}, "true or false"),
+    ({"experimental": "yes"}, "true or false"),
     ({"tray_slots": -1}, "tray_slots"),
     ({"silence_timeout_s": 0}, "silence_timeout_s"),
     ({"silence_timeout_s": True}, "silence_timeout_s"),
@@ -517,6 +526,11 @@ def test_driver_metadata_checks_capabilities_and_label_default():
         pass
     assert registry.metadata_from_factory(Plain, ["layer"], label="Plugin name").label == "Plugin name"
     assert registry.metadata_from_factory(Plain, ["layer"]).retry_backoff is True
+    assert registry.metadata_from_factory(Plain, ["layer"]).experimental is False
+
+    class Experimental:
+        experimental = True
+    assert registry.metadata_from_factory(Experimental, ["layer"]).experimental is True
 
     class FixedRetry:
         retry_backoff = False
