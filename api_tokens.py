@@ -23,6 +23,7 @@ from datetime import datetime
 
 import persistence
 from persistence import _atomic_write
+import users
 import visibility
 
 #: The names a key can be created with, and the permission keys each one grants.
@@ -49,9 +50,11 @@ _lock = threading.Lock()
 _last_used_flush: dict = {}       # token id -> monotonic time of the last write to disk
 FLUSH_EVERY_S = 60
 
-# Failed attempts per client address: 10 in 5 minutes locks that address out.
+# Failed attempts per (client address, presented key): 10 in 5 minutes locks
+# that key out for that client; other keys and clients keep working.
 _failures: dict = {}
 MAX_FAILURES = 10
+MAX_ADDRESS_FAILURES = 50
 FAILURE_WINDOW_S = 300
 
 
@@ -170,18 +173,26 @@ def create(name: str, scope: str, printers=None, owner=None) -> tuple[str, dict]
     return key, _public(record)
 
 
+def owned_by(record: dict, by: str | None, manage_all: bool) -> bool:
+    """Whether `by` may manage this key: a manager sees all keys, everyone
+    else only keys whose recorded owner is themselves."""
+    return bool(manage_all or (by and record.get("owner") == by))
+
+
 def rotate(token_id: str, grace_s: int = ROTATION_GRACE_S, *,
-           owner: str | None = None) -> tuple[str, dict, dict] | None:
+           owner: str | None = None, by: str | None = None,
+           manage_all: bool) -> tuple[str, dict, dict] | None:
     """Replace one key. Returns (new key, new public record, old public record)
     or None when the key is not there. The old key keeps working until its
     `expires_at` (now + `grace_s`, 24 h by default), so a client can swap.
     A key that is already expiring is refused rather than given a fresh day.
     The replacement keeps the key's creator; `owner` fills it in only for an
-    old key that has none recorded."""
+    old key that has none recorded. Only a manager (`manage_all=True`) or the
+    key's owner (`by`) may rotate it; someone else's looks absent."""
     with _lock:
         tokens = _load_active()
         old = next((t for t in tokens if t.get("id") == token_id), None)
-        if old is None:
+        if old is None or not owned_by(old, by, manage_all):
             return None
         if old.get("expires_at") is not None:
             raise ValueError("This key is already being replaced.")
@@ -254,7 +265,8 @@ def _public(record: dict) -> dict:
 
 def list_tokens() -> list:
     with _lock:
-        return [_public(t) for t in _load_active()]
+        tokens = _load_active()
+    return [_public(t) for t in tokens if _owner_exists(t.get("owner"))]
 
 
 def get_token(token_id: str) -> dict | None:
@@ -266,12 +278,54 @@ def get_token(token_id: str) -> dict | None:
     return None
 
 
-def revoke(token_id: str) -> bool:
+def revoke_for_owner(owner: str) -> int:
+    """Delete every key created by this user (account deletion). Returns how many."""
     with _lock:
         tokens = _load_active()
-        kept = [t for t in tokens if t.get("id") != token_id]
+        kept = [t for t in tokens if t.get("owner") != owner]
         if len(kept) == len(tokens):
+            return 0
+        _save(kept)
+        return len(tokens) - len(kept)
+
+
+def _owner_exists(owner) -> bool:
+    if not owner:
+        return True
+    try:
+        return users.get_user(str(owner)) is not None
+    except users.UsersFileError:
+        return True                    # a broken users file must not delete keys
+
+
+def revoke_orphans() -> int:
+    """Remove keys whose recorded owner no longer exists (e.g. left from 2.5
+    before deletion revoked them), so recreating the name can't revive them."""
+    with _lock:
+        tokens = _load_active()
+    remove_ids = {t.get("id") for t in tokens
+                  if t.get("owner") and not _owner_exists(t.get("owner"))}
+    if not remove_ids:
+        return 0
+    with _lock:
+        current = _load_active()
+        kept = [t for t in current if t.get("id") not in remove_ids]
+        if len(kept) == len(current):
+            return 0
+        _save(kept)
+        return len(current) - len(kept)
+
+
+def revoke(token_id: str, *, by: str | None = None,
+           manage_all: bool) -> bool:
+    """Revoke one key. Only a manager (`manage_all=True`) or the key's owner
+    (`by`) may revoke it; someone else's looks absent."""
+    with _lock:
+        tokens = _load_active()
+        match = next((t for t in tokens if t.get("id") == token_id), None)
+        if match is None or not owned_by(match, by, manage_all):
             return False
+        kept = [t for t in tokens if t.get("id") != token_id]
         _save(kept)
         return True
 
@@ -289,6 +343,8 @@ def verify(key: str) -> dict | None:
             if hmac.compare_digest(t.get("hash", ""), digest):
                 found = t
     if found is None:
+        return None
+    if not _owner_exists(found.get("owner")):
         return None
     _touch(found["id"])
     return _public(found)
@@ -309,20 +365,53 @@ def _touch(token_id: str) -> None:
 
 # ── brute-force guard ───────────────────────────────────────────────────────
 
-def is_blocked(client: str) -> bool:
-    count, since = _failures.get(client, (0, 0.0))
+def _failure_key(client: str, key: str) -> tuple[str, str]:
+    presented = key if isinstance(key, str) else ""
+    fingerprint = _hash(presented)[:16] if presented else ""
+    return (client, fingerprint)
+
+
+def _address_key(client: str) -> tuple[str, None]:
+    return (client, None)
+
+
+def _count_failure(failure_key) -> None:
+    now = time.monotonic()
+    count, since = _failures.get(failure_key, (0, now))
+    if now - since > FAILURE_WINDOW_S:
+        count, since = 0, now
+    _failures[failure_key] = (count + 1, since)
+
+
+def is_blocked(client: str, key: str = "") -> bool:
+    failure_key = _failure_key(client, key)
+    count, since = _failures.get(failure_key, (0, 0.0))
     if time.monotonic() - since > FAILURE_WINDOW_S:
-        _failures.pop(client, None)
+        _failures.pop(failure_key, None)
         return False
     return count >= MAX_FAILURES
 
 
-def record_failure(client: str) -> None:
-    now = time.monotonic()
-    count, since = _failures.get(client, (0, now))
-    if now - since > FAILURE_WINDOW_S:
-        count, since = 0, now
-    _failures[client] = (count + 1, since)
+def is_address_blocked(client: str) -> bool:
+    """A second, higher limit across all presented keys from one address."""
+    count, since = _failures.get(_address_key(client), (0, 0.0))
+    if time.monotonic() - since > FAILURE_WINDOW_S:
+        _failures.pop(_address_key(client), None)
+        return False
+    return count >= MAX_ADDRESS_FAILURES
+
+
+def record_failure(client: str, key: str = "") -> None:
+    _count_failure(_failure_key(client, key))
+    _count_failure(_address_key(client))
+
+
+def cleanup_failures() -> None:
+    """Drop failure buckets whose window has long passed."""
+    cutoff = time.monotonic() - FAILURE_WINDOW_S * 2
+    for failure_key, (_, since) in list(_failures.items()):
+        if since < cutoff:
+            _failures.pop(failure_key, None)
 
 
 def reset_failures() -> None:

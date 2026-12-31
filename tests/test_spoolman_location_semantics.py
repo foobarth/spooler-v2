@@ -36,7 +36,7 @@ def test_density_uses_the_active_trays_linked_spool(monkeypatch):
     p = _printer(status={"canvas_info": {"active_tray_id": 1, "canvas_list": [{"canvas_id": 0}]}})
     monkeypatch.setattr(state, "printers", {"p": p})
     monkeypatch.setattr(state, "tray_map", {"p": {"1": 6}})
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         urlopen.return_value = _response(
             {"id": 6, "filament": {"density": 1.27, "material": "PETG", "vendor": {"name": "Elegoo"}}})
         assert spoolman.get_spool_density("p") == 1.27
@@ -49,7 +49,7 @@ def test_density_is_unknown_when_the_active_tray_has_no_link(monkeypatch):
     p = _printer(status={"canvas_info": {"active_tray_id": 1, "canvas_list": [{"canvas_id": 0}]}})
     monkeypatch.setattr(state, "printers", {"p": p})
     monkeypatch.setattr(state, "tray_map", {"p": {"0": 2}})
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         assert spoolman.get_spool_density("p") is None
         urlopen.assert_not_called()      # never guess from the shared location
     assert spoolman.last_spool_info("p")["status"] == "none"
@@ -59,7 +59,7 @@ def test_density_still_uses_the_location_on_a_single_spool_printer(monkeypatch):
     p = _printer()
     monkeypatch.setattr(state, "printers", {"p": p})
     monkeypatch.setattr(state, "tray_map", {})
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         urlopen.return_value = _response([{"id": 2, "filament": {"density": 1.24}}])
         assert spoolman.get_spool_density("p") == 1.24
     assert "/api/v1/spool?location=Elli" in urlopen.call_args.args[0].full_url
@@ -91,7 +91,7 @@ def test_spool_filament_info_carries_the_cached_density(monkeypatch):
 def test_lookup_spool_filament_info_fetches_only_when_the_cache_misses(monkeypatch):
     monkeypatch.setattr(spoolman, "_spool_snapshot", {})
     monkeypatch.setattr(spoolman, "_spool_index_cache", (0.0, {}))
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         urlopen.return_value = _response(
             {"id": 6, "filament": {"material": "PETG", "vendor": {"name": "Elegoo"},
                                    "density": 1.27}})
@@ -101,7 +101,7 @@ def test_lookup_spool_filament_info_fetches_only_when_the_cache_misses(monkeypat
 
     monkeypatch.setattr(spoolman, "_spool_snapshot",
                         {6: {"material": "PLA", "vendor": "ELEGOO", "density": 1.24}})
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         assert spoolman.lookup_spool_filament_info(6) == {
             "material": "PLA", "vendor": "ELEGOO", "density": 1.24}
         urlopen.assert_not_called()
@@ -148,7 +148,7 @@ def test_spool_probes_are_serialized_and_return_matching_info(monkeypatch):
 
 def test_release_clears_a_spool_that_is_still_at_the_printer(monkeypatch):
     monkeypatch.setattr(state, "printers", {"p": _printer()})
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         urlopen.side_effect = [_response({"id": 6, "location": "Elli"}), MagicMock()]
         spoolman.spoolman_release(6, "p")
     assert urlopen.call_count == 2
@@ -159,7 +159,7 @@ def test_release_clears_a_spool_that_is_still_at_the_printer(monkeypatch):
 
 def test_release_leaves_a_spool_that_moved_elsewhere(monkeypatch):
     monkeypatch.setattr(state, "printers", {"p": _printer()})
-    with patch("spoolman.urllib.request.urlopen") as urlopen:
+    with patch("spoolman.outbound.urlopen") as urlopen:
         urlopen.return_value = _response({"id": 6, "location": "Shelf"})
         spoolman.spoolman_release(6, "p")
     assert urlopen.call_count == 1      # read only, no PATCH
@@ -167,7 +167,7 @@ def test_release_leaves_a_spool_that_moved_elsewhere(monkeypatch):
 
 def test_release_swallows_network_errors(monkeypatch):
     monkeypatch.setattr(state, "printers", {"p": _printer()})
-    with patch("spoolman.urllib.request.urlopen", side_effect=TimeoutError("nope")):
+    with patch("spoolman.outbound.urlopen", side_effect=TimeoutError("nope")):
         spoolman.spoolman_release(6, "p")      # must not raise
 
 

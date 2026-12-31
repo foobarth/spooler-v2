@@ -1345,6 +1345,14 @@ def test_shared_channel_api_permissions_validation_and_secrets(
     assert status == 200
     channels = {c["key"]: c for c in data["channels"]}
     assert {"webpush", "mqtt", "ntfy", "telegram", "discord", "webhook"} <= set(channels)
+    # A user without settings.manage only sees each shared channel's name and type.
+    assert all(set(c) == {"key", "label"} for c in data["channels"])
+    assert channels["webpush"]["label"] == "Browser push"
+    assert channels["ntfy"]["label"] == "ntfy"
+
+    status, data = _call("GET", "/api/notification-settings", login["boss"])
+    assert status == 200
+    channels = {c["key"]: c for c in data["channels"]}
     assert channels["webpush"]["core"] is True
     assert channels["ntfy"]["plugin_id"] == "spooler.notify.ntfy"
     ntfy_fields = {f["key"]: f for f in channels["ntfy"]["fields"]}
@@ -1365,7 +1373,7 @@ def test_shared_channel_api_permissions_validation_and_secrets(
                          {"values": {"url": "ftp://bad.example"}})
     assert status == 400 and "http:// or https://" in data["error"]
     status, data = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
-                         {"values": {"topic": "t", "token": "s3cret-value"}})
+                         {"values": {"topic": "secret-topic-xyz", "token": "s3cret-value"}})
     assert status == 200 and data["ok"] is True
     assert "s3cret-value" not in json.dumps(data)
     assert data["channel"]["configured"] is True and data["channel"]["active"] is True
@@ -1376,7 +1384,15 @@ def test_shared_channel_api_permissions_validation_and_secrets(
     ntfy = next(c for c in data["channels"] if c["key"] == "ntfy")
     fields = {f["key"]: f for f in ntfy["fields"]}
     assert fields["token"]["set"] is True and fields["token"]["value"] == ""
-    assert fields["topic"]["value"] == "t"
+    assert fields["topic"]["value"] == "secret-topic-xyz"
+
+    status, data = _call("GET", "/api/notification-settings", login["kid"])
+    assert status == 200
+    kid_dump = json.dumps(data)
+    assert "s3cret-value" not in kid_dump
+    assert "secret-topic-xyz" not in kid_dump
+    assert '"topic"' not in kid_dump and '"url"' not in kid_dump
+    assert all(set(c) == {"key", "label"} for c in data["channels"])
 
     status, _ = _call("PATCH", "/api/notification-settings/channels/ntfy", login["boss"],
                       {"values": {"topic": "t", "token": ""}})
@@ -1391,6 +1407,16 @@ def test_shared_channel_api_permissions_validation_and_secrets(
     status, _ = _call("PATCH", "/api/notification-settings/channels/nope", login["boss"],
                       {"values": {}})
     assert status == 404
+
+
+def test_shared_channel_metadata_is_full_when_login_is_off(
+        bundled_channel_host, login, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", False)
+    status, data = _call("GET", "/api/notification-settings")
+    assert status == 200
+    channels = {c["key"]: c for c in data["channels"]}
+    assert channels["ntfy"]["plugin_id"] == "spooler.notify.ntfy"
+    assert "fields" in channels["ntfy"]
 
 
 def test_shared_test_route_maps_channels_and_states(bundled_channel_host, login,

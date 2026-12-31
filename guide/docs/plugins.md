@@ -307,6 +307,10 @@ What `spooler_plugin` exports:
   `CHUNK`, `CC1_UPLOAD_CHUNK`, `CC2_UPLOAD_CHUNK`, `post_multipart_file`,
   `post_multipart_chunked`, `put_file`, `put_file_chunked` and
   `get_file_from_cc2`.
+- **HTTP helpers** (`spooler_plugin.http`): `urlopen`, `build_opener`,
+  `SameOriginRedirectHandler` and `RedirectRefused`. They follow same-origin
+  redirects only and refuse a redirect to another origin, so credentials in
+  headers are never forwarded to another host.
 - **Channel notification contract** (`spooler_plugin.channel`):
   `ChannelNotification`, `ChannelError`, `notification_payload` and
   `WEBHOOK_SCHEMA_VERSION`.
@@ -374,8 +378,9 @@ is respected, and no other bundled plugin is turned on. A fresh install keeps
 bundled plugins disabled until Add printer (or Settings → Plugins) enables one.
 
 Settings → Plugins lists disabled and available catalog entries as well as
-running plugins. An admin with `plugins.install` can enable or disable a plugin
-there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
+running plugins. The Settings entry follows `plugins.install`; changing a
+plugin's settings still needs `settings.manage`. An admin with `plugins.install`
+can enable or disable a plugin there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
 over HTTP (login must be on, like install/remove) and returns the updated
 plugin view in the same shape as `GET /api/plugins`. Disabling asks for
 confirmation in Settings because the plugin's tasks, UI and driver stop, while
@@ -635,9 +640,12 @@ core.ui.clear("printer.card.status", printer_id)
   print's printer is hidden or the print is unknown. Changes are sent to
   connected browsers as `{"type": "ui_update", "contract": 1, "slots": [...]}`
   (a full filtered snapshot), never on ordinary status frames.
-- `GET /api/plugins` (permission `settings.manage`) returns
+- `GET /api/plugins` (permission `plugins.install`) returns
   `{"plugins": [settings_view, ...], "refused": [{directory, state, error}, ...]}`
   for the Settings → Plugins page (refused manifests have no settings view).
+  The settings form's `groups`/`fields`/`actions` are included only when the
+  caller also holds `settings.manage`; `GET/PATCH /api/plugins/<id>/settings`
+  still need `settings.manage`.
 - `ui_update` is sent only when the visible items change: an item set/clear,
   a plugin starting/stopping/suspending/resuming, a printer change that
   changes visibility or a `when` predicate, or a printer being added/removed.
@@ -814,7 +822,11 @@ def setup(core):
   `POST /api/integrations/<channel>/test`, `GET/PATCH /api/my-channels`,
   `POST /api/my-channels/<channel>/test`) remain as compatibility shims over
   the single destination for that transport/owner and return `409` when more
-  than one exists. They are removed after the 3.0 compatibility minor.
+  than one exists. `GET /api/notification-settings` returns shared channel
+  details (fields and values) only to users with `settings.manage`; other
+  signed-in users get only each channel's `key` and `label` (type and name),
+  while the shared event settings stay readable as before. They are removed
+  after the 3.0 compatibility minor.
 
 The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 (notification send plus the read-only Telegram command bot),

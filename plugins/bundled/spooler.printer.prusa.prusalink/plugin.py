@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 from spooler_plugin import (
-    PrinterDriver, UploadError, canonical_canvas, decode_printinfo, first_num,
+    PrinterDriver, UploadError, canonical_canvas, decode_printinfo, first_num, urlopen,
     forward_timeout, print_state_from_status_code, progress_percent, put_file,
     speed_factor, state_from_status_code,
 )
@@ -93,7 +93,7 @@ class PrusaDriver(PrinterDriver):
         if data:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
+            with urlopen(req, timeout=5) as r:
                 raw = r.read()
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as e:

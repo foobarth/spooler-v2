@@ -27,6 +27,7 @@ import auth
 import api_tokens
 import camera_hub
 import config
+from httpd import outbound
 import control
 import diagnostics
 import features
@@ -183,13 +184,15 @@ async def _camera_gate(request: Request) -> tuple[dict | None, Response | None]:
             return None, _json(
                 {"error": "This key can't read cameras: make one with the scope 'read'"}, 403)
         return reader.key, None
+    if not await asyncio.to_thread(auth.has_permission, _AuthRequest(request), "view"):
+        return None, _json({"error": "forbidden", "need": "view"}, 403)
     return None, None
 
 
 # ── printers and control ────────────────────────────────────────────────────
 
 async def _handle_printers(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     visible = await _visible_printer_ids(request)
@@ -459,7 +462,7 @@ async def _handle_snapshot(request: Request, entry_id: str) -> Response:
 
 
 async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("camera")
@@ -508,7 +511,7 @@ def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response
             headers=headers,
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with outbound.urlopen(req, timeout=5) as resp:
             data = resp.read()
             status = resp.status
         if not data:
@@ -535,7 +538,7 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             headers=headers,
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with outbound.urlopen(req, timeout=10) as resp:
             data = resp.read()
             status = resp.status
             ct = resp.headers.get("Content-Type", "application/octet-stream")
@@ -599,7 +602,7 @@ async def _read_proxy_body(request: Request) -> tuple[bytes | None, Response | N
 
 
 async def _handle_spoolman_redirect(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     if proxy_spoolman_enabled():
@@ -608,7 +611,7 @@ async def _handle_spoolman_redirect(request: Request) -> Response:
 
 
 async def _handle_spoolman_ui(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     if not proxy_spoolman_enabled():
@@ -626,9 +629,9 @@ async def _handle_spoolman_ui(request: Request) -> Response:
 
 
 async def _spoolman_write_gate(request: Request, method: str) -> Response | None:
-    """Every signed-in user may read Spoolman; changing it is filament management."""
+    """Reading Spoolman needs view; changing it is filament management."""
     if method == "GET":
-        return None
+        return await _require(request, "view")
     return await _require(request, FILAMENT_MANAGE)
 
 
@@ -674,6 +677,9 @@ async def proxy_ui_fallback(request: Request, raw_path: str) -> Response | None:
     bare = raw_path.split("?", 1)[0]
     if bare.startswith("/api/") or not proxy_spoolman_enabled():
         return None
+    # transport already checked login before calling this fallback.
+    if not await asyncio.to_thread(auth.has_permission, _AuthRequest(request), "view"):
+        return _json({"error": "forbidden", "need": "view"}, 403)
     accept = request.headers.get("Accept", "")
     if ("text/html" in accept and raw_path not in ("/", "")
             and not Path(bare).suffix):

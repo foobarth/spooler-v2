@@ -339,6 +339,42 @@ async def test_ledger_list_native_gate_filter_and_model(client, printers):
     assert body["summary"]["unsent"] == 1
 
 
+async def test_history_stats_and_catalogue_reads_need_view(client, printers):
+    empty = _role_user("noview", [])
+    for path in ("/api/history", "/api/history.csv", "/api/history/export", "/api/stats",
+                 "/api/spoolman-ledger", "/api/lookup-ean?ean=1234567890123",
+                 "/api/filament-meta"):
+        r = await client.get(path, headers={"Cookie": empty})
+        assert r.status_code == 403, path
+        assert r.json() == {"error": "forbidden", "need": "view"}, path
+
+
+async def test_ledger_list_hides_hidden_printers_and_needs_view(client, printers):
+    now = time.time()
+    _history("h1", "mine.gcode", "p1")
+    _history("h2", "hidden.gcode", "p2")
+    ledger.add("h1", "p1", 12, 41.3, 13629, now=now)
+    ledger.add("h2", "p2", 7, 10.0, 3300, now=now)
+    ledger.mark_failed("h2:7", "down", retry=False, now=now)
+    worker = _role_user("worker", ["view"], printers=["p1"])
+    empty = _role_user("noview", [])
+
+    r = await client.get("/api/spoolman-ledger", headers={"Cookie": worker})
+    assert r.status_code == 200
+    body = r.json()
+    assert [e["id"] for e in body["items"]] == ["h1:12"]
+    assert body["items"][0]["filename"] == "mine.gcode"
+    assert body["summary"] == {"unsent": 1, "attention": 0}
+
+    r = await client.get("/api/spoolman-ledger", headers={"Cookie": empty})
+    assert r.status_code == 403 and r.json() == {"error": "forbidden", "need": "view"}
+
+    manager = _role_user("manager", ["view", "filament.manage"], printers=["p1"])
+    r = await client.delete("/api/spoolman-ledger/h2:7", headers={"Cookie": manager})
+    assert r.status_code == 404
+    assert ledger.get("h2:7")["status"] == "failed"
+
+
 async def test_ledger_actions_native_permissions_features_and_broadcast(
         client, printers, monkeypatch, running_loop):
     assert (await client.post("/api/spoolman-ledger/x/retry")).status_code == 401
@@ -454,7 +490,7 @@ async def test_import_filaments_native_permissions_gates_and_flow(
             return _FakeResponse({"id": 1})
         raise AssertionError(url)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(http_ui_reports.outbound, "urlopen", fake_urlopen)
     r = await client.post("/api/import-filaments", headers={"Cookie": manager},
                           json={"brand": "Elegoo"})
     assert r.status_code == 200
@@ -489,7 +525,7 @@ async def test_import_filaments_native_permissions_gates_and_flow(
         raise AssertionError(url)
 
     monkeypatch.setattr(spoolman, "get_spoolman_db", fake_db_new)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen_new)
+    monkeypatch.setattr(http_ui_reports.outbound, "urlopen", fake_urlopen_new)
     r = await client.post("/api/import-filaments", headers={"Cookie": manager},
                           json={"brand": "NewBrand"})
     assert r.status_code == 200 and r.json() == {
@@ -503,7 +539,7 @@ async def test_import_filaments_native_permissions_gates_and_flow(
     def vendor_down(req, timeout=5):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(urllib.request, "urlopen", vendor_down)
+    monkeypatch.setattr(http_ui_reports.outbound, "urlopen", vendor_down)
     r = await client.post("/api/import-filaments", headers={"Cookie": manager},
                           json={"brand": "NewBrand"})
     assert r.status_code == 500 and r.json() == {"error": "Vendor error: boom"}

@@ -69,6 +69,12 @@ def clear_plugin_secrets() -> None:
         _plugin_secrets.clear()
 
 
+def plugin_secrets() -> list[str]:
+    """The registered plugin secret values, longest first (forensics shares them)."""
+    with _plugin_secrets_lock:
+        return sorted(_plugin_secrets, key=len, reverse=True)
+
+
 class _Tee:
     """Wraps a text stream, keeping a copy of every complete line."""
 
@@ -146,8 +152,8 @@ def record(subsystem: str, code: str, message: str = "",
     stable subsystem/code pair is what the report groups by; the message is for
     the operator.
     """
-    text = " ".join((message or "").split())[:RECORD_MESSAGE_LIMIT]
-    message = redact(text)
+    text = " ".join((message or "").split())
+    message = redact(text)[:RECORD_MESSAGE_LIMIT]
     printer_id = printer_id or None
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
     with _records_lock:
@@ -317,7 +323,7 @@ def build_report(printer_id: str | None = None,
         printers = [{"label": labels[p.id], **printer_summary(p)} for p in selected]
     raw_status = {}
     for i, p in enumerate(selected, 1):
-        raw_status[f"printer_{i}"] = redact(json.dumps(p.status, default=str)[:3000], secrets)
+        raw_status[f"printer_{i}"] = redact(json.dumps(p.status, default=str), secrets)[:3000]
     fs = store.filesystem_type(persistence.DATA_DIR)
     if fs:
         fs_line = f"Data store filesystem: {fs}"

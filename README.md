@@ -65,7 +65,7 @@ Open **`http://<server-ip>:8080`** in your browser. On first visit you will be p
 ### Printers
 
 - **Live status** – idle, preparing, printing, paused, complete, cancelled, error – with what the printer is doing while it prepares (heating, homing, leveling, loading filament …) and the cause and error code when a print pauses or fails
-- **Camera feed** – MJPEG stream from each printer, proxied through Spooler behind the login
+- **Camera feed** – MJPEG stream from each printer, proxied through Spooler behind the login (only the printer's own address or admin-entered `CAMERA_ALLOWED_HOSTS`; HTTPS stays HTTPS)
 - **Progress** – layer, percentage, elapsed and remaining time, and the pauses the slicer put in the file marked on the progress bar with when each comes up
 - **Temperatures** – nozzle, bed and chamber with their targets
 - **Controls** – pause, resume, stop, print speed (CC1 and CC2) and the light, with an optional [automatic light](#automatic-light)
@@ -255,7 +255,7 @@ Settings → **Backup** lets you download a zip of what Spooler keeps, and resto
 - **Keep `DATA_DIR` on local disk.** SQLite's write-ahead log is unsafe on an NFS/SMB share; Spooler logs a warning at startup and names the filesystem in the diagnostics report when it detects one.
 
 - **Include files** adds the large content too: the queue's g-code files and previews, the files sent with print requests, and the pictures of finished prints. Off by default; automatic backups leave them out.
-- Printer access codes (CC2 MQTT password, Moonraker/PrusaLink API key) are left out of the download by default — check **Include secrets** if you want them included.
+- Printer access codes (CC2 MQTT password, Moonraker/PrusaLink API key) and webhook/power-button URLs, bodies and credentials are left out of the download by default — check **Include secrets** if you want them included.
 - **Include plugin secrets** is on by default: the backup then carries `instance.key` beside the encrypted plugin secrets, so a restore on another machine still decrypts them. Unchecked, the key stays out; after restoring, every plugin secret must be entered again. Treat a backup with the key like the secrets themselves.
 - Restoring overwrites current data with the backup's contents. A safety copy of whatever was there before is taken automatically first, in case you need to undo it.
 - Spooler **restarts immediately** after a successful restore to apply it everywhere — your browser will reconnect on its own after a few seconds.
@@ -338,7 +338,7 @@ Then choose your events; started, paused, error, filament runout and complete ca
 
 **Telegram commands.** Enable the Telegram transport under Settings → Plugins, switch on *Telegram commands* in its settings there, and pick its shared Telegram destination in the Transports list (off by default). Ask the same bot about the printers from that chat: `/status` gives every printer's state, file, progress, layer, time left and temperatures, with a camera picture; `/status CC1` gives one printer (the name or its beginning); `/picture CC1` sends a fresh camera picture (if the light is off, it is switched on for the picture and off again afterwards); `/help` lists the commands, which also show up in Telegram's command menu. Spooler fetches the messages from Telegram itself (no port has to be opened), answers only that chat (and topic, if one is set), and skips commands sent while it was off. The commands only read: nothing can control a printer from Telegram. Only one program can read a bot's messages, so don't use a bot that something else already reads from.
 
-**Per user.** With several users, each person picks their own events under Settings → Notifications. Browser push goes only to that person's own devices, and only about printers they can see. People allowed to set up their own channels add their own destinations under **My destinations**, stored encrypted in Spooler's notification destinations file and never shown again in the UI; deleting a user deletes their destinations and secrets. Shared destinations and their events are separate and stay with the admin.
+**Per user.** With several users, each person picks their own events under Settings → Notifications. Browser push goes only to that person's own devices, and only about printers they can see. Browser push endpoints must be public HTTPS addresses (UnifiedPush servers included); set `PUSH_ALLOWED_HOSTS` to comma-separated hosts (a leading dot allows subdomains) to allow a private or self-hosted push server. People allowed to set up their own channels add their own destinations under **My destinations**, stored encrypted in Spooler's notification destinations file and never shown again in the UI; deleting a user deletes their destinations and secrets. Shared destinations and their events are separate and stay with the admin.
 
 ## Automatic light
 
@@ -427,7 +427,7 @@ See [CC2_INTEGRATION.md](CC2_INTEGRATION.md) for full CC2 protocol notes.
 | 3000 | UDP – printer discovery broadcast (CC1) |
 | 1883 | MQTT – CC2 printer broker (on the printer, not the server) |
 
-The web UI and its WebSocket share ports 8080 and 8443: the browser connects to `/ws` on the page's own origin, so a reverse proxy or tunnel only needs to pass WebSocket upgrades through on the same port. Keep the `Host` header (or list the public origin in `WS_ALLOWED_ORIGINS`). The old standalone WebSocket ports 8765 and 8766 answer until 3.1 for older clients.
+The web UI and its WebSocket share ports 8080 and 8443: the browser connects to `/ws` on the page's own origin, so a reverse proxy or tunnel only needs to pass WebSocket upgrades through on the same port. Keep the `Host` header (or list the public origin in `WS_ALLOWED_ORIGINS`). The same host check applies to browser HTTP requests (login, settings and UI API); token API routes (`/api/external/v1`, OctoPrint, Moonraker) and public token URLs are exempt so cross-origin programs keep working, and clients that send no `Origin` are unaffected. Behind a reverse proxy, set `TRUSTED_PROXIES` to its address(es) (comma-separated IPs/CIDRs) so login and API-key rate limits use the real client address from `X-Forwarded-For`; only requests from those addresses are trusted. The old standalone WebSocket ports 8765 and 8766 answer until 3.1 for older clients.
 
 ## Development
 
@@ -441,7 +441,7 @@ pytest
 
 The pages live in [`web/`](web/README.md): `cd web && npm ci`, then `npm run check` (types), `npm test` (Vitest) and `npm run build`. `ruff check .` lints the Python with the rules in [`ruff.toml`](ruff.toml). Tests run offline against fixtures — no real printer or Spoolman instance needed. CI runs the same lint and suite on every pull request and on pushes to `dev`/`main`; the Docker image is only built and published once tests pass.
 
-`GET /api/health` reports version, uptime, and per-printer connection status (name/type/connected, no IPs or access codes). No login required — it's what the Docker `HEALTHCHECK` and any external uptime monitoring hit.
+`GET /api/health` reports only `status` and `version` (no login required) — it's what the Docker `HEALTHCHECK` and any external uptime monitoring hit. It no longer lists printers: for printer status, use `/api/printers` while signed in, or `/api/external/v1/printers` with an API key (the external API contract is in [`guide/docs/api.md`](guide/docs/api.md)).
 
 ## Tested firmware
 

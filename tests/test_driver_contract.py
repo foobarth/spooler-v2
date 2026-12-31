@@ -179,7 +179,7 @@ async def test_connect_update_canonical_snapshot_and_broadcast(broadcasts):
             "speed_factor": 130,
             "attrs": {"FirmwareVersion": "1.2.3"},
             "firmware_version": "1.2.3",
-            "camera_url": "http://cam",
+            "camera_url": "http://192.0.2.10/cam",
             "camera_connected": True,
             "levelling": False,
             "raw_status": None,
@@ -211,7 +211,7 @@ async def test_connect_update_canonical_snapshot_and_broadcast(broadcasts):
         assert (d["fan_part"], d["fan_aux"], d["fan_chamber"]) == (80, None, None)
         assert d["speed_factor"] == 130
         assert d["firmware_version"] == "1.2.3"
-        assert d["camera_url"] == "http://cam" and d["camera_connected"] is True
+        assert d["camera_url"] == "http://192.0.2.10/cam" and d["camera_connected"] is True
         updates = [m for m in broadcasts if m.get("type") == "printer_update"]
         assert updates and updates[-1]["printer"]["state"] == "printing"
     finally:

@@ -170,6 +170,7 @@ async def _require(request: Request, perm: str) -> Response | None:
     return _json({"error": "forbidden", "need": perm}, 403)
 
 
+
 def _feature_gate(key: str) -> Response | None:
     if features.is_enabled(key):
         return None
@@ -348,10 +349,10 @@ def _onboarding_update_sync(body: Any) -> tuple[int, Any]:
 
 # ── notifications, push subscriptions and own channels ──────────────────────
 
-def _notification_settings_get_sync() -> dict:
+def _notification_settings_get_sync(can_manage: bool) -> dict:
     data = dict(push.load_notif_settings())
     data["plugin_notifications"] = plugin_host.host.notify_metadata(shared=True)
-    data["channels"] = channel_settings.describe_shared_channels()
+    data["channels"] = channel_settings.describe_shared_channels(summary=not can_manage)
     data["fields"] = [f for f in config.describe_all()
                       if str(f.get("key", "")).startswith("notify.")]
     return data
@@ -695,10 +696,10 @@ def _push_test_sync(owner: str) -> tuple[int, Any]:
 
 
 def _push_subscribe_sync(body: dict, owner: str, device: str) -> tuple[int, Any]:
-    endpoint = body.get("endpoint", "")
-    if not endpoint:
-        return 400, {"error": "Missing endpoint"}
-    add_subscription(body, owner=owner, device=device)
+    try:
+        add_subscription(body, owner=owner, device=device)
+    except ValueError as e:
+        return 400, {"error": str(e)}
     return 200, {"ok": True}
 
 
@@ -741,6 +742,7 @@ def _users_delete_sync(username: str) -> tuple[int, Any]:
         auth.sign_out_other_sessions(username, "", reason="account_removed")
         push.remove_owner(username)
         user_channels.remove_user(username)
+        api_tokens.revoke_for_owner(username)
     except ValueError as e:
         return 400, {"error": str(e)}
     return 200, {"ok": True}
@@ -778,8 +780,12 @@ def _roles_delete_sync(name: str) -> tuple[int, Any]:
     return 200, {"ok": True}
 
 
-def _tokens_list_sync() -> dict:
-    return {"tokens": api_tokens.list_tokens(), "max": api_tokens.MAX_TOKENS}
+def _tokens_list_sync(view: _AuthRequest) -> dict:
+    manager = auth.has_permission(view, "apitokens.manage")
+    user = auth.current_user(view) or None
+    tokens = [t for t in api_tokens.list_tokens()
+              if api_tokens.owned_by(t, user, manager)]
+    return {"tokens": tokens, "max": api_tokens.MAX_TOKENS}
 
 
 def _token_create_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]:
@@ -813,8 +819,10 @@ def _token_create_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]
 
 
 def _token_rotate_sync(token_id: str, view: _AuthRequest) -> tuple[int, Any]:
+    manager = auth.has_permission(view, "apitokens.manage")
+    user = auth.current_user(view) or None
     record = api_tokens.get_token(token_id)
-    if record is None:
+    if record is None or not api_tokens.owned_by(record, user, manager):
         return 404, {"error": "No such key"}
     if not all(auth.has_permission(view, p) for p in api_tokens.scopes_of(record)):
         return 403, {"error": "You can't make a key that does more than you may do"}
@@ -826,7 +834,8 @@ def _token_rotate_sync(token_id: str, view: _AuthRequest) -> tuple[int, Any]:
             or any(str(p) not in allowed for p in old_printers)):
         return 403, {"error": "You can't make a key that does more than you may do"}
     try:
-        result = api_tokens.rotate(token_id, owner=auth.current_user(view) or None)
+        result = api_tokens.rotate(token_id, owner=user, by=user,
+                                   manage_all=manager)
     except ValueError as e:
         return 400, {"error": str(e)}
     if result is None:
@@ -835,8 +844,10 @@ def _token_rotate_sync(token_id: str, view: _AuthRequest) -> tuple[int, Any]:
     return 200, {"key": key, "token": new, "previous": old}
 
 
-def _token_revoke_sync(token_id: str) -> tuple[int, Any]:
-    ok = api_tokens.revoke(token_id)
+def _token_revoke_sync(token_id: str, view: _AuthRequest) -> tuple[int, Any]:
+    ok = api_tokens.revoke(
+        token_id, by=auth.current_user(view) or None,
+        manage_all=auth.has_permission(view, "apitokens.manage"))
     return (200, {"ok": True}) if ok else (404, {"error": "No such key"})
 
 
@@ -855,9 +866,14 @@ def _plugin_error(exc: Exception) -> Response:
         {"error": f"Plugin settings failed: {diagnostics.redact(str(exc))}"}, 500)
 
 
-def _plugin_list_sync() -> dict:
+def _plugin_list_sync(include_settings: bool) -> dict:
+    views = plugin_host.host.list_settings_views()
+    if not include_settings:
+        # Installers without settings.manage get the catalog and state needed
+        # to install, enable and remove plugins, not the settings form's data.
+        views = [{**view, "groups": [], "fields": [], "actions": []} for view in views]
     return {
-        "plugins": plugin_host.host.list_settings_views(),
+        "plugins": views,
         "refused": plugin_host.host.refused_plugins(),
         "upload_enabled": plugin_install.upload_enabled() and auth.AUTH_ENABLED,
     }
@@ -1012,13 +1028,13 @@ def _update_skip_sync(raw: bytes | None) -> tuple[int, Any]:
     return 200, {"ok": True}
 
 
-def _dataset_label_sync(raw: bytes | None) -> tuple[int, Any]:
+def _dataset_label_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]:
     try:
         body = json.loads(raw or b"{}")
         printer = state.printers.get(body.get("printer_id"))
     except Exception:
         return 400, {"error": "Bad request"}
-    if printer is None:
+    if printer is None or not _can_see_printer_sync(view, printer.id):
         return 404, {"error": "Unknown printer"}
     try:
         dataset.label_now(printer, body.get("label"))
@@ -1029,18 +1045,26 @@ def _dataset_label_sync(raw: bytes | None) -> tuple[int, Any]:
 
 # ── service logbook ─────────────────────────────────────────────────────────
 
-def _service_overview_sync() -> dict:
+def _service_overview_sync(view: _AuthRequest) -> dict:
+    user = auth.current_user(view) if auth.AUTH_ENABLED else ""
+    visible = None
+    if user:
+        candidates = (set(state.printers) | service_log.printer_ids()
+                      | persistence.history_printer_ids())
+        visible = users.visible_printer_ids(user, candidates)
     return service_log.overview({
         p.id: {"name": p.name, "type": p.printer_type}
         for p in state.printers.values()
-    })
+    }, visible=visible)
 
 
-def _service_post_sync(what: str, body: dict) -> tuple[int, Any]:
+def _service_post_sync(view: _AuthRequest, what: str, body: dict) -> tuple[int, Any]:
     try:
         # The service layer validates and raises ServiceError for missing
         # fields; an absent JSON value is the same as an empty one.
         printer_id = str(body.get("printer_id") or "")
+        if printer_id and not _can_see_printer_sync(view, printer_id):
+            return 404, {"error": "Printer not found"}
         if what == "hours":
             item: dict[str, Any] = {
                 "hours": service_log.set_print_hours(printer_id, body.get("hours"))}
@@ -1057,7 +1081,12 @@ def _service_post_sync(what: str, body: dict) -> tuple[int, Any]:
     return 200, {"ok": True, "item": item}
 
 
-def _service_delete_sync(what: str, item_id: str) -> tuple[int, Any]:
+def _service_delete_sync(view: _AuthRequest, what: str, item_id: str) -> tuple[int, Any]:
+    printer_id = service_log.item_printer_id(what, item_id)
+    if printer_id is None:
+        return 404, {"error": "Not found"}
+    if printer_id and not _can_see_printer_sync(view, printer_id):
+        return 404, {"error": "Not found"}
     ok = (service_log.delete_task(item_id) if what == "tasks"
           else service_log.delete_log(item_id) if what == "log" else False)
     return (200, {"ok": True}) if ok else (404, {"error": "Not found"})
@@ -1273,8 +1302,10 @@ async def notification_settings_get(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
+    can_manage = await asyncio.to_thread(
+        auth.has_permission, _AuthRequest(request), "settings.manage")
     try:
-        return _json(await asyncio.to_thread(_notification_settings_get_sync))
+        return _json(await asyncio.to_thread(_notification_settings_get_sync, can_manage))
     except destinations.DestinationConflict as e:
         return _json(_destination_error_payload(e), 409)
 
@@ -1842,10 +1873,10 @@ async def security_status(request: Request) -> Response:
 @router.get("/api/api-tokens", response_model=ApiTokensListResponse, tags=["tokens"],
             summary="List API keys", responses=ERROR_RESPONSES)
 async def api_tokens_list(request: Request) -> Response:
-    err = await _require(request, "apitokens.manage")
+    err = _check_auth(request)
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_tokens_list_sync))
+    return _json(await asyncio.to_thread(_tokens_list_sync, _AuthRequest(request)))
 
 
 @router.post("/api/api-tokens", response_model=ApiTokenCreateResponse, tags=["tokens"],
@@ -1868,10 +1899,11 @@ async def api_tokens_create(request: Request) -> Response:
                tags=["tokens"], summary="Revoke an API key",
                responses=ERROR_RESPONSES)
 async def api_tokens_revoke(request: Request, token_id: str) -> Response:
-    err = await _require(request, "apitokens.manage")
+    err = _check_auth(request)
     if err is not None:
         return err
-    status, data = await asyncio.to_thread(_token_revoke_sync, token_id)
+    status, data = await asyncio.to_thread(
+        _token_revoke_sync, token_id, _AuthRequest(request))
     return _json(data, status)
 
 
@@ -1879,7 +1911,7 @@ async def api_tokens_revoke(request: Request, token_id: str) -> Response:
              tags=["tokens"], summary="Rotate an API key with a 24-hour overlap",
              responses=ERROR_RESPONSES)
 async def api_tokens_rotate(request: Request, token_id: str) -> Response:
-    err = await _require(request, "apitokens.manage")
+    err = _check_auth(request)
     if err is not None:
         return err
     if not token_id or "/" in token_id:
@@ -1910,11 +1942,13 @@ async def ui_get(request: Request) -> Response:
 @router.get("/api/plugins", response_model=PluginListResponse, tags=["plugins"],
             summary="List installed plugins and refused folders", responses=ERROR_RESPONSES)
 async def plugins_list(request: Request) -> Response:
-    err = await _require(request, "settings.manage")
+    err = await _require(request, "plugins.install")
     if err is not None:
         return err
+    include_settings = await asyncio.to_thread(
+        auth.has_permission, _AuthRequest(request), "settings.manage")
     try:
-        data = await asyncio.to_thread(_plugin_list_sync)
+        data = await asyncio.to_thread(_plugin_list_sync, include_settings)
     except Exception as e:
         return _plugin_error(e)
     return _json(data)
@@ -2344,7 +2378,7 @@ async def update_status(request: Request) -> Response:
              openapi_extra=_request_body(UpdateSkipRequest),
              responses=ERROR_RESPONSES)
 async def update_skip(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "settings.manage")
     if err is not None:
         return err
     err = _feature_gate("update_check")
@@ -2362,7 +2396,7 @@ async def update_skip(request: Request) -> Response:
              openapi_extra=_request_body(DatasetLabelRequest, required=True),
              responses=ERROR_RESPONSES)
 async def dataset_label(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "maintenance")
     if err is not None:
         return err
     err = _feature_gate("dataset_collection")
@@ -2371,7 +2405,8 @@ async def dataset_label(request: Request) -> Response:
     raw, err = await _read_limited_body(request)
     if err is not None:
         return err
-    status, data = await asyncio.to_thread(_dataset_label_sync, raw)
+    status, data = await asyncio.to_thread(
+        _dataset_label_sync, _AuthRequest(request), raw)
     return _json(data, status)
 
 
@@ -2379,13 +2414,13 @@ async def dataset_label(request: Request) -> Response:
             summary="Service logbook, reminders and error history",
             responses=ERROR_RESPONSES)
 async def service_get(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("service_log")
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_service_overview_sync))
+    return _json(await asyncio.to_thread(_service_overview_sync, _AuthRequest(request)))
 
 
 async def _service_post_common(request: Request, what: str) -> Response:
@@ -2399,7 +2434,8 @@ async def _service_post_common(request: Request, what: str) -> Response:
     if err is not None:
         return err
     assert body is not None
-    status, data = await asyncio.to_thread(_service_post_sync, what, body)
+    status, data = await asyncio.to_thread(
+        _service_post_sync, _AuthRequest(request), what, body)
     return _json(data, status)
 
 
@@ -2443,7 +2479,8 @@ async def _service_delete_common(request: Request, what: str, item_id: str) -> R
     err = _feature_gate("service_log")
     if err is not None:
         return err
-    status, data = await asyncio.to_thread(_service_delete_sync, what, item_id)
+    status, data = await asyncio.to_thread(
+        _service_delete_sync, _AuthRequest(request), what, item_id)
     return _json(data, status)
 
 

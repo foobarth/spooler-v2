@@ -2,6 +2,8 @@
 # setup.sh – install dependencies and start Spooler
 
 set -e
+# Keep local data, credentials and downloaded files owner-only.
+umask 077
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
 VENV="$DIR/venv"

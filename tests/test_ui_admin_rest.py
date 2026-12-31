@@ -36,6 +36,9 @@ from plugins import host as plugin_host
 MAX = http_ui_admin.MAX_BODY
 
 
+from push_keys import PUSH_ENDPOINT, PUSH_KEYS
+
+
 class _Printer:
     def __init__(self, pid="p1", name=None):
         self.id = pid
@@ -119,9 +122,9 @@ async def test_me_profile_is_native_own_data_visibility_and_model(client, printe
     assert (await client.get("/api/me")).status_code == 401
     admin = _admin()
     worker = _role_user("worker", ["view"], printers=["p1"])
-    push.add_subscription({"endpoint": "https://push.example.org/a", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "a", "keys": PUSH_KEYS},
                           owner="worker", device="Worker phone")
-    push.add_subscription({"endpoint": "https://push.example.org/b", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "b", "keys": PUSH_KEYS},
                           owner="boss", device="Boss phone")
     persistence.append_history({
         "id": "a" * 32, "timestamp": "2026-12-09T10:00:00", "printer_id": "p1",
@@ -156,12 +159,12 @@ async def test_me_profile_is_native_own_data_visibility_and_model(client, printe
 async def test_me_devices_own_user_only_and_sign_out_others(client, monkeypatch):
     boss = _admin()
     worker = _role_user("worker", ["view"], printers=["p1"])
-    push.add_subscription({"endpoint": "https://push.example.org/w", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "w", "keys": PUSH_KEYS},
                           owner="worker", device="Worker phone")
-    push.add_subscription({"endpoint": "https://push.example.org/b", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "b", "keys": PUSH_KEYS},
                           owner="boss", device="Boss phone")
     import me as me_mod
-    dev_worker = me_mod.device_id("https://push.example.org/w")
+    dev_worker = me_mod.device_id(PUSH_ENDPOINT + "w")
 
     # Another user cannot remove the worker's device.
     r = await client.delete(f"/api/me/devices/{dev_worker}", headers=_headers(boss))
@@ -342,14 +345,28 @@ async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch,
 
 
 async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
+    monkeypatch.setattr(push.socket, "getaddrinfo",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("no DNS")))
     admin = _admin()
     kid = _role_user("kid", ["view"])
     assert (await client.post("/api/push-subscribe", json={"endpoint": "x"})).status_code == 401
     r = await client.post("/api/push-subscribe", headers=_headers(kid), json={})
     assert r.status_code == 400 and r.json() == {"error": "Missing endpoint"}
+    for bad in (
+        {"endpoint": "http://fcm.googleapis.com/fcm/send/kid", "keys": PUSH_KEYS},
+        {"endpoint": "https://127.0.0.1/push", "keys": PUSH_KEYS},
+        {"endpoint": "https://192.0.2.10/push", "keys": PUSH_KEYS},
+        {"endpoint": "https://push.invalid/kid", "keys": PUSH_KEYS},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/kid", "keys": {"p256dh": "a"}},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/kid"},
+        {"endpoint": "https://user@fcm.googleapis.com/fcm/send/kid", "keys": PUSH_KEYS},
+    ):
+        r = await client.post("/api/push-subscribe", headers=_headers(kid), json=bad)
+        assert r.status_code == 400, bad
+    assert push._push_subs == []
     r = await client.post("/api/push-subscribe",
                           headers={"Cookie": kid, "User-Agent": "Mozilla/5.0 Chrome/120"},
-                          json={"endpoint": "https://push.example.org/kid", "keys": {"p256dh": "a"}})
+                          json={"endpoint": PUSH_ENDPOINT + "kid", "keys": PUSH_KEYS})
     assert r.status_code == 200 and r.json() == {"ok": True}
     api_models.PushResponse.model_validate(r.json())
     assert push._push_subs[-1]["owner"] == "kid"
@@ -369,12 +386,12 @@ async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
     assert r.status_code == 503
 
     r = await client.post("/api/push-unsubscribe", headers=_headers(kid),
-                          json={"endpoint": "https://push.example.org/kid"})
+                          json={"endpoint": PUSH_ENDPOINT + "kid"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert push._push_subs == []
     features.set_enabled("notify_webpush", False)
     r = await client.post("/api/push-subscribe", headers=_headers(kid),
-                          json={"endpoint": "https://push.example.org/x"})
+                          json={"endpoint": PUSH_ENDPOINT + "x", "keys": PUSH_KEYS})
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "notify_webpush"}
 
@@ -456,7 +473,9 @@ async def test_api_tokens_routes_native_models_rotation_and_revoke(client, print
     admin = _admin()
     viewer = _role_user("viewer1", ["view"])
     assert (await client.get("/api/api-tokens")).status_code == 401
-    assert (await client.get("/api/api-tokens", headers=_headers(viewer))).status_code == 403
+    r = await client.get("/api/api-tokens", headers=_headers(viewer))
+    assert r.status_code == 200 and r.json() == {
+        "tokens": [], "max": api_tokens.MAX_TOKENS}
     r = await client.get("/api/api-tokens", headers=_headers(admin))
     assert r.status_code == 200
     listing = r.json()
@@ -501,6 +520,60 @@ async def test_api_tokens_routes_native_models_rotation_and_revoke(client, print
         "/api/api-tokens",
         headers={"Cookie": admin, "Content-Length": str(MAX + 1)}, content=b"{}")
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+async def test_api_keys_people_see_and_rotate_their_own_admins_see_all(client, printers):
+    admin = _admin()
+    viewer = _role_user("viewer1", ["view"])
+    other = _role_user("other1", ["view", "history.edit", "print.request"])
+    manager = _role_user("manager1", ["view", "apitokens.manage"])
+
+    # Creating keys stays behind apitokens.manage; people still see, rotate
+    # and revoke keys they own.
+    r = await client.post("/api/api-tokens", headers=_headers(viewer),
+                          json={"name": "mine", "scope": "read"})
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "apitokens.manage"}
+    _, mine = api_tokens.create("mine", "read", printers="*", owner="viewer1")
+    r = await client.post("/api/api-tokens", headers=_headers(admin),
+                          json={"name": "boss-key", "scope": "read"})
+    assert r.status_code == 200
+    boss_key = r.json()["token"]
+
+    # Someone else sees none of them and cannot rotate or revoke them.
+    r = await client.get("/api/api-tokens", headers=_headers(other))
+    assert r.status_code == 200 and r.json()["tokens"] == []
+    for method, path in (("post", f"/api/api-tokens/{mine['id']}/rotate"),
+                         ("delete", f"/api/api-tokens/{mine['id']}"),
+                         ("post", f"/api/api-tokens/{boss_key['id']}/rotate"),
+                         ("delete", f"/api/api-tokens/{boss_key['id']}")):
+        r = await client.request(method, path, headers=_headers(other))
+        assert r.status_code == 404 and r.json() == {"error": "No such key"}
+
+    r = await client.get("/api/api-tokens", headers=_headers(viewer))
+    assert [t["id"] for t in r.json()["tokens"]] == [mine["id"]]
+    r = await client.get("/api/api-tokens", headers=_headers(admin))
+    assert {t["id"] for t in r.json()["tokens"]} == {mine["id"], boss_key["id"]}
+    r = await client.get("/api/api-tokens", headers=_headers(manager))
+    assert {t["id"] for t in r.json()["tokens"]} == {mine["id"], boss_key["id"]}
+
+    # People rotate and revoke their own keys.
+    r = await client.post(f"/api/api-tokens/{mine['id']}/rotate", headers=_headers(viewer))
+    assert r.status_code == 200
+    rotated = r.json()["token"]
+    assert rotated["owner"] == "viewer1"
+    r = await client.delete(f"/api/api-tokens/{rotated['id']}", headers=_headers(viewer))
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+    # A key with no recorded owner (made before v3) is only for managers.
+    _, legacy = api_tokens.create("legacy", "read")
+    r = await client.get("/api/api-tokens", headers=_headers(viewer))
+    assert all(t["id"] != legacy["id"] for t in r.json()["tokens"])
+    r = await client.get("/api/api-tokens", headers=_headers(manager))
+    assert legacy["id"] in [t["id"] for t in r.json()["tokens"]]
+    r = await client.post(f"/api/api-tokens/{legacy['id']}/rotate",
+                          headers=_headers(viewer))
+    assert r.status_code == 404
 
 
 # ── plugins and plugin UI ───────────────────────────────────────────────────
@@ -589,10 +662,35 @@ def _multipart(data: bytes):
 async def test_plugins_list_ui_settings_actions_and_models(client, plugin_env, printers):
     viewer = _role_user("viewer1", ["view"])
     admin = _admin()
+    installer = _role_user("installer1", ["view", "plugins.install"])
+    setter = _role_user("setter1", ["view", "settings.manage"])
     assert (await client.get("/api/plugins")).status_code == 401
     r = await client.get("/api/plugins", headers=_headers(viewer))
     assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "plugins.install"}
+
+    # The Plugins page entry follows plugins.install. An installer without
+    # settings.manage gets the plugin list without the settings form's data;
+    # settings.manage alone reads and edits a plugin's settings directly.
+    r = await client.get("/api/plugins", headers=_headers(setter))
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "plugins.install"}
+    r = await client.get("/api/plugins", headers=_headers(installer))
+    assert r.status_code == 200
+    listed = r.json()["plugins"][0]
+    assert listed["id"] == "example" and listed["schema"] == 1
+    assert listed["fields"] == [] and listed["actions"] == [] and listed["groups"] == []
+    r = await client.patch("/api/plugins/example/settings", headers=_headers(installer),
+                           json={"values": {"url": "https://nope.example"}})
+    assert r.status_code == 403 and r.json() == {
         "error": "forbidden", "need": "settings.manage"}
+    r = await client.get("/api/plugins/example/settings", headers=_headers(setter))
+    assert r.status_code == 200 and [f["key"] for f in r.json()["fields"]] == ["url", "token"]
+    r = await client.patch("/api/plugins/example/settings", headers=_headers(setter),
+                           json={"values": {"url": "https://setter.example"}})
+    assert r.status_code == 200
+    r = await client.patch("/api/plugins/example/settings", headers=_headers(admin),
+                           json={"values": {"url": "https://example.com"}})
 
     r = await client.get("/api/plugins", headers=_headers(admin))
     assert r.status_code == 200
@@ -830,6 +928,11 @@ async def test_update_status_and_skip_native_feature_and_validation(client, monk
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "update_check"}
     features.set_enabled("update_check", True)
+    viewer = _role_user("viewer1", ["view"])
+    r = await client.post("/api/update-skip", headers=_headers(viewer),
+                          json={"version": "3.1.0"})
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "settings.manage"}
     skipped = []
     monkeypatch.setattr(http_ui_admin.update_check, "skip", skipped.append)
     r = await client.post("/api/update-skip", headers=_headers(admin),
@@ -849,6 +952,15 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "dataset_collection"}
     features.set_enabled("dataset_collection", True)
+    viewer = _role_user("viewer1", ["view"])
+    r = await client.post("/api/dataset/label", headers=_headers(viewer),
+                          json={"printer_id": "p1", "label": "ok"})
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "maintenance"}
+    maint = _role_user("maint1", ["view", "maintenance"], printers=["p1"])
+    r = await client.post("/api/dataset/label", headers=_headers(maint),
+                          json={"printer_id": "p2", "label": "ok"})
+    assert r.status_code == 404 and r.json() == {"error": "Unknown printer"}
     r = await client.post("/api/dataset/label", headers=_headers(admin), json=[])
     assert r.status_code == 400 and r.json() == {"error": "Bad request"}
     r = await client.post("/api/dataset/label", headers=_headers(admin),
@@ -861,6 +973,10 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
                           json={"printer_id": "p1", "label": "ok"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert labelled == [("p1", "ok")]
+    r = await client.post("/api/dataset/label", headers=_headers(maint),
+                          json={"printer_id": "p1", "label": "ok"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert labelled[-1] == ("p1", "ok")
     monkeypatch.setattr(http_ui_admin.dataset, "label_now",
                         lambda printer, label: (_ for _ in ()).throw(
                             dataset.DatasetError("Not printing")))
@@ -870,6 +986,74 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
 
 
 # ── service logbook ─────────────────────────────────────────────────────────
+
+async def test_service_overview_hides_hidden_printers_and_needs_view(client, printers):
+    import service as service_log
+    admin = _admin()
+    worker = _role_user("worker", ["view"], printers=["p1"])
+    empty = _role_user("noview", [])
+    service_log.add_task("p1", "Lube p1", 10)
+    service_log.add_task("p2", "Lube p2", 10)
+    service_log.add_log("p2", "nozzle", "hidden note")
+    persistence.append_history({
+        "id": "e" * 32, "timestamp": "2026-01-01T10:00:00", "printer_id": "p2",
+        "printer_name": "Printer p2", "filename": "hidden.gcode", "end_state": "error",
+        "error_code": 704, "error_message": "Hidden error",
+    })
+    persistence.append_history({
+        "id": "f" * 32, "timestamp": "2026-01-02T10:00:00", "printer_id": "removed-printer",
+        "printer_name": "Removed", "filename": "old.gcode", "end_state": "error",
+        "error_code": 101, "error_message": "Error from removed printer",
+    })
+
+    r = await client.get("/api/service", headers=_headers(worker))
+    assert r.status_code == 200
+    book = r.json()
+    assert [p["id"] for p in book["printers"]] == ["p1"]
+    assert [t["name"] for t in book["tasks"]] == ["Lube p1"]
+    assert book["log"] == [] and book["errors"] == []
+    assert "p2" not in str(book)
+
+    r = await client.get("/api/service", headers=_headers(admin))
+    book = r.json()
+    assert {p["id"] for p in book["printers"]} == {"p1", "p2"}
+    assert {t["name"] for t in book["tasks"]} == {"Lube p1", "Lube p2"}
+    assert {e["error_message"] for e in book["errors"]} == {
+        "Hidden error", "Error from removed printer"}
+
+    r = await client.get("/api/service", headers=_headers(empty))
+    assert r.status_code == 403 and r.json() == {"error": "forbidden", "need": "view"}
+
+
+async def test_service_writes_respect_printer_visibility(client, printers):
+    import service as service_log
+    admin = _admin()
+    worker = _role_user("worker", ["view", "maintenance"], printers=["p1"])
+    p2_task = service_log.add_task("p2", "Hidden", 10)
+    p2_log = service_log.add_log("p2", "other", "hidden note")
+
+    for path, body in (
+        ("/api/service/tasks", {"printer_id": "p2", "name": "x", "interval": 10}),
+        ("/api/service/log", {"printer_id": "p2", "kind": "other", "note": "x"}),
+        ("/api/service/hours", {"printer_id": "p2", "hours": 99}),
+    ):
+        r = await client.post(path, headers=_headers(worker), json=body)
+        assert r.status_code == 404 and r.json() == {"error": "Printer not found"}, path
+    assert service_log.print_hours("p2") == 0
+    assert [t["name"] for t in service_log.overview({"p2": "CC1"})["tasks"]] == ["Hidden"]
+
+    for what, item_id in (("tasks", p2_task["id"]), ("log", p2_log["id"])):
+        r = await client.delete(f"/api/service/{what}/{item_id}", headers=_headers(worker))
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}
+    assert service_log.item_printer_id("tasks", p2_task["id"]) == "p2"
+    assert service_log.item_printer_id("log", p2_log["id"]) == "p2"
+
+    r = await client.post("/api/service/tasks", headers=_headers(worker),
+                          json={"printer_id": "p1", "name": "Mine", "interval": 10})
+    assert r.status_code == 200
+    r = await client.delete(f"/api/service/tasks/{p2_task['id']}", headers=_headers(admin))
+    assert r.status_code == 200
+
 
 async def test_service_routes_native_permission_models_and_errors(client, printers):
     admin = _admin()

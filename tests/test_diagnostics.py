@@ -25,6 +25,35 @@ def test_redact_patterns():
     assert "s3cret" not in out and "cookie: <redacted>" in out
 
 
+def test_record_redacts_before_truncating():
+    diagnostics.clear_plugin_secrets()
+    diagnostics.clear_records()
+    secret = "diagnostics-boundary-secret"
+    diagnostics.register_plugin_secret(secret)
+    try:
+        message = "a" * (diagnostics.RECORD_MESSAGE_LIMIT - 5) + secret
+        diagnostics.record("http", "500", message)
+        stored = diagnostics.recent_records()[-1]["message"]
+        assert secret not in stored and "diagnostics-b" not in stored
+    finally:
+        diagnostics.clear_plugin_secrets()
+        diagnostics.clear_records()
+
+
+def test_plugin_secret_is_redacted_in_raw_status_near_truncation(monkeypatch, cc2_plugin):
+    diagnostics.clear_plugin_secrets()
+    secret = "plugin-status-secret"
+    diagnostics.register_plugin_secret(secret)
+    try:
+        p = _printer(cc2_plugin)
+        p.status = {"note": "x" * 2985 + secret}
+        monkeypatch.setattr(state, "printers", {"pid": p})
+        report = diagnostics.build_report()
+        assert secret not in report and "plugin-st" not in report
+    finally:
+        diagnostics.clear_plugin_secrets()
+
+
 def test_report_has_no_known_secrets(monkeypatch, cc2_plugin):
     monkeypatch.setattr(state, "printers", {"pid": _printer(cc2_plugin)})
     diagnostics._buffer.clear()

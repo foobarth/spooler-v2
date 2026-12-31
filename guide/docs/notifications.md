@@ -18,7 +18,7 @@ Notifications go to named **destinations**. Each destination picks a transport a
 
 | Transport | How it is provided | What you need |
 |---|---|---|
-| **Browser push** | Built in | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). |
+| **Browser push** | Built in | Nothing. Notifications reach this device, also when the app is closed. On a phone, open Spooler over HTTPS (see [Getting started](getting-started.md#use-it-on-your-phone)). Push endpoints must be public HTTPS addresses (including UnifiedPush servers); set `PUSH_ALLOWED_HOSTS` to comma-separated hosts (a leading dot allows subdomains) to allow a private or self-hosted push server. |
 | **MQTT** | Built in | The [MQTT integration](integrations.md#mqtt-and-home-assistant). Every notification is published as JSON on `spooler/notification`, so automations on your broker can act on it. |
 | **ntfy** | Plugin `spooler.notify.ntfy` | A topic on ntfy.sh or your own ntfy server, and an access token if the topic needs one. |
 | **Telegram** | Plugin `spooler.notify.telegram` | Your own bot: its token and the chat ID. For a group with topics, also the topic number. |
@@ -29,6 +29,8 @@ Notifications go to named **destinations**. Each destination picks a transport a
 Tokens and webhook addresses are stored encrypted in Spooler's notification destinations file and never shown again in the interface. Each destination has **Send test**, **Save**, **Rename** and **Delete**.
 
 An address that redirects is refused with an error rather than followed; the error says whether it moved to another path, to https, to another port, or to a different host.
+
+Private and LAN addresses work by default, so ntfy and Home Assistant on your own network keep working. An admin can switch **Allow private and LAN addresses for personal destinations** off under **Settings → Notifications** (the admin section near the plugin list): ordinary users then need a public address, while shared destinations and admins' own destinations may still use private ones. Link-local and cloud metadata addresses are always refused, and existing destinations are checked again when sending (the address is resolved at check time, not pinned to the connection).
 
 **Sharing credentials.** Some transports have reusable credentials (for example the Telegram bot token or the ntfy server/access token). An admin can turn on **Share credentials with personal destinations** on one shared destination per transport. A person can then turn on **Use configured <transport>** on their own destination to borrow those credentials while keeping their own target fields (chat ID, topic, webhook address). Nothing is borrowed implicitly. Turning sharing off or deleting the sharing destination asks first when personal destinations still borrow it; those destinations show as not set up until they have their own credentials.
 

@@ -45,6 +45,8 @@
 	const origin = typeof location !== 'undefined' ? location.origin : '';
 	const apiOn = $derived(live.enabled('external_api'));
 	const apiRisky = $derived(live.features.external_api?.risky === true);
+	const canManageSettings = $derived(live.perms.includes('settings.manage') || !live.user);
+	const canCreate = $derived(live.perms.includes('apitokens.manage') || !live.user);
 
 	async function load() {
 		const r = await fetch('/api/api-tokens').catch(() => null);
@@ -128,7 +130,11 @@
 				</div>
 				<div class="text-muted-foreground text-xs">Lets another program read your print history, pictures and statistics, and change reference numbers. Address: <code class="text-foreground">{origin}/api/external/v1/</code> · see <a class="underline" href="https://spooler-v2.github.io/guide/api/" target="_blank" rel="noopener">the API guide</a></div>
 			</div>
-			<Switch checked={apiOn} aria-label="Allow API access" onCheckedChange={setApi} />
+			{#if canManageSettings}
+				<Switch checked={apiOn} aria-label="Allow API access" onCheckedChange={setApi} />
+			{:else}
+				<span class="text-muted-foreground text-xs">{apiOn ? 'On' : 'Off'}</span>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 
@@ -144,7 +150,7 @@
 				{:else if created.scope === 'upload'}
 					<p class="text-muted-foreground text-xs">In the slicer, add a physical printer: Host Type "Octo/Klipper" (OctoPrint), URL <code class="text-foreground">{origin}/octoprint</code>, and this key as the API key. Upload sends a file to the queue's Inbox; Upload and print puts it straight in the queue.</p>
 				{:else if created.scope === 'requests'}
-					<p class="text-muted-foreground text-xs">The request page: share this link. Opened once, the page remembers the key on that device. Anyone with it can ask for prints and follow their own; they land in the queue's Inbox.</p>
+					<p class="text-muted-foreground text-xs">The request page: share this link. Opened once, the page keeps the key for that browser tab (cleared when the tab closes). Anyone with it can ask for prints and follow their own; they land in the queue's Inbox.</p>
 					<div class="flex items-center gap-2"><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{askLink}</code><Button size="sm" variant="secondary" onclick={() => copy(askLink, 'Link')}><Copy />Copy link</Button></div>
 					<p class="text-muted-foreground text-xs">Or put the page on another web server: download it with this key and address filled in. A web shop uses the same API: POST /api/external/v1/requests with this key.</p>
 					<Button size="sm" variant="secondary" class="self-start" onclick={downloadAskPage}>Download the page</Button>
@@ -179,6 +185,7 @@
 		</div>
 	</Card.Root>
 
+	{#if canCreate}
 	<Card.Root>
 		<Card.Header><Card.Title class="text-base">Create a key</Card.Title></Card.Header>
 		<Card.Content>
@@ -198,4 +205,5 @@
 			</form>
 		</Card.Content>
 	</Card.Root>
+	{/if}
 </div>
