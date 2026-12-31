@@ -1729,7 +1729,7 @@ async def push_unsubscribe(request: Request) -> Response:
     if err is not None:
         return err
     assert body is not None
-    owner = auth.current_user(_AuthRequest(request)) if auth.AUTH_ENABLED else ""
+    owner = auth.current_user(_AuthRequest(request))
     await asyncio.to_thread(_push_unsubscribe_sync, body, owner)
     return _json({"ok": True})
 

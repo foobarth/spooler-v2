@@ -396,8 +396,6 @@ async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
         "error": "feature_disabled", "feature": "notify_webpush"}
 
 
-# ── users, roles and API keys ───────────────────────────────────────────────
-
 async def test_push_unsubscribe_only_removes_the_callers_own_subscription(client):
     admin = _admin()
     kid = _role_user("kid", ["view"])
@@ -438,6 +436,8 @@ async def test_push_subscriptions_are_capped_per_owner(client):
                           owner="boss")
     assert len(push._push_subs) == push.MAX_SUBSCRIPTIONS_PER_OWNER + 1
 
+
+# ── users, roles and API keys ───────────────────────────────────────────────
 
 async def test_users_and_roles_routes_native_models_and_errors(client):
     admin = _admin()

@@ -29,6 +29,7 @@ try:
 except ImportError:
     WEBPUSH_AVAILABLE = False
 
+import me
 from features import is_enabled
 from persistence import DATA_DIR, _atomic_write, tighten_private_files
 
@@ -217,11 +218,15 @@ def add_subscription(sub: dict, owner: str = "", device: str = "") -> None:
     """Store a browser's subscription as belonging to `owner` (the signed-in
     user; "" when login is off). Re-subscribing moves it to the new owner.
     `device` ("Chrome on Android" ...) and the time it was first added are kept
-    for the user's own device list. Each owner has a cap on stored devices."""
+    for the user's own device list. Each owner has a cap on stored devices, and
+    a device registered to another account is refused."""
     endpoint, keys = validate_subscription(sub)
     owner = owner or ""
     with _lock:
         old: dict = next((s for s in _push_subs if s.get("endpoint") == endpoint), {})
+        old_owner = old.get("owner", "")
+        if old and old_owner and old_owner != owner:
+            raise ValueError("This push device is registered to another account.")
         others = [s for s in _push_subs
                   if s.get("endpoint") != endpoint and s.get("owner", "") == owner]
         if len(others) >= MAX_SUBSCRIPTIONS_PER_OWNER:
@@ -234,36 +239,33 @@ def add_subscription(sub: dict, owner: str = "", device: str = "") -> None:
         _save_subs()
 
 
+def _drop_where(predicate) -> int:
+    """Remove matching subscriptions and save; returns how many were removed."""
+    with _lock:
+        before = len(_push_subs)
+        _push_subs[:] = [s for s in _push_subs if not predicate(s)]
+        removed = before - len(_push_subs)
+        if removed:
+            _save_subs()
+        return removed
+
+
 def remove_subscription(endpoint: str, owner: str | None = None) -> None:
     """Forget an endpoint. With `owner`, only that owner's subscription is removed."""
-    with _lock:
-        _push_subs[:] = [
-            s for s in _push_subs
-            if not (s.get("endpoint") == endpoint
-                    and (owner is None or s.get("owner", "") == owner))]
-        _save_subs()
+    _drop_where(lambda s: s.get("endpoint") == endpoint
+                and (owner is None or s.get("owner", "") == owner))
 
 
 def remove_device(owner: str, device_id: str) -> bool:
     """Forget one of `owner`'s devices by its stable id; True when one was removed."""
-    import me
-    with _lock:
-        before = len(_push_subs)
-        _push_subs[:] = [
-            s for s in _push_subs
-            if not (s.get("owner", "") == owner
-                    and me.device_id(s.get("endpoint", "")) == device_id)]
-        if len(_push_subs) == before:
-            return False
-        _save_subs()
-        return True
+    return _drop_where(
+        lambda s: s.get("owner", "") == owner
+        and me.device_id(s.get("endpoint", "")) == device_id) > 0
 
 
 def remove_owner(owner: str) -> None:
     """Forget a deleted user's devices and event choices."""
-    with _lock:
-        _push_subs[:] = [s for s in _push_subs if s.get("owner") != owner]
-        _save_subs()
+    _drop_where(lambda s: s.get("owner") == owner)
     prefs = load_notif_prefs()
     if prefs.pop(owner, None) is not None:
         _atomic_write(NOTIF_PREFS_FILE, json.dumps(prefs), mode=0o600)
@@ -272,11 +274,12 @@ def remove_owner(owner: str) -> None:
 def adopt_unowned(owner: str) -> None:
     """Subscriptions from before per-user notifications have no owner: give
     them to `owner` (the first admin) so they keep getting what they got."""
-    if owner and any(not s.get("owner") for s in _push_subs):
-        for s in _push_subs:
-            if not s.get("owner"):
-                s["owner"] = owner
-        _save_subs()
+    with _lock:
+        if owner and any(not s.get("owner") for s in _push_subs):
+            for s in _push_subs:
+                if not s.get("owner"):
+                    s["owner"] = owner
+            _save_subs()
 
 
 def _adopt_unowned_by_first_admin() -> None:
@@ -290,7 +293,8 @@ def _adopt_unowned_by_first_admin() -> None:
 
 
 def has_subscriptions(owner: str | None = None) -> bool:
-    return any(owner is None or s.get("owner", "") == owner for s in _push_subs)
+    with _lock:
+        return any(owner is None or s.get("owner", "") == owner for s in _push_subs)
 
 
 def load_notif_settings() -> dict:
@@ -347,12 +351,14 @@ def any_user_wants(key: str) -> bool:
 
 def has_matching_push(key: str | None, printer_id: str, shared: dict | None = None) -> bool:
     """Whether a subscribed device's owner wants `key` and may see `printer_id`."""
-    if not _push_subs:
+    with _lock:
+        subs = list(_push_subs)
+    if not subs:
         return False
     if shared is None:
         shared = load_notif_settings()
     return any(_may_receive(sub.get("owner", ""), key, printer_id, shared)
-               for sub in list(_push_subs))
+               for sub in subs)
 
 
 def send_push_all(title: str, body: str, key: str | None = None, printer_id: str = "",
@@ -370,8 +376,10 @@ def send_push_all(title: str, body: str, key: str | None = None, printer_id: str
             allowed[who] = _may_receive(who, key, printer_id, shared, audience)
         return allowed[who]
 
+    with _lock:
+        subs = list(_push_subs)
     dead = []
-    for sub in list(_push_subs):
+    for sub in subs:
         who = sub.get("owner", "")
         if owner is not None and who != owner:
             continue
@@ -405,12 +413,13 @@ def send_push_all(title: str, body: str, key: str | None = None, printer_id: str
         except Exception as e:
             log.warning(f"[Push] Send error: {e}")
     if dead:
-        for d in dead:
-            try:
-                _push_subs.remove(d)
-            except ValueError:
-                pass
-        _save_subs()
+        with _lock:
+            for d in dead:
+                try:
+                    _push_subs.remove(d)
+                except ValueError:
+                    pass
+            _save_subs()
 
 
 def _may_receive(who: str, key: str | None, printer_id: str, shared: dict, audience: str = "") -> bool:
