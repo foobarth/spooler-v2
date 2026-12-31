@@ -23,16 +23,15 @@ describe('leaving a page when the session ends', () => {
 		expect(replace).not.toHaveBeenCalled();
 	});
 
-	it('sends a 401 response body through the same session end, and ignores other statuses', () => {
+	it('only treats Spooler\'s own Unauthorized 401 as a session end', () => {
 		const spy = vi.spyOn(live, 'sessionEnded').mockImplementation(() => {});
 		try {
 			expect(live.sessionResponse(401, { error: 'Unauthorized', reason: 'password_changed' })).toBe(true);
 			expect(spy).toHaveBeenCalledWith('password_changed');
 			spy.mockClear();
-			expect(live.sessionResponse(401, null)).toBe(true);
-			expect(spy).toHaveBeenCalledWith('');
-			spy.mockClear();
-			expect(live.sessionResponse(200, { reason: 'password_changed' })).toBe(false);
+			expect(live.sessionResponse(401, null)).toBe(false);
+			expect(live.sessionResponse(401, { error: 'HTTP Error 401: Unauthorized' })).toBe(false);
+			expect(live.sessionResponse(401, { error: 'Invalid credentials' })).toBe(false);
 			expect(spy).not.toHaveBeenCalled();
 		} finally {
 			spy.mockRestore();

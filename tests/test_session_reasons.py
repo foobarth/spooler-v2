@@ -212,6 +212,50 @@ async def test_a_connected_websocket_closes_when_its_session_expires(monkeypatch
         auth._session_ends.clear()
 
 
+async def test_an_async_generator_websocket_survives_idle_session_checks(monkeypatch):
+    """The legacy old-port websocket is an async generator; cancelling its
+    __anext__ on each session check would close it. Keep one read pending."""
+    from httpd import ws_handler
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", True)
+    monkeypatch.setattr(ws_handler, "SESSION_CHECK_S", 0.01)
+    monkeypatch.setattr(state, "printers", {})
+    auth._sessions.clear()
+    auth._session_ends.clear()
+    token = auth._create_session("boss")
+
+    class GeneratorSocket:
+        def __init__(self):
+            self.request_headers = {"cookie": f"spooler_sid={token}"}
+            self.sent = []
+            self.closed = None
+
+        async def send(self, data):
+            self.sent.append(data)
+
+        async def close(self, code=1000, reason=""):
+            self.closed = (code, reason)
+
+        def __aiter__(self):
+            async def gen():
+                await asyncio.sleep(0.05)
+                yield json.dumps({"action": "list_printers"})
+                await asyncio.sleep(10)
+            return gen()
+
+    try:
+        ws = GeneratorSocket()
+        task = asyncio.create_task(ws_handler.browser_handler(ws))
+        await asyncio.sleep(0.08)
+        assert not task.done() and ws.closed is None
+        auth._sessions[token]["exp"] = time.time() - 1
+        await asyncio.wait_for(task, 1)
+        assert ws.closed == (1008, "Unauthorized: session_expired")
+    finally:
+        auth._sessions.clear()
+        auth._session_ends.clear()
+
+
 async def test_an_idle_websocket_closes_when_its_session_ends(monkeypatch):
     from httpd import ws_handler
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)

@@ -3,6 +3,7 @@ Browser WebSocket handler: connection management and action dispatch.
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import logging
@@ -165,20 +166,27 @@ async def browser_handler(websocket) -> None:
 
     try:
         iterator = websocket.__aiter__()
+        read_task: asyncio.Task | None = None
         while True:
+            if read_task is None:
+                read_task = asyncio.ensure_future(iterator.__anext__())
+            if AUTH_ENABLED and token:
+                done, _ = await asyncio.wait({read_task}, timeout=SESSION_CHECK_S)
+                if not done:
+                    if not _validate_session(token):
+                        log.info("[Browser][Auth] Closing WS — session is no longer valid")
+                        await websocket.close(1008, unauthorized_close_reason(token))
+                        read_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                            await read_task
+                        return
+                    continue
             try:
-                if AUTH_ENABLED and token:
-                    raw = await asyncio.wait_for(iterator.__anext__(), timeout=SESSION_CHECK_S)
-                else:
-                    raw = await iterator.__anext__()
+                raw = await read_task
             except StopAsyncIteration:
                 break
-            except TimeoutError:
-                if not _validate_session(token):
-                    log.info("[Browser][Auth] Closing WS — session is no longer valid")
-                    await websocket.close(1008, unauthorized_close_reason(token))
-                    return
-                continue
+            finally:
+                read_task = None
             if AUTH_ENABLED and token and not _validate_session(token):
                 log.info("[Browser][Auth] Closing WS — session is no longer valid")
                 await websocket.close(1008, unauthorized_close_reason(token))

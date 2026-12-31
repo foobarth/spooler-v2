@@ -92,13 +92,14 @@ class Live {
 		window.location.replace(loginUrl(window.location.pathname + window.location.search, reason));
 	}
 
-	// A 401 response from an API call (fetch or XHR): leave the page with the
-	// reason the server gave. Returns true when it was a session end.
+	// A 401 response from an API call (fetch or XHR): leave the page only when it
+	// is Spooler's own session 401 (`error: "Unauthorized"`), never a proxied
+	// provider's 401 such as Spoolman's. Returns true when it was a session end.
 	sessionResponse(status: number, body?: unknown): boolean {
 		if (status !== 401) return false;
-		const reason = body && typeof body === 'object' && typeof (body as { reason?: unknown }).reason === 'string'
-			? (body as { reason: string }).reason
-			: '';
+		const data = body && typeof body === 'object' ? body as { error?: unknown; reason?: unknown } : null;
+		if (!data || data.error !== 'Unauthorized') return false;
+		const reason = typeof data.reason === 'string' ? data.reason : '';
 		this.sessionEnded(reason);
 		return true;
 	}
