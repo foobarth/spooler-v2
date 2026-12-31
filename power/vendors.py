@@ -13,6 +13,8 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+
+import outbound
 from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
@@ -59,10 +61,10 @@ def _opener(creds: Credentials):
     Only built for the vendor that uses these credentials: urllib would
     otherwise offer them to whatever answered, including Home Assistant."""
     if not creds.username or creds.password is None:
-        return urllib.request.build_opener()
+        return outbound.build_opener()
     manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     manager.add_password(None, "", creds.username, creds.password)
-    return urllib.request.build_opener(
+    return outbound.build_opener(
         urllib.request.HTTPBasicAuthHandler(manager),
         urllib.request.HTTPDigestAuthHandler(manager),
     )
@@ -80,7 +82,7 @@ def _request(base: str, path: str, creds: Credentials, *,
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        opener = _opener(creds) if auth else urllib.request.build_opener()
+        opener = _opener(creds) if auth else outbound.build_opener()
         with opener.open(req, timeout=TIMEOUT) as resp:
             raw = resp.read(MAX_RESPONSE_BYTES)
             status = resp.status

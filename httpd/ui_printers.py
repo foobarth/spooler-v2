@@ -27,6 +27,7 @@ import auth
 import api_tokens
 import camera_hub
 import config
+import outbound
 import control
 import diagnostics
 import features
@@ -539,7 +540,7 @@ def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response
             headers=headers,
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with outbound.urlopen(req, timeout=5) as resp:
             data = resp.read()
             status = resp.status
         if not data:
@@ -568,7 +569,7 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             headers=headers,
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with outbound.urlopen(req, timeout=10) as resp:
             data = resp.read()
             status = resp.status
             ct = resp.headers.get("Content-Type", "application/octet-stream")

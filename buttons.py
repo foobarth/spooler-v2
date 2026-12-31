@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 
 import control
+import outbound
 from power import vendors
 from persistence import DATA_DIR, _atomic_write
 
@@ -511,7 +512,7 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
         req = urllib.request.Request(
             button["url"], data=body.encode() if body is not None else None,
             headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=FIRE_TIMEOUT) as resp:
+        with outbound.urlopen(req, timeout=FIRE_TIMEOUT) as resp:
             status = resp.status
             # Only a power button's answer is read: it may carry the switch
             # state. Everything else keeps the old behaviour (status only).
@@ -519,6 +520,8 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
     except urllib.error.HTTPError as e:
         return done({"ok": False, "status": e.code,
                      "error": f"The target answered HTTP {e.code}"})
+    except outbound.RedirectRefused as e:
+        return done({"ok": False, "error": str(e.reason)})
     except Exception as e:
         # Never echo the exception text: a malformed-URL error quotes the URL
         # (tokens included) into the log and the pressing client's result.

@@ -14,6 +14,7 @@ import re
 import time
 import urllib.request
 
+import outbound
 from features import is_enabled
 from persistence import DATA_DIR, _atomic_write, current_version, version_channel
 from project import LATEST_RELEASE_API, RELEASES_URL, moved_notice
@@ -70,7 +71,7 @@ def fetch_latest(timeout: float = 10.0) -> dict | None:
     """The latest published (non-draft, non-pre-release) release, or None."""
     req = urllib.request.Request(RELEASE_URL, headers={
         "User-Agent": f"Spooler/{current_version()}", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with outbound.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read(1_000_000))
     if not isinstance(data, dict) or data.get("draft") or data.get("prerelease"):
         return None
