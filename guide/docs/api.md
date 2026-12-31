@@ -409,4 +409,5 @@ Contract tests in the repository (`tests/test_external_api_contract.py`) fail if
   off by default, but if Spooler is reachable from the internet (for example through a tunnel), use HTTPS and prefer `read` keys.
 - Keys are stored hashed in `api_tokens.json` (not in git) and are part of backups, so a restored backup keeps working keys.
 - Cross-origin requests are allowed (`Access-Control-Allow-Origin: *`) so a web page can call the API. This is safe because the
-  API never uses cookies; it needs the key you send.
+  API never uses cookies; it needs the key you send. Token API routes are exempt from the browser Origin check used by the
+  signed-in UI, so browser programs keep working.
