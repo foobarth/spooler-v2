@@ -116,13 +116,17 @@ test.describe('plugin slots', () => {
 
 test('a user without the permission gets "no access" on admin pages and does not see them in Settings', async ({ page }) => {
 	await signIn(page, 'emma');
-	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server', '/settings/shared-destinations', '/settings/plugins']) {
+	for (const path of ['/settings/users', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server', '/settings/shared-destinations', '/settings/plugins']) {
 		await page.goto(path);
 		await expect(page.getByText("You don't have access to this page")).toBeVisible();
 	}
 	await page.goto('/settings');
 	await expect(page.getByText('Users and roles')).toHaveCount(0);
-	await expect(page.getByText('API access')).toHaveCount(0);
+	await expect(page.getByText('API access')).toHaveCount(1);
+	// People see their own API keys, but only API-key managers can create them.
+	await page.goto('/settings/api');
+	await expect(page.getByRole('heading', { name: 'API access', exact: true })).toBeVisible();
+	await expect(page.getByText('Create a key', { exact: true })).toHaveCount(0);
 });
 
 test('Settings is a split view on wide screens and a stacked list on phones', async ({ page }) => {
