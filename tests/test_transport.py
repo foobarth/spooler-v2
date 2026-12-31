@@ -94,6 +94,19 @@ async def test_setup_creates_the_first_admin_and_signs_in(client, monkeypatch):
         auth._sessions.clear()
 
 
+async def test_a_racing_setup_cannot_create_a_second_admin(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    # Simulate the stale pre-check a concurrent/slow setup request sees.
+    monkeypatch.setattr(users, "any_users", lambda: False)
+    r = await client.post("/api/setup", json={"username": "evil", "password": "secret12"})
+    assert r.status_code == 403
+    assert users.get_user("evil") is None
+    assert [u["username"] for u in users.list_users()] == ["boss"]
+
+
 @pytest.mark.parametrize("raw", [
     "{not json",
     "[]",
