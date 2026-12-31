@@ -13,6 +13,8 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
+from persistence import _atomic_write
+
 try:
     import bcrypt as _bcrypt  # noqa: F401 — availability probe; the import itself is the test
     BCRYPT_AVAILABLE = True
@@ -119,13 +121,8 @@ def _get_username() -> str:
 
 
 def _save_auth(username: str, pw_hash: str) -> None:
-    tmp = _AUTH_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"username": username, "pw_hash": pw_hash}))
-    os.replace(tmp, _AUTH_FILE)
-    try:
-        os.chmod(_AUTH_FILE, 0o600)  # contains the password hash
-    except OSError:
-        pass
+    _atomic_write(_AUTH_FILE, json.dumps({"username": username, "pw_hash": pw_hash}),
+                  mode=0o600)  # contains the password hash
 
 
 # ── Session helpers ────────────────────────────────────────────────────────────

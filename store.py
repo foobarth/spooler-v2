@@ -864,6 +864,12 @@ def check_restore_file(path: Path) -> None:
 def _connect(db_path: Path) -> sqlite3.Connection:
     """Open and migrate one database file on its own connection."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(db_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    except FileExistsError:
+        _lock_down(str(db_path))
+    else:
+        os.close(fd)
     conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
     try:
         # A real casefold for text search: SQLite's LIKE folds ASCII only, while

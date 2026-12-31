@@ -29,7 +29,7 @@ except ImportError:
     WEBPUSH_AVAILABLE = False
 
 from features import is_enabled
-from persistence import DATA_DIR, _atomic_write
+from persistence import DATA_DIR, _atomic_write, tighten_private_files
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +75,8 @@ _push_subs: list = []
 
 def init_vapid() -> None:
     global _vapid, _vapid_public_key, _push_subs
+    tighten_private_files((VAPID_FILE, PUSH_SUBS_FILE, NOTIF_SETTINGS_FILE,
+                           NOTIF_PREFS_FILE))
     if not WEBPUSH_AVAILABLE:
         log.warning("[Push] pywebpush not installed — push notifications disabled")
         return
@@ -112,7 +114,7 @@ def get_public_key() -> str:
 
 
 def _save_subs() -> None:
-    PUSH_SUBS_FILE.write_text(json.dumps(_push_subs))
+    _atomic_write(PUSH_SUBS_FILE, json.dumps(_push_subs), mode=0o600)
 
 
 def _allowed_push_host(host: str) -> bool:
@@ -232,7 +234,7 @@ def remove_owner(owner: str) -> None:
     _save_subs()
     prefs = load_notif_prefs()
     if prefs.pop(owner, None) is not None:
-        _atomic_write(NOTIF_PREFS_FILE, json.dumps(prefs))
+        _atomic_write(NOTIF_PREFS_FILE, json.dumps(prefs), mode=0o600)
 
 
 def adopt_unowned(owner: str) -> None:
@@ -267,7 +269,7 @@ def load_notif_settings() -> dict:
 
 
 def save_notif_settings(s: dict) -> None:
-    NOTIF_SETTINGS_FILE.write_text(json.dumps(s))
+    _atomic_write(NOTIF_SETTINGS_FILE, json.dumps(s), mode=0o600)
 
 
 def load_notif_prefs() -> dict:
@@ -291,7 +293,7 @@ def save_user_event_choices(owner: str, choices: dict | None) -> None:
         prefs.pop(owner, None)
     else:
         prefs[owner] = {str(k): bool(v) for k, v in choices.items()}
-    _atomic_write(NOTIF_PREFS_FILE, json.dumps(prefs))
+    _atomic_write(NOTIF_PREFS_FILE, json.dumps(prefs), mode=0o600)
 
 
 def user_wants(owner: str, key: str | None, shared: dict | None = None) -> bool:
