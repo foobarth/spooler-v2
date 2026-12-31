@@ -3,6 +3,9 @@ and unknown usernames still pay for a bcrypt check."""
 
 import time
 
+import bcrypt
+
+import api_tokens
 import auth
 import users
 from httpd import ws_handler
@@ -67,3 +70,18 @@ def test_unknown_username_still_runs_a_bcrypt_check(monkeypatch):
     assert users.authenticate("ghost", "password") is False
     assert len(calls) == 1
     assert calls[0][1] == users.DUMMY_PW_HASH.encode()
+
+
+def test_the_dummy_hash_is_a_real_bcrypt_hash():
+    assert users.DUMMY_PW_HASH.startswith("$2")
+    assert bcrypt.checkpw(b"anything", users.DUMMY_PW_HASH.encode()) is False
+
+
+def test_stale_last_used_throttle_entries_are_cleaned_up():
+    api_tokens.reset_failures()
+    api_tokens._last_used_flush["old"] = time.monotonic() - api_tokens.FLUSH_EVERY_S - 1
+    api_tokens._last_used_flush["fresh"] = time.monotonic()
+    api_tokens.cleanup_failures()
+    assert "old" not in api_tokens._last_used_flush
+    assert "fresh" in api_tokens._last_used_flush
+    api_tokens.reset_failures()

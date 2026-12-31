@@ -260,7 +260,6 @@ async def _login(request: Request) -> Response:
         return _response_json({"error": str(e)}, 503)
     if not ok:
         return _response_json({"error": "Invalid credentials"}, 401)
-    auth._reset_rate_limit(ip, username)
     auth._release_address_attempt(ip)
     token = auth._create_session(username)
     return _response_json({"ok": True}, headers={
@@ -345,7 +344,6 @@ async def _change_password(request: Request) -> Response:
         return _response_json({"error": "Current password is required"}, 400)
     if not await asyncio.to_thread(users.authenticate, username, current):
         return _response_json({"error": "Current password is incorrect"}, 400)
-    auth._reset_rate_limit(ip, username)
     auth._release_address_attempt(ip)
     try:
         await asyncio.to_thread(users.set_password, username, password)

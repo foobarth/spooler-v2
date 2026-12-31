@@ -336,17 +336,32 @@ def current_user(handler) -> str:
     return _session_user(token)
 
 
-def has_permission(handler, perm: str) -> bool:
-    """Authorisation check. Login off → everything allowed. Under login, a
-    session without a bound identity has no permissions, and otherwise the
+def user_has_permission(user: str, perm: str) -> bool:
+    """Authorisation for a resolved user. Login off → everything allowed.
+    Under login, an empty identity has no permissions, and otherwise the
     user's role must grant `perm`."""
     if not AUTH_ENABLED:
         return True
-    user = current_user(handler)
     if not user:
         return False
     import users
     return users.has_permission(user, perm)
+
+
+def user_can_see(user: str, printer_id: str) -> bool:
+    """Whether a resolved user may see a printer; login off allows all, and
+    under login an empty identity sees none."""
+    if not AUTH_ENABLED:
+        return True
+    if not user:
+        return False
+    import users
+    return users.can_see_printer(user, printer_id)
+
+
+def has_permission(handler, perm: str) -> bool:
+    """Authorisation check for an HTTP request (see user_has_permission)."""
+    return user_has_permission(current_user(handler), perm)
 
 
 def permissions_for_user(user: str) -> set[str]:

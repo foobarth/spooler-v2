@@ -407,11 +407,17 @@ def record_failure(client: str, key: str = "") -> None:
 
 
 def cleanup_failures() -> None:
-    """Drop failure buckets whose window has long passed."""
-    cutoff = time.monotonic() - FAILURE_WINDOW_S * 2
+    """Drop failure buckets whose window has long passed and stale last-used
+    throttle entries."""
+    now = time.monotonic()
+    cutoff = now - FAILURE_WINDOW_S * 2
     for failure_key, (_, since) in list(_failures.items()):
         if since < cutoff:
             _failures.pop(failure_key, None)
+    flush_cutoff = now - FLUSH_EVERY_S
+    for token_id, at in list(_last_used_flush.items()):
+        if at < flush_cutoff:
+            _last_used_flush.pop(token_id, None)
 
 
 def reset_failures() -> None:

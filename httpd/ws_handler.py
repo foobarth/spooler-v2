@@ -18,9 +18,10 @@ import quiet_hours
 import state
 import buttons
 import features
-from auth import AUTH_ENABLED, _parse_sid, _session_user, _validate_session, permissions_for_user, unauthorized_close_reason
+from auth import (AUTH_ENABLED, _parse_sid, _session_user, _validate_session,
+                  permissions_for_user, unauthorized_close_reason, user_can_see,
+                  user_has_permission)
 from httpd.common import origin_allowed
-import users
 
 
 def _ws_user(ws) -> str:
@@ -28,23 +29,11 @@ def _ws_user(ws) -> str:
 
 
 def _ws_can_see(ws, printer_id: str) -> bool:
-    user = _ws_user(ws)
-    if not AUTH_ENABLED:
-        return True
-    if not user:
-        return False
-    return users.can_see_printer(user, printer_id)
+    return user_can_see(_ws_user(ws), printer_id)
 
 
 def _ws_has(ws, perm: str) -> bool:
-    """Same rule as auth.has_permission: login off allows everything, a session
-    without a bound identity has no permissions."""
-    user = _ws_user(ws)
-    if not AUTH_ENABLED:
-        return True
-    if not user:
-        return False
-    return users.has_permission(user, perm)
+    return user_has_permission(_ws_user(ws), perm)
 
 
 def _ws_permissions(ws) -> set[str]:
@@ -140,7 +129,7 @@ async def browser_handler(websocket) -> None:
     user = _session_user(token) if AUTH_ENABLED else ""
     if AUTH_ENABLED and not user:
         log.info("[Browser][Auth] Rejected WS connection — session has no user")
-        await websocket.close(1008, "Unauthorized")
+        await websocket.close(1008, unauthorized_close_reason(token))
         return
     websocket._spooler_user = user
     state.browser_clients.add(websocket)

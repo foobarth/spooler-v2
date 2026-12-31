@@ -341,8 +341,8 @@ def authenticate(username: str, password: str) -> bool:
     if not user:
         try:
             _bcrypt.checkpw(password.encode(), DUMMY_PW_HASH.encode())
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("[Users] dummy password check failed: %s", e)
         return False
     try:
         return _bcrypt.checkpw(password.encode(), user["pw_hash"].encode())
