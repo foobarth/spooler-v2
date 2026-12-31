@@ -550,7 +550,7 @@ async def test_api_keys_people_see_and_rotate_their_own_admins_see_all(client, p
     r = await client.delete(f"/api/api-tokens/{rotated['id']}", headers=_headers(viewer))
     assert r.status_code == 200 and r.json() == {"ok": True}
 
-    # A key with no recorded owner (made before v3) is only for admins.
+    # A key with no recorded owner (made before v3) is only for managers.
     _, legacy = api_tokens.create("legacy", "read")
     r = await client.get("/api/api-tokens", headers=_headers(viewer))
     assert all(t["id"] != legacy["id"] for t in r.json()["tokens"])
@@ -654,16 +654,28 @@ async def test_plugins_list_ui_settings_actions_and_models(client, plugin_env, p
     assert r.status_code == 403 and r.json() == {
         "error": "forbidden", "need": "plugins.install"}
 
-    # The Plugins page entry follows plugins.install; settings.manage can also
-    # read the list (its settings form needs it).
-    for who in (installer, setter):
-        r = await client.get("/api/plugins", headers=_headers(who))
-        assert r.status_code == 200
-        assert [p["id"] for p in r.json()["plugins"]] == ["example"]
+    # The Plugins page entry follows plugins.install. An installer without
+    # settings.manage gets the plugin list without the settings form's data;
+    # settings.manage alone reads and edits a plugin's settings directly.
+    r = await client.get("/api/plugins", headers=_headers(setter))
+    assert r.status_code == 403 and r.json() == {
+        "error": "forbidden", "need": "plugins.install"}
+    r = await client.get("/api/plugins", headers=_headers(installer))
+    assert r.status_code == 200
+    listed = r.json()["plugins"][0]
+    assert listed["id"] == "example" and listed["schema"] == 1
+    assert listed["fields"] == [] and listed["actions"] == [] and listed["groups"] == []
     r = await client.patch("/api/plugins/example/settings", headers=_headers(installer),
                            json={"values": {"url": "https://nope.example"}})
     assert r.status_code == 403 and r.json() == {
         "error": "forbidden", "need": "settings.manage"}
+    r = await client.get("/api/plugins/example/settings", headers=_headers(setter))
+    assert r.status_code == 200 and [f["key"] for f in r.json()["fields"]] == ["url", "token"]
+    r = await client.patch("/api/plugins/example/settings", headers=_headers(setter),
+                           json={"values": {"url": "https://setter.example"}})
+    assert r.status_code == 200
+    r = await client.patch("/api/plugins/example/settings", headers=_headers(admin),
+                           json={"values": {"url": "https://example.com"}})
 
     r = await client.get("/api/plugins", headers=_headers(admin))
     assert r.status_code == 200

@@ -150,10 +150,8 @@
 			</p>
 		{/if}
 
-		{#if !canManageSettings}
-			{#if view.fields.length || view.actions.length}
-				<p class="text-muted-foreground text-sm">Settings for this plugin need the settings permission.</p>
-			{/if}
+		{#if !canManageSettings && view.schema !== null}
+			<p class="text-muted-foreground text-sm">Settings for this plugin need the settings permission.</p>
 		{/if}
 		{#each canManageSettings ? groups : [] as g (g.key)}
 			<section class="space-y-4">

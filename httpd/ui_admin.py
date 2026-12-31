@@ -170,18 +170,6 @@ async def _require(request: Request, perm: str) -> Response | None:
     return _json({"error": "forbidden", "need": perm}, 403)
 
 
-async def _require_any(request: Request, *perms: str) -> Response | None:
-    """Allow the caller when they hold any one of `perms`; otherwise report
-    the first as the missing permission."""
-    err = _check_auth(request)
-    if err is not None:
-        return err
-    view = _AuthRequest(request)
-    for perm in perms:
-        if await asyncio.to_thread(auth.has_permission, view, perm):
-            return None
-    return _json({"error": "forbidden", "need": perms[0]}, 403)
-
 
 def _feature_gate(key: str) -> Response | None:
     if features.is_enabled(key):
@@ -792,10 +780,10 @@ def _roles_delete_sync(name: str) -> tuple[int, Any]:
 
 
 def _tokens_list_sync(view: _AuthRequest) -> dict:
-    tokens = api_tokens.list_tokens()
-    if not auth.has_permission(view, "apitokens.manage"):
-        user = auth.current_user(view)
-        tokens = [t for t in tokens if user and t.get("owner") == user]
+    manager = auth.has_permission(view, "apitokens.manage")
+    user = auth.current_user(view) or None
+    tokens = [t for t in api_tokens.list_tokens()
+              if api_tokens.owned_by(t, user, manager)]
     return {"tokens": tokens, "max": api_tokens.MAX_TOKENS}
 
 
@@ -833,7 +821,7 @@ def _token_rotate_sync(token_id: str, view: _AuthRequest) -> tuple[int, Any]:
     manager = auth.has_permission(view, "apitokens.manage")
     user = auth.current_user(view) or None
     record = api_tokens.get_token(token_id)
-    if record is None or (not manager and (not user or record.get("owner") != user)):
+    if record is None or not api_tokens.owned_by(record, user, manager):
         return 404, {"error": "No such key"}
     if not all(auth.has_permission(view, p) for p in api_tokens.scopes_of(record)):
         return 403, {"error": "You can't make a key that does more than you may do"}
@@ -877,9 +865,14 @@ def _plugin_error(exc: Exception) -> Response:
         {"error": f"Plugin settings failed: {diagnostics.redact(str(exc))}"}, 500)
 
 
-def _plugin_list_sync() -> dict:
+def _plugin_list_sync(include_settings: bool) -> dict:
+    views = plugin_host.host.list_settings_views()
+    if not include_settings:
+        # Installers without settings.manage get the catalog and state needed
+        # to install, enable and remove plugins, not the settings form's data.
+        views = [{**view, "groups": [], "fields": [], "actions": []} for view in views]
     return {
-        "plugins": plugin_host.host.list_settings_views(),
+        "plugins": views,
         "refused": plugin_host.host.refused_plugins(),
         "upload_enabled": plugin_install.upload_enabled() and auth.AUTH_ENABLED,
     }
@@ -1933,11 +1926,13 @@ async def ui_get(request: Request) -> Response:
 @router.get("/api/plugins", response_model=PluginListResponse, tags=["plugins"],
             summary="List installed plugins and refused folders", responses=ERROR_RESPONSES)
 async def plugins_list(request: Request) -> Response:
-    err = await _require_any(request, "plugins.install", "settings.manage")
+    err = await _require(request, "plugins.install")
     if err is not None:
         return err
+    include_settings = await asyncio.to_thread(
+        auth.has_permission, _AuthRequest(request), "settings.manage")
     try:
-        data = await asyncio.to_thread(_plugin_list_sync)
+        data = await asyncio.to_thread(_plugin_list_sync, include_settings)
     except Exception as e:
         return _plugin_error(e)
     return _json(data)

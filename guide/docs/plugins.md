@@ -636,10 +636,12 @@ core.ui.clear("printer.card.status", printer_id)
   print's printer is hidden or the print is unknown. Changes are sent to
   connected browsers as `{"type": "ui_update", "contract": 1, "slots": [...]}`
   (a full filtered snapshot), never on ordinary status frames.
-- `GET /api/plugins` (permission `plugins.install`, or `settings.manage` to read
-  and edit settings) returns
+- `GET /api/plugins` (permission `plugins.install`) returns
   `{"plugins": [settings_view, ...], "refused": [{directory, state, error}, ...]}`
   for the Settings → Plugins page (refused manifests have no settings view).
+  The settings form's `groups`/`fields`/`actions` are included only when the
+  caller also holds `settings.manage`; `GET/PATCH /api/plugins/<id>/settings`
+  still need `settings.manage`.
 - `ui_update` is sent only when the visible items change: an item set/clear,
   a plugin starting/stopping/suspending/resuming, a printer change that
   changes visibility or a `when` predicate, or a printer being added/removed.

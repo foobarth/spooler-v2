@@ -138,7 +138,7 @@ def test_another_printers_camera_is_not_found(world):
 def test_a_revoked_key_is_refused_at_once(world):
     key, record = api_tokens.create("Home Assistant", "read", printers=["p1"])
     assert _call("GET", "/api/camera/p1", _basic(key))[0] == 200
-    api_tokens.revoke(record["id"])
+    api_tokens.revoke(record["id"], manage_all=True)
     status, headers, _ = _call("GET", "/api/camera/p1", _basic(key))
     assert status == 401 and headers["www-authenticate"] == 'Basic realm="Spooler"'
 
