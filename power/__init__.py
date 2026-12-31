@@ -209,9 +209,11 @@ async def _on_print_end(payload: dict) -> None:
     """Arm on a print that the printer ended by itself. A cancel Spooler sent
     is a deliberate user action, not a finished print to power down after."""
     printer_id = payload.get("printer_id") or ""
+    # A print that ended any way consumes its skip, including a cancel Spooler
+    # sent, so the next print does not inherit it.
+    skipped = _take_skips(printer_id)
     if payload.get("event") == "print_cancelled" and payload.get("data", {}).get("initiated_by") == "spooler":
         return
-    skipped = _take_skips(printer_id)
     if not features.is_enabled("webhook_buttons"):
         return
     for button in buttons.list_buttons():
@@ -404,12 +406,12 @@ async def _on_button_pressed(payload: dict) -> None:
 
 
 async def _on_buttons_changed(payload: dict) -> None:
-    """A save or delete can retarget or remove a button: nothing pending
-    survives that."""
+    """A save or delete can retarget or remove a button: nothing pending for
+    that button survives, while other printers' switch-offs stay armed."""
     button_id = payload.get("data", {}).get("button_id") or ""
     if button_id:
         _clear_skips_for_button(button_id)
-    for key in list(_machines):
+    for key in [k for k in _machines if not button_id or k[1] == button_id]:
         await _disarm(key, "the button was changed")
 
 

@@ -142,6 +142,28 @@ async def test_skip_after_this_print_prevents_arming_once():
     assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
 
 
+async def test_a_spooler_cancelled_print_consumes_its_skip():
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    await power._on_print_end({"printer_id": PID, "event": "print_cancelled",
+                                "data": {"initiated_by": "spooler"}})
+    assert not power.has_skip(PID, b["id"])
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+
+
+async def test_changing_another_button_leaves_this_printers_auto_off_pending():
+    b = _button()
+    other = buttons.add_button("Other", "http://127.0.0.1:1/hook", kind="power",
+                               vendor="home_assistant", base_url="http://127.0.0.1:1",
+                               target="switch.other", placement="p2", auto_off=True,
+                               auto_off_delay_min=5)
+    await _end()
+    assert (PID, b["id"]) in power.pending()
+    await power._on_buttons_changed({"data": {"button_id": other["id"]}})
+    assert (PID, b["id"]) in power.pending()
+
+
 async def test_a_corrupt_skip_file_is_logged_and_ignored(caplog):
     power.SKIPS_FILE.parent.mkdir(parents=True, exist_ok=True)
     power.SKIPS_FILE.write_text("{not json")

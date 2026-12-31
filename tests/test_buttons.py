@@ -470,10 +470,10 @@ class TestPowerActions:
         b = self._vendor(auto_off=True, auto_off_delay_min=8)
         buttons.set_power(b, _StatePrinter(pid="p1"), True, user="ralf")
         updated = buttons.set_auto_off(b["id"], False)
-        assert updated["auto_off"] is False and updated["auto_off_delay_min"] is None
+        assert updated["auto_off"] is False and updated["auto_off_delay_min"] == 8
         assert buttons.get_state(b["id"]) == "on"
         enabled = buttons.set_auto_off(b["id"], True)
-        assert enabled["auto_off"] is True and enabled["auto_off_delay_min"] == 5
+        assert enabled["auto_off"] is True and enabled["auto_off_delay_min"] == 8
 
 
 class TestWsConfig:

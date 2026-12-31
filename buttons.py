@@ -430,11 +430,8 @@ def set_auto_off(button_id: str, enabled: bool) -> dict | None:
                 raise ValueError("Auto power-off needs a power button on a built-in vendor "
                                  "(Home Assistant or Shelly).")
             b["auto_off"] = bool(enabled)
-            if enabled:
-                if not b.get("auto_off_delay_min"):
-                    b["auto_off_delay_min"] = AUTO_OFF_DEFAULT_MIN
-            else:
-                b["auto_off_delay_min"] = None
+            if not b.get("auto_off_delay_min"):
+                b["auto_off_delay_min"] = AUTO_OFF_DEFAULT_MIN
             existing[i] = b
             _save(existing)
             return b
