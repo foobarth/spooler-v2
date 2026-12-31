@@ -219,21 +219,12 @@ async def _object_body(request: Request) -> tuple[dict | None, Response | None]:
 
 
 def _visible_printer_ids_sync(view: _AuthRequest) -> set[str]:
-    if not auth.AUTH_ENABLED:
-        return set(state.printers)
-    user = auth.current_user(view)
-    if not user:
-        return set(state.printers)
-    return users.visible_printer_ids(user, list(state.printers))
+    return auth.user_visible_printer_ids(
+        auth.current_user(view), list(state.printers))
 
 
 def _can_see_printer_sync(view: _AuthRequest, printer_id: str) -> bool:
-    if not auth.AUTH_ENABLED:
-        return True
-    user = auth.current_user(view)
-    if not user:
-        return True
-    return users.can_see_printer(user, printer_id)
+    return auth.user_can_see(auth.current_user(view), printer_id)
 
 
 def _visible_history_printer_ids_sync(view: _AuthRequest) -> set[str] | None:
@@ -241,7 +232,7 @@ def _visible_history_printer_ids_sync(view: _AuthRequest) -> set[str] | None:
         return None
     user = auth.current_user(view)
     if not user:
-        return None
+        return set()
     candidates = persistence.history_printer_ids() | set(state.printers)
     return users.visible_printer_ids(user, candidates)
 
@@ -259,7 +250,7 @@ def _token_printer_scope_sync(view: _AuthRequest):
         return users.ALL_PRINTERS
     user = auth.current_user(view)
     if not user:
-        return users.ALL_PRINTERS
+        return []
     return users.printer_scope_for(user, state.printers)
 
 

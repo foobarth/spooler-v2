@@ -126,12 +126,7 @@ async def browser_handler(websocket) -> None:
             await websocket.close(1008, unauthorized_close_reason(token))
             return
 
-    user = _session_user(token) if AUTH_ENABLED else ""
-    if AUTH_ENABLED and not user:
-        log.info("[Browser][Auth] Rejected WS connection — session has no user")
-        await websocket.close(1008, unauthorized_close_reason(token))
-        return
-    websocket._spooler_user = user
+    websocket._spooler_user = _session_user(token) if AUTH_ENABLED else ""
     state.browser_clients.add(websocket)
     log.info(f"[Browser] Client connected ({len(state.browser_clients)} total)")
 

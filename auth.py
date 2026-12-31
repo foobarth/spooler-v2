@@ -175,6 +175,8 @@ def session_end_reason(token: str) -> str:
     sess = _sessions.get(token)
     if sess is not None:
         if time.time() <= sess["exp"]:
+            if not sess.get("user"):
+                return "session_invalid"
             return ""
         _sessions.pop(token, None)
         _remember_session_end(token, "session_expired")
@@ -357,6 +359,17 @@ def user_can_see(user: str, printer_id: str) -> bool:
         return False
     import users
     return users.can_see_printer(user, printer_id)
+
+
+def user_visible_printer_ids(user: str, all_ids) -> set[str]:
+    """The printer ids a resolved user may see; login off allows all, and
+    under login an empty identity sees none."""
+    if not AUTH_ENABLED:
+        return set(all_ids)
+    if not user:
+        return set()
+    import users
+    return set(users.visible_printer_ids(user, all_ids))
 
 
 def has_permission(handler, perm: str) -> bool:

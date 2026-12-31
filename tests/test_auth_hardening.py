@@ -39,6 +39,13 @@ def test_an_empty_session_identity_has_no_permissions(monkeypatch):
         assert ws_handler._ws_has(ws, "view") is False
         assert ws_handler._ws_can_see(ws, "p1") is False
         assert ws_handler._ws_permissions(ws) == set()
+        assert auth._validate_session(token) is False
+        assert auth._auth_ok(handler) is False
+        assert auth.user_can_see("", "p1") is False
+        assert auth.user_visible_printer_ids("", {"p1"}) == set()
+        reader = auth.camera_reader(SimpleNamespace(
+            headers=handler.headers, client_address=("10.0.0.9", 1234)), keys_on=True)
+        assert reader.kind == "refused" and reader.challenge is False
     finally:
         auth._sessions.clear()
         auth._session_ends.clear()
@@ -119,7 +126,7 @@ async def test_a_websocket_with_an_empty_user_session_is_rejected(monkeypatch):
 
         ws = _Socket()
         await ws_handler.browser_handler(ws)
-        assert ws.closed == [(1008, "Unauthorized")]
+        assert ws.closed == [(1008, "Unauthorized: session_invalid")]
         assert set(state.browser_clients) == before
     finally:
         auth._sessions.clear()
