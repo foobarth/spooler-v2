@@ -143,7 +143,7 @@ FIELDS: dict = {
     ),
     "notify.allow_local_urls": Field(
         key="notify.allow_local_urls",
-        label="Allow private and LAN notification URLs for everyone",
+        label="Allow private and LAN addresses for personal destinations",
         type="bool", default=True,
     ),
     "backup.interval_days": Field(

@@ -331,48 +331,60 @@ def test_notification_url_policy_allows_local_by_default_and_blocks_metadata(
     # Private, LAN and loopback addresses work by default for ordinary users.
     status, data = _call("POST", "/api/my-destinations", kid, {
         "transport": "ntfy", "name": "LAN",
-        "values": {"url": "http://192.168.1.10:8080", "topic": "t"}})
+        "values": {"url": "http://10.0.0.5:8080", "topic": "t"}})
     assert status == 200, data
     status, data = _call("POST", "/api/my-destinations", kid, {
         "transport": "webhook", "name": "Home Assistant",
         "values": {"url": "http://127.0.0.1:8123/webhook/x"}})
     assert status == 200, data
-    # Link-local and metadata addresses are never allowed.
-    status, data = _call("POST", "/api/my-destinations", kid, {
-        "transport": "webhook", "name": "IMDS",
-        "values": {"url": "http://169.254.169.254/latest"}})
-    assert status == 400 and "link-local" in data["error"]
+    # Link-local and metadata addresses are never allowed, including secret URL fields.
+    for url in ("http://169.254.169.254/latest", "http://100.100.100.200/latest",
+                " http://169.254.169.254/latest"):
+        status, data = _call("POST", "/api/my-destinations", kid, {
+            "transport": "webhook", "name": "IMDS", "values": {"url": url}})
+        assert status == 400 and "link-local" in data["error"], (url, data)
     status, data = _create(boss, "webhook", "Shared IMDS",
                            values={"url": "http://169.254.169.254/latest"})
     assert status == 400 and "link-local" in data["error"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "webhook", "name": "Bad port",
+        "values": {"url": "http://192.0.2.10:bad/hook"}})
+    assert status == 400 and "port" in data["error"].lower()
 
 
 def test_admin_can_switch_off_local_notification_urls_for_ordinary_users(
         bundled_channel_host, login):
     boss, kid = login["boss"], login["kid"]
     config.set("notify.allow_local_urls", False)
-    for url in ("http://192.168.1.10:8080", "http://127.0.0.1:8123/hook",
+    for url in ("http://10.0.0.5:8080", "http://127.0.0.1:8123/hook",
                 "http://localhost:8123/hook"):
         status, data = _call("POST", "/api/my-destinations", kid, {
             "transport": "ntfy", "name": "Local",
             "values": {"url": url, "topic": "t"}})
         assert status == 400 and "private" in data["error"].lower(), (url, data)
+    # Password-typed URL fields (webhook, Discord, Mattermost) follow the policy.
+    for transport_key, field in (("webhook", "url"), ("discord", "webhook"),
+                                 ("mattermost", "webhook")):
+        status, data = _call("POST", "/api/my-destinations", kid, {
+            "transport": transport_key, "name": "Local",
+            "values": {field: "http://10.0.0.5/hook"}})
+        assert status == 400 and "private" in data["error"].lower(), (transport_key, data)
     # The legacy personal channel endpoint applies the same policy.
     status, data = _call("PATCH", "/api/my-channels", kid, {
-        "channel": "ntfy", "values": {"url": "http://192.168.1.10", "topic": "t"}})
+        "channel": "ntfy", "values": {"url": "http://10.0.0.5", "topic": "t"}})
     assert status == 400 and "private" in data["error"].lower()
     # Public addresses still work for ordinary users.
     status, data = _call("POST", "/api/my-destinations", kid, {
         "transport": "ntfy", "name": "Public",
-        "values": {"url": "https://8.8.8.8", "topic": "t"}})
+        "values": {"url": "https://192.0.2.10", "topic": "t"}})
     assert status == 200, data
     # Admins' own destinations and shared destinations may still be local.
     status, data = _call("POST", "/api/my-destinations", boss, {
         "transport": "ntfy", "name": "Boss LAN",
-        "values": {"url": "http://192.168.1.10", "topic": "b"}})
+        "values": {"url": "http://10.0.0.5", "topic": "b"}})
     assert status == 200, data
     status, data = _create(boss, "ntfy", "Shared LAN",
-                           values={"url": "http://192.168.1.10", "topic": "s"})
+                           values={"url": "http://10.0.0.5", "topic": "s"})
     assert status == 200, data
 
 
@@ -382,9 +394,9 @@ def test_url_policy_checks_every_resolved_address(bundled_channel_host, login, m
     kid = login["kid"]
     config.set("notify.allow_local_urls", False)
     answers = {
-        "lan.example": [ipaddress.ip_address("192.168.1.20")],
-        "public.example": [ipaddress.ip_address("93.184.216.34")],
-        "mixed.example": [ipaddress.ip_address("93.184.216.34"),
+        "lan.example": [ipaddress.ip_address("10.0.0.5")],
+        "public.example": [ipaddress.ip_address("192.0.2.10")],
+        "mixed.example": [ipaddress.ip_address("192.0.2.10"),
                           ipaddress.ip_address("127.0.0.1")],
         "unresolved.example": [],
     }
@@ -412,7 +424,7 @@ def test_switching_off_local_urls_also_blocks_existing_personal_destinations(
     kid = login["kid"]
     status, data = _call("POST", "/api/my-destinations", kid, {
         "transport": "ntfy", "name": "LAN",
-        "values": {"url": "http://192.168.1.10", "topic": "t"}})
+        "values": {"url": "http://10.0.0.5", "topic": "t"}})
     assert status == 200, data
     dest_id = data["destination"]["id"]
     config.set("notify.allow_local_urls", False)
@@ -433,7 +445,7 @@ def test_borrowed_shared_local_url_stays_allowed_when_switch_is_off(
     from notify import channel_settings
     boss, kid = login["boss"], login["kid"]
     status, data = _create(boss, "ntfy", "Home ntfy", share_credentials=True,
-                           values={"url": "http://192.168.1.10", "topic": "shared",
+                           values={"url": "http://10.0.0.5", "topic": "shared",
                                    "token": "tk_secret_token"})
     assert status == 200, data
     status, data = _call("POST", "/api/my-destinations", kid, {
@@ -448,7 +460,7 @@ def test_borrowed_shared_local_url_stays_allowed_when_switch_is_off(
                             (dest.id, settings["url"])))
     status, data = _call("POST", f"/api/my-destinations/{dest_id}/test", kid)
     assert status == 200 and data["ok"] is True
-    assert sent == [(dest_id, "http://192.168.1.10")]
+    assert sent == [(dest_id, "http://10.0.0.5")]
 
 
 def test_transport_catalog_and_core_destination_scopes(bundled_channel_host, login, monkeypatch):
