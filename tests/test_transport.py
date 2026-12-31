@@ -193,7 +193,10 @@ async def test_security_headers_on_api_and_https_only(app, client, monkeypatch):
     monkeypatch.setattr(transport, "FORCE_HTTPS", False)
     monkeypatch.setattr(transport.users, "any_users",
                         lambda: (_ for _ in ()).throw(RuntimeError("boom")))
-    r = await client.get("/api/auth-status")
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test") as raw:
+        r = await raw.get("/api/auth-status")
     assert r.status_code == 500 and r.headers["x-content-type-options"] == "nosniff"
 
 
