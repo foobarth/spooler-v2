@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import PrinterCard from './PrinterCard.svelte';
 import { history } from './history.svelte';
+import { live } from './live.svelte';
 import type { Printer } from './models';
 
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -53,7 +54,7 @@ describe('the printer card', () => {
 		const suspect = body('suspect', { bad: 2, frames: 3 });
 		expect(suspect).toMatch(/<li class="[^"]*text-warning[^"]*"[^>]*>.*?Obico check: looks off \(2 of 3 checks\)/s);
 		const alert = body('alert');
-		expect(alert).toMatch(/<li class="[^"]*text-danger[^"]*"[^>]*>.*?Possible print failure/s);
+		expect(alert).toMatch(/<li class="[^"]*text-danger[^"]*"[^>]*>.*?Obico check: failure detected/s);
 		expect(alert).not.toContain('size-2 rounded-full');
 		expect(body('unavailable')).toContain('Obico detector unreachable');
 	});
@@ -73,6 +74,27 @@ describe('the printer card', () => {
 			expect(body(other)).not.toContain('Obico thinks this print may have failed');
 		}
 		expect(body('alert', { state: 'complete' })).not.toContain('Obico thinks this print may have failed');
+	});
+
+	it('links the Capturing pill to Forensics and keeps warning pills after the Obico danger pill', () => {
+		const previous = live.forensicsActive;
+		live.forensicsActive = [{ printer_id: 'p1', active: true }] as never;
+		try {
+			const body = render(PrinterCard, {
+				props: { p: printer({ spaghetti: { state: 'alert', at: 1_700_000_000 } }), spools: [] }
+			}).body;
+			const head = body.slice(0, body.indexOf('Pause'));
+			const obico = head.indexOf('Obico thinks this print may have failed');
+			const capture = head.indexOf('A forensics capture is recording');
+			expect(obico).toBeGreaterThan(-1);
+			expect(capture).toBeGreaterThan(obico);
+			expect(head).toContain('href="/settings/forensics"');
+			const capturePill = head.slice(head.indexOf('href="/settings/forensics"'), head.indexOf('Capturing'));
+			expect(capturePill).toContain('bg-warning text-background');
+			expect(capturePill).not.toContain('bg-danger');
+		} finally {
+			live.forensicsActive = previous;
+		}
 	});
 
 	it('shows unknown temperatures as a bare dash, without a degree sign', () => {

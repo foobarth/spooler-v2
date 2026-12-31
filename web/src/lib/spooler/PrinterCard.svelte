@@ -85,7 +85,7 @@
 	const SPAGHETTI: Record<string, { icon: typeof CircleCheck; tone: string; label: string }> = {
 		ok: { icon: CircleCheck, tone: 'text-muted-foreground', label: 'Obico check OK' },
 		suspect: { icon: TriangleAlert, tone: 'text-warning', label: 'Obico check: looks off' },
-		alert: { icon: TriangleAlert, tone: 'text-danger', label: 'Possible print failure' },
+		alert: { icon: TriangleAlert, tone: 'text-danger', label: 'Obico check: failure detected' },
 		unavailable: { icon: EyeOff, tone: 'text-muted-foreground', label: 'Obico detector unreachable' }
 	};
 	// A print on the card: a running one, or one that just ended and still names its file.
@@ -291,7 +291,7 @@
 							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="Obico thinks this print may have failed. Check the camera."><TriangleAlert />Possible print failure</Badge>
 						{/if}
 						{#if capturing}
-							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
+							<Badge href={resolve('/settings/forensics')} variant="ghost" class={PILL_TONE.warning} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
 						{/if}
 						{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
 							<Badge href="{resolve('/service/printer')}?id={encodeURIComponent(p.id)}" variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>
