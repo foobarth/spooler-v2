@@ -1320,7 +1320,7 @@ class PluginHost:
         diagnostics.record(
             "plugin", "disabled", _without_path(message, loaded.manifest.directory))
         log.warning("[Plugins] %s disabled after %d consecutive failures (%s)",
-                    loaded.id, failures, reason)
+                    loaded.id, failures, diagnostics.redact(str(reason)))
         await self._deactivate_driver(loaded)
         await self._run_control(loaded, "lifecycle:stop", {"reason": reason},
                                 timeout=self.short_timeout)
