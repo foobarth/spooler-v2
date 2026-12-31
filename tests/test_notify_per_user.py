@@ -87,10 +87,30 @@ def test_test_push_goes_only_to_own_devices(setup):
     assert _ends(setup) == ["kid-phone"]
 
 
-def test_resubscribing_moves_device_to_new_owner(setup):
+def test_resubscribing_the_same_browser_moves_device_to_new_owner(setup):
     _sub("tablet", "boss")
     _sub("tablet", "kid")
-    assert [s["owner"] for s in push._push_subs] == ["kid"]
+    assert [(s["endpoint"].rsplit("/", 1)[1], s["owner"]) for s in push._push_subs] == [
+        ("tablet", "kid")]
+
+
+def test_resubscribing_with_different_keys_cannot_claim_another_users_device(setup):
+    import base64
+    _sub("tablet", "boss")
+    other_keys = {"p256dh": PUSH_KEYS["p256dh"],
+                  "auth": base64.urlsafe_b64encode(b"\x03" * 16).rstrip(b"=").decode()}
+    with pytest.raises(ValueError, match="another account"):
+        push.add_subscription({"endpoint": PUSH_ENDPOINT + "tablet", "keys": other_keys},
+                              owner="kid")
+    assert [(s["endpoint"].rsplit("/", 1)[1], s["owner"]) for s in push._push_subs] == [
+        ("tablet", "boss")]
+
+
+def test_claiming_an_unowned_device_is_allowed(setup):
+    push._push_subs[:] = [{"endpoint": PUSH_ENDPOINT + "old", "keys": PUSH_KEYS}]
+    _sub("old", "kid")
+    assert [(s["endpoint"].rsplit("/", 1)[1], s["owner"]) for s in push._push_subs] == [
+        ("old", "kid")]
 
 
 def test_unowned_subscriptions_go_to_first_admin():

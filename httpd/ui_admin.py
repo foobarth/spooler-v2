@@ -703,8 +703,8 @@ def _push_subscribe_sync(body: dict, owner: str, device: str) -> tuple[int, Any]
     return 200, {"ok": True}
 
 
-def _push_unsubscribe_sync(body: dict) -> None:
-    remove_subscription(body.get("endpoint", ""))
+def _push_unsubscribe_sync(body: dict, owner: str) -> None:
+    remove_subscription(body.get("endpoint", ""), owner=owner)
 
 
 # ── users, roles and API keys ───────────────────────────────────────────────
@@ -1207,14 +1207,8 @@ async def me_device_delete(request: Request, device_id: str) -> Response:
 
     def work() -> tuple[int, Any]:
         user = auth.current_user(view)
-        before = len(push._push_subs)
-        push._push_subs[:] = [
-            x for x in push._push_subs
-            if not (x.get("owner", "") == user
-                    and me.device_id(x.get("endpoint", "")) == device_id)]
-        if len(push._push_subs) == before:
+        if not push.remove_device(user, device_id):
             return 404, {"error": "No such device"}
-        push._save_subs()
         return 200, {"ok": True}
 
     status, data = await asyncio.to_thread(work)
@@ -1735,7 +1729,8 @@ async def push_unsubscribe(request: Request) -> Response:
     if err is not None:
         return err
     assert body is not None
-    await asyncio.to_thread(_push_unsubscribe_sync, body)
+    owner = auth.current_user(_AuthRequest(request))
+    await asyncio.to_thread(_push_unsubscribe_sync, body, owner)
     return _json({"ok": True})
 
 
