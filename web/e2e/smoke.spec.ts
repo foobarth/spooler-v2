@@ -179,10 +179,16 @@ test.describe('API access empty state', () => {
 
 	test('leads with Create a key when there are no keys and keeps the key list next to it', async ({ page }) => {
 		await signIn(page, 'boss');
-		await page.route('**/api/api-tokens', (route) =>
-			route.request().method() === 'GET' ? route.fulfill({ json: { tokens: [] } }) : route.continue()
-		);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		await page.route('**/api/api-tokens', async (route) => {
+			if (route.request().method() !== 'GET') return route.continue();
+			await gate;
+			return route.fulfill({ json: { tokens: [] } });
+		});
 		await page.goto('/settings/api');
+		await expect(page.getByText('Create a key', { exact: true })).toHaveCount(0);
+		release();
 		await page.waitForLoadState('networkidle');
 		await expect(page.getByText('API keys', { exact: true })).toHaveCount(0);
 		await expect(page.getByText('Create a key', { exact: true })).toBeVisible();
@@ -208,6 +214,34 @@ test.describe('API access empty state', () => {
 		await expect(page.getByText('For a camera in Home Assistant', { exact: false })).toBeHidden();
 		await page.getByText('How to connect this key', { exact: true }).click();
 		await expect(page.getByText('For a camera in Home Assistant', { exact: false })).toBeVisible();
+	});
+
+	test('shows an error instead of the empty state when the key list fails to load', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/api-tokens', (route) =>
+			route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.continue()
+		);
+		await page.goto('/settings/api');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('Could not load your keys.', { exact: true })).toBeVisible();
+		await expect(page.getByText('Create a key', { exact: true })).toHaveCount(0);
+		await page.unroute('**/api/api-tokens');
+	});
+
+	test('opens the connection help by default for a request-page key', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/api-tokens', (route) =>
+			route.request().method() === 'GET' ? route.fulfill({ json: { tokens: [] } }) : route.continue()
+		);
+		await page.goto('/settings/api');
+		await page.waitForLoadState('networkidle');
+		await page.getByLabel('Key name').fill('Shop');
+		await page.getByLabel('What the key may do').click();
+		await page.getByRole('option', { name: 'Ask for prints (a request page or a web shop)' }).click();
+		await page.getByRole('button', { name: 'Create', exact: true }).click();
+		await expect(page.getByText('The request page: share this link.', { exact: false })).toBeVisible();
+		await expect(page.getByText('How to connect this key', { exact: true })).toBeVisible();
+		await page.unroute('**/api/api-tokens');
 	});
 });
 

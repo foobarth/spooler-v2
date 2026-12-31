@@ -31,6 +31,9 @@
 		: 'no printers';
 
 	let tokens = $state<Token[]>([]);
+	let tokensLoaded = $state(false);
+	let tokensError = $state(false);
+	let connectOpen = $state(false);
 	let name = $state('');
 	let scope = $state<string>('read');
 	let printer = $state('');
@@ -44,8 +47,19 @@
 	const apiOn = $derived(live.enabled('external_api'));
 
 	async function load() {
-		const r = await fetch('/api/api-tokens').catch(() => null);
-		if (r?.ok) tokens = (await r.json()).tokens ?? [];
+		try {
+			const r = await fetch('/api/api-tokens').catch(() => null);
+			if (!r?.ok) {
+				tokensError = true;
+				return;
+			}
+			tokens = (await r.json()).tokens ?? [];
+			tokensError = false;
+		} catch {
+			tokensError = true;
+		} finally {
+			tokensLoaded = true;
+		}
 	}
 	onMount(load);
 
@@ -65,6 +79,7 @@
 		if (!r?.ok) return toast.error(d?.error || 'Could not create the key');
 		name = '';
 		created = { key: d.key, token: d.token, scope };
+		connectOpen = scope === 'requests';
 		tokens = [...tokens, d.token];
 		// The key works only once the part it opens is switched on.
 		const needs: Record<string, [string, string]> = {
@@ -83,6 +98,7 @@
 		if (!r?.ok) return toast.error(d?.error || 'Could not rotate the key');
 		tokens = rotatedTokens(tokens, t.id, d.previous, d.token);
 		created = { key: d.key, token: d.token, scope: d.token.scope };
+		connectOpen = d.token.scope === 'requests';
 		toast('Key rotated — copy the new key now');
 	}
 
@@ -138,7 +154,7 @@
 <SettingsHeader title="API access" description="Keys for other programs: a key opens only this API (a reading key also its printers’ cameras), nothing else in Spooler." />
 
 <div class="max-w-2xl space-y-4">
-	{#if tokens.length === 0 && !created}
+	{#if tokensLoaded && !tokensError && tokens.length === 0 && !created}
 		{@render createKeyCard()}
 	{/if}
 
@@ -157,7 +173,7 @@
 			<Card.Content class="space-y-3">
 				<div><div class="font-medium">Key for "{created.token.name}" — copy it now</div><div class="text-muted-foreground text-xs">This is the only time it is shown. If you lose it, revoke it and create a new one.</div></div>
 				<div class="flex items-center gap-2"><code class="bg-muted min-w-0 flex-1 break-all rounded-md px-3 py-2 text-xs">{created.key}</code><Button size="sm" variant="secondary" onclick={() => copy(created!.key, 'Key')}><Copy />Copy</Button></div>
-				<details class="rounded-lg border px-3 py-2">
+				<details class="rounded-lg border px-3 py-2" bind:open={connectOpen}>
 					<summary class="cursor-pointer text-xs font-medium">How to connect this key</summary>
 					<div class="text-muted-foreground mt-2 space-y-2 text-xs">
 					{#if isMoonrakerKey(created.token)}
@@ -183,6 +199,12 @@
 		</Card.Root>
 	{/if}
 
+	{#if tokensError}
+		<Card.Root>
+			<Card.Content><p class="text-danger text-sm" role="alert">Could not load your keys.</p></Card.Content>
+		</Card.Root>
+	{/if}
+
 	{#if tokens.length}
 	<Card.Root class="gap-0 py-0">
 		<div class="text-muted-foreground border-b px-4 py-2 text-xs font-medium uppercase tracking-wider">API keys</div>
@@ -205,7 +227,7 @@
 	{/if}
 
 
-	{#if tokens.length > 0 || created}
+	{#if tokensLoaded && !tokensError && (tokens.length > 0 || created)}
 		{@render createKeyCard()}
 	{/if}
 </div>
