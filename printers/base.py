@@ -2145,6 +2145,7 @@ class PrinterConnection:
         self._acct = None
         self._current_print_owner = None
         self._current_print_via = None
+        self._pending_slot_map = None
         self._max_total_layer = 0.0
         self._max_current_layer = 0.0
         await asyncio.to_thread(state.clear_print_finishing, entry["id"])
@@ -2329,8 +2330,7 @@ class PrinterConnection:
         ok = await self._driver_op("start_file", filename, print_opts)
         if not ok:
             return False
-        getter = getattr(self.driver, "accepted_slot_map", None)
-        accepted = clean_slot_map(getter() if callable(getter) else None)
+        accepted = clean_slot_map(self.driver.accepted_slot_map() if self.driver is not None else None)
         # The printer may report the start before start_file() returns; in that
         # case the accounting already exists and gets the mapping directly.
         if self._acct is not None and self._acct.filename == filename:
@@ -2390,11 +2390,18 @@ class PrinterConnection:
         if self.driver is None:
             raise UploadError(self.upload_unsupported_reason)
         try:
-            return await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
+            ok = await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
         except UploadError:
             raise
         except DriverError as e:
             raise UploadError(str(e)) from e
+        if ok and start_after:
+            accepted = clean_slot_map(self.driver.accepted_slot_map() if self.driver is not None else None)
+            if self._acct is not None and self._acct.filename == remote_name:
+                self._acct.slot_map = accepted
+            else:
+                self._pending_slot_map = accepted
+        return ok
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -3135,6 +3142,7 @@ class PrinterConnection:
                 self._acct = None
                 self._current_print_owner = None
                 self._current_print_via = None
+                self._pending_slot_map = None
                 self._max_total_layer = 0.0
                 self._max_current_layer = 0.0
                 if not extras_started:

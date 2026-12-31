@@ -595,6 +595,8 @@ describe('fileEvents', () => {
 		const first = { kind: 'filament_change' as const, layer: 0, tool: 1, color: '#000000', material: 'PLA' };
 		const pl = fileEvents(printer({ total_layer: 8, gcode_events: [first], state: 'printing', layer: 0, progress: 0, time_remaining: 1000 }));
 		expect(pl.ticks.map((t) => t.at)).toEqual([0]);
+		expect(pl.next).toMatchObject({ kind: 'filament_change', layer: 1 });
+		expect(shortEventText(pl.next!)).toBe('PLA at layer 1 (any moment)');
 	});
 
 	it('uses the saved slot map to name the real slot and its linked spool (or Canvas tray), not the tool number', () => {
@@ -638,6 +640,19 @@ describe('fileEvents', () => {
 		}));
 		expect(spool.next).toMatchObject({ slot: 3, spool: 'Black', color: '#000000', material: 'PETG' });
 		expect(shortEventText(spool.next!)).toContain('Slot 3 · Black (PETG)');
+		// The same tray id on two canvases cannot use the canvas-less spool link: use the Canvas tray.
+		const ambiguous = fileEvents(printer({
+			total_layer: 8,
+			state: 'printing', layer: 0, progress: 10, time_remaining: 1000,
+			gcode_events: [{ kind: 'filament_change', layer: 1, pct: 30, tool: 1 }],
+			slot_map: [{ t: 1, canvas_id: 1, tray_id: 1 }],
+			canvas: { active_tray: 0, trays: [
+				{ id: 1, canvas_id: 0, material: 'PLA', name: 'Other', brand: 'A', color: '#FFFFFF' },
+				{ id: 1, canvas_id: 1, material: 'PLA', name: 'Right', brand: 'B', color: '#000000' }
+			] },
+			tray_spools: [{ tray_id: 1, name: 'Linked', material: 'PLA', color_hex: '#000000' }]
+		}));
+		expect(ambiguous.next).toMatchObject({ slot: 2, spool: 'B Right', color: '#000000', material: 'PLA' });
 	});
 
 	it('shows no slot or spool when the print has no saved slot map (direct print or printer without slots)', () => {

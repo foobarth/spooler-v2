@@ -228,9 +228,12 @@ function trayForTool(p: Printer, tool: number): { canvasId: number; trayId: numb
 		: null;
 }
 
-/** The linked spool (or Canvas tray filament) for a Canvas tray. */
+/** The linked spool (or Canvas tray filament) for a Canvas tray. The link
+ *  table has no canvas id, so a tray id shared by several canvases is ambiguous
+ *  and falls back to the Canvas tray itself. */
 function trayFilament(p: Printer, trayId: number, canvasId: number): { name: string; color: string; material: string } {
-	const linked = p.tray_spools?.find((t) => t.tray_id === trayId);
+	const sharedTrayId = !!p.canvas?.trays.some((t) => t.id === trayId && (t.canvas_id ?? 0) !== canvasId);
+	const linked = sharedTrayId ? undefined : p.tray_spools?.find((t) => t.tray_id === trayId);
 	const tray = p.canvas?.trays.find((t) => t.id === trayId && (t.canvas_id ?? 0) === canvasId);
 	return {
 		name: linked?.name || (tray ? [tray.brand, tray.name].filter(Boolean).join(' ') : ''),
@@ -290,7 +293,7 @@ function timeline(p: Printer, events: Planned[], now: number) {
 		? list.filter((x) => x.layer + 1 > layer).sort((a, b) => a.layer - b.layer)
 		: byTime
 			? timed.filter((x) => (x.pct as number) > progress).sort((a, b) => (a.pct as number) - (b.pct as number))
-			: [];
+			: list.slice().sort((a, b) => a.layer - b.layer);
 	const timedEvent = (x: Planned) => {
 		// The file's own figure for a pause (#158); else the time left, shared out
 		// by time position, or else evenly over the layers left. Nothing while

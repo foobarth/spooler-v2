@@ -244,7 +244,7 @@ the screen shows slot `tray_id + 1`); it is empty when Spooler did not start the
       {"kind": "filament_change", "layer": 12, "z": "2.6", "pct": 20.5, "tool": 1, "color": "#C12E1F", "material": "PLA"},
       {"kind": "pause", "layer": 26, "z": "5.2", "pct": 29.0}
     ],
-    "slot_map": [{"t": 0, "canvas_id": 0, "tray_id": 2}],
+    "slot_map": [{"t": 1, "canvas_id": 0, "tray_id": 2}],
     "trays": [{
       "tray_id": 0, "spool_id": 12, "name": "Elegoo PETG Pro", "material": "PETG", "vendor": "Elegoo",
       "color_hex": "#FF0000", "remaining_g": 412.0, "total_g": 1000.0, "remaining_pct": 41,
