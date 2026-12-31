@@ -23,6 +23,7 @@ from datetime import datetime
 
 import persistence
 from persistence import _atomic_write
+import users
 import visibility
 
 #: The names a key can be created with, and the permission keys each one grants.
@@ -256,7 +257,8 @@ def _public(record: dict) -> dict:
 
 def list_tokens() -> list:
     with _lock:
-        return [_public(t) for t in _load_active()]
+        tokens = _load_active()
+    return [_public(t) for t in tokens if _owner_exists(t.get("owner"))]
 
 
 def get_token(token_id: str) -> dict | None:
@@ -266,6 +268,44 @@ def get_token(token_id: str) -> dict | None:
             if token.get("id") == token_id:
                 return _public(token)
     return None
+
+
+def revoke_for_owner(owner: str) -> int:
+    """Delete every key created by this user (account deletion). Returns how many."""
+    with _lock:
+        tokens = _load_active()
+        kept = [t for t in tokens if t.get("owner") != owner]
+        if len(kept) == len(tokens):
+            return 0
+        _save(kept)
+        return len(tokens) - len(kept)
+
+
+def _owner_exists(owner) -> bool:
+    if not owner:
+        return True
+    try:
+        return users.get_user(str(owner)) is not None
+    except users.UsersFileError:
+        return True                    # a broken users file must not delete keys
+
+
+def revoke_orphans() -> int:
+    """Remove keys whose recorded owner no longer exists (e.g. left from 2.5
+    before deletion revoked them), so recreating the name can't revive them."""
+    with _lock:
+        tokens = _load_active()
+    remove_ids = {t.get("id") for t in tokens
+                  if t.get("owner") and not _owner_exists(t.get("owner"))}
+    if not remove_ids:
+        return 0
+    with _lock:
+        current = _load_active()
+        kept = [t for t in current if t.get("id") not in remove_ids]
+        if len(kept) == len(current):
+            return 0
+        _save(kept)
+        return len(current) - len(kept)
 
 
 def revoke(token_id: str) -> bool:
@@ -291,6 +331,8 @@ def verify(key: str) -> dict | None:
             if hmac.compare_digest(t.get("hash", ""), digest):
                 found = t
     if found is None:
+        return None
+    if not _owner_exists(found.get("owner")):
         return None
     _touch(found["id"])
     return _public(found)

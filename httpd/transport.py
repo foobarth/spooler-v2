@@ -20,7 +20,6 @@ import socket
 import ssl
 import subprocess
 import threading
-import time
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -47,7 +46,6 @@ from httpd import ui_reports as http_ui_reports
 import moonraker_host
 import persistence
 import spaghetti
-import state
 import users
 from api_models import ErrorResponse
 from notify.push import WEBPUSH_AVAILABLE, get_public_key
@@ -360,16 +358,6 @@ def _health() -> Response:
     return _response_json({
         "status": "ok",
         "version": persistence.current_version(),
-        "uptime_s": round(time.time() - state.START_TIME),
-        "printers": [
-            {
-                "id": p.id,
-                "name": p.name,
-                "type": p.printer_type,
-                "connected": p.connected,
-            }
-            for p in state.printers.values()
-        ],
     })
 
 
@@ -576,7 +564,11 @@ async def _fallback(request: Request) -> Response:
     if method in ("GET", "HEAD"):
         response = await asyncio.to_thread(_native_static, request, raw_path)
         if response is None and method == "GET":
-            response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
+            if not _auth_ok(request):
+                if not raw_path.split("?", 1)[0].startswith("/api/"):
+                    response = _redirect(auth.login_location(request, raw_path))
+            else:
+                response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
         if response is not None:
             if method == "HEAD":
                 headers = dict(response.headers)
@@ -669,6 +661,17 @@ async def legacy_browser_handler(websocket: Any) -> None:
 
 # ── app factory ────────────────────────────────────────────────────────────
 
+# Token-authenticated programs (and public token URLs) may call from another
+# origin; the browser UI and login routes share Spooler's own origin rule.
+_ORIGIN_EXEMPT_PREFIXES = ("/api/external", "/api/public", "/api/spaghetti-image",
+                           "/octoprint", "/server", "/printer")
+
+
+def _origin_exempt(path: str) -> bool:
+    return any(path == prefix or path.startswith(prefix + "/")
+               for prefix in _ORIGIN_EXEMPT_PREFIXES)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Spooler API",
@@ -704,7 +707,14 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def _cors_options(request: Request, call_next):
+    async def _origin_and_cors(request: Request, call_next):
+        path = request.url.path
+        if not _origin_exempt(path) and not http_common.origin_allowed(request.headers):
+            origin = str(request.headers.get("origin") or "")[:200]
+            log.warning("[HTTP] Refused a cross-origin %s %s from %s: it is not this "
+                        "Spooler's address. Behind a proxy, pass the Host header on, or "
+                        "add the address to WS_ALLOWED_ORIGINS.", request.method, path, origin)
+            return _response_json({"error": "Origin not allowed"}, 403)
         if request.method == "OPTIONS":
             return Response(status_code=200, headers={
                 "Access-Control-Allow-Origin": "*",

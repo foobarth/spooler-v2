@@ -185,8 +185,22 @@ def _time_field(v: Any) -> float:
 
 # ── queue ────────────────────────────────────────────────────────────────────
 
-def _queue_list_sync() -> dict:
-    jobs = job_queue.list_jobs()
+def _job_visible_sync(view: _AuthRequest, job: dict) -> bool:
+    return all(not pid or _can_see_printer_sync(view, pid)
+               for pid in (job.get("printer_id"), job.get("assigned_printer_id")))
+
+
+def _queue_list_sync(view: _AuthRequest) -> dict:
+    user = auth.current_user(view) if auth.AUTH_ENABLED else ""
+    visible = None
+    if user:
+        all_ids = set(state.printers)
+        for job in job_queue.jobs_by_id().values():
+            for pid in (job.get("printer_id"), job.get("assigned_printer_id")):
+                if pid:
+                    all_ids.add(str(pid))
+        visible = users.visible_printer_ids(user, all_ids)
+    jobs = job_queue.list_jobs(visible_printers=visible)
     try:
         warnings = job_queue.filament_warnings(jobs)
     except Exception as e:      # a check that can't be made is no reason to hide the queue
@@ -198,8 +212,13 @@ def _queue_list_sync() -> dict:
     return {"jobs": jobs, "quiet_hours": quiet_hours.summary()}
 
 
-def _queue_thumbnail_sync(job_id: str) -> tuple[bytes, str] | None:
-    found = job_queue.thumbnail(job_id) if re.fullmatch(r"[0-9a-f]{32}", job_id) else None
+def _queue_thumbnail_sync(view: _AuthRequest, job_id: str) -> tuple[bytes, str] | None:
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        return None
+    job = job_queue.get_job(job_id)
+    if job is None or not _job_visible_sync(view, job):
+        return None
+    found = job_queue.thumbnail(job_id)
     if found is None:
         return None
     path, mime = found
@@ -526,26 +545,26 @@ router = APIRouter()
             summary="List queued jobs and the quiet-hours summary",
             responses=ERROR_RESPONSES)
 async def queue_list(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("job_queue")
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_queue_list_sync))
+    return _json(await asyncio.to_thread(_queue_list_sync, _AuthRequest(request)))
 
 
 @router.get("/api/queue/{job_id:path}/thumbnail", response_class=Response, tags=["queue"],
             summary="The slicer's preview picture of a queued file",
             responses=ERROR_RESPONSES)
 async def queue_thumbnail(request: Request, job_id: str) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("job_queue")
     if err is not None:
         return err
-    found = await asyncio.to_thread(_queue_thumbnail_sync, job_id)
+    found = await asyncio.to_thread(_queue_thumbnail_sync, _AuthRequest(request), job_id)
     if found is None:
         return _json({"error": "No picture"}, 404)
     data, mime = found

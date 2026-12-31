@@ -24,7 +24,8 @@ Saved sessions and raw data live under `DATA_DIR/forensics/` (0700 dir, 0600 fil
 `raw=1` is an explicit local download; raw frames can contain printer identifiers and
 must be reviewed before sharing. Raw capture is off by default. Only the requested user's
 visible printers are exported, and the non-raw share bundle replaces printer names with
-`<redacted>`.
+`<redacted>`, remaps printer ids to `printer_1`, `printer_2`, … in the manifest, devices,
+timeline and notes, and scrubs registered plugin secrets.
 
 Limits: at most 2 capture sessions can be active at once, at most 1 with raw frames; each
 session keeps at most 20,000 records and 16 MiB of encoded data (older/new records past the
@@ -65,9 +66,11 @@ starts fresh as well.
 
 Recording never blocks or changes printer behaviour, drops oldest records when bounded,
 and never uploads anything. Sensitive keys (`password`, `token`, `secret`, `access_code`,
-`serial`, `mainboard`, `hostname`, `ip`, `mac`, `webhook`, …) and known printer secrets
-are replaced with `<redacted>` in timeline records; bind strings are scrubbed by the
-existing diagnostics redactor. Raw frames are the explicit local-only exception.
+`serial`, `mainboard`, `hostname`, `ip`, `mac`, `webhook`, …), known printer secrets and
+registered plugin secrets are replaced with `<redacted>` in timeline records, and
+redaction happens before strings are truncated so a secret or printer id can't leak a
+prefix at the boundary; bind strings are scrubbed by the existing diagnostics redactor.
+Raw frames are the explicit local-only exception.
 
 ## Diagnostic captures (#371)
 
