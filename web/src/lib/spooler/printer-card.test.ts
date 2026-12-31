@@ -99,6 +99,22 @@ describe('the printer card', () => {
 		}
 	});
 
+	it('uses readable state tones in the mobile header outside the dark picture', () => {
+		for (const state of ['idle', 'offline', 'cancelled']) {
+			const body = render(PrinterCard, { props: { p: printer({ state }), spools: [] } }).body;
+			const mobile = body.slice(body.indexOf('mobile-head'), body.indexOf('picture-head'));
+			expect(mobile).toContain('bg-muted text-muted-foreground');
+			expect(mobile).not.toContain('bg-black/70');
+		}
+	});
+
+	it('keeps the Obico menu item non-interactive without settings access', () => {
+		const source = readFileSync(resolve(import.meta.dirname, 'PrinterCard.svelte'), 'utf8');
+		expect(source).toContain("live.perms.includes('settings.manage')");
+		expect(source).toContain('min-w-0 shrink');
+		expect(source).toContain('min-width: 6.5rem');
+	});
+
 	it('shows unknown temperatures as a bare dash, without a degree sign', () => {
 		const s = text({ connected: false, nozzle_temp: null, bed_temp: null, chamber_temp: null });
 		expect(s).not.toContain('—°');

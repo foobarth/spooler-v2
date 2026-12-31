@@ -159,6 +159,50 @@ test('on a phone the printer card header sits above the picture and hides the wi
 	await expect(mobileHead).toBeHidden();
 });
 
+test('on a phone a long state badge shrinks instead of crushing the title', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'boss');
+	const show = await dress(page, 'mock-cc1');
+	await page.goto('/');
+	await show({
+		state: 'preparing',
+		phase: 'Recovering after power loss',
+		filename: 'a-really-long-file-name-for-the-shelf-bracket.gcode',
+		firmware_tested: false,
+		firmware_version: '9.9.9'
+	});
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+	const title = card.locator('.mobile-filename');
+	await expect(title).toBeVisible();
+	for (const width of [360, 320]) {
+		await page.setViewportSize({ width, height: 800 });
+		const box = await title.boundingBox();
+		expect(box?.width ?? 0).toBeGreaterThan(90);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	}
+});
+
+test('a family user sees an Obico alert as plain text without a settings link', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'emma');
+	const show = await dress(page, 'mock-cc1');
+	await page.goto('/');
+	await show({
+		state: 'printing',
+		filename: 'hook.gcode',
+		progress: 42,
+		spaghetti: { state: 'alert', at: 1_700_000_000 },
+		firmware_tested: false,
+		firmware_version: '9.9.9'
+	});
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+	await card.getByRole('button', { name: /^2 alerts:/ }).click();
+	const menu = page.getByRole('menu');
+	await expect(menu.getByText('Possible print failure')).toBeVisible();
+	await expect(menu.getByRole('menuitem', { name: /Possible print failure/ })).toHaveCount(0);
+	await expect(menu.getByRole('menuitem', { name: /Firmware untested/ })).toBeVisible();
+});
+
 test('each integration page owns its switches and fields', async ({ page }) => {
 	await signIn(page, 'boss');
 	const pages: [string, string[], string[], string[]][] = [

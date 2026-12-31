@@ -294,7 +294,7 @@
 					{/if}
 				</div>
 				<div class="mobile-head-actions">
-					<Badge variant="ghost" class={pill}>{badgeText(p)}</Badge>
+					<Badge variant="ghost" class="min-w-0 shrink {st.tone}"><span class="min-w-0 truncate">{badgeText(p)}</span></Badge>
 					{#if alertCount > 0}
 						<DropdownMenu.Root>
 							<DropdownMenu.Trigger>
@@ -306,10 +306,17 @@
 							</DropdownMenu.Trigger>
 							<DropdownMenu.Content align="end" class="w-64">
 								{#if obicoAlert}
-									<DropdownMenu.Item onSelect={() => goto(resolve('/settings/camera'))}>
-										<TriangleAlert class="text-danger size-4" aria-hidden="true" />
-										<span class="flex min-w-0 flex-col"><span>Possible print failure</span><span class="text-muted-foreground text-2xs">Obico thinks this print may have failed</span></span>
-									</DropdownMenu.Item>
+									{#if live.perms.includes('settings.manage')}
+										<DropdownMenu.Item onSelect={() => goto(resolve('/settings/camera'))}>
+											<TriangleAlert class="text-danger size-4" aria-hidden="true" />
+											<span class="flex min-w-0 flex-col"><span>Possible print failure</span><span class="text-muted-foreground text-2xs">Obico thinks this print may have failed</span></span>
+										</DropdownMenu.Item>
+									{:else}
+										<div class="flex items-start gap-2 rounded-sm px-2 py-1.5 text-sm">
+											<TriangleAlert class="text-danger size-4 shrink-0" aria-hidden="true" />
+											<span class="flex min-w-0 flex-col"><span>Possible print failure</span><span class="text-muted-foreground text-2xs">Obico thinks this print may have failed</span></span>
+										</div>
+									{/if}
 								{/if}
 								{#if capturing}
 									<DropdownMenu.Item onSelect={() => goto(resolve('/settings/forensics'))}>
@@ -514,13 +521,14 @@
 	}
 
 	.mobile-title {
-		min-width: 0;
+		min-width: 6.5rem;
 		flex: 1;
 	}
 
 	.mobile-head-actions {
 		display: flex;
-		flex: none;
+		min-width: 0;
+		flex: 0 1 auto;
 		align-items: center;
 		gap: 6px;
 	}
