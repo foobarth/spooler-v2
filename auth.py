@@ -3,7 +3,9 @@ Authentication: sessions, password verification, rate limiting.
 """
 
 import base64
+import ipaddress
 import json
+import logging
 import os
 import secrets
 import time
@@ -24,6 +26,8 @@ SPOOLER_PW_HASH = os.getenv("SPOOLER_PW_HASH", "")
 # (e.g. Traefik/nginx/Caddy) so the session cookie carries the Secure flag.
 SECURE_COOKIES  = os.getenv("SECURE_COOKIES", "false").lower() == "true"
 
+log = logging.getLogger(__name__)
+
 SESSION_COOKIE = "spooler_sid"
 SESSION_TTL    = 30 * 24 * 3600  # 30 days
 
@@ -34,10 +38,56 @@ _sessions: dict = {}  # token → {"exp": Unix epoch, "user": username}
 _session_ends: dict[str, tuple[str, float]] = {}
 _SESSION_END_LIMIT = 512
 
-# Rate limiting: ip → (attempt_count, window_start_timestamp)
+# Rate limiting: (client_ip, username) → (attempt_count, window_start_timestamp).
+# The client IP is the TCP peer unless TRUSTED_PROXIES names the reverse proxy,
+# in which case the X-Forwarded-For client address is used.
 _login_attempts: dict = {}
 LOGIN_MAX_ATTEMPTS = 10
+LOGIN_ADDRESS_MAX_ATTEMPTS = 50   # across all usernames from one address
 LOGIN_WINDOW_S     = 300  # 5 minutes
+
+
+def _trusted_proxy_networks() -> list:
+    raw = os.getenv("TRUSTED_PROXIES", "").strip()
+    if not raw:
+        return []
+    networks = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(part, strict=False))
+        except ValueError:
+            log.warning("[Auth] Ignoring invalid TRUSTED_PROXIES entry %r", part)
+    return networks
+
+
+def client_ip(peer: str, headers) -> str:
+    """The caller's IP for rate limiting. X-Forwarded-For is trusted only when
+    the direct peer is in the admin-configured TRUSTED_PROXIES list; the
+    rightmost address that is not a trusted proxy is the client."""
+    networks = _trusted_proxy_networks()
+    if not networks:
+        return peer
+    try:
+        peer_addr = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    if not any(peer_addr in network for network in networks):
+        return peer
+    getlist = getattr(headers, "getlist", None)
+    lines = getlist("x-forwarded-for") if callable(getlist) else [headers.get("x-forwarded-for") or ""]
+    forwarded = ",".join(line for line in lines if line)
+    for value in reversed([v.strip() for v in forwarded.split(",") if v.strip()]):
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError:
+            continue
+        if any(addr in network for network in networks):
+            continue
+        return str(addr)
+    return peer
 
 
 def set_auth_file(path: Path) -> None:
@@ -257,17 +307,20 @@ def camera_reader(handler, *, keys_on: bool) -> CameraReader:
     header = handler.headers.get("Authorization", "") or ""
     if not header:
         return CameraReader("refused", status=401, challenge=not cookie)
-    client = handler.client_address[0]
+    client = client_ip(handler.client_address[0], handler.headers)
     if header[:6].lower() != "basic ":
         return CameraReader("refused", status=401, challenge=True)
-    if api_tokens.is_blocked(client):
+    password = _basic_password(header)
+    key_id = password or ""
+    if api_tokens.is_blocked(client, key_id):
         return CameraReader("refused", status=429)
     if not keys_on:
         return CameraReader("refused", status=401, challenge=True)
-    password = _basic_password(header)
     record = api_tokens.verify(password) if password else None
     if record is None:
-        api_tokens.record_failure(client)
+        if api_tokens.is_address_blocked(client):
+            return CameraReader("refused", status=429)
+        api_tokens.record_failure(client, key_id)
         return CameraReader("refused", status=401, challenge=True)
     return CameraReader("key", key=record)
 
@@ -307,26 +360,56 @@ def caller_permissions(handler) -> set[str]:
 
 # ── Rate limiting ──────────────────────────────────────────────────────────────
 
-def _check_rate_limit(ip: str) -> bool:
+def _check_rate_limit(ip: str, username: str) -> bool:
+    key = (ip, username)
     now = time.time()
-    count, start = _login_attempts.get(ip, (0, now))
+    count, start = _login_attempts.get(key, (0, now))
     if now - start > LOGIN_WINDOW_S:
-        _login_attempts[ip] = (1, now)
+        _login_attempts[key] = (1, now)
         return True
     if count >= LOGIN_MAX_ATTEMPTS:
         return False
-    _login_attempts[ip] = (count + 1, start)
+    _login_attempts[key] = (count + 1, start)
     return True
 
 
-def _reset_rate_limit(ip: str) -> None:
-    _login_attempts.pop(ip, None)
+def _reset_rate_limit(ip: str, username: str) -> None:
+    _login_attempts.pop((ip, username), None)
+
+
+def _reserve_address_attempt(ip: str) -> bool:
+    """Count an address attempt before the password check; False when blocked.
+    A successful login releases its attempt so concurrent attempts cannot
+    all slip past the address limit while one password check is running."""
+    key = (ip, None)
+    now = time.time()
+    count, start = _login_attempts.get(key, (0, now))
+    if now - start > LOGIN_WINDOW_S:
+        count, start = 0, now
+    if count >= LOGIN_ADDRESS_MAX_ATTEMPTS:
+        _login_attempts[key] = (count, start)
+        return False
+    _login_attempts[key] = (count + 1, start)
+    return True
+
+
+def _release_address_attempt(ip: str) -> None:
+    key = (ip, None)
+    now = time.time()
+    count, start = _login_attempts.get(key, (0, 0))
+    if count <= 0:
+        return
+    if now - start > LOGIN_WINDOW_S or count <= 1:
+        _login_attempts.pop(key, None)
+    else:
+        _login_attempts[key] = (count - 1, start)
 
 
 # ── Background cleanup ─────────────────────────────────────────────────────────
 
 async def session_cleanup_loop() -> None:
     import asyncio
+    import api_tokens
     while True:
         await asyncio.sleep(3600)
         now = time.time()
@@ -337,7 +420,8 @@ async def session_cleanup_loop() -> None:
         for t, (_, ended_at) in list(_session_ends.items()):
             if now - ended_at > SESSION_TTL:
                 _session_ends.pop(t, None)
-        old_ips = [ip for ip, (_, start) in list(_login_attempts.items())
-                   if now - start > LOGIN_WINDOW_S * 2]
-        for ip in old_ips:
-            _login_attempts.pop(ip, None)
+        old_keys = [key for key, (_, start) in list(_login_attempts.items())
+                    if now - start > LOGIN_WINDOW_S * 2]
+        for key in old_keys:
+            _login_attempts.pop(key, None)
+        api_tokens.cleanup_failures()

@@ -50,9 +50,11 @@ _lock = threading.Lock()
 _last_used_flush: dict = {}       # token id -> monotonic time of the last write to disk
 FLUSH_EVERY_S = 60
 
-# Failed attempts per client address: 10 in 5 minutes locks that address out.
+# Failed attempts per (client address, presented key): 10 in 5 minutes locks
+# that key out for that client; other keys and clients keep working.
 _failures: dict = {}
 MAX_FAILURES = 10
+MAX_ADDRESS_FAILURES = 50
 FAILURE_WINDOW_S = 300
 
 
@@ -351,20 +353,53 @@ def _touch(token_id: str) -> None:
 
 # ── brute-force guard ───────────────────────────────────────────────────────
 
-def is_blocked(client: str) -> bool:
-    count, since = _failures.get(client, (0, 0.0))
+def _failure_key(client: str, key: str) -> tuple[str, str]:
+    presented = key if isinstance(key, str) else ""
+    fingerprint = _hash(presented)[:16] if presented else ""
+    return (client, fingerprint)
+
+
+def _address_key(client: str) -> tuple[str, None]:
+    return (client, None)
+
+
+def _count_failure(failure_key) -> None:
+    now = time.monotonic()
+    count, since = _failures.get(failure_key, (0, now))
+    if now - since > FAILURE_WINDOW_S:
+        count, since = 0, now
+    _failures[failure_key] = (count + 1, since)
+
+
+def is_blocked(client: str, key: str = "") -> bool:
+    failure_key = _failure_key(client, key)
+    count, since = _failures.get(failure_key, (0, 0.0))
     if time.monotonic() - since > FAILURE_WINDOW_S:
-        _failures.pop(client, None)
+        _failures.pop(failure_key, None)
         return False
     return count >= MAX_FAILURES
 
 
-def record_failure(client: str) -> None:
-    now = time.monotonic()
-    count, since = _failures.get(client, (0, now))
-    if now - since > FAILURE_WINDOW_S:
-        count, since = 0, now
-    _failures[client] = (count + 1, since)
+def is_address_blocked(client: str) -> bool:
+    """A second, higher limit across all presented keys from one address."""
+    count, since = _failures.get(_address_key(client), (0, 0.0))
+    if time.monotonic() - since > FAILURE_WINDOW_S:
+        _failures.pop(_address_key(client), None)
+        return False
+    return count >= MAX_ADDRESS_FAILURES
+
+
+def record_failure(client: str, key: str = "") -> None:
+    _count_failure(_failure_key(client, key))
+    _count_failure(_address_key(client))
+
+
+def cleanup_failures() -> None:
+    """Drop failure buckets whose window has long passed."""
+    cutoff = time.monotonic() - FAILURE_WINDOW_S * 2
+    for failure_key, (_, since) in list(_failures.items()):
+        if since < cutoff:
+            _failures.pop(failure_key, None)
 
 
 def reset_failures() -> None:
