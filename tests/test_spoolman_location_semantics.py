@@ -23,6 +23,7 @@ from printers.base import PrinterConnection
 def _response(payload):
     ctx = MagicMock()
     data = json.dumps(payload).encode()
+    ctx.__enter__.return_value.read1 = None
     ctx.__enter__.return_value.read.side_effect = [data, b""]
     return ctx
 

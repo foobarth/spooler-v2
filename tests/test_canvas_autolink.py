@@ -737,6 +737,7 @@ def test_the_spool_index_carries_spoolmans_multicolor_field(mock_urlopen):
                      "multi_color_hexes": "FF2020,D4AF37", "multi_color_direction": "coaxial",
                      "vendor": {"name": "SUNLU"}},
     }]).encode()
+    resp.__enter__.return_value.read1 = None
     resp.__enter__.return_value.read.side_effect = [data, b""]
     mock_urlopen.return_value = resp
     index = spoolman.fetch_spool_index()

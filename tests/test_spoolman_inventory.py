@@ -41,6 +41,7 @@ def test_spool_index_carries_initial_weight_as_total_g(mock_urlopen):
             "vendor": {"name": "Elegoo"},
         },
     }]).encode()
+    resp.__enter__.return_value.read1 = None
     resp.__enter__.return_value.read.side_effect = [data, b""]
     mock_urlopen.return_value = resp
 
