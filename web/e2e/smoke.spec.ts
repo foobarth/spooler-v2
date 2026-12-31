@@ -230,6 +230,7 @@ test('Notifications starts with a destination empty state and previews collapsed
 	await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
 	await expect(page.getByText('My destinations', { exact: true })).toBeVisible();
 	await expect(page.getByText('Choose where your notifications go', { exact: true })).toBeVisible();
+	await expect(page.getByText('These events apply to all of your destinations.', { exact: false })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Preview events', exact: true }).click();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
@@ -267,9 +268,11 @@ test('Shared destinations edits destinations and shared events', async ({ page }
 	await page.goto('/settings/shared-destinations');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Shared destinations', exact: true })).toBeVisible();
-	await expect(page.getByText('Destinations', { exact: true })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	const destinationsTab = page.getByRole('tab', { name: /^Destinations \(\d+\)$/ });
+	const eventsTab = page.getByRole('tab', { name: /^Shared events \(\d+ on\)$/ });
+	await expect(destinationsTab).toHaveAttribute('aria-selected', 'true');
+	await expect(eventsTab).toHaveAttribute('aria-selected', 'false');
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
 	await expect(page.locator('main details')).toHaveCount(0);
 	// Adding a destination opens its field card; saving its topic works.
 	await page.getByRole('button', { name: 'Add destination', exact: true }).click();
@@ -285,6 +288,15 @@ test('Shared destinations edits destinations and shared events', async ({ page }
 	await card.getByRole('button', { name: 'Delete', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(page.getByText('E2E ntfy', { exact: true })).toHaveCount(0);
+	// Shared events are a separate view, with the shared-scope wording and a link to personal events.
+	await eventsTab.click();
+	await expect(eventsTab).toHaveAttribute('aria-selected', 'true');
+	await expect(page).toHaveURL(/\/settings\/shared-destinations\?tab=events$/);
+	const scopeLine = page.getByText('These events go to every shared destination.', { exact: false });
+	await expect(scopeLine).toBeVisible();
+	await expect(scopeLine.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	await expect(page.locator('main details')).toHaveCount(0);
 });
 
 test('Shared destinations uses presets and collapsed groups', async ({ page }) => {
@@ -295,7 +307,7 @@ test('Shared destinations uses presets and collapsed groups', async ({ page }) =
 	try {
 		await page.goto('/settings/shared-destinations');
 		await page.waitForLoadState('networkidle');
-		await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toBeVisible();
+		await page.getByRole('tab', { name: /^Shared events/ }).click();
 		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 		await page.getByRole('button', { name: 'Important only', exact: true }).click();
 		await expect(page.getByRole('button', { name: 'Important only', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -326,15 +338,39 @@ test('Shared destinations uses presets and collapsed groups', async ({ page }) =
 test.describe('Shared destinations empty state', () => {
 	test.use({ serviceWorkers: 'block' });
 
-	test('shows an empty state until one exists', async ({ page }) => {
+	test('shows an empty state until one exists and keeps the two views separate', async ({ page }) => {
 		await signIn(page, 'boss');
 		await page.route('**/api/destinations', (route) =>
 			route.request().method() === 'GET' ? route.fulfill({ json: { destinations: [] } }) : route.continue()
 		);
 		await page.goto('/settings/shared-destinations');
 		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: 'Destinations (0)', exact: true })).toHaveAttribute('aria-selected', 'true');
 		await expect(page.getByText('Add your first shared destination', { exact: true })).toBeVisible();
-		await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toHaveCount(0);
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
+		await page.getByRole('tab', { name: /^Shared events/ }).click();
+		await expect(page.getByText('These events go to every shared destination.', { exact: false })).toBeVisible();
+		await expect(page.getByText('Add a shared destination first', { exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
+		await page.getByRole('tab', { name: /^Destinations/ }).click();
+		await expect(page.getByText('Add your first shared destination', { exact: true })).toBeVisible();
+	});
+
+	test('opens Shared events directly from a link and refreshes into the same tab', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/shared-destinations?tab=events');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Shared events/ })).toHaveAttribute('aria-selected', 'true');
+		await expect(page.getByText('These events go to every shared destination.', { exact: false })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Shared events/ })).toHaveAttribute('aria-selected', 'true');
+		await page.getByRole('tab', { name: /^Destinations/ }).click();
+		await expect(page).not.toHaveURL(/tab=events/);
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Destinations/ })).toHaveAttribute('aria-selected', 'true');
 	});
 });
 
@@ -473,6 +509,7 @@ test('Shared destinations lists and saves plugin event switches', async ({ page 
 	});
 	await page.goto('/settings/shared-destinations');
 	await page.waitForLoadState('networkidle');
+	await page.getByRole('tab', { name: /^Shared events/ }).click();
 	await page.getByRole('button', { name: 'Plugin events', exact: true }).click();
 	const sw = page.getByRole('switch', { name: 'Example Example alert' });
 	await expect(sw).toBeChecked();
@@ -978,6 +1015,19 @@ test.describe('at 360 px no control is cut off', () => {
 		const box = (await option.boundingBox())!;
 		expect(box.x).toBeGreaterThanOrEqual(0);
 		expect(box.x + box.width).toBeLessThanOrEqual(360);
+	});
+
+	test('on Shared destinations, both tabs fit and read in dark mode', async ({ page }) => {
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await signIn(page, 'boss');
+		await page.goto('/settings/shared-destinations?tab=events');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Shared events/ })).toBeVisible();
+		await expect(page.getByText('These events go to every shared destination.', { exact: false })).toBeVisible();
+		expect(await cutOff(page), 'Shared events').toEqual([]);
+		await page.getByRole('tab', { name: /^Destinations/ }).click();
+		await expect(page.getByRole('button', { name: 'Add destination', exact: true })).toBeVisible();
+		expect(await cutOff(page), 'Destinations').toEqual([]);
 	});
 
 	test('on the integration pages, Optional modules and Server', async ({ page }) => {
