@@ -185,7 +185,16 @@ async def test_security_headers_on_api_and_https_only(app, client, monkeypatch):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                  base_url="https://test") as https:
         r = await https.get("/api/health")
+        assert "strict-transport-security" not in r.headers
+        monkeypatch.setattr(transport, "FORCE_HTTPS", True)
+        r = await https.get("/api/health")
         assert r.headers["strict-transport-security"] == "max-age=31536000"
+
+    monkeypatch.setattr(transport, "FORCE_HTTPS", False)
+    monkeypatch.setattr(transport.users, "any_users",
+                        lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    r = await client.get("/api/auth-status")
+    assert r.status_code == 500 and r.headers["x-content-type-options"] == "nosniff"
 
 
 async def test_force_https_redirects_http_requests(client, monkeypatch):

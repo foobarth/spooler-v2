@@ -163,15 +163,19 @@ def _serve_not_built() -> Response:
     })
 
 
-def _is_https(request: Request) -> bool:
-    if request.url.scheme == "https" or bool(getattr(request, "_is_https", False)):
+def _secure_connection(scheme: str, headers, peer: str) -> bool:
+    if scheme in ("https", "wss"):
         return True
-    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
-    if proto != "https":
-        return False
+    proto = (headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+    return proto == "https" and auth.is_trusted_proxy(peer)
+
+
+def _is_https(request: Request) -> bool:
+    if bool(getattr(request, "_is_https", False)):
+        return True
     client = request.scope.get("client")
     peer = client[0] if client else ""
-    return auth.is_trusted_proxy(peer)
+    return _secure_connection(request.url.scheme, request.headers, peer)
 
 
 def _safe_host_header(host_header: str) -> tuple[str, int | None] | None:
@@ -218,9 +222,11 @@ def _apply_security_headers(request: Request, response: Response) -> Response:
     headers.setdefault("Referrer-Policy", "no-referrer")
     headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
     path = request.url.path
-    if path.startswith("/api/") or path in ("/login", "/login/"):
+    if path in ("/login", "/login/"):
+        headers["Cache-Control"] = "no-store"
+    elif path.startswith("/api/"):
         headers.setdefault("Cache-Control", "no-store")
-    if _is_https(request):
+    if FORCE_HTTPS and _is_https(request):
         headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
 
@@ -827,7 +833,8 @@ def create_app() -> FastAPI:
         log.error("[HTTP] %s %s failed: %s: %s", request.method,
                   request.url.path, type(exc).__name__, diagnostics.redact(str(exc)))
         _record_error(500, request.method, request.url.path)
-        return _response_json({"error": "Internal server error"}, 500)
+        return _apply_security_headers(
+            request, _response_json({"error": "Internal server error"}, 500))
 
     app.add_api_route("/api/health", lambda: _health(), methods=["GET"])
     app.add_api_route("/api/auth-status", _auth_status, methods=["GET"])
