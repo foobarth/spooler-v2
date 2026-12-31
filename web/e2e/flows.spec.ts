@@ -118,10 +118,10 @@ test('printer cards show both mock printers; light and advanced control work on 
 	await expect(cc1).toBeVisible();
 	await expect(cc2).toBeVisible();
 	// The CC1 speaks SDCP over the mock WebSocket; its live state arrives as Idle.
-	await expect(cc1.getByText('Idle', { exact: true })).toBeVisible({ timeout: 10_000 });
+	await expect(cc1.getByText('Idle', { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 10_000 });
 	await expect(cc1.getByText('Offline', { exact: true })).toHaveCount(0);
 	// The CC2 is skipped (and shows Offline) when a local broker holds port 1883.
-	await expect(cc2.locator('[data-slot="card-title"]')).toHaveText('Mock CC2');
+	await expect(cc2.locator('[data-slot="card-title"]').filter({ visible: true })).toHaveText('Mock CC2');
 
 	const light = cc1.getByRole('button', { name: /^Light (on|off)$/ });
 	await expect(light).toBeEnabled();
@@ -437,7 +437,7 @@ test('mock CC1 print flow: start, pause, resume, stop', async ({ page }) => {
 		await expect(confirm).toHaveCount(0);
 		await expect.poll(printerState, { timeout: 10_000 }).toBe('cancelled');
 		await expect.poll(jobStatus, { timeout: 10_000 }).toBe('stopped');
-		await expect(cc1.getByText('Cancelled', { exact: true })).toBeVisible();
+		await expect(cc1.getByText('Cancelled', { exact: true }).filter({ visible: true })).toBeVisible();
 	} finally {
 		if (jobId) await page.request.delete(`/api/queue/${jobId}`).catch(() => {});
 	}
