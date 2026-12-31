@@ -41,6 +41,13 @@ def max_upload_bytes() -> int:
     return int(max(mb, 1) * 1024 * 1024)
 
 
+def valid_thumbnail_name(name: object) -> bool:
+    """A thumbnail name that cannot traverse paths or carry control chars."""
+    return (isinstance(name, str) and bool(name) and len(name) <= 255
+            and "/" not in name and "\\" not in name and ".." not in name
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in name))
+
+
 def sanitize_filename(name: str) -> str:
     """Strip any path, control characters and shell-ish punctuation; keep
     letters (incl. æøå), digits, space and ._-()+ . Raises UploadError if

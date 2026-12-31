@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from starlette.responses import Response, StreamingResponse
 
+from spooler_plugin.uploads import valid_thumbnail_name
 from api_models import (
     ControlLogEntry, ErrorResponse, IdleGuardStatus, Printer, PrinterTypeInfo,
     UploadResponse, json_response,
@@ -461,6 +462,26 @@ async def _handle_snapshot(request: Request, entry_id: str) -> Response:
     })
 
 
+_THUMBNAIL_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+def _thumbnail_content_type(ct: str | None, data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    value = (ct or "").split(";", 1)[0].strip().lower()
+    if value == "image/jpg":
+        value = "image/jpeg"
+    if value in _THUMBNAIL_TYPES:
+        return value
+    return "application/octet-stream"
+
+
 async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
     err = await _require(request, "view")
     if err is not None:
@@ -475,6 +496,8 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
         return _json({"error": "Bad request"}, 400)
     printer_id = urllib.parse.unquote(parts[0])
     bare_name = urllib.parse.unquote(parts[1])
+    if not valid_thumbnail_name(bare_name):
+        return _json({"error": "Invalid thumbnail name"}, 400)
     if not await _can_see_printer(request, printer_id):
         return _json({"error": "Printer not found"}, 404)
     p = state.printers.get(printer_id)
@@ -489,9 +512,11 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
         return _json({"error": "Thumbnail unavailable"}, 404)
     data, ct = result
     return Response(status_code=200, content=data, headers={
-        "Content-Type": ct,
+        "Content-Type": _thumbnail_content_type(ct, data),
         "Content-Length": str(len(data)),
-        "Cache-Control": "max-age=300",
+        "Cache-Control": "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
     })
 
 
