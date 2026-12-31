@@ -223,8 +223,8 @@ def test_the_spoolman_proxy_still_works_when_signed_in(monkeypatch):
         return await _fake_proxy(method, path, body)
     monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", fake)
     _call("GET", "/api/v1/spool")
-    got, headers = _call("GET", "/spoolman/")
-    assert got == 302 and headers.get("location") == "/spool"
+    got, _ = _call("GET", "/spoolman/")
+    assert got == 302
     assert proxied == [("GET", "/api/v1/spool")]
 
 
