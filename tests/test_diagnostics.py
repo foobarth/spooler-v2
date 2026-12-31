@@ -162,3 +162,35 @@ def test_a_home_or_data_path_is_redacted(monkeypatch, tmp_path):
 
     assert str(Path.home()) not in out and str(tmp_path) not in out
     assert "<home>" in out and "<data>" in out
+
+
+def test_config_secrets_are_registered_for_redaction():
+    import config
+    for key, secret in (("spoolman.auth_pass", "config-spoolman-secret"),
+                        ("mqtt.password", "config-mqtt-secret"),
+                        ("spaghetti.token", "config-spaghetti-secret")):
+        config.set(key, secret)
+        assert secret not in diagnostics.redact(f"failed with {secret}")
+
+
+def test_plugin_error_surfaces_redact_registered_secrets(tmp_path):
+    import asyncio
+    from plugins import host as host_mod
+    root = tmp_path / "plugins"
+    bad = root / "bad"
+    bad.mkdir(parents=True)
+    (bad / "plugin.toml").write_text(
+        'id = "bad"\nname = "Bad"\nversion = "1.0.0"\napi_version = 1\nentry = "plugin.py"\n')
+    (bad / "plugin.py").write_text('raise RuntimeError("plugin-secret-value")\n')
+    diagnostics.register_plugin_secret("plugin-secret-value")
+    h = host_mod.PluginHost(root, bundled_directory=root / "bundled",
+                            long_timeout=1, short_timeout=1)
+    asyncio.run(h.load_all())
+    import json
+    assert "plugin-secret-value" not in json.dumps(h.refused_plugins())
+    view = h.settings_view("bad")
+    assert "plugin-secret-value" not in json.dumps(view)
+    assert "plugin-secret-value" not in json.dumps(h.status())
+    entry = h.catalog_entry("bad")
+    assert entry is not None
+    assert "plugin-secret-value" not in json.dumps(entry)

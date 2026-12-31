@@ -670,7 +670,7 @@ class CC2Driver(PrinterDriver):
                             "request_id": self._mqtt_request_id,
                         }),
                     )
-                    log.info(f"[Printer {self.name}] MQTT open — registration sent (cached SN {sn})")
+                    log.info(f"[Printer {self.name}] MQTT open — registration sent (cached SN)")
                 else:
                     await client.subscribe("elegoo/#")
                     log.info(f"[Printer {self.name}] MQTT open — listening for serial (cold start)…")
@@ -988,7 +988,7 @@ class CC2Driver(PrinterDriver):
                 sn = parts[1]
                 self._mqtt_serial = sn
                 await asyncio.to_thread(self.host.storage.set, "serial", sn)
-                log.info(f"[Printer {self.name}] SN discovered: {sn} (saved to cache)")
+                log.info(f"[Printer {self.name}] SN discovered (saved to cache)")
                 if self._mqtt_client:
                     # Switch from wildcard to specific subscriptions
                     await self._mqtt_client.unsubscribe("elegoo/#")

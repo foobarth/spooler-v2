@@ -597,6 +597,23 @@ async def test_legacy_handler_uses_the_same_protocol_with_the_warning(monkeypatc
         transport.reset_legacy_ws_warnings()
 
 
+async def test_unhandled_http_errors_redact_registered_secrets(app, monkeypatch, caplog):
+    import diagnostics
+    secret = "transport-secret-value"
+    diagnostics.register_plugin_secret(secret)
+    try:
+        monkeypatch.setattr(transport.users, "any_users",
+                            lambda: (_ for _ in ()).throw(RuntimeError(f"boom {secret}")))
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://test") as c:
+            r = await c.get("/api/auth-status")
+        assert r.status_code == 500 and r.json() == {"error": "Internal server error"}
+        assert secret not in caplog.text
+    finally:
+        diagnostics.clear_plugin_secrets()
+
+
 async def test_concurrent_logins_cannot_bypass_the_address_limit(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     users.ensure_initialised()

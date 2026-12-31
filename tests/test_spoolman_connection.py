@@ -138,3 +138,26 @@ def test_use_dns_failure_is_a_safe_error_to_retry():
 def test_use_direct_timeout_is_uncertain():
     res = _use_error(TimeoutError("timed out"))
     assert res["outcome"] == "uncertain"
+
+
+def test_connection_errors_do_not_echo_url_credentials(monkeypatch):
+    monkeypatch.setattr(spoolman, "get_spoolman_url",
+                        lambda: "http://user:pass@spoolman.example:7912/secret-path")
+    monkeypatch.setattr(spoolman.outbound, "urlopen",
+                        lambda req, timeout=0: (_ for _ in ()).throw(
+                            TimeoutError("timed out for http://user:pass@spoolman.example")))
+    result = spoolman.test_spoolman_connection()
+    assert result["ok"] is False
+    assert "Could not reach" in result["message"]
+    for secret in ("user", "pass"):
+        assert secret not in result["message"]
+    assert "spoolman.example:7912/secret-path" in result["message"]
+
+    import urllib.error
+    monkeypatch.setattr(spoolman.outbound, "urlopen",
+                        lambda req, timeout=0: (_ for _ in ()).throw(
+                            urllib.error.HTTPError(req.full_url, 401, "No", {}, None)))
+    result = spoolman.test_spoolman_connection()
+    assert result["ok"] is False and "401" in result["message"]
+    for secret in ("user", "pass"):
+        assert secret not in result["message"]

@@ -66,7 +66,7 @@ The Docker install connects Spooler and Spoolman for you. To use another Spoolma
 
 - the **Spoolman URL** Spooler talks to;
 - a **basic-auth** username and password, for a Spoolman behind a proxy that asks for one;
-- whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy;
+- whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy. The proxied Spoolman page runs on Spooler's own address and origin, so treat Spoolman as trusted as Spooler itself (a compromised Spoolman can act with a signed-in Spooler session);
 - the **address the browser should use**, when the Spoolman URL is only reachable from Spooler (a container-internal name, for example). The Spoolman button then opens that address.
 
 **Test connection** checks it at once. The same settings can come from `.env` (`SPOOLMAN_URL`, `PROXY_SPOOLMAN`, `SPOOLMAN_EXTERNAL_URL`). They're the default until something is changed in the interface.
@@ -75,7 +75,7 @@ The Docker install connects Spooler and Spoolman for you. To use another Spoolma
 Set `SPOOLER_LOCK_CONFIG=1` in `.env` to make the environment win every time. The fields on the integration pages are then read-only.
 :::
 
-Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder.
+Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder. Put the basic-auth credentials in the username and password fields, not in the Spoolman URL: URLs with an embedded username or password are refused. Configured secrets of 6 characters or more (Spoolman password, MQTT password, Obico token) are redacted from logs and diagnostics; a shorter password is not added to the redaction list, since it would hide ordinary text, so it can appear in a log.
 
 ## The external API
 

@@ -141,6 +141,10 @@ def _without_path(message: str, path: Path) -> str:
     return message
 
 
+def _redacted_plugin_error(message: str, path: Path) -> str:
+    return diagnostics.redact(_without_path(message, path))
+
+
 def _register(handlers: list, handler) -> Callable[[], None]:
     """Append a handler and return its unsubscribe function."""
     handlers.append(handler)
@@ -429,8 +433,9 @@ class PluginHost:
 
         The failure is an occurrence an operator must see without the log, so it
         becomes a `plugin/<code>` record."""
+        message = _redacted_plugin_error(message, path)
         self.errors.append((path, message))
-        diagnostics.record("plugin", code, _without_path(message, path))
+        diagnostics.record("plugin", code, message)
 
     def _driver_info(self, m: manifest_mod.Manifest) -> dict | None:
         spec = m.driver
@@ -496,12 +501,12 @@ class PluginHost:
         if loaded is not None:
             state = str(loaded.state)
             if loaded.error:
-                error = _without_path(loaded.error, loaded.manifest.directory)
+                error = _redacted_plugin_error(loaded.error, loaded.manifest.directory)
         else:
             matching = next((message for path, message in self.errors
                              if path == m.directory), None)
             if matching is not None:
-                error = _without_path(matching, m.directory)
+                error = _redacted_plugin_error(matching, m.directory)
                 refused = True
             state = "disabled" if not enabled or refused else "available"
         return {
@@ -575,7 +580,8 @@ class PluginHost:
                 "source": source,
                 "enabled": self._is_enabled(p.id, source, overrides),
                 "state": str(p.state),
-                "error": _without_path(p.error, p.manifest.directory) if p.error else None,
+                "error": _redacted_plugin_error(p.error, p.manifest.directory)
+                if p.error else None,
                 "suspended_reason": p.suspended_reason,
                 "refused": False,
                 "driver": self._driver_info(p.manifest),
@@ -590,7 +596,7 @@ class PluginHost:
         known = {p.manifest.directory for p in self.plugins.values()}
         refused = [
             {"id": None, "directory": path.name, "state": "refused",
-             "error": _without_path(message, path)}
+             "error": _redacted_plugin_error(message, path)}
             for path, message in self.errors if path not in known
         ]
         return {
@@ -861,7 +867,7 @@ class PluginHost:
             # `_disable` may already have recorded the terminal state.
             already_recorded = loaded.state in (DISABLED, FAILED)
             loaded.state = DISABLED if in_lifecycle else FAILED
-            loaded.error = loaded.error or f"{type(e).__name__}: {e}"
+            loaded.error = loaded.error or diagnostics.redact(f"{type(e).__name__}: {e}")
             try:
                 await self._deactivate_driver(loaded)
             except Exception:
@@ -875,7 +881,8 @@ class PluginHost:
                 # The id first: an import or setup error does not always name
                 # the plugin it came from, and the record has no other field.
                 self._record_failure(m.directory, f"{m.id}: {loaded.error}", code)
-            log.warning("[Plugins] %s failed to load: %s", m.id, loaded.error)
+            log.warning("[Plugins] %s failed to load: %s", m.id,
+                        _redacted_plugin_error(loaded.error, m.directory))
         return loaded
 
     # ── single-plugin loading and reloading (#324) ───────────────────────────
@@ -1054,7 +1061,8 @@ class PluginHost:
                 if required:
                     # Keep the handler's own error for the status; the generic
                     # "a step failed" alone does not say what went wrong.
-                    loaded.error = f"{name} failed: {type(e).__name__}: {e}"
+                    loaded.error = diagnostics.redact(
+                        f"{name} failed: {type(e).__name__}: {e}")
                     return False
         return True
 
@@ -1197,7 +1205,8 @@ class PluginHost:
             failure = f"{checks.SIGNAL} timed out after {self.short_timeout:g}s"
             breaker = "a check timed out"
         except Exception as e:
-            detail = _without_path(f"{type(e).__name__}: {e}", loaded.manifest.directory)
+            detail = _redacted_plugin_error(f"{type(e).__name__}: {e}",
+                                            loaded.manifest.directory)
             failure = f"{checks.SIGNAL} failed: {detail}"
         else:
             try:
@@ -1286,9 +1295,10 @@ class PluginHost:
         """Count one handler's failure; True when the plugin should be disabled now."""
         count = loaded.failures.get(key, 0) + 1
         loaded.failures[key] = count
-        loaded.error = reason
+        loaded.error = diagnostics.redact(reason)
         loaded.error_key = key
-        log.warning("[Plugins] %s: %s (%d/%d)", loaded.id, reason, count, self.failure_limit)
+        log.warning("[Plugins] %s: %s (%d/%d)", loaded.id, loaded.error,
+                    count, self.failure_limit)
         return count >= self.failure_limit and loaded.state in (STARTED, LOADED)
 
     async def _disable(self, loaded: LoadedPlugin, reason: str) -> None:
@@ -1310,7 +1320,7 @@ class PluginHost:
         diagnostics.record(
             "plugin", "disabled", _without_path(message, loaded.manifest.directory))
         log.warning("[Plugins] %s disabled after %d consecutive failures (%s)",
-                    loaded.id, failures, reason)
+                    loaded.id, failures, diagnostics.redact(str(reason)))
         await self._deactivate_driver(loaded)
         await self._run_control(loaded, "lifecycle:stop", {"reason": reason},
                                 timeout=self.short_timeout)
@@ -2208,7 +2218,7 @@ class PluginHost:
             "name": loaded.manifest.name,
             "version": loaded.manifest.version,
             "state": str(loaded.state),
-            "error": _without_path(loaded.error, loaded.manifest.directory)
+            "error": _redacted_plugin_error(loaded.error, loaded.manifest.directory)
             if loaded.error else None,
             "notify": self.notify_view(loaded),
             "source": source,
@@ -2512,7 +2522,7 @@ class PluginHost:
         known = {p.manifest.directory for p in self.plugins.values()}
         return [
             {"directory": path.name, "state": "refused",
-             "error": _without_path(message, path)}
+             "error": _redacted_plugin_error(message, path)}
             for path, message in self.errors if path not in known
         ]
 

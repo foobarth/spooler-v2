@@ -721,11 +721,13 @@ def create_app() -> FastAPI:
                         "add the address to WS_ALLOWED_ORIGINS.", request.method, path, origin)
             return _response_json({"error": "Origin not allowed"}, 403)
         if request.method == "OPTIONS":
-            return Response(status_code=200, headers={
-                "Access-Control-Allow-Origin": "*",
+            headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization",
-            })
+            }
+            if not http_ui_printers.is_spoolman_proxy_path(request.url.path):
+                headers["Access-Control-Allow-Origin"] = "*"
+            return Response(status_code=200, headers=headers)
         response = await call_next(request)
         if (request.url.path.startswith("/api/external/")
                 and "access-control-allow-origin" not in response.headers):
@@ -750,7 +752,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def _unhandled_exception(request: Request, exc: Exception):
         log.error("[HTTP] %s %s failed: %s: %s", request.method,
-                  request.url.path, type(exc).__name__, exc)
+                  request.url.path, type(exc).__name__, diagnostics.redact(str(exc)))
         _record_error(500, request.method, request.url.path)
         return _response_json({"error": "Internal server error"}, 500)
 
