@@ -324,8 +324,8 @@ while any configured or live printer uses its type is refused with a clear
 `PluginInUse` message naming the printers; remove or change those printers
 first. A plugin driver's
 `host.storage` lives in the plugin's own data folder
-(`plugin-data/<plugin_id>/drivers/`), so uninstalling with **Remove data**
-removes it too. An upgrade stops the old
+(`plugin-data/<plugin_id>/drivers/`), so **Remove plugin** with
+**Also delete its data and secrets** switched on removes it too. An upgrade stops the old
 copy and its sessions before the new copy loads; a failed upgrade restores the
 old plugin and reconnects its printers. Uninstalling never deletes printer
 configs.
@@ -795,8 +795,8 @@ def setup(core):
   diagnostics and included in backups according to Include plugin secrets.
   Deleting a user deletes their destinations and secrets. Uninstalling a
   transport without data deletion keeps its destinations visible as
-  unavailable; **Uninstall and delete data** removes that transport's
-  destinations.
+  unavailable; **Remove plugin** with **Also delete its data and secrets**
+  switched on removes that transport's destinations.
 - New routes: `GET /api/transports` lists the uniform transport catalog;
   `PATCH /api/transports/<transport>` chooses `commands_destination_id` for
   Telegram commands (an explicit shared Telegram destination; the bot stops if
