@@ -44,8 +44,15 @@ const unitShort = (t: Part) => (t.unit === 'days' ? 'days' : 'h');
 export const partStatus = (t: Part) => (t.due ? 'Due' : `${t.remaining} ${unitShort(t)} left`);
 export const everyText = (t: Part) => `every ${t.interval} ${t.unit === 'days' ? 'days' : 'print hours'}`;
 
+// Keep the stored (add) order on the printer page: resetting a part must not
+// move it or shift the others around. New parts append at the bottom.
 export const printerParts = (d: ServiceBook, printerId: string) =>
-	d.tasks.filter((t) => t.printer_id === printerId).sort((a, b) => partLeft(a) - partLeft(b));
+	d.tasks.filter((t) => t.printer_id === printerId);
+
+// The overview shows the parts that need service soonest first (copied, so the
+// stored order of printerParts stays untouched).
+export const mostUrgentFirst = (parts: Part[]) =>
+	[...parts].sort((a, b) => partLeft(a) - partLeft(b));
 
 export const dueCount = (d: ServiceBook, printerId?: string) =>
 	d.tasks.filter((t) => t.due && (printerId === undefined || t.printer_id === printerId)).length;
