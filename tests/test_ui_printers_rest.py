@@ -525,9 +525,9 @@ async def test_thumbnail_gates_auth_feature_visibility_and_path(client, two_prin
 async def test_spoolman_proxy_needs_login_and_auth_status(client, monkeypatch):
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     for path, status, location in (
-        ("/spoolman/", 302, "/login"),
-        ("/spoolman/spool", 302, "/login"),
-        ("/spoolman", 302, "/login"),
+        ("/spoolman/", 302, "/login?next=/spoolman/"),
+        ("/spoolman/spool", 302, "/login?next=/spoolman/spool"),
+        ("/spoolman", 302, "/login?next=/spoolman"),
     ):
         r = await client.get(path, follow_redirects=False)
         assert r.status_code == status and r.headers["location"] == location

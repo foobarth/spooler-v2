@@ -72,6 +72,7 @@
 				} catch {
 					/* not JSON */
 				}
+				if (live.sessionResponse(xhr.status, body)) return fail(new Error(body.error || 'Session ended'));
 				if (xhr.status === 200 && body.ok) done();
 				else fail(new Error(body.error || `Upload failed (HTTP ${xhr.status})`));
 			};

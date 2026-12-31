@@ -749,6 +749,8 @@ export interface components {
       } | null;
       /** Need */
       need?: string | null;
+      /** Reason */
+      reason?: string | null;
     };
     /** EtaInfo */
     EtaInfo: {

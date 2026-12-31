@@ -2,6 +2,7 @@
 // (the previous interface) used. One shared instance; components read it.
 
 import { toast } from 'svelte-sonner';
+import { loginUrl, sessionReasonFromClose } from './account';
 import { ask } from './confirm.svelte';
 import { controlAvailable as controlPanelAvailable } from './control';
 import { service } from './service.svelte';
@@ -79,8 +80,65 @@ class Live {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#scanTimer: ReturnType<typeof setTimeout> | undefined;
 	#featuresTimer: ReturnType<typeof setTimeout> | undefined;
+	#redirecting = false;
+
+	// A session that ended answers 401: leave the page once, with the way back
+	// and the reason, so the sign-in page can explain itself. The sign-in page
+	// itself is not redirected (its /api/me check is allowed to fail).
+	sessionEnded(reason = '') {
+		if (typeof window === 'undefined' || /\/login\/?$/.test(window.location.pathname) || this.#redirecting) return;
+		this.#redirecting = true;
+		this.needsLogin = true;
+		window.location.replace(loginUrl(window.location.pathname + window.location.search, reason));
+	}
+
+	// A 401 response from an API call (fetch or XHR): leave the page only when it
+	// is Spooler's own session 401 (`error: "Unauthorized"`), never a proxied
+	// provider's 401 such as Spoolman's. Returns true when it was a session end.
+	sessionResponse(status: number, body?: unknown): boolean {
+		if (status !== 401) return false;
+		const data = body && typeof body === 'object' ? body as { error?: unknown; reason?: unknown } : null;
+		if (!data || data.error !== 'Unauthorized') return false;
+		const reason = typeof data.reason === 'string' ? data.reason : '';
+		this.sessionEnded(reason);
+		return true;
+	}
+
+	// Every API call in the app goes through window.fetch. Intercept 401 here
+	// instead of at each call site; wrong credentials on the sign-in form are
+	// not a session end and /api/login is left alone.
+	installFetchGuard() {
+		if (typeof window === 'undefined') return;
+		const marked = window as Window & { __spoolerFetchGuarded?: boolean };
+		if (marked.__spoolerFetchGuarded) return;
+		marked.__spoolerFetchGuarded = true;
+		const original = window.fetch.bind(window);
+		window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+			const response = await original(input, init);
+			if (response.status === 401) {
+				const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+				let path = raw;
+				try {
+					path = new URL(raw, window.location.origin).pathname;
+				} catch {
+					path = raw.split('?')[0];
+				}
+				if (path.startsWith('/api/') && !['/api/login', '/api/setup', '/api/auth-status'].includes(path)) {
+					let body: unknown = null;
+					try {
+						body = await response.clone().json();
+					} catch {
+						// no JSON body: redirect without a note
+					}
+					this.sessionResponse(response.status, body);
+				}
+			}
+			return response;
+		};
+	}
 
 	start() {
+		this.installFetchGuard();
 		this.connect();
 		this.loadUser();
 		this.loadPrinterTypes();
@@ -115,6 +173,11 @@ class Live {
 		ws.onclose = (ev) => {
 			this.connected = false;
 			if (ev.code === 1008) {
+				const reason = sessionReasonFromClose(ev.reason);
+				if (reason !== null) {
+					this.sessionEnded(reason);
+					return;
+				}
 				this.needsLogin = true;
 				return;
 			}
@@ -476,3 +539,4 @@ class Live {
 }
 
 export const live = new Live();
+if (typeof window !== 'undefined') live.installFetchGuard();

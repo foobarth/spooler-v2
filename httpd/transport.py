@@ -313,7 +313,7 @@ async def _setup(request: Request) -> Response:
 
 async def _change_password(request: Request) -> Response:
     if not _auth_ok(request):
-        return _response_json({"error": "Unauthorized"}, 401)
+        return _response_json(auth.unauthorized_body(request), 401)
     if not auth.BCRYPT_AVAILABLE:
         return _response_json({"error": "bcrypt not installed on server"}, 500)
     ip = _client_ip(request)
@@ -345,7 +345,8 @@ async def _change_password(request: Request) -> Response:
         return _response_json({"error": str(e)}, 400)
     except Exception as e:
         return _response_json({"error": str(e)}, 500)
-    auth.sign_out_other_sessions(username, auth._parse_sid(request.headers.get("Cookie", "")))
+    auth.sign_out_other_sessions(username, auth._parse_sid(request.headers.get("Cookie", "")),
+                                 reason="password_changed")
     log.info(f"[Auth] Password changed for user '{username}'")
     return _response_json({"ok": True})
 
@@ -517,9 +518,9 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     if _web_built() and not _auth_ok(request):
         if _web_is_open(raw_path):
             return _serve_web(raw_path)
-        return _redirect("/login?next=" + urllib.parse.quote(raw_path, safe="/"))
+        return _redirect(auth.login_location(request, raw_path))
     if not _auth_ok(request):
-        return _redirect("/login")
+        return _redirect(auth.login_location(request))
 
     if bare == "/old" or bare.startswith("/old/"):
         rel = bare[len("/old"):].lstrip("/\\")  # never //host or /\host, see /new above
@@ -558,8 +559,8 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
 def _unknown_response(request: Request, raw_path: str) -> Response:
     if not _auth_ok(request):
         if raw_path.split("?", 1)[0].startswith("/api/"):
-            return _response_json({"error": "Unauthorized"}, 401)
-        return _redirect("/login")
+            return _response_json(auth.unauthorized_body(request), 401)
+        return _redirect(auth.login_location(request))
     return _response_json({"error": "Not found"}, 404)
 
 

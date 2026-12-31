@@ -114,11 +114,12 @@ def _first(params: dict[str, list[str]], key: str, default: str = "") -> str:
 
 
 def _check_auth(request: Request) -> Response | None:
-    if auth._auth_ok(_AuthRequest(request)):
+    view = _AuthRequest(request)
+    if auth._auth_ok(view):
         return None
     if _raw_path(request).startswith("/api/"):
-        return _json({"error": "Unauthorized"}, 401)
-    return Response(status_code=302, headers={"Location": "/login"})
+        return _json(auth.unauthorized_body(view), 401)
+    return Response(status_code=302, headers={"Location": auth.login_location(view, _raw_path(request))})
 
 
 async def _require(request: Request, perm: str) -> Response | None:
