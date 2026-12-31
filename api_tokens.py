@@ -23,6 +23,7 @@ from datetime import datetime
 
 import persistence
 from persistence import _atomic_write
+import users
 import visibility
 
 #: The names a key can be created with, and the permission keys each one grants.
@@ -266,6 +267,17 @@ def get_token(token_id: str) -> dict | None:
     return None
 
 
+def revoke_for_owner(owner: str) -> int:
+    """Delete every key created by this user (account deletion). Returns how many."""
+    with _lock:
+        tokens = _load_active()
+        kept = [t for t in tokens if t.get("owner") != owner]
+        if len(kept) == len(tokens):
+            return 0
+        _save(kept)
+        return len(tokens) - len(kept)
+
+
 def revoke(token_id: str) -> bool:
     with _lock:
         tokens = _load_active()
@@ -289,6 +301,9 @@ def verify(key: str) -> dict | None:
             if hmac.compare_digest(t.get("hash", ""), digest):
                 found = t
     if found is None:
+        return None
+    owner = found.get("owner")
+    if owner and users.get_user(str(owner)) is None:
         return None
     _touch(found["id"])
     return _public(found)
