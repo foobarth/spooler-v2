@@ -25,8 +25,71 @@ except ImportError:
 
 import store
 
-DATA_DIR      = Path(os.getenv("DATA_DIR", Path(__file__).parent))
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+log = logging.getLogger(__name__)
+
+
+def ensure_private_dir(path: Path) -> None:
+    """Create `path` and any missing parents owner-only (0700)."""
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o700, exist_ok=True)
+        except OSError as e:
+            log.warning("[Persistence] Could not create private directory %s: %s", directory, e)
+            raise
+        _restrict_dir(directory)
+    if path.exists():
+        _restrict_dir(path)
+
+
+def _restrict_dir(path: Path) -> None:
+    try:
+        os.chmod(path, 0o700)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("[Persistence] Could not restrict directory %s: %s", path, e)
+
+
+def restrict_private_file(path: Path) -> None:
+    """Best-effort owner-only mode on an existing file, with a log on failure."""
+    try:
+        os.chmod(path, 0o600)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("[Persistence] Could not restrict file %s: %s", path, e)
+
+
+def tighten_private_files(paths) -> None:
+    """Tighten existing sensitive files on startup (missing files are ignored)."""
+    for path in paths:
+        restrict_private_file(Path(path))
+
+
+def open_private(path: Path, *, append: bool = False):
+    """Open a binary file for writing with owner-only permissions."""
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    fd = os.open(path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except (AttributeError, OSError) as e:
+        log.warning("[Persistence] Could not restrict file %s: %s", path, e)
+    return os.fdopen(fd, "ab" if append else "wb")
+
+
+_DEFAULT_DATA_DIR = Path(__file__).parent
+DATA_DIR = Path(os.getenv("DATA_DIR", _DEFAULT_DATA_DIR))
+if DATA_DIR == _DEFAULT_DATA_DIR:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+else:
+    ensure_private_dir(DATA_DIR)
 PRINTERS_FILE = DATA_DIR / "printers.json"
 HISTORY_FILE  = DATA_DIR / "history.json"
 LEDGER_FILE   = DATA_DIR / "spoolman_ledger.json"
@@ -91,12 +154,12 @@ def dump_raw_message(printer_id: str, source: str, raw) -> None:
     if not DEBUG_RAW:
         return
     try:
-        RAW_DIR.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(RAW_DIR)
         text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
         line = json.dumps({"ts": time.time(), "source": source, "raw": text})
         path = RAW_DIR / f"{printer_id}.ndjson"
-        with _RAW_LOCK, open(path, "a") as f:
-            f.write(line + "\n")
+        with _RAW_LOCK, open_private(path, append=True) as f:
+            f.write((line + "\n").encode("utf-8"))
     except Exception:
         pass
 

@@ -25,6 +25,7 @@ import uuid
 from pathlib import Path
 
 import uploads
+from persistence import ensure_private_dir, open_private
 
 log = logging.getLogger(__name__)
 
@@ -75,7 +76,7 @@ def split_multipart(src: Path, boundary: bytes, out_dir: Path, max_field: int = 
     field_count = 0
     found = None
     created: list[Path] = []
-    out_dir.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(out_dir)
     success = False
     try:
         with open(src, "rb") as f:
@@ -112,7 +113,7 @@ def split_multipart(src: Path, boundary: bytes, out_dir: Path, max_field: int = 
                 if is_file:
                     path = out_dir / f"slicer-{uuid.uuid4().hex}.part"
                     created.append(path)
-                    out = open(path, "wb")  # noqa: SIM115 -- closed in the finally below; it spans the read loop
+                    out = open_private(path)
                 value = bytearray()
                 try:
                     while True:

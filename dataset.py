@@ -20,7 +20,6 @@ it has put anything on the plate), is labelled "before".
 import logging
 import asyncio
 import json
-import os
 import re
 import threading
 import time
@@ -28,6 +27,7 @@ from pathlib import Path
 
 import config
 import state
+from persistence import _atomic_write, ensure_private_dir, open_private
 from features import is_enabled
 from snapshot import grab_jpeg
 
@@ -64,17 +64,17 @@ def _slug(text: str) -> str:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
-    os.replace(tmp, path)
+    _atomic_write(path, json.dumps(data, indent=1), mode=0o600)
 
 
 def _start_job(p, info: dict) -> dict:
     started = time.localtime()
     base = dataset_dir()
     assert base is not None      # every caller gates on dataset_dir() first
-    folder = base / _slug(p.name) / time.strftime("%Y-%m-%d_%H-%M-%S", started)
-    folder.mkdir(parents=True, exist_ok=True)
+    printer_dir = base / _slug(p.name)
+    ensure_private_dir(printer_dir)
+    folder = printer_dir / time.strftime("%Y-%m-%d_%H-%M-%S", started)
+    ensure_private_dir(folder)
     meta = {"printer": p.name, "printer_type": p.printer_type,
             "file": info.get("Filename") or "", "started": time.strftime("%Y-%m-%dT%H:%M:%S", started),
             "ended": None, "outcome": None, "label": None}
@@ -93,13 +93,14 @@ def _end_job(p, job: dict) -> None:
 def save_picture(job: dict, jpeg: bytes, info: dict, label: str | None) -> None:
     with _lock:
         name = time.strftime("%H-%M-%S") + (f"_{label}" if label else "") + ".jpg"
-        (job["dir"] / name).write_bytes(jpeg)
+        with open_private(job["dir"] / name) as f:
+            f.write(jpeg)
         job["n"] += 1
         line = {"file": name, "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "progress": info.get("Progress"), "layer": info.get("CurrentLayer"),
                 "total_layers": info.get("TotalLayer"), "label": label}
-        with open(job["dir"] / "pictures.jsonl", "a") as f:
-            f.write(json.dumps(line) + "\n")
+        with open_private(job["dir"] / "pictures.jsonl", append=True) as f:
+            f.write((json.dumps(line) + "\n").encode("utf-8"))
         if label == "failed" and not job["meta"].get("failure_seen_at"):
             job["meta"]["failure_seen_at"] = line["at"]
             _write_json(job["dir"] / "job.json", job["meta"])
