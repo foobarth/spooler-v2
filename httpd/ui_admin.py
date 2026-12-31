@@ -348,10 +348,10 @@ def _onboarding_update_sync(body: Any) -> tuple[int, Any]:
 
 # ── notifications, push subscriptions and own channels ──────────────────────
 
-def _notification_settings_get_sync() -> dict:
+def _notification_settings_get_sync(can_manage: bool) -> dict:
     data = dict(push.load_notif_settings())
     data["plugin_notifications"] = plugin_host.host.notify_metadata(shared=True)
-    data["channels"] = channel_settings.describe_shared_channels()
+    data["channels"] = channel_settings.describe_shared_channels(summary=not can_manage)
     data["fields"] = [f for f in config.describe_all()
                       if str(f.get("key", "")).startswith("notify.")]
     return data
@@ -1273,8 +1273,10 @@ async def notification_settings_get(request: Request) -> Response:
     err = _feature_gate("notifications")
     if err is not None:
         return err
+    can_manage = await asyncio.to_thread(
+        auth.has_permission, _AuthRequest(request), "settings.manage")
     try:
-        return _json(await asyncio.to_thread(_notification_settings_get_sync))
+        return _json(await asyncio.to_thread(_notification_settings_get_sync, can_manage))
     except destinations.DestinationConflict as e:
         return _json(_destination_error_payload(e), 409)
 
