@@ -1,6 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { PASSWORD, dress, signIn, watch } from './helpers';
 
+// A page may ask again just as a test ends (a reload after Save). A page.route handler still
+// reading that answer would then fail a test that has passed, so the handlers are let go first.
+test.afterEach(async ({ page }) => {
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 const PAGES = [
 	'/', '/queue', '/requests', '/spools', '/stats', '/service', '/me', '/settings',
 	'/settings/account', '/settings/api', '/settings/appearance', '/settings/backup', '/settings/buttons',
