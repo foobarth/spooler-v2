@@ -759,7 +759,37 @@ def test_start_print_sends_a_valid_slot_map(printer, monkeypatch):
 def test_start_print_keeps_the_slot_map_for_the_running_print(printer, monkeypatch):
     slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
     _start_with(printer, monkeypatch, slot_map)
+    assert printer.driver.accepted_slot_map() == slot_map
     assert printer._pending_slot_map == slot_map
+
+
+def test_start_print_keeps_the_auto_slot_map_it_sent(printer, monkeypatch):
+    meta = {"filament_colour": "#d3efff", "filament_type": "PETG", "filament_used_g_tools": [52.88]}
+    ok, sent = _auto_start(printer, monkeypatch, meta, [
+        (0, 0, "PLA", "#F6F6F6"), (1, 0, "PLA", "#000000"), (2, 1, "PETG", "#D3EFFF")])
+    assert ok is True
+    auto = sent[0][1]["config"]["slot_map"]
+    assert auto == [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+    assert printer.driver.accepted_slot_map() == auto and printer._pending_slot_map == auto
+
+
+def test_an_invalid_requested_slot_map_is_replaced_by_the_auto_map_for_the_card(printer, monkeypatch):
+    meta = {"filament_colour": "#d3efff", "filament_type": "PETG"}
+    requested = [{"t": 0, "canvas_id": 0, "tray_id": 9}]
+    ok, sent = _auto_start(printer, monkeypatch, meta, [(2, 1, "PETG", "#D3EFFF")], opts={"slot_map": requested})
+    assert ok is True
+    auto = sent[0][1]["config"]["slot_map"]
+    assert auto == [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+    assert printer.driver.accepted_slot_map() == auto and printer._pending_slot_map == auto
+
+
+def test_a_failed_start_leaves_no_slot_map_pending(printer, monkeypatch):
+    async def fake_send(cmd, data=None):
+        return False
+    monkeypatch.setattr(printer, "send_cmd", fake_send)
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+    assert _run(printer.start_print_file("a.gcode", print_opts={"slot_map": slot_map})) is False
+    assert printer._pending_slot_map is None and printer.driver.accepted_slot_map() is None
 
 
 @pytest.mark.parametrize("bad", [

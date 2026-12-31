@@ -1179,6 +1179,13 @@
             ],
             "title": "Offline Since"
           },
+          "slot_map": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalSlotMap"
+            },
+            "title": "Slot Map",
+            "type": "array"
+          },
           "state": {
             "anyOf": [
               {
@@ -1209,6 +1216,7 @@
           "connected",
           "gcode_pauses",
           "gcode_events",
+          "slot_map",
           "trays"
         ],
         "title": "ExternalPrinter",
@@ -1439,6 +1447,29 @@
           "history"
         ],
         "title": "ExternalRequestView",
+        "type": "object"
+      },
+      "ExternalSlotMap": {
+        "properties": {
+          "canvas_id": {
+            "default": 0,
+            "title": "Canvas Id",
+            "type": "integer"
+          },
+          "t": {
+            "title": "T",
+            "type": "integer"
+          },
+          "tray_id": {
+            "title": "Tray Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "t",
+          "tray_id"
+        ],
+        "title": "ExternalSlotMap",
         "type": "object"
       },
       "ExternalSpool": {

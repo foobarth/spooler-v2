@@ -2325,16 +2325,19 @@ class PrinterConnection:
         return await self._driver_op("learn_file", filename)
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
-        # Set before the driver call: the printer may report the start before it returns.
-        self._pending_slot_map = clean_slot_map(print_opts.get("slot_map")) if isinstance(print_opts, dict) else None
-        try:
-            ok = await self._driver_op("start_file", filename, print_opts)
-        except Exception:
-            self._pending_slot_map = None
-            raise
+        self._pending_slot_map = None
+        ok = await self._driver_op("start_file", filename, print_opts)
         if not ok:
-            self._pending_slot_map = None
-        return ok
+            return False
+        getter = getattr(self.driver, "accepted_slot_map", None)
+        accepted = clean_slot_map(getter() if callable(getter) else None)
+        # The printer may report the start before start_file() returns; in that
+        # case the accounting already exists and gets the mapping directly.
+        if self._acct is not None and self._acct.filename == filename:
+            self._acct.slot_map = accepted
+        else:
+            self._pending_slot_map = accepted
+        return True
 
     async def delete_files(self, names: list[str]) -> bool:
         return await self._driver_op("delete_files", names)

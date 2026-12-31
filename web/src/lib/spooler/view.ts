@@ -221,18 +221,21 @@ type Planned = {
 type PlannedTick = { at: number; layer: number; kind: Planned['kind']; color: string; material: string; slot: number | null; spool: string };
 
 /** The Canvas tray the print's saved slot map uses for a file tool, if known. */
-function trayForTool(p: Printer, tool: number): number | null {
+function trayForTool(p: Printer, tool: number): { canvasId: number; trayId: number } | null {
 	const entry = p.slot_map?.find((x) => x.t === tool);
-	return typeof entry?.tray_id === 'number' ? entry.tray_id : null;
+	return entry && typeof entry.tray_id === 'number'
+		? { canvasId: entry.canvas_id ?? 0, trayId: entry.tray_id }
+		: null;
 }
 
 /** The linked spool (or Canvas tray filament) for a Canvas tray. */
-function trayFilament(p: Printer, trayId: number): { name: string; color: string } {
+function trayFilament(p: Printer, trayId: number, canvasId: number): { name: string; color: string; material: string } {
 	const linked = p.tray_spools?.find((t) => t.tray_id === trayId);
-	const tray = p.canvas?.trays.find((t) => t.id === trayId);
+	const tray = p.canvas?.trays.find((t) => t.id === trayId && (t.canvas_id ?? 0) === canvasId);
 	return {
 		name: linked?.name || (tray ? [tray.brand, tray.name].filter(Boolean).join(' ') : ''),
-		color: linked?.color_hex || tray?.color || ''
+		color: hex(linked?.color_hex) || hex(tray?.color) || '',
+		material: linked?.material || tray?.material || ''
 	};
 }
 
@@ -247,10 +250,10 @@ export function fileEvents(p: Printer, now = Date.now() / 1000) {
 		? p.gcode_events.map((e) => {
 			const tool = typeof e.tool === 'number' ? e.tool : null;
 			const tray = tool != null ? trayForTool(p, tool) : null;
-			const filament = tray != null ? trayFilament(p, tray) : { name: '', color: '' };
+			const filament = tray != null ? trayFilament(p, tray.trayId, tray.canvasId) : { name: '', color: '', material: '' };
 			return {
-				...e, color: e.color || filament.color, material: e.material ?? '',
-				slot: tray != null ? tray + 1 : null, spool: filament.name
+				...e, color: e.color || filament.color, material: e.material || filament.material,
+				slot: tray != null ? tray.trayId + 1 : null, spool: filament.name
 			};
 		})
 		: (p.gcode_pauses ?? []).map((x) => ({ ...x, kind: 'pause' as const, color: '', material: '', slot: null, spool: '' }));

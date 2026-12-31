@@ -612,9 +612,32 @@ describe('fileEvents', () => {
 			state: 'printing', layer: 0, progress: 10, time_remaining: 1000,
 			gcode_events: [{ kind: 'filament_change', layer: 1, pct: 30, tool: 1, material: 'PLA' }],
 			slot_map: [{ t: 1, canvas_id: 0, tray_id: 1 }],
-			canvas: { active_tray: 0, trays: [{ id: 1, material: 'PLA', name: 'PLA Basic', brand: 'Elegoo', color: '#C12E1F' }] }
+			canvas: { active_tray: 0, trays: [{ id: 1, canvas_id: 0, material: 'PLA', name: 'PLA Basic', brand: 'Elegoo', color: '#C12E1F' }] }
 		}));
 		expect(canvas.next).toMatchObject({ slot: 2, spool: 'Elegoo PLA Basic', color: '#C12E1F' });
+	});
+
+	it('matches the Canvas tray by canvas_id and takes a missing colour or material from the tray/spool', () => {
+		const pl = fileEvents(printer({
+			total_layer: 8,
+			state: 'printing', layer: 0, progress: 10, time_remaining: 1000,
+			gcode_events: [{ kind: 'filament_change', layer: 1, pct: 30, tool: 1 }],
+			slot_map: [{ t: 1, canvas_id: 1, tray_id: 1 }],
+			canvas: { active_tray: 0, trays: [
+				{ id: 1, canvas_id: 0, material: 'PETG', name: 'Wrong', brand: 'Other', color: '#FFFFFF' },
+				{ id: 1, canvas_id: 1, material: 'PLA', name: 'PLA Basic', brand: 'Elegoo', color: 'C12E1F' }
+			] }
+		}));
+		expect(pl.next).toMatchObject({ slot: 2, spool: 'Elegoo PLA Basic', color: '#C12E1F', material: 'PLA' });
+		const spool = fileEvents(printer({
+			total_layer: 8,
+			state: 'printing', layer: 0, progress: 10, time_remaining: 1000,
+			gcode_events: [{ kind: 'filament_change', layer: 1, pct: 30, tool: 1 }],
+			slot_map: [{ t: 1, canvas_id: 0, tray_id: 2 }],
+			tray_spools: [{ tray_id: 2, name: 'Black', material: 'PETG', color_hex: '#000000' }]
+		}));
+		expect(spool.next).toMatchObject({ slot: 3, spool: 'Black', color: '#000000', material: 'PETG' });
+		expect(shortEventText(spool.next!)).toContain('Slot 3 · Black (PETG)');
 	});
 
 	it('shows no slot or spool when the print has no saved slot map (direct print or printer without slots)', () => {

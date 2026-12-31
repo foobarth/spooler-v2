@@ -1812,6 +1812,12 @@ class ExternalTray(BaseModel):
     status: str
 
 
+class ExternalSlotMap(BaseModel):
+    t: int
+    canvas_id: int = 0
+    tray_id: int
+
+
 class ExternalPrinter(BaseModel):
     id: str
     name: str
@@ -1823,6 +1829,7 @@ class ExternalPrinter(BaseModel):
     gcode_pauses: list[ExternalGcodePause]
     gcode_layers: int | None = None
     gcode_events: list[ExternalGcodeEvent]
+    slot_map: list[ExternalSlotMap]
     trays: list[ExternalTray]
 
 

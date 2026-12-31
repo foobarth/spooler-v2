@@ -443,6 +443,11 @@ class PrinterDriver:
     async def start_file(self, filename: str, opts: dict | None = None) -> bool:
         return False
 
+    def accepted_slot_map(self) -> list[dict] | None:
+        """The tool -> Canvas tray mapping the last accepted start actually sent,
+        when the protocol uses one; None for protocols without slot maps."""
+        return None
+
     async def request_status(self) -> bool:
         return False
 

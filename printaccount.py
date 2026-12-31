@@ -35,17 +35,20 @@ class PrintFinishingError(Exception):
 
 def clean_slot_map(raw) -> list[dict] | None:
     """The start dialog's tool -> Canvas tray mapping, in the shape the card reads;
-    None when absent or malformed."""
-    if not isinstance(raw, list) or not raw:
+    None when absent or malformed. Whether the trays exist is the driver's check."""
+    if not isinstance(raw, list) or not raw or len(raw) > 16:
         return None
-    out = []
+    out, seen = [], set()
     for entry in raw:
         if not isinstance(entry, dict):
             return None
         t, tray_id = entry.get("t"), entry.get("tray_id")
         canvas_id = entry.get("canvas_id", 0)
-        if any(isinstance(v, bool) or not isinstance(v, int) for v in (t, canvas_id, tray_id)):
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (t, canvas_id, tray_id)):
             return None
+        if t in seen:
+            return None
+        seen.add(t)
         out.append({"t": t, "canvas_id": canvas_id, "tray_id": tray_id})
     return out
 

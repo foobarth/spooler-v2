@@ -150,6 +150,7 @@ def _external_printers(owner: dict) -> list[dict]:
             # #396: pauses and filament changes in print order; [] like
             # gcode_pauses when Spooler never saw the file (v1 shape).
             "gcode_events": d.get("gcode_events") or [],
+            "slot_map": d.get("slot_map") or [],
             "trays": [{
                 "tray_id": t.get("tray_id"),
                 "spool_id": t.get("spool_id"),

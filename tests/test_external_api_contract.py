@@ -47,7 +47,7 @@ BY_PRINTER = {"prints": int, "hours": N, "grams": N, "layers": int}
 SERIES = {"key": S, "prints": int, "grams": N, "hours": N}
 PRINTERS = {"items": list}
 PRINTER = {"id": S, "name": S, "type": S, "connected": B, "state": (S, NULL), "trays": list,
-           "gcode_pauses": list, "gcode_layers": (int, NULL), "gcode_events": list}
+           "gcode_pauses": list, "gcode_layers": (int, NULL), "gcode_events": list, "slot_map": list}
 TRAY = {"tray_id": int, "spool_id": (int, NULL), "name": (S, NULL), "material": (S, NULL),
         "vendor": (S, NULL), "color_hex": (S, NULL), "remaining_g": (N, NULL),
         "total_g": (N, NULL), "remaining_pct": (int, NULL), "archived": (B, NULL),
