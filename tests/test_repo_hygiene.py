@@ -138,3 +138,22 @@ def test_the_public_plugin_sdk_imports_only_stdlib_and_itself():
                 continue
             for root in roots:
                 assert root in allowed, f"{path.name} imports {root!r}"
+
+
+def test_python_requirements_are_pinned():
+    import re
+    for name in ("requirements.txt", "requirements-dev.txt"):
+        for line in (ROOT / name).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or line.startswith("-r "):
+                continue
+            assert re.fullmatch(r"[A-Za-z0-9_.-]+==[^=\s]+", line), (name, line)
+
+
+def test_workflow_actions_are_pinned_to_commits():
+    import re
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for line in path.read_text().splitlines():
+            m = re.search(r"uses:\s*([^\s#]+)", line)
+            if m:
+                assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", m.group(1)), (path.name, line.strip())
