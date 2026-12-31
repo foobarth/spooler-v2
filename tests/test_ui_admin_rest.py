@@ -36,6 +36,9 @@ from plugins import host as plugin_host
 MAX = http_ui_admin.MAX_BODY
 
 
+from push_keys import PUSH_ENDPOINT, PUSH_KEYS
+
+
 class _Printer:
     def __init__(self, pid="p1", name=None):
         self.id = pid
@@ -119,9 +122,9 @@ async def test_me_profile_is_native_own_data_visibility_and_model(client, printe
     assert (await client.get("/api/me")).status_code == 401
     admin = _admin()
     worker = _role_user("worker", ["view"], printers=["p1"])
-    push.add_subscription({"endpoint": "https://push.example.org/a", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "a", "keys": PUSH_KEYS},
                           owner="worker", device="Worker phone")
-    push.add_subscription({"endpoint": "https://push.example.org/b", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "b", "keys": PUSH_KEYS},
                           owner="boss", device="Boss phone")
     persistence.append_history({
         "id": "a" * 32, "timestamp": "2026-12-09T10:00:00", "printer_id": "p1",
@@ -156,12 +159,12 @@ async def test_me_profile_is_native_own_data_visibility_and_model(client, printe
 async def test_me_devices_own_user_only_and_sign_out_others(client, monkeypatch):
     boss = _admin()
     worker = _role_user("worker", ["view"], printers=["p1"])
-    push.add_subscription({"endpoint": "https://push.example.org/w", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "w", "keys": PUSH_KEYS},
                           owner="worker", device="Worker phone")
-    push.add_subscription({"endpoint": "https://push.example.org/b", "keys": {}},
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "b", "keys": PUSH_KEYS},
                           owner="boss", device="Boss phone")
     import me as me_mod
-    dev_worker = me_mod.device_id("https://push.example.org/w")
+    dev_worker = me_mod.device_id(PUSH_ENDPOINT + "w")
 
     # Another user cannot remove the worker's device.
     r = await client.delete(f"/api/me/devices/{dev_worker}", headers=_headers(boss))
@@ -342,14 +345,28 @@ async def test_my_channels_routes_own_user_secrets_and_test(client, monkeypatch,
 
 
 async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
+    monkeypatch.setattr(push.socket, "getaddrinfo",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("no DNS")))
     admin = _admin()
     kid = _role_user("kid", ["view"])
     assert (await client.post("/api/push-subscribe", json={"endpoint": "x"})).status_code == 401
     r = await client.post("/api/push-subscribe", headers=_headers(kid), json={})
     assert r.status_code == 400 and r.json() == {"error": "Missing endpoint"}
+    for bad in (
+        {"endpoint": "http://fcm.googleapis.com/fcm/send/kid", "keys": PUSH_KEYS},
+        {"endpoint": "https://127.0.0.1/push", "keys": PUSH_KEYS},
+        {"endpoint": "https://192.0.2.10/push", "keys": PUSH_KEYS},
+        {"endpoint": "https://push.invalid/kid", "keys": PUSH_KEYS},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/kid", "keys": {"p256dh": "a"}},
+        {"endpoint": "https://fcm.googleapis.com/fcm/send/kid"},
+        {"endpoint": "https://user@fcm.googleapis.com/fcm/send/kid", "keys": PUSH_KEYS},
+    ):
+        r = await client.post("/api/push-subscribe", headers=_headers(kid), json=bad)
+        assert r.status_code == 400, bad
+    assert push._push_subs == []
     r = await client.post("/api/push-subscribe",
                           headers={"Cookie": kid, "User-Agent": "Mozilla/5.0 Chrome/120"},
-                          json={"endpoint": "https://push.example.org/kid", "keys": {"p256dh": "a"}})
+                          json={"endpoint": PUSH_ENDPOINT + "kid", "keys": PUSH_KEYS})
     assert r.status_code == 200 and r.json() == {"ok": True}
     api_models.PushResponse.model_validate(r.json())
     assert push._push_subs[-1]["owner"] == "kid"
@@ -369,12 +386,12 @@ async def test_push_subscribe_unsubscribe_test_and_limits(client, monkeypatch):
     assert r.status_code == 503
 
     r = await client.post("/api/push-unsubscribe", headers=_headers(kid),
-                          json={"endpoint": "https://push.example.org/kid"})
+                          json={"endpoint": PUSH_ENDPOINT + "kid"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert push._push_subs == []
     features.set_enabled("notify_webpush", False)
     r = await client.post("/api/push-subscribe", headers=_headers(kid),
-                          json={"endpoint": "https://push.example.org/x"})
+                          json={"endpoint": PUSH_ENDPOINT + "x", "keys": PUSH_KEYS})
     assert r.status_code == 403 and r.json() == {
         "error": "feature_disabled", "feature": "notify_webpush"}
 
@@ -870,6 +887,74 @@ async def test_dataset_label_route_native_gate_validation_and_conflict(
 
 
 # ── service logbook ─────────────────────────────────────────────────────────
+
+async def test_service_overview_hides_hidden_printers_and_needs_view(client, printers):
+    import service as service_log
+    admin = _admin()
+    worker = _role_user("worker", ["view"], printers=["p1"])
+    empty = _role_user("noview", [])
+    service_log.add_task("p1", "Lube p1", 10)
+    service_log.add_task("p2", "Lube p2", 10)
+    service_log.add_log("p2", "nozzle", "hidden note")
+    persistence.append_history({
+        "id": "e" * 32, "timestamp": "2026-01-01T10:00:00", "printer_id": "p2",
+        "printer_name": "Printer p2", "filename": "hidden.gcode", "end_state": "error",
+        "error_code": 704, "error_message": "Hidden error",
+    })
+    persistence.append_history({
+        "id": "f" * 32, "timestamp": "2026-01-02T10:00:00", "printer_id": "removed-printer",
+        "printer_name": "Removed", "filename": "old.gcode", "end_state": "error",
+        "error_code": 101, "error_message": "Error from removed printer",
+    })
+
+    r = await client.get("/api/service", headers=_headers(worker))
+    assert r.status_code == 200
+    book = r.json()
+    assert [p["id"] for p in book["printers"]] == ["p1"]
+    assert [t["name"] for t in book["tasks"]] == ["Lube p1"]
+    assert book["log"] == [] and book["errors"] == []
+    assert "p2" not in str(book)
+
+    r = await client.get("/api/service", headers=_headers(admin))
+    book = r.json()
+    assert {p["id"] for p in book["printers"]} == {"p1", "p2"}
+    assert {t["name"] for t in book["tasks"]} == {"Lube p1", "Lube p2"}
+    assert {e["error_message"] for e in book["errors"]} == {
+        "Hidden error", "Error from removed printer"}
+
+    r = await client.get("/api/service", headers=_headers(empty))
+    assert r.status_code == 403 and r.json() == {"error": "forbidden", "need": "view"}
+
+
+async def test_service_writes_respect_printer_visibility(client, printers):
+    import service as service_log
+    admin = _admin()
+    worker = _role_user("worker", ["view", "maintenance"], printers=["p1"])
+    p2_task = service_log.add_task("p2", "Hidden", 10)
+    p2_log = service_log.add_log("p2", "other", "hidden note")
+
+    for path, body in (
+        ("/api/service/tasks", {"printer_id": "p2", "name": "x", "interval": 10}),
+        ("/api/service/log", {"printer_id": "p2", "kind": "other", "note": "x"}),
+        ("/api/service/hours", {"printer_id": "p2", "hours": 99}),
+    ):
+        r = await client.post(path, headers=_headers(worker), json=body)
+        assert r.status_code == 404 and r.json() == {"error": "Printer not found"}, path
+    assert service_log.print_hours("p2") == 0
+    assert [t["name"] for t in service_log.overview({"p2": "CC1"})["tasks"]] == ["Hidden"]
+
+    for what, item_id in (("tasks", p2_task["id"]), ("log", p2_log["id"])):
+        r = await client.delete(f"/api/service/{what}/{item_id}", headers=_headers(worker))
+        assert r.status_code == 404 and r.json() == {"error": "Not found"}
+    assert service_log.item_printer_id("tasks", p2_task["id"]) == "p2"
+    assert service_log.item_printer_id("log", p2_log["id"]) == "p2"
+
+    r = await client.post("/api/service/tasks", headers=_headers(worker),
+                          json={"printer_id": "p1", "name": "Mine", "interval": 10})
+    assert r.status_code == 200
+    r = await client.delete(f"/api/service/tasks/{p2_task['id']}", headers=_headers(admin))
+    assert r.status_code == 200
+
 
 async def test_service_routes_native_permission_models_and_errors(client, printers):
     admin = _admin()

@@ -726,7 +726,7 @@ async def _drain():
 
 # ── Spoolman's contract: a multicolor filament ───────────────────────────────
 
-@patch("spoolman.urllib.request.urlopen")
+@patch("spoolman.outbound.urlopen")
 def test_the_spool_index_carries_spoolmans_multicolor_field(mock_urlopen):
     """Spoolman returns a multicolor filament with color_hex null and its
     colors as one comma-separated string (FilamentResponse.multi_color_hexes)."""

@@ -7,8 +7,6 @@ import contextlib
 import ipaddress
 import json
 import logging
-import os
-import urllib.parse
 import uuid
 
 import control
@@ -21,6 +19,7 @@ import state
 import buttons
 import features
 from auth import AUTH_ENABLED, _parse_sid, _session_user, _validate_session, permissions_for_user, unauthorized_close_reason
+from httpd.common import origin_allowed
 import users
 
 
@@ -104,34 +103,7 @@ def _valid_ip_or_host(value: str) -> bool:
     return bool(value) and all(c in allowed for c in value) and not value.startswith(".")
 
 
-def _hostname(value: str) -> str:
-    """The host of a URL or a Host header, without scheme, port or case."""
-    return (urllib.parse.urlsplit(value if "//" in value else f"//{value}").hostname or "").lower()
-
-
 _origin_warned: set[str] = set()
-
-
-def origin_allowed(headers) -> bool:
-    """Whether a WebSocket handshake may come from the page that opened it.
-
-    Browsers always send Origin on a WebSocket and a page can't change it, so a
-    page on another site is refused (with login off, nothing else would stop
-    it from driving the printers). Spooler's own page may sit on another port
-    (8080 → the old 8765), so only the host is compared: with the Host header,
-    with X-Forwarded-Host from a proxy that rewrites Host, and with any origin
-    in WS_ALLOWED_ORIGINS. A client that sends no Origin is not a browser."""
-    origin = (headers.get("origin") or "").strip()
-    if not origin:
-        return True
-    allowed = {o.strip().rstrip("/").lower()
-               for o in os.getenv("WS_ALLOWED_ORIGINS", "").split(",") if o.strip()}
-    if origin.rstrip("/").lower() in allowed:
-        return True
-    host = _hostname(origin)
-    hosts = {_hostname(headers.get("host") or "")}
-    hosts |= {_hostname(h) for h in (headers.get("x-forwarded-host") or "").split(",")}
-    return bool(host) and host in hosts
 
 
 async def browser_handler(websocket) -> None:
@@ -164,10 +136,14 @@ async def browser_handler(websocket) -> None:
     state.browser_clients.add(websocket)
     log.info(f"[Browser] Client connected ({len(state.browser_clients)} total)")
 
-    for p in state.printers.values():
-        if _ws_can_see(websocket, p.id):
-            await websocket.send(json.dumps({"type": "printer_update", "printer": p.to_dict()}))
-    await websocket.send(json.dumps({"type": "tray_map", "tray_map": state.tray_map}))
+    if _ws_has(websocket, "view"):
+        for p in state.printers.values():
+            if _ws_can_see(websocket, p.id):
+                await websocket.send(json.dumps({"type": "printer_update", "printer": p.to_dict()}))
+    await websocket.send(json.dumps({
+        "type": "tray_map",
+        "tray_map": state.tray_map_for_user(_ws_user(websocket)),
+    }))
 
     try:
         iterator = websocket.__aiter__()

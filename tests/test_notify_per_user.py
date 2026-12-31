@@ -32,8 +32,11 @@ def setup(monkeypatch, bundled_channel_host):
     auth._sessions.clear()
 
 
+from push_keys import PUSH_ENDPOINT, PUSH_KEYS
+
+
 def _sub(name, owner):
-    push.add_subscription({"endpoint": f"https://push.example.org/{name}", "keys": {}}, owner=owner)
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + name, "keys": PUSH_KEYS}, owner=owner)
 
 
 def _ends(sent):
@@ -91,7 +94,7 @@ def test_resubscribing_moves_device_to_new_owner(setup):
 
 
 def test_unowned_subscriptions_go_to_first_admin():
-    push._push_subs[:] = [{"endpoint": "https://push.example.org/old", "keys": {}}]
+    push._push_subs[:] = [{"endpoint": PUSH_ENDPOINT + "old", "keys": PUSH_KEYS}]
     push._adopt_unowned_by_first_admin()
     assert push._push_subs[0]["owner"] == "boss"
 
@@ -137,7 +140,7 @@ def test_shared_settings_need_settings_manage():
 
 def test_subscribe_records_owner():
     st, _ = _call("POST", "/api/push-subscribe", _session("kid"),
-                  {"endpoint": "https://push.example.org/x", "keys": {"p256dh": "a", "auth": "b"}})
+                  {"endpoint": PUSH_ENDPOINT + "x", "keys": PUSH_KEYS})
     assert st == 200
     assert push._push_subs[-1]["owner"] == "kid"
 

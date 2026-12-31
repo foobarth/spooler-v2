@@ -11,6 +11,7 @@ import job_queue
 import slicer_upload
 import state
 from httpd import transport
+import uploads
 
 GCODE = b"; printer_model = Elegoo Centauri Carbon\n; filament_type = PETG\nG28\n" + b"G1 X1\n" * 5000
 
@@ -73,6 +74,62 @@ def test_split_multipart_refuses_a_broken_body(tmp_path, body):
     src.write_bytes(body)
     with pytest.raises(slicer_upload.MultipartError):
         slicer_upload.split_multipart(src, b"----OrcaBoundary7MA4YWxk", tmp_path / "out")
+
+
+@pytest.mark.parametrize("body_kind", ["ends_inside_part", "field_too_long", "too_many_fields"])
+def test_malformed_multipart_after_the_file_leaves_no_part_files(tmp_path, body_kind):
+    boundary = "----OrcaBoundary7MA4YWxk"
+    part = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="x.gcode"\r\nContent-Type: application/octet-stream\r\n\r\n').encode()
+    if body_kind == "ends_inside_part":
+        body = part + GCODE + b"\r\n"
+    elif body_kind == "field_too_long":
+        body = (part + GCODE + b"\r\n" +
+                f'--{boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\n'.encode() +
+                b"x" * 5000 + f"\r\n--{boundary}--\r\n".encode())
+    else:
+        body = part + GCODE + b"\r\n"
+        for n in range(slicer_upload.MAX_FIELDS + 1):
+            body += (f'--{boundary}\r\nContent-Disposition: form-data; name="f{n}"\r\n\r\n'
+                     f"v\r\n").encode()
+        body += f"--{boundary}--\r\n".encode()
+    src = tmp_path / "body"
+    src.write_bytes(body)
+    out = tmp_path / "out"
+    with pytest.raises(slicer_upload.MultipartError):
+        slicer_upload.split_multipart(src, boundary.encode(), out)
+    assert not out.exists() or not list(out.iterdir())
+
+
+def test_malformed_http_upload_leaves_no_part_file():
+    boundary = "----OrcaBoundary7MA4YWxk"
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
+            f'filename="x.gcode"\r\nContent-Type: application/octet-stream\r\n\r\n').encode()
+    body += GCODE + b"\r\n"            # no closing boundary: ends inside the file part
+    ctype = f"multipart/form-data; boundary={boundary}"
+    status, data = call("POST", "/octoprint/api/files/local", _key(), body, ctype)
+    assert status == 400 and "error" in data
+    assert not uploads.UPLOAD_DIR.exists() or not list(uploads.UPLOAD_DIR.iterdir())
+
+
+def test_cleanup_loop_removes_stale_uploads(tmp_path, monkeypatch):
+    import os
+    import time
+    uploads.UPLOAD_DIR.mkdir(parents=True)
+    old = uploads.UPLOAD_DIR / "old.part"
+    old.write_bytes(b"x")
+    stamp = time.time() - 48 * 3600
+    os.utime(old, (stamp, stamp))
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) > 1:
+            raise asyncio.CancelledError
+    monkeypatch.setattr(uploads.asyncio, "sleep", fake_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(uploads.cleanup_loop())
+    assert not old.exists()
 
 
 def test_project_and_name():

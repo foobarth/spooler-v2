@@ -179,9 +179,75 @@ async def test_queue_list_native_auth_feature_warnings_and_model(
         "error": "feature_disabled", "feature": "job_queue"}
 
 
+async def test_queue_list_and_thumbnail_hide_hidden_printers(
+        client, tmp_path, printers):
+    p1, p2 = printers
+    p1.connected, p1._state = False, "offline"
+    p2.connected, p2._state = False, "offline"
+    admin = _admin()
+    restricted = _role_user("queue-p1", ["view"], printers=["p1"])
+    visible_job = _job(tmp_path, name="visible.gcode", printer_id="p1")
+    hidden_job = _job(tmp_path, name="hidden.gcode", printer_id="p2")
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
+    job_queue.QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+    (job_queue.QUEUE_DIR / f"{visible_job['id']}.thumb.png").write_bytes(png)
+    (job_queue.QUEUE_DIR / f"{hidden_job['id']}.thumb.png").write_bytes(png)
+
+    empty = _role_user("noview", [])
+    for path in ("/api/queue", f"/api/queue/{visible_job['id']}/thumbnail"):
+        r = await client.get(path, headers={"Cookie": empty})
+        assert r.status_code == 403 and r.json() == {"error": "forbidden", "need": "view"}
+    r = await client.get("/api/queue", headers={"Cookie": restricted})
+    assert r.status_code == 200
+    assert [j["id"] for j in r.json()["jobs"]] == [visible_job["id"]]
+    r = await client.get("/api/queue", headers={"Cookie": admin})
+    assert {j["id"] for j in r.json()["jobs"]} == {visible_job["id"], hidden_job["id"]}
+
+    r = await client.get(f"/api/queue/{visible_job['id']}/thumbnail",
+                         headers={"Cookie": restricted})
+    assert r.status_code == 200 and r.content == png
+    r = await client.get(f"/api/queue/{hidden_job['id']}/thumbnail",
+                         headers={"Cookie": restricted})
+    assert r.status_code == 404
+
+    # A job that fits either printer must not be told a hidden printer is ready.
+    waiting = _job(tmp_path, name="waiting.gcode")
+    p2.connected, p2._state = True, "idle"
+    assert job_queue.assign_ready_jobs() is True     # hidden_job becomes ready on p2
+    r = await client.get("/api/queue", headers={"Cookie": restricted})
+    job = next(j for j in r.json()["jobs"] if j["id"] == waiting["id"])
+    assert job["ready_on"] is None
+    r = await client.get("/api/queue", headers={"Cookie": admin})
+    job = next(j for j in r.json()["jobs"] if j["id"] == waiting["id"])
+    assert job["ready_on"] == "p2"
+
+
+async def test_restricted_owner_job_is_not_assigned_to_a_hidden_printer(
+        client, tmp_path, printers):
+    p1, p2 = printers
+    p1.connected, p1._state = False, "offline"
+    p2.connected, p2._state = True, "idle"
+    restricted = _role_user("queue-p1", ["view", "print.queue"], printers=["p1"])
+    content = _gcode(tmp_path)
+    r = await client.post("/api/queue/upload?name=own.gcode",
+                          headers={"Cookie": restricted}, content=content)
+    assert r.status_code == 200
+    job = r.json()["job"]
+    assert job["assigned_printer_id"] is None and job["status"] == "queued"
+
+    r = await client.get("/api/queue", headers={"Cookie": restricted})
+    assert [j["id"] for j in r.json()["jobs"]] == [job["id"]]
+    admin = _admin()
+    r = await client.get("/api/queue", headers={"Cookie": admin})
+    seen = next(j for j in r.json()["jobs"] if j["id"] == job["id"])
+    assert seen["status"] == "queued" and seen["assigned_printer_id"] is None
+    assert seen["ready_on"] is None
+
+
 async def test_queue_thumbnail_native_headers_and_paths(
         client, tmp_path, printers):
-    job_id = "a" * 32
+    job = _job(tmp_path, name="thumb.gcode")
+    job_id = job["id"]
     job_queue.QUEUE_DIR.mkdir(parents=True, exist_ok=True)
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 20
     (job_queue.QUEUE_DIR / f"{job_id}.thumb.png").write_bytes(png)

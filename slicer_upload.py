@@ -19,11 +19,14 @@ printer model the slicer wrote in the file.
 """
 
 import asyncio
+import logging
 import re
 import uuid
 from pathlib import Path
 
 import uploads
+
+log = logging.getLogger(__name__)
 
 PREFIX = "/octoprint"
 # What OctoPrint answers on /api/version; slicers check that "text" starts with "OctoPrint".
@@ -58,82 +61,102 @@ def _header_params(headers: bytes) -> dict:
     return out
 
 
+MAX_FIELDS = 64
+
+
 def split_multipart(src: Path, boundary: bytes, out_dir: Path, max_field: int = 4096) -> tuple[dict, tuple | None]:
     """Read a saved multipart/form-data body from src, in pieces, without
     holding it in memory. Returns (the text fields, (filename, path) of the
     first file part written to out_dir, or None). Fields over max_field bytes
-    are refused; the file part goes to disk as it is read."""
+    or beyond MAX_FIELDS are refused; the file part goes to disk as it is read.
+    Any part file written is removed again when the body is refused."""
     delim = b"\r\n--" + boundary
     fields: dict = {}
+    field_count = 0
     found = None
+    created: list[Path] = []
     out_dir.mkdir(parents=True, exist_ok=True)
-    with open(src, "rb") as f:
-        start = b"--" + boundary
-        buf = b""
-        while len(buf) < len(start):
-            more = f.read(CHUNK)
-            if not more:
-                break
-            buf += more
-        if not buf.startswith(start):
-            raise MultipartError("The body does not start with the boundary.")
-        buf = buf[len(start):]
-        while True:
-            while len(buf) < 2:                           # "--" (the end) or "\r\n" (a part)
+    success = False
+    try:
+        with open(src, "rb") as f:
+            start = b"--" + boundary
+            buf = b""
+            while len(buf) < len(start):
                 more = f.read(CHUNK)
                 if not more:
-                    raise MultipartError("The body ends early.")
+                    break
                 buf += more
-            if buf.startswith(b"--"):                     # closing boundary
-                break
-            if not buf.startswith(b"\r\n"):
-                raise MultipartError("Bad boundary line.")
-            buf = buf[2:]
-            while b"\r\n\r\n" not in buf:
-                more = f.read(CHUNK)
-                if not more or len(buf) > 16384:
-                    raise MultipartError("Part headers too long or cut off.")
-                buf += more
-            head, buf = buf.split(b"\r\n\r\n", 1)
-            params = _header_params(head)
-            is_file = "filename" in params and found is None
-            out = None
-            if is_file:
-                path = out_dir / f"slicer-{uuid.uuid4().hex}.part"
-                out = open(path, "wb")  # noqa: SIM115 -- closed in the finally below; it spans the read loop
-            value = bytearray()
-            try:
-                while True:
-                    i = buf.find(delim)
-                    if i >= 0:
-                        piece, buf = buf[:i], buf[i + len(delim):]
+            if not buf.startswith(start):
+                raise MultipartError("The body does not start with the boundary.")
+            buf = buf[len(start):]
+            while True:
+                while len(buf) < 2:                           # "--" (the end) or "\r\n" (a part)
+                    more = f.read(CHUNK)
+                    if not more:
+                        raise MultipartError("The body ends early.")
+                    buf += more
+                if buf.startswith(b"--"):                     # closing boundary
+                    break
+                if not buf.startswith(b"\r\n"):
+                    raise MultipartError("Bad boundary line.")
+                buf = buf[2:]
+                while b"\r\n\r\n" not in buf:
+                    more = f.read(CHUNK)
+                    if not more or len(buf) > 16384:
+                        raise MultipartError("Part headers too long or cut off.")
+                    buf += more
+                head, buf = buf.split(b"\r\n\r\n", 1)
+                params = _header_params(head)
+                is_file = "filename" in params and found is None
+                out = None
+                if is_file:
+                    path = out_dir / f"slicer-{uuid.uuid4().hex}.part"
+                    created.append(path)
+                    out = open(path, "wb")  # noqa: SIM115 -- closed in the finally below; it spans the read loop
+                value = bytearray()
+                try:
+                    while True:
+                        i = buf.find(delim)
+                        if i >= 0:
+                            piece, buf = buf[:i], buf[i + len(delim):]
+                            if out:
+                                out.write(piece)
+                            else:
+                                value += piece
+                            break
+                        keep = len(delim) - 1                 # a boundary may straddle two pieces
+                        piece, buf = buf[:-keep] if len(buf) > keep else b"", buf[-keep:] if len(buf) > keep else buf
                         if out:
                             out.write(piece)
                         else:
                             value += piece
-                        break
-                    keep = len(delim) - 1                 # a boundary may straddle two pieces
-                    piece, buf = buf[:-keep] if len(buf) > keep else b"", buf[-keep:] if len(buf) > keep else buf
+                            if len(value) > max_field:
+                                raise MultipartError(f"Field {params.get('name')!r} is too long.")
+                        more = f.read(CHUNK)
+                        if not more:
+                            raise MultipartError("The body ends inside a part.")
+                        buf += more
+                finally:
                     if out:
-                        out.write(piece)
-                    else:
-                        value += piece
-                        if len(value) > max_field:
-                            raise MultipartError(f"Field {params.get('name')!r} is too long.")
-                    more = f.read(CHUNK)
-                    if not more:
-                        raise MultipartError("The body ends inside a part.")
-                    buf += more
-            finally:
-                if out:
-                    out.close()
-            if is_file:
-                found = (params["filename"], path)
-            elif "filename" not in params and params.get("name"):
-                if len(value) > max_field:
-                    raise MultipartError(f"Field {params.get('name')!r} is too long.")
-                fields[params["name"]] = value.decode("utf-8", "replace")
-    return fields, found
+                        out.close()
+                if is_file:
+                    found = (params["filename"], path)
+                elif "filename" not in params and params.get("name"):
+                    field_count += 1
+                    if len(value) > max_field:
+                        raise MultipartError(f"Field {params.get('name')!r} is too long.")
+                    if field_count > MAX_FIELDS:
+                        raise MultipartError("Too many form fields.")
+                    fields[params["name"]] = value.decode("utf-8", "replace")
+        success = True
+        return fields, found
+    finally:
+        if not success:
+            for path in created:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as e:
+                    log.warning("[Upload] Could not remove refused upload part %s: %s", path, e)
 
 
 def project_and_name(filename: str, path_field: str = "") -> tuple[str | None, str]:

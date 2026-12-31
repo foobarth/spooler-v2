@@ -16,7 +16,7 @@
   else in Spooler.
 
   Without a key filled in, the page takes it from its address once, /ask#key=<key>, and
-  remembers it on this device.
+  keeps it for this browser tab (sessionStorage, cleared when the tab closes).
 
   A request is followed at ?r=<token>; the page also remembers the requests sent from
   this device.
@@ -219,11 +219,25 @@ const bold = text => h("b", null, text);
 function apiKey() {
   const m = location.hash.match(/key=([^&]+)/);
   if (m) {
-    try { localStorage.setItem(KEY_KEY, decodeURIComponent(m[1])); } catch (_) { /* storage may be blocked */ }
+    try {
+      sessionStorage.setItem(KEY_KEY, decodeURIComponent(m[1]));
+      localStorage.removeItem(KEY_KEY);       // drop the old persistent copy
+    } catch (_) { /* storage may be blocked */ }
     history.replaceState(null, "", location.pathname + location.search);
   }
   let stored = "";
-  try { stored = localStorage.getItem(KEY_KEY) || ""; } catch (_) { /* storage may be blocked */ }
+  try {
+    stored = sessionStorage.getItem(KEY_KEY) || "";
+    if (!stored) {
+      // One-time move for tabs opened before the key was kept per tab.
+      const old = localStorage.getItem(KEY_KEY) || "";
+      if (old) {
+        sessionStorage.setItem(KEY_KEY, old);
+        localStorage.removeItem(KEY_KEY);
+        stored = old;
+      }
+    }
+  } catch (_) { /* storage may be blocked */ }
   return API_KEY || stored;
 }
 function mine() { try { return JSON.parse(localStorage.getItem(MINE_KEY)) || []; } catch (_) { return []; } }

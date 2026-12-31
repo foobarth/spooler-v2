@@ -24,6 +24,8 @@ import persistence
 from plugins import data as data_mod
 from plugins import manifest as manifest_mod
 
+from . import url_policy
+
 log = logging.getLogger(__name__)
 
 FILENAME = "notification-destinations.json"
@@ -399,6 +401,13 @@ def _validate_value(field_def: manifest_mod.SettingField, raw: Any) -> Any:
         raise DestinationError(str(e)) from None
 
 
+def _check_url_value(value: Any, owner: str) -> None:
+    try:
+        url_policy.check_value(value, owner)
+    except url_policy.UrlPolicyError as e:
+        raise DestinationError(str(e)) from None
+
+
 def _patch_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, ...],
                   values: dict | None, clear: list | tuple = (),
                   host_obj=None) -> list[str]:
@@ -419,6 +428,7 @@ def _patch_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, ..
             if raw is None or raw == "":
                 continue
             validated = _validate_value(field_def, raw)
+            _check_url_value(validated, dest.owner)
             dest.secrets[key] = data_mod.encrypt_secret(
                 SECRET_OWNER, _secret_scope(dest.id, key), str(validated))
             diagnostics.register_plugin_secret(str(validated))
@@ -432,6 +442,7 @@ def _patch_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, ..
                 changed.append(key)
             continue
         validated = _validate_value(field_def, raw)
+        _check_url_value(validated, dest.owner)
         if dest.values.get(key) != validated:
             dest.values[key] = validated
             changed.append(key)
@@ -448,6 +459,21 @@ def _patch_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, ..
             del dest.values[key]
             changed.append(key)
     return list(dict.fromkeys(changed))
+
+
+def check_resolved_urls(dest: Destination, settings: dict, host_obj=None) -> None:
+    """Re-check the URLs a destination will actually use at send time.
+
+    Shared credentials borrowed from an admin-entered shared destination are
+    skipped: the admin configured them, not the ordinary user."""
+    spec = _spec_for(dest.transport, host_obj)
+    if spec is None:
+        return
+    fields = spec.shared_fields if dest.owner == "" else spec.user_fields
+    for field_def in fields:
+        if dest.owner and dest.use_shared_credentials and field_def.shareable:
+            continue
+        _check_url_value(settings.get(field_def.key), dest.owner)
 
 
 def _resolve_fields(dest: Destination, fields: tuple[manifest_mod.SettingField, ...],

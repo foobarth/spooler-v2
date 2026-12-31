@@ -141,6 +141,11 @@ FIELDS: dict = {
         label="Plugin notifications: maximum per hour (admin ceiling)",
         type="int", default=60,
     ),
+    "notify.allow_local_urls": Field(
+        key="notify.allow_local_urls",
+        label="Allow private and LAN addresses for personal destinations",
+        type="bool", default=True,
+    ),
     "backup.interval_days": Field(
         key="backup.interval_days", label="Automatic backup interval (days)", type="int",
         env="SPOOLER_BACKUP_INTERVAL_DAYS", default=1,
