@@ -34,6 +34,8 @@ Tokens and webhook addresses are stored encrypted in Spooler's notification dest
 
 Pick the events you want to be told about. Some have a setting of their own, and the ones marked 📷 can include a camera picture (**Include photo**).
 
+Events are grouped into collapsible sections with an on-count, so the page stays short. Start from **Important only** (print complete, paused, nozzle overheat, errors, filament runout, possible print failure, offline and service due) or **Everything**, or press **Choose events** and switch individual events to make a **Custom** mix; photos and per-event settings are kept as they are when you pick a preset. If you have no destinations yet, Settings → Notifications shows a short set-up card first and keeps the event list behind **Preview events**. Settings → Shared destinations hides **Shared events** until there is at least one shared destination.
+
 | Event | When |
 |---|---|
 | **Print started** 📷 | A print begins. |
