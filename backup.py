@@ -117,6 +117,7 @@ BACKUP_EXCLUDED = {
     "backups/": "the backups themselves",
     "uploads/": "files on their way to a printer or the queue",
     "active_prints.json": "running total of a print in progress; restored onto another print it would be wrong",
+    "power_skips.json": "one-shot auto-off skip for the running print; restored onto another day it would skip a later print's auto-off",
     "planned_starts.json": "a print planned to start later; restored, it would start a print on a plate nobody confirmed clear",
     "update_check.json": "cache of the newest release seen",
     ".last_version": "marker for the backup taken before an upgrade",

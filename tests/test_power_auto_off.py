@@ -133,6 +133,33 @@ async def test_a_second_end_event_does_not_reset_the_machine():
     assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
 
 
+async def test_skip_after_this_print_prevents_arming_once():
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    await _end()
+    assert power.pending() == {}
+    await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+
+
+async def test_a_corrupt_skip_file_is_logged_and_ignored(caplog):
+    power.SKIPS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    power.SKIPS_FILE.write_text("{not json")
+    with caplog.at_level("WARNING"):
+        b = _button()
+        await _end()
+    assert power.pending()[(PID, b["id"])]["state"] == power.ARMED
+    assert any("auto-off skips" in r.getMessage() for r in caplog.records)
+
+
+async def test_skip_after_this_print_survives_a_power_reset():
+    b = _button()
+    power.skip_for_print(PID, b["id"])
+    power.reset()                     # a Spooler restart: reload from disk
+    await _end()
+    assert power.pending() == {}
+
+
 # ── Cooling, the delay, and the switch-off ───────────────────────────────────
 
 async def test_a_cool_nozzle_starts_the_delay_after_the_settle(monkeypatch):

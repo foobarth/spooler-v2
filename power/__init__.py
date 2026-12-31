@@ -12,6 +12,7 @@ clock without sleeping.
 """
 
 import asyncio
+import json
 import logging
 import time
 
@@ -20,6 +21,7 @@ import features
 import quiet_hours
 import state
 from notify.push import load_notif_settings
+from persistence import DATA_DIR, _atomic_write
 
 from . import vendors
 
@@ -34,6 +36,11 @@ DEFAULT_THRESHOLD = 50.0
 # One machine per (printer_id, button_id).
 # {"state", "cool_since", "fire_at", "attempts", "last_error", "delay_min"}
 _machines: dict[tuple[str, str], dict] = {}
+
+SKIPS_FILE = DATA_DIR / "power_skips.json"
+# (printer_id, button_id) pairs whose next print-end auto-off is skipped. Kept
+# on disk so a Spooler restart during the print does not forget the choice.
+_skips: set[tuple[str, str]] | None = None
 
 ARMED = "armed"                  # a print ended; waiting for the nozzle
 COOLING = "cooling"              # cool and idle; waiting out the delay
@@ -50,12 +57,14 @@ def _wall_now() -> float:
     return time.time()
 
 
-def _threshold() -> float:
+def threshold() -> float:
     try:
         value = load_notif_settings().get("nozzle_cooled", {}).get("threshold", DEFAULT_THRESHOLD)
         return float(value)
     except (TypeError, ValueError):
         return DEFAULT_THRESHOLD
+
+
 
 
 def _eligible(button: dict) -> bool:
@@ -80,8 +89,68 @@ def pending() -> dict:
 
 
 def reset() -> None:
-    """Forget every machine (tests, and a re-wire)."""
+    """Forget every machine and reload skip state from disk (tests, re-wire)."""
+    global _skips
     _machines.clear()
+    _skips = None
+
+
+def _skips_loaded() -> set[tuple[str, str]]:
+    global _skips
+    if _skips is None:
+        try:
+            raw = json.loads(SKIPS_FILE.read_text())
+            if not isinstance(raw, list):
+                raise ValueError("expected a list")
+            _skips = {(str(x["printer_id"]), str(x["button_id"])) for x in raw
+                      if isinstance(x, dict) and x.get("printer_id") and x.get("button_id")}
+        except FileNotFoundError:
+            _skips = set()
+        except (OSError, ValueError, TypeError, KeyError) as e:
+            log.warning("[Power] Could not read saved auto-off skips from %s (%s); starting fresh",
+                        SKIPS_FILE.name, type(e).__name__)
+            _skips = set()
+    return _skips
+
+
+def _save_skips() -> None:
+    skips = _skips_loaded()
+    if not skips:
+        SKIPS_FILE.unlink(missing_ok=True)
+        return
+    SKIPS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write(SKIPS_FILE, json.dumps([
+        {"printer_id": pid, "button_id": bid} for pid, bid in sorted(skips)
+    ], indent=2))
+
+
+def skip_for_print(printer_id: str, button_id: str) -> bool:
+    """Skip the next print-end auto-off for this button on this printer."""
+    _skips_loaded().add((printer_id, button_id))
+    _save_skips()
+    return True
+
+
+def has_skip(printer_id: str, button_id: str) -> bool:
+    return (printer_id, button_id) in _skips_loaded()
+
+
+def _take_skips(printer_id: str) -> set[str]:
+    """Consume and return the skipped button ids for one printer at print end."""
+    skips = _skips_loaded()
+    taken = {bid for pid, bid in skips if pid == printer_id}
+    if taken:
+        skips.difference_update({(pid, bid) for pid, bid in skips if pid == printer_id})
+        _save_skips()
+    return taken
+
+
+def _clear_skips_for_button(button_id: str) -> None:
+    skips = _skips_loaded()
+    remove = {(pid, bid) for pid, bid in skips if bid == button_id}
+    if remove:
+        skips.difference_update(remove)
+        _save_skips()
 
 
 def wire() -> None:
@@ -139,13 +208,17 @@ async def refresh_states() -> None:
 async def _on_print_end(payload: dict) -> None:
     """Arm on a print that the printer ended by itself. A cancel Spooler sent
     is a deliberate user action, not a finished print to power down after."""
-    if not features.is_enabled("webhook_buttons"):
-        return
+    printer_id = payload.get("printer_id") or ""
     if payload.get("event") == "print_cancelled" and payload.get("data", {}).get("initiated_by") == "spooler":
         return
-    printer_id = payload.get("printer_id") or ""
+    skipped = _take_skips(printer_id)
+    if not features.is_enabled("webhook_buttons"):
+        return
     for button in buttons.list_buttons():
         if button.get("placement") != printer_id or not _eligible(button):
+            continue
+        if button["id"] in skipped:
+            log.info("[Power] %s: auto-off skipped for this print", button.get("label"))
             continue
         key = (printer_id, button["id"])
         machine = _machines.get(key)
@@ -218,9 +291,9 @@ async def _on_status(payload: dict) -> None:
                 await _broadcast(button["id"], ARMED)
             continue
         nozzle = float(raw_nozzle)
-        threshold = _threshold()
+        limit = threshold()
         if machine["state"] == ARMED:
-            if nozzle > threshold:
+            if nozzle > limit:
                 machine["cool_since"] = None
                 continue
             if machine["cool_since"] is None:
@@ -241,7 +314,7 @@ async def _on_status(payload: dict) -> None:
                      button.get("label"), nozzle, machine["delay_min"])
             await _broadcast(button["id"], COOLING)
         elif machine["state"] == COOLING:
-            if nozzle > threshold:
+            if nozzle > limit:
                 machine["state"] = ARMED
                 machine["cool_since"] = None
                 machine["fire_at"] = None
@@ -330,9 +403,12 @@ async def _on_button_pressed(payload: dict) -> None:
         await _disarm(key, "the button was pressed")
 
 
-async def _on_buttons_changed(_payload: dict) -> None:
+async def _on_buttons_changed(payload: dict) -> None:
     """A save or delete can retarget or remove a button: nothing pending
     survives that."""
+    button_id = payload.get("data", {}).get("button_id") or ""
+    if button_id:
+        _clear_skips_for_button(button_id)
     for key in list(_machines):
         await _disarm(key, "the button was changed")
 

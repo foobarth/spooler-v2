@@ -58,6 +58,8 @@ A power button can switch a **Home Assistant** switch or a **Shelly** plug direc
 
 Under **Switch off**, choose **Always** (the behaviour above) or **Only during quiet hours**. In quiet-hours mode Spooler arms auto-off only when a print ends inside the quiet-hours window (set under **Settings → Slicer & print requests → Quiet hours**); if the window ends before the switch-off is due, the pending switch-off is cancelled and the printer stays on instead of waiting for the next night.
 
+On the printer card the power button knows the switch state: pressing it turns the plug on or off explicitly (never a blind toggle). Before switching off while the nozzle is still hot (or its temperature is unknown or stale), Spooler explains the heat-creep risk and asks you to **Wait for cooling** or confirm **Power off anyway**. **Ask before sending** still applies to cold power actions, together with the hot warning rather than as a second prompt. While a print is running the button never cuts power: with auto-off enabled it opens a menu to **Skip auto-off after this print** or, for users who can change settings, **Turn off auto-off in general**. Clicking a pulsating button while auto-off is pending still cancels the switch-off, and also offers the general setting. If the switch state is unknown, the card asks for an explicit **Turn on** or **Turn off**.
+
 ## Spoolman connection {#spoolman-connection}
 
 The Docker install connects Spooler and Spoolman for you. To use another Spoolman, or one behind a reverse proxy, go to **Settings → Spoolman**:

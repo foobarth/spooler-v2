@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Printer, Spool } from './models';
 import type { PrinterTypeInfo } from './printer-types';
-import { ago, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, vendor, type LastPrintEntry } from './view';
+import { ago, autoOffCanArm, badgeText, cameraSrc, doneAt, readyText, duration, timeLeft, layersText, paceText, effectiveSpeed, filament, fullName, isActive, isPaused, isPrinting, isStale, lastPrint, model, needsMidPrintChoice, fileEvents, nextEventText, nozzlePowerRisk, offlineText, pauses, powerButtonHint, reasonText, shortName, singleSpool, slots, speed, stateOf, swatchInk, tempView, vendor, type LastPrintEntry } from './view';
 
 // A printer as Spooler's to_dict() sends it, with only what a test changes given.
 const printer = (over: Partial<Printer> = {}): Printer => ({
@@ -95,6 +95,25 @@ describe('the power button', () => {
 		expect(powerButtonHint('on', 'cooling', true, 8, false)).toBe('on · switching off after the cooldown');
 		expect(powerButtonHint('on', 'switching_off', true, 8, false)).toBe('on · switching off now');
 		expect(powerButtonHint('on', null, true, 5, true)).toBe('on · stop the print before switching the power off');
+	});
+});
+
+describe('power safety helpers', () => {
+	it('treats missing, offline or stale nozzle temperatures as not known to be cool', () => {
+		expect(nozzlePowerRisk(112, true, false, 50)).toBe('hot');
+		expect(nozzlePowerRisk(28, true, false, 50)).toBe('cool');
+		expect(nozzlePowerRisk(null, true, false, 50)).toBe('unknown');
+		expect(nozzlePowerRisk(28, false, false, 50)).toBe('unknown');
+		expect(nozzlePowerRisk(28, true, true, 50)).toBe('unknown');
+	});
+
+	it('only promises auto-off when the mode can arm', () => {
+		expect(autoOffCanArm(false, 'always', undefined)).toBe(false);
+		expect(autoOffCanArm(true, undefined, undefined)).toBe(true);
+		expect(autoOffCanArm(true, 'always', false)).toBe(true);
+		expect(autoOffCanArm(true, 'quiet_hours', false)).toBe(false);
+		expect(autoOffCanArm(true, 'quiet_hours', true)).toBe(true);
+		expect(autoOffCanArm(true, 'quiet_hours', undefined)).toBe(false);
 	});
 });
 
