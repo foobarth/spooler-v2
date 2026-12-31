@@ -595,3 +595,29 @@ async def test_legacy_handler_uses_the_same_protocol_with_the_warning(monkeypatc
         assert any(r["code"] == "legacy_ws_port" for r in diagnostics.recent_records())
     finally:
         transport.reset_legacy_ws_warnings()
+
+
+async def test_concurrent_logins_cannot_bypass_the_address_limit(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._login_attempts.clear()
+    try:
+        responses = await asyncio.gather(*[
+            client.post("/api/login", json={"username": f"ghost{i}", "password": "wrongpass"})
+            for i in range(120)])
+        statuses = [r.status_code for r in responses]
+        assert statuses.count(401) == auth.LOGIN_ADDRESS_MAX_ATTEMPTS
+        assert statuses.count(429) == 120 - auth.LOGIN_ADDRESS_MAX_ATTEMPTS
+    finally:
+        auth._login_attempts.clear()
+
+
+def test_forwarded_for_uses_all_header_lines(monkeypatch):
+    from starlette.datastructures import Headers
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+    headers = Headers(raw=[
+        (b"x-forwarded-for", b"6.6.6.6"),
+        (b"x-forwarded-for", b"10.0.0.1"),
+    ])
+    assert auth.client_ip("127.0.0.1", headers) == "10.0.0.1"

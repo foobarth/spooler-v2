@@ -76,7 +76,9 @@ def client_ip(peer: str, headers) -> str:
         return peer
     if not any(peer_addr in network for network in networks):
         return peer
-    forwarded = headers.get("x-forwarded-for") or ""
+    getlist = getattr(headers, "getlist", None)
+    lines = getlist("x-forwarded-for") if callable(getlist) else [headers.get("x-forwarded-for") or ""]
+    forwarded = ",".join(line for line in lines if line)
     for value in reversed([v.strip() for v in forwarded.split(",") if v.strip()]):
         try:
             addr = ipaddress.ip_address(value)
@@ -375,23 +377,32 @@ def _reset_rate_limit(ip: str, username: str) -> None:
     _login_attempts.pop((ip, username), None)
 
 
-def _address_blocked(ip: str) -> bool:
-    key = (ip, None)
-    now = time.time()
-    count, start = _login_attempts.get(key, (0, now))
-    if now - start > LOGIN_WINDOW_S:
-        _login_attempts.pop(key, None)
-        return False
-    return count >= LOGIN_ADDRESS_MAX_ATTEMPTS
-
-
-def _record_address_failure(ip: str) -> None:
+def _reserve_address_attempt(ip: str) -> bool:
+    """Count an address attempt before the password check; False when blocked.
+    A successful login releases its attempt so concurrent attempts cannot
+    all slip past the address limit while one password check is running."""
     key = (ip, None)
     now = time.time()
     count, start = _login_attempts.get(key, (0, now))
     if now - start > LOGIN_WINDOW_S:
         count, start = 0, now
+    if count >= LOGIN_ADDRESS_MAX_ATTEMPTS:
+        _login_attempts[key] = (count, start)
+        return False
     _login_attempts[key] = (count + 1, start)
+    return True
+
+
+def _release_address_attempt(ip: str) -> None:
+    key = (ip, None)
+    now = time.time()
+    count, start = _login_attempts.get(key, (0, 0))
+    if count <= 0:
+        return
+    if now - start > LOGIN_WINDOW_S or count <= 1:
+        _login_attempts.pop(key, None)
+    else:
+        _login_attempts[key] = (count - 1, start)
 
 
 # ── Background cleanup ─────────────────────────────────────────────────────────

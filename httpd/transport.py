@@ -248,16 +248,20 @@ async def _login(request: Request) -> Response:
     if username is None or password is None:
         return _response_json({"error": "Bad request"}, 400)
     ip = _client_ip(request)
-    if auth._address_blocked(ip) or not auth._check_rate_limit(ip, username):
+    if not auth._reserve_address_attempt(ip):
+        return _response_json({"error": "Too many login attempts, try again later"}, 429)
+    if not auth._check_rate_limit(ip, username):
+        auth._release_address_attempt(ip)
         return _response_json({"error": "Too many login attempts, try again later"}, 429)
     try:
         ok = auth.AUTH_ENABLED and await asyncio.to_thread(users.authenticate, username, password)
     except users.UsersFileError as e:
+        auth._release_address_attempt(ip)
         return _response_json({"error": str(e)}, 503)
     if not ok:
-        auth._record_address_failure(ip)
         return _response_json({"error": "Invalid credentials"}, 401)
     auth._reset_rate_limit(ip, username)
+    auth._release_address_attempt(ip)
     token = auth._create_session(username)
     return _response_json({"ok": True}, headers={
         "Set-Cookie": auth.session_cookie(token, secure=_is_https(request) or auth.SECURE_COOKIES)})
@@ -322,7 +326,10 @@ async def _change_password(request: Request) -> Response:
     username = auth.current_user(request)
     if not username:
         return _response_json({"error": "Not signed in"}, 401)
-    if auth._address_blocked(ip) or not auth._check_rate_limit(ip, username):
+    if not auth._reserve_address_attempt(ip):
+        return _response_json({"error": "Too many attempts, try again later"}, 429)
+    if not auth._check_rate_limit(ip, username):
+        auth._release_address_attempt(ip)
         return _response_json({"error": "Too many attempts, try again later"}, 429)
     body, error = await _json_request(request)
     if error is not None:
@@ -337,9 +344,9 @@ async def _change_password(request: Request) -> Response:
     if not current:
         return _response_json({"error": "Current password is required"}, 400)
     if not await asyncio.to_thread(users.authenticate, username, current):
-        auth._record_address_failure(ip)
         return _response_json({"error": "Current password is incorrect"}, 400)
     auth._reset_rate_limit(ip, username)
+    auth._release_address_attempt(ip)
     try:
         await asyncio.to_thread(users.set_password, username, password)
     except users.UsersFileError as e:
