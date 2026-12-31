@@ -29,21 +29,26 @@ def _ws_user(ws) -> str:
 
 def _ws_can_see(ws, printer_id: str) -> bool:
     user = _ws_user(ws)
-    if not AUTH_ENABLED or not user:
+    if not AUTH_ENABLED:
         return True
+    if not user:
+        return False
     return users.can_see_printer(user, printer_id)
 
 
 def _ws_has(ws, perm: str) -> bool:
-    """Same rule as auth.has_permission: login off or no bound identity → allowed."""
+    """Same rule as auth.has_permission: login off allows everything, a session
+    without a bound identity has no permissions."""
     user = _ws_user(ws)
-    if not AUTH_ENABLED or not user:
+    if not AUTH_ENABLED:
         return True
+    if not user:
+        return False
     return users.has_permission(user, perm)
 
 
 def _ws_permissions(ws) -> set[str]:
-    """The permission keys this browser client holds (all when unbound/login off)."""
+    """The permission keys this browser client holds (all when login is off)."""
     return permissions_for_user(_ws_user(ws))
 
 
@@ -132,7 +137,12 @@ async def browser_handler(websocket) -> None:
             await websocket.close(1008, unauthorized_close_reason(token))
             return
 
-    websocket._spooler_user = _session_user(token) if AUTH_ENABLED else ""
+    user = _session_user(token) if AUTH_ENABLED else ""
+    if AUTH_ENABLED and not user:
+        log.info("[Browser][Auth] Rejected WS connection — session has no user")
+        await websocket.close(1008, "Unauthorized")
+        return
+    websocket._spooler_user = user
     state.browser_clients.add(websocket)
     log.info(f"[Browser] Client connected ({len(state.browser_clients)} total)")
 

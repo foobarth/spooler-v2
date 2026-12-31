@@ -327,6 +327,11 @@ def set_user_printers(username: str, printers) -> None:
 
 # ── Authentication ──────────────────────────────────────────────────────────
 
+# A valid bcrypt hash of a random string, checked for unknown usernames so a
+# missing account takes as long as a wrong password (no timing enumeration).
+DUMMY_PW_HASH = "$2b$12$eSalcacTIWjDG57wczMUpO9xWgyrYiwYEoXDqAbA6UUabI2J41cgu"
+
+
 def authenticate(username: str, password: str) -> bool:
     """True if the username/password match a stored user."""
     if not (BCRYPT_AVAILABLE and _bcrypt and username and password):
@@ -334,6 +339,10 @@ def authenticate(username: str, password: str) -> bool:
     with _lock:
         user = _load()["users"].get(username)
     if not user:
+        try:
+            _bcrypt.checkpw(password.encode(), DUMMY_PW_HASH.encode())
+        except Exception:
+            pass
         return False
     try:
         return _bcrypt.checkpw(password.encode(), user["pw_hash"].encode())
