@@ -89,6 +89,10 @@ def send_destination(dest, n, settings: dict | None = None, host_obj=None,
         if not configured:
             raise NotifierError("Fill in the channel's settings first.")
     try:
+        destinations.check_resolved_urls(dest, resolved, host_obj)
+    except destinations.DestinationError as e:
+        raise NotifierError(str(e)) from None
+    try:
         channel_settings.send_destination(dest, n, resolved, host_obj)
     except ChannelError as e:
         raise NotifierError(diagnostics.redact(str(e))) from None
