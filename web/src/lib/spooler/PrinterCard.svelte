@@ -121,14 +121,16 @@
 	const pill = $derived(PILL_TONE[/text-(\w+)$/.exec(st.tone)?.[1] ?? ''] ?? 'bg-black/70 text-foreground hover:bg-black/80');
 	const serviceDue = $derived(live.enabled('service_log') && service.duePrinters.has(p.id));
 	const firmwareUntested = $derived(p.firmware_tested === false && !!p.firmware_version);
-	const alertCount = $derived(Number(capturing) + Number(serviceDue) + Number(firmwareUntested));
+	const obicoAlert = $derived(isPrinting(p) && p.spaghetti?.state === 'alert');
+	const alertCount = $derived(Number(obicoAlert) + Number(capturing) + Number(serviceDue) + Number(firmwareUntested));
 	const alertLabels = $derived([
+		obicoAlert ? 'Possible print failure' : '',
 		capturing ? 'Capturing' : '',
 		serviceDue ? 'Service due' : '',
 		firmwareUntested ? `fw ${p.firmware_version} untested` : ''
 	].filter(Boolean));
 	const alertSummary = $derived(`${alertCount} ${alertCount === 1 ? 'alert' : 'alerts'}: ${alertLabels.join(', ')}`);
-	const alertTone = $derived(capturing && alertCount === 1 ? PILL_TONE.danger : PILL_TONE.warning);
+	const alertTone = $derived(obicoAlert ? PILL_TONE.danger : PILL_TONE.warning);
 	const serviceHref = $derived(`${resolve('/service/printer')}?id=${encodeURIComponent(p.id)}`);
 	const temps = $derived([
 		{ label: 'Nozzle', now: p.nozzle_temp, target: p.nozzle_target, tone: 'text-primary-ink' },
@@ -303,9 +305,15 @@
 								{/snippet}
 							</DropdownMenu.Trigger>
 							<DropdownMenu.Content align="end" class="w-64">
+								{#if obicoAlert}
+									<DropdownMenu.Item onSelect={() => goto(resolve('/settings/camera'))}>
+										<TriangleAlert class="text-danger size-4" aria-hidden="true" />
+										<span class="flex min-w-0 flex-col"><span>Possible print failure</span><span class="text-muted-foreground text-2xs">Obico thinks this print may have failed</span></span>
+									</DropdownMenu.Item>
+								{/if}
 								{#if capturing}
 									<DropdownMenu.Item onSelect={() => goto(resolve('/settings/forensics'))}>
-										<Bug class="text-danger size-4" aria-hidden="true" />
+										<Bug class="text-warning size-4" aria-hidden="true" />
 										<span class="flex min-w-0 flex-col"><span>Capturing</span><span class="text-muted-foreground text-2xs">Forensics capture is recording</span></span>
 									</DropdownMenu.Item>
 								{/if}

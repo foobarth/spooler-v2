@@ -55,10 +55,44 @@ describe('the printer card', () => {
 			expect(body).toContain('mobile-head');
 			expect(body).toContain('aria-label="3 alerts: Capturing, Service due, fw 2.5.1 untested"');
 			expect(body.indexOf('mobile-head')).toBeLessThan(body.indexOf('picture-head'));
+			const atWarning = body.indexOf('aria-label="3 alerts');
+			const triggerWarning = body.slice(body.lastIndexOf('<button', atWarning), atWarning);
+			expect(triggerWarning).toContain('bg-warning');
+			expect(triggerWarning).not.toContain('bg-danger');
 			const source = readFileSync(resolve(import.meta.dirname, 'PrinterCard.svelte'), 'utf8');
 			expect(source).toContain('@container (max-width: 559px)');
 			expect(source).toContain('.picture-head {');
 			expect(source).toContain('display: none;');
+		} finally {
+			service.book = previousBook;
+			live.forensicsActive = previousCaptures;
+		}
+	});
+
+	it('includes an Obico failure in the mobile alert menu and makes the count danger', () => {
+		const previousBook = service.book;
+		const previousCaptures = live.forensicsActive;
+		service.book = { tasks: [{ printer_id: 'p1', due: true }] } as never;
+		live.forensicsActive = [{ printer_id: 'p1', active: true }] as never;
+		try {
+			const body = render(PrinterCard, {
+				props: {
+					p: printer({
+						firmware_tested: false,
+						firmware_version: '2.5.1',
+						spaghetti: { state: 'alert', at: 1_700_000_000 }
+					}),
+					spools: []
+				}
+			}).body;
+			expect(body).toContain('aria-label="4 alerts: Possible print failure, Capturing, Service due, fw 2.5.1 untested"');
+			const atAlert = body.indexOf('aria-label="4 alerts');
+			const trigger = body.slice(body.lastIndexOf('<button', atAlert), atAlert);
+			expect(trigger).toContain('bg-danger');
+			const source = readFileSync(resolve(import.meta.dirname, 'PrinterCard.svelte'), 'utf8');
+			expect(source).toContain("goto(resolve('/settings/camera'))");
+			expect(source).toContain('<span>Possible print failure</span>');
+			expect(source).toContain('Obico thinks this print may have failed');
 		} finally {
 			service.book = previousBook;
 			live.forensicsActive = previousCaptures;
