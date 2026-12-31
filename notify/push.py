@@ -218,14 +218,15 @@ def add_subscription(sub: dict, owner: str = "", device: str = "") -> None:
     """Store a browser's subscription as belonging to `owner` (the signed-in
     user; "" when login is off). Re-subscribing moves it to the new owner.
     `device` ("Chrome on Android" ...) and the time it was first added are kept
-    for the user's own device list. Each owner has a cap on stored devices, and
-    a device registered to another account is refused."""
+    for the user's own device list. Each owner has a cap on stored devices. A
+    shared browser may move its device to another account when it sends the
+    same subscription keys; different keys for another account are refused."""
     endpoint, keys = validate_subscription(sub)
     owner = owner or ""
     with _lock:
         old: dict = next((s for s in _push_subs if s.get("endpoint") == endpoint), {})
         old_owner = old.get("owner", "")
-        if old and old_owner and old_owner != owner:
+        if old and old_owner and old_owner != owner and old.get("keys") != keys:
             raise ValueError("This push device is registered to another account.")
         others = [s for s in _push_subs
                   if s.get("endpoint") != endpoint and s.get("owner", "") == owner]

@@ -68,7 +68,7 @@ A planned start that's called off is always announced (see [Planned starts](prin
 
 Everything under **Settings → Notifications** is personal: **My destinations** lists your browser push devices and personal destinations, and **Events** is the single list of what you want to hear about. These choices apply to all of your own destinations above; they only cover printers you may see. When login is off there is no signed-in user, so **Save** on **Settings → Notifications** updates the shared events.
 
-- **Browser push** goes only to that person's own devices, and only about printers they may see. Each user can register up to 20 devices, a device registered to one account cannot be claimed by another, and a browser can only unregister its own device.
+- **Browser push** goes only to that person's own devices, and only about printers they may see. Each user can register up to 20 devices, a browser can only unregister its own device, and a shared browser moves its device to the account that turns it on (different subscription keys cannot claim another account's device).
 - **Shared destinations** are set up by someone allowed to change settings and send the **Shared events** chosen on the Shared destinations page.
 - People with permission to set up their own channels can add their own destinations for any enabled personal transport, including several on the same transport; it is stored encrypted in Spooler's notification destinations file. A destination whose transport is disabled or uninstalled stays visible as unavailable until the transport returns; deleting a person removes their destinations and secrets.
 
