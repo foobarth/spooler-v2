@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import socket
+import threading
 import time
 import urllib.parse
 
@@ -51,6 +52,7 @@ PUSH_ENDPOINT_HOSTS = frozenset({
 PUSH_ENDPOINT_SUFFIXES = (".notify.windows.com", ".push.apple.com",
                           ".push.services.mozilla.com")
 PUSH_TIMEOUT_S = 10
+MAX_SUBSCRIPTIONS_PER_OWNER = 20
 _B64URL_RE = re.compile(r"^[A-Za-z0-9_-]+={0,2}$")
 
 
@@ -71,6 +73,7 @@ NOTIF_PREFS_FILE    = DATA_DIR / "notification_prefs.json"
 _vapid: "Vapid02 | None" = None
 _vapid_public_key: str = ""
 _push_subs: list = []
+_lock = threading.Lock()
 
 
 def init_vapid() -> None:
@@ -214,24 +217,53 @@ def add_subscription(sub: dict, owner: str = "", device: str = "") -> None:
     """Store a browser's subscription as belonging to `owner` (the signed-in
     user; "" when login is off). Re-subscribing moves it to the new owner.
     `device` ("Chrome on Android" ...) and the time it was first added are kept
-    for the user's own device list."""
+    for the user's own device list. Each owner has a cap on stored devices."""
     endpoint, keys = validate_subscription(sub)
-    old: dict = next((s for s in _push_subs if s.get("endpoint") == endpoint), {})
-    _push_subs[:] = [s for s in _push_subs if s.get("endpoint") != endpoint]
-    _push_subs.append({"endpoint": endpoint, "keys": keys, "owner": owner or "",
-                       "device": device or old.get("device", ""), "added": old.get("added") or int(time.time())})
-    _save_subs()
+    owner = owner or ""
+    with _lock:
+        old: dict = next((s for s in _push_subs if s.get("endpoint") == endpoint), {})
+        others = [s for s in _push_subs
+                  if s.get("endpoint") != endpoint and s.get("owner", "") == owner]
+        if len(others) >= MAX_SUBSCRIPTIONS_PER_OWNER:
+            raise ValueError(
+                f"At most {MAX_SUBSCRIPTIONS_PER_OWNER} push devices; remove one you no longer use.")
+        _push_subs[:] = [s for s in _push_subs if s.get("endpoint") != endpoint]
+        _push_subs.append({"endpoint": endpoint, "keys": keys, "owner": owner,
+                           "device": device or old.get("device", ""),
+                           "added": old.get("added") or int(time.time())})
+        _save_subs()
 
 
-def remove_subscription(endpoint: str) -> None:
-    _push_subs[:] = [s for s in _push_subs if s.get("endpoint") != endpoint]
-    _save_subs()
+def remove_subscription(endpoint: str, owner: str | None = None) -> None:
+    """Forget an endpoint. With `owner`, only that owner's subscription is removed."""
+    with _lock:
+        _push_subs[:] = [
+            s for s in _push_subs
+            if not (s.get("endpoint") == endpoint
+                    and (owner is None or s.get("owner", "") == owner))]
+        _save_subs()
+
+
+def remove_device(owner: str, device_id: str) -> bool:
+    """Forget one of `owner`'s devices by its stable id; True when one was removed."""
+    import me
+    with _lock:
+        before = len(_push_subs)
+        _push_subs[:] = [
+            s for s in _push_subs
+            if not (s.get("owner", "") == owner
+                    and me.device_id(s.get("endpoint", "")) == device_id)]
+        if len(_push_subs) == before:
+            return False
+        _save_subs()
+        return True
 
 
 def remove_owner(owner: str) -> None:
     """Forget a deleted user's devices and event choices."""
-    _push_subs[:] = [s for s in _push_subs if s.get("owner") != owner]
-    _save_subs()
+    with _lock:
+        _push_subs[:] = [s for s in _push_subs if s.get("owner") != owner]
+        _save_subs()
     prefs = load_notif_prefs()
     if prefs.pop(owner, None) is not None:
         _atomic_write(NOTIF_PREFS_FILE, json.dumps(prefs), mode=0o600)
