@@ -54,6 +54,9 @@ from spoolman import spoolman_ui_url
 log = logging.getLogger(__name__)
 
 MAX_BODY = 100 * 1024 * 1024  # 100 MB
+FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
+HTTPS_PORT = int(os.getenv("HTTPS_PORT", "8443"))
+HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
 
 CERT_FILE = persistence.DATA_DIR / "cert.pem"
 KEY_FILE = persistence.DATA_DIR / "key.pem"
@@ -161,7 +164,44 @@ def _serve_not_built() -> Response:
 
 
 def _is_https(request: Request) -> bool:
-    return request.url.scheme == "https" or bool(getattr(request, "_is_https", False))
+    if request.url.scheme == "https" or bool(getattr(request, "_is_https", False)):
+        return True
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+    if proto != "https":
+        return False
+    client = request.scope.get("client")
+    peer = client[0] if client else ""
+    return auth.is_trusted_proxy(peer)
+
+
+def _https_redirect_location(request: Request) -> str:
+    host_header = request.headers.get("host") or ""
+    host = host_header
+    try:
+        parsed = urllib.parse.urlsplit(f"//{host_header}")
+        hostname = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        hostname, port = "", None
+    if hostname and port == HTTP_PORT:
+        shown = f"[{hostname}]" if ":" in hostname else hostname
+        host = f"{shown}:{HTTPS_PORT}" if HTTPS_PORT != 443 else shown
+    query = request.url.query
+    return f"https://{host}{request.url.path}" + (f"?{query}" if query else "")
+
+
+def _apply_security_headers(request: Request, response: Response) -> Response:
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    headers.setdefault("X-Frame-Options", "DENY")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    path = request.url.path
+    if path.startswith("/api/") or path in ("/login", "/login/"):
+        headers.setdefault("Cache-Control", "no-store")
+    if _is_https(request):
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 
 
 def _client_ip(request: Request) -> str:
@@ -716,12 +756,16 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def _origin_and_cors(request: Request, call_next):
         path = request.url.path
+        if FORCE_HTTPS and not _is_https(request):
+            return _apply_security_headers(request, Response(
+                status_code=308, headers={"Location": _https_redirect_location(request)}))
         if not _origin_exempt(path) and not http_common.origin_allowed(request.headers):
             origin = str(request.headers.get("origin") or "")[:200]
             log.warning("[HTTP] Refused a cross-origin %s %s from %s: it is not this "
                         "Spooler's address. Behind a proxy, pass the Host header on, or "
                         "add the address to WS_ALLOWED_ORIGINS.", request.method, path, origin)
-            return _response_json({"error": "Origin not allowed"}, 403)
+            return _apply_security_headers(
+                request, _response_json({"error": "Origin not allowed"}, 403))
         if request.method == "OPTIONS":
             headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -729,11 +773,13 @@ def create_app() -> FastAPI:
             }
             if not http_ui_printers.is_spoolman_proxy_path(request.url.path):
                 headers["Access-Control-Allow-Origin"] = "*"
-            return Response(status_code=200, headers=headers)
+            return _apply_security_headers(
+                request, Response(status_code=200, headers=headers))
         response = await call_next(request)
         if (request.url.path.startswith("/api/external/")
                 and "access-control-allow-origin" not in response.headers):
             response.headers["Access-Control-Allow-Origin"] = "*"
+        _apply_security_headers(request, response)
         if response.status_code >= 500:
             _record_error(response.status_code, request.method, request.url.path)
         return response

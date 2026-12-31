@@ -65,6 +65,18 @@ def _trusted_proxy_networks() -> list:
     return networks
 
 
+def is_trusted_proxy(peer: str) -> bool:
+    """Whether a direct TCP peer address is one of the admin-configured proxies."""
+    networks = _trusted_proxy_networks()
+    if not networks:
+        return False
+    try:
+        peer_addr = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return any(peer_addr in network for network in networks)
+
+
 def client_ip(peer: str, headers) -> str:
     """The caller's IP for rate limiting. X-Forwarded-For is trusted only when
     the direct peer is in the admin-configured TRUSTED_PROXIES list; the

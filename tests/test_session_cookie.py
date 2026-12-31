@@ -53,3 +53,19 @@ def test_logout_cookie_still_clears_immediately():
 def test_secure_flag_added_over_https():
     r = _login("https://test")
     assert r.status_code == 200 and "; Secure" in r.headers["set-cookie"]
+
+
+def test_forwarded_https_from_a_trusted_proxy_makes_the_cookie_secure(monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+    monkeypatch.setattr(auth, "SECURE_COOKIES", False)
+
+    async def go(peer, proto):
+        app = transport.create_app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=(peer, 1234)),
+                base_url="http://test") as c:
+            return await c.post("/api/login", headers={"X-Forwarded-Proto": proto},
+                                json={"username": "boss", "password": "secret12"})
+
+    assert "; Secure" in asyncio.run(go("127.0.0.1", "https")).headers["set-cookie"]
+    assert "; Secure" not in asyncio.run(go("10.0.0.9", "https")).headers["set-cookie"]
