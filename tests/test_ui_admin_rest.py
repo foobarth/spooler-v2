@@ -884,6 +884,11 @@ async def test_service_overview_hides_hidden_printers_and_needs_view(client, pri
         "printer_name": "Printer p2", "filename": "hidden.gcode", "end_state": "error",
         "error_code": 704, "error_message": "Hidden error",
     })
+    persistence.append_history({
+        "id": "f" * 32, "timestamp": "2026-01-02T10:00:00", "printer_id": "removed-printer",
+        "printer_name": "Removed", "filename": "old.gcode", "end_state": "error",
+        "error_code": 101, "error_message": "Error from removed printer",
+    })
 
     r = await client.get("/api/service", headers=_headers(worker))
     assert r.status_code == 200
@@ -897,7 +902,8 @@ async def test_service_overview_hides_hidden_printers_and_needs_view(client, pri
     book = r.json()
     assert {p["id"] for p in book["printers"]} == {"p1", "p2"}
     assert {t["name"] for t in book["tasks"]} == {"Lube p1", "Lube p2"}
-    assert book["errors"][0]["error_message"] == "Hidden error"
+    assert {e["error_message"] for e in book["errors"]} == {
+        "Hidden error", "Error from removed printer"}
 
     r = await client.get("/api/service", headers=_headers(empty))
     assert r.status_code == 403 and r.json() == {"error": "forbidden", "need": "view"}

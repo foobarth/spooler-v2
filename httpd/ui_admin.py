@@ -1033,7 +1033,8 @@ def _service_overview_sync(view: _AuthRequest) -> dict:
     user = auth.current_user(view) if auth.AUTH_ENABLED else ""
     visible = None
     if user:
-        candidates = set(state.printers) | service_log.printer_ids()
+        candidates = (set(state.printers) | service_log.printer_ids()
+                      | persistence.history_printer_ids())
         visible = users.visible_printer_ids(user, candidates)
     return service_log.overview({
         p.id: {"name": p.name, "type": p.printer_type}

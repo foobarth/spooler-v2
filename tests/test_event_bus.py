@@ -13,6 +13,7 @@ runs against the real production wiring.
 
 import asyncio
 import json
+import threading
 import time
 
 import state
@@ -418,6 +419,25 @@ async def test_ledger_update_counts_are_filtered_per_client(monkeypatch):
 
     assert json.loads(admin.sent[0]) == {"type": "ledger_update", "unsent": 2, "attention": 2}
     assert json.loads(restricted.sent[0]) == {"type": "ledger_update", "unsent": 1, "attention": 1}
+
+
+async def test_ledger_update_reads_the_ledger_off_the_event_loop(monkeypatch):
+    import ledger
+    import users
+    loop_thread = threading.get_ident()
+    seen = []
+
+    def fake_entries():
+        seen.append(threading.get_ident())
+        return []
+
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
+    monkeypatch.setattr(ledger, "all_entries", fake_entries)
+    client = _Browser(user="ralf")
+    state.browser_clients.add(client)
+    await state.broadcast_to_browsers({"type": "ledger_update", "unsent": 0, "attention": 0})
+    assert seen and seen[0] != loop_thread
+    assert json.loads(client.sent[0]) == {"type": "ledger_update", "unsent": 0, "attention": 0}
 
 
 async def test_broadcast_prunes_dead_clients_but_serves_the_rest():

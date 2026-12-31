@@ -225,21 +225,31 @@ def tray_map_for_user(user: str) -> dict:
     return _filtered_tray_map(user, tray_map)
 
 
-def _filtered_ledger_summary(user: str) -> dict:
-    """The ledger badge counts this user may see (hidden printers left out)."""
+def _filtered_ledger_summaries(user_set) -> dict:
+    """The ledger badge counts each user may see (hidden printers left out)."""
+    hidden = {"unsent": 0, "attention": 0}
     try:
         import ledger
-        import users
-        if not users.has_permission(user, "view"):
-            return {"unsent": 0, "attention": 0}
-        entries = [e for e in ledger.all_entries()
-                   if not e.get("printer_id")
-                   or users.can_see_printer(user, e["printer_id"])]
-        return ledger.summary(entries)
+        entries = ledger.all_entries()
     except Exception as e:
-        log.warning("[State] Could not filter the ledger summary for %r (%s); hiding it.",
-                    user, e)
-        return {"unsent": 0, "attention": 0}
+        log.warning("[State] Could not read the ledger for live counts (%s); hiding them.", e)
+        return {user: dict(hidden) for user in user_set}
+    out: dict = {}
+    for user in user_set:
+        try:
+            import users
+            if not users.has_permission(user, "view"):
+                out[user] = dict(hidden)
+                continue
+            visible = [e for e in entries
+                       if not e.get("printer_id")
+                       or users.can_see_printer(user, e["printer_id"])]
+            out[user] = ledger.summary(visible)
+        except Exception as e:
+            log.warning("[State] Could not filter the ledger summary for %r (%s); hiding it.",
+                        user, e)
+            out[user] = dict(hidden)
+    return out
 
 
 async def broadcast_to_browsers(msg: dict) -> None:
@@ -253,10 +263,16 @@ async def broadcast_to_browsers(msg: dict) -> None:
         pid = msg["entry"].get("printer_id")      # a history entry
     is_tray = msg.get("type") == "tray_map" and isinstance(msg.get("tray_map"), dict)
     is_ledger = msg.get("type") == "ledger_update"
-    data = json.dumps(msg)
+    clients = list(browser_clients)
     ledger_cache: dict = {}
+    if is_ledger:
+        ledger_users = {getattr(c, "_spooler_user", "") for c in clients}
+        ledger_users.discard("")
+        if ledger_users:
+            ledger_cache = await asyncio.to_thread(_filtered_ledger_summaries, ledger_users)
+    data = json.dumps(msg)
     dead = set()
-    for client in list(browser_clients):
+    for client in clients:
         try:
             if pid is not None and not _client_can_see(client, pid):
                 continue
@@ -265,8 +281,6 @@ async def broadcast_to_browsers(msg: dict) -> None:
                 payload = {**msg, "tray_map": _filtered_tray_map(user, msg["tray_map"])}
                 await client.send(json.dumps(payload))
             elif is_ledger and user:
-                if user not in ledger_cache:
-                    ledger_cache[user] = _filtered_ledger_summary(user)
                 await client.send(json.dumps({**msg, **ledger_cache[user]}))
             else:
                 await client.send(data)

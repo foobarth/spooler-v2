@@ -206,6 +206,22 @@ def list_jobs(visible_printers: set[str] | None = None) -> list:
     return active + finished
 
 
+def _owner_can_see(owner: str | None, printer_id: str) -> bool:
+    """A job's owner (when a real user account) may only have it assigned to a
+    printer they can see. Legacy/slicer labels without an account stay open."""
+    if not owner:
+        return True
+    try:
+        import users
+        if users.get_user(str(owner)) is None:
+            return True
+        return users.can_see_printer(str(owner), printer_id)
+    except Exception as e:
+        log.warning("[Queue] Could not check printer visibility for %r (%s); not assigning.",
+                    owner, e)
+        return False
+
+
 def _mark_ready_on(jobs: list, visible_printers: set[str] | None = None) -> None:
     """Give each waiting job the computed fields list_jobs() shows: "ready_on"
     (a free printer it can start on now instead of the job ready there, see
@@ -237,8 +253,11 @@ def _mark_ready_on(jobs: list, visible_printers: set[str] | None = None) -> None
                            if allowed(j.get("assigned_printer_id")) else None)
                 j["quiet_hours_wait"] = _quiet_block(j, printer, now, window)
             else:
-                candidates = ([p for p in idle_printers if _matches(j, p)]
-                              or [p for p in free if _matches(j, p)])
+                candidates = (
+                    [p for p in idle_printers
+                     if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)]
+                    or [p for p in free
+                        if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)])
                 if not candidates:
                     # still report an outside-window or missing-estimate wait
                     j["quiet_hours_wait"] = _quiet_block(j, None, now, window)
@@ -248,11 +267,14 @@ def _mark_ready_on(jobs: list, visible_printers: set[str] | None = None) -> None
                                              else reasons[0])
         if j["status"] == "queued":
             j["ready_on"] = next(
-                (p.id for p in free if _matches(j, p) and _can_start_at(j, p, now, window)), None)
+                (p.id for p in free
+                 if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)
+                 and _can_start_at(j, p, now, window)), None)
             if j["quiet_hours_wait"] is not None:
                 j["quiet_hours_override_on"] = next(
                     (p.id for p in idle_printers
-                     if _matches(j, p) and _time_allows(j, p, now)
+                     if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)
+                     and _time_allows(j, p, now)
                      and _quiet_block(j, p, now, window) is not None), None)
 
 
@@ -1351,7 +1373,9 @@ def _matches(job: dict, printer) -> bool:
 def _best_printer_for(job: dict, available: list, now: float | None = None,
                       window=_UNSET) -> "PrinterConnection | None":
     now = time.time() if now is None else now
-    candidates = [p for p in available if _matches(job, p) and _can_start_at(job, p, now, window)]
+    candidates = [p for p in available
+                  if _matches(job, p) and _owner_can_see(job.get("owner"), p.id)
+                  and _can_start_at(job, p, now, window)]
     if not candidates:
         return None
     material = (job["material"] or "").lower()
@@ -1387,6 +1411,12 @@ def assign_ready_jobs() -> bool:
                     job["assigned_printer_id"] = None
                     changed = True
                     log.info("[Queue] %s waits for quiet hours (%s)", job.get("filename"), reason)
+        for job in jobs:
+            if (job["status"] == "assigned" and job.get("assigned_printer_id")
+                    and not _owner_can_see(job.get("owner"), job["assigned_printer_id"])):
+                job["status"] = "queued"
+                job["assigned_printer_id"] = None
+                changed = True
         # a printer that was just sent a job may not report printing yet
         assigned_printers = {j["assigned_printer_id"] for j in jobs
                              if j["status"] == "assigned" or (j["status"] == "printing" and not j.get("print_seen"))}
