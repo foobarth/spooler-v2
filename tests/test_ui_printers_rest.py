@@ -824,7 +824,7 @@ async def test_spool_path_serves_the_spoolman_index_for_older_versions(client, m
         return _Upstream(b'<html><head></head><body><a href="/filament"></a></body></html>',
                          ctype="text/html")
 
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", fake_urlopen)
     r = await client.get("/spool", headers={"Cookie": admin, "Accept": "text/html"})
     assert r.status_code == 200
     assert seen == ["http://spoolman.example:7912/"]
@@ -840,7 +840,7 @@ async def test_spoolman_root_serves_new_interface_and_redirects_old_one(client, 
 
     def upstream(html):
         monkeypatch.setattr(
-            http_ui_printers.urllib.request, "urlopen",
+            http_ui_printers.outbound, "urlopen",
             lambda req, timeout=0: _Upstream(html.encode(), ctype="text/html"))
 
     upstream('<html><head><link href="/_app/app.css"></head></html>')
