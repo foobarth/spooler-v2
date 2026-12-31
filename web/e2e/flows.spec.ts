@@ -167,6 +167,66 @@ test('queue: add a file tied to the CC1, edit its details, open the start dialog
 	expect(faults).toEqual([]);
 });
 
+test('finished jobs archive without deleting files, stay out of the board, and unarchive', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	const ids: string[] = [];
+	try {
+		for (const name of ['archive-one.gcode', 'archive-two.gcode']) {
+			const r = await page.request.post(`/api/queue/upload?name=${name}`, {
+				headers: { 'Content-Type': 'application/octet-stream' },
+				data: '; test\nG1 X0 Y0\n'
+			});
+			expect(r.ok()).toBeTruthy();
+			const uploaded = await asJson<{ job: { id: string } }>(r);
+			ids.push(uploaded.job.id);
+			const cancelled = await page.request.patch(`/api/queue/${uploaded.job.id}`, { data: { status: 'cancelled' } });
+			expect(cancelled.ok()).toBeTruthy();
+		}
+		// A user without job-cancel permissions sees the finished job but no archive controls.
+		const emma = await browser.newContext();
+		try {
+			const emmaPage = await emma.newPage();
+			await signIn(emmaPage, 'emma');
+			await emmaPage.goto('/queue');
+			await expect(jobCard(emmaPage, 'archive-one.gcode')).toBeVisible();
+			await expect(emmaPage.getByRole('button', { name: 'Archive finished', exact: true })).toHaveCount(0);
+			await expect(jobCard(emmaPage, 'archive-one.gcode').getByRole('button', { name: 'Archive', exact: true })).toHaveCount(0);
+		} finally {
+			await emma.close();
+		}
+		await page.goto('/queue');
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
+		await page.getByRole('button', { name: 'Archive finished', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeHidden();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeHidden();
+		const archivedToggle = page.getByRole('button', { name: /Archived/ });
+		await expect(archivedToggle).toContainText('2 jobs');
+		await archivedToggle.click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
+
+		// The board never shows archived jobs.
+		await page.getByRole('radio', { name: 'Board' }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toHaveCount(0);
+		await expect(jobCard(page, 'archive-two.gcode')).toHaveCount(0);
+		await page.getByRole('radio', { name: 'List' }).click();
+		const one = jobCard(page, 'archive-one.gcode');
+		await one.getByRole('button', { name: 'Unarchive', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(page.getByRole('button', { name: /Archived/ })).toContainText('1 job');
+		// The file is kept after both archiving and unarchiving.
+		const files = await page.request.get('/api/queue');
+		const listed = await asJson<{ jobs: { id: string; archived_at?: string | null; status: string }[] }>(files);
+		const byId = Object.fromEntries(listed.jobs.map((j) => [j.id, j]));
+		expect(byId[ids[0]].status).toBe('cancelled');
+		expect(byId[ids[0]].archived_at).toBeFalsy();
+		expect(byId[ids[1]].archived_at).toBeTruthy();
+	} finally {
+		for (const id of ids) await page.request.delete(`/api/queue/${id}`).catch(() => {});
+	}
+});
+
 test('features toggle persists; an integration value saves and clears', async ({ page }) => {
 	await signIn(page, 'boss');
 	const faults = watch(page);

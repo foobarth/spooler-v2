@@ -29,13 +29,17 @@ export async function patchJob(id: string, changes: Record<string, unknown>): Pr
 	}
 }
 
-export async function removeJob(id: string) {
+/** Archive or restore finished jobs. Returns how many changed, or null on failure. */
+export async function archiveJobs(ids: string[], archived = true): Promise<number | null> {
 	try {
-		await queueCall('DELETE', jobPath(id));
+		const d = await queueCall<{ ok: boolean; changed: number }>('POST', '/api/queue/archive', { ids, archived });
+		await live.loadQueue();
+		return d.changed;
 	} catch (e) {
 		toast.error((e as Error).message);
+		await live.loadQueue();
+		return null;
 	}
-	await live.loadQueue();
 }
 
 export async function printAgain(id: string) {

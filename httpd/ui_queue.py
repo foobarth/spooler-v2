@@ -24,7 +24,7 @@ from starlette.responses import Response, StreamingResponse
 
 from api_models import (
     ErrorResponse, OkResponse, PlannedResponse, PrintRequestList, PrintRequestResponse,
-    QueueJobResponse, QueueList, json_response,
+    QueueArchiveRequest, QueueArchiveResponse, QueueJobResponse, QueueList, json_response,
 )
 import auth
 import features
@@ -324,6 +324,39 @@ def _queue_delete_sync(view: _AuthRequest, job_id: str) -> tuple[int, Any]:
         return 200, {"ok": True}
     except job_queue.QueueError as e:
         return 404, {"error": str(e)}
+
+
+def _queue_archive_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]:
+    try:
+        body = json.loads(raw or b"{}")
+    except Exception:
+        return 400, {"error": "Bad request"}
+    if not isinstance(body, dict):
+        return 400, {"error": "Bad request"}
+    ids = body.get("ids")
+    archived = body.get("archived", True)
+    if (not isinstance(ids, list) or not ids or len(ids) > 10_000
+            or not all(isinstance(job_id, str) and job_id for job_id in ids)):
+        return 400, {"error": "ids must be a non-empty list of job ids"}
+    if not isinstance(archived, bool):
+        return 400, {"error": "archived must be true or false"}
+    ids = list(dict.fromkeys(ids))
+    by_id = {job["id"]: job for job in job_queue.list_jobs()}
+    user = auth.current_user(view)
+    for job_id in ids:
+        job = by_id.get(job_id)
+        if job is None:
+            return 404, {"error": "Job not found"}
+        if (auth.AUTH_ENABLED and user
+                and not users.can_cancel_job(user, job.get("owner"))):
+            return 403, {"error": "forbidden", "need": "job.cancel_any"}
+    try:
+        changed = job_queue.set_archived(ids, archived)
+    except job_queue.QueueError as e:
+        return (404 if "not found" in str(e).lower() else 400), {"error": str(e)}
+    except Exception as e:
+        return 500, {"error": f"Could not archive the jobs: {e}"}
+    return 200, {"ok": True, "changed": changed}
 
 
 def _queue_again_sync(view: _AuthRequest, job_id: str) -> tuple[int, Any]:
@@ -628,6 +661,27 @@ async def queue_delete(request: Request, job_id: str) -> Response:
         return err
     return _reply(await asyncio.to_thread(
         _queue_delete_sync, _AuthRequest(request), job_id))
+
+
+@router.post("/api/queue/archive", response_model=QueueArchiveResponse,
+             tags=["queue"], summary="Archive or restore finished queue jobs",
+             openapi_extra={"requestBody": {
+                 "required": True,
+                 "content": {"application/json": {"schema": QueueArchiveRequest.model_json_schema()}},
+             }},
+             responses=ERROR_RESPONSES)
+async def queue_archive(request: Request) -> Response:
+    err = _check_auth(request)
+    if err is not None:
+        return err
+    err = _feature_gate("job_queue")
+    if err is not None:
+        return err
+    raw, err = await _read_limited_body(request)
+    if err is not None:
+        return err
+    return _reply(await asyncio.to_thread(
+        _queue_archive_sync, _AuthRequest(request), raw))
 
 
 @router.post("/api/queue/{job_id:path}/again", response_model=QueueJobResponse,

@@ -115,6 +115,7 @@ A finished job shows the picture taken when the print ended; tap it for the full
 
 - **✓ OK** or **✗ Failed** is your verdict on how it came out. It goes into the print's history too. **Clear verdict** moves the print back to Check it.
 - **Print again** queues the same file once more, with its project, reference number and note.
+- **Archive** hides a finished job from the active queue and board without deleting anything; its file, thumbnail, outcome and history stay. **Archive finished** does the same for the finished jobs you may change. In the list, open **Archived** to see hidden jobs and **Unarchive** one. Queued files are only deleted explicitly from the file manager later.
 
 ### The board
 
@@ -126,7 +127,7 @@ A finished job shows the picture taken when the print ended; tap it for the full
 - **Waiting**: the job ready on a printer first, then the queue in order;
 - **Printing**: one lane per printer;
 - **Check it**: printed, no verdict yet;
-- **Finished**.
+- **Finished**; archived jobs are hidden from the board.
 
 Drag a waiting job to another place, or onto a printer to start it there: the start dialog opens, and nothing starts until you press its button. A busy printer takes the job next instead; **Any printer** on the job undoes that. Drag a print from **Check it** to **Finished** to mark it OK. On a phone, hold a card for a moment before you drag. Every move also has a button.
 

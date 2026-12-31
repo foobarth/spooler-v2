@@ -272,11 +272,27 @@ export function addedText(j: QueueJob): string {
 	return when ? `Added ${when}` : '';
 }
 
+/** Whether this user may cancel or remove a job: its owner with job.cancel_own,
+ *  anyone with job.cancel_any, or everybody when login is off (server rule). */
+function mayCancelJob(j: QueueJob, user: string | null | undefined, perms: string[]): boolean {
+	if (!user) return true;
+	return perms.includes('job.cancel_any') || (perms.includes('job.cancel_own') && j.owner === user);
+}
+
+/** Who may archive or restore a finished job (same rule as cancelling it). */
+export function canArchiveJob(j: QueueJob, user: string | null | undefined, perms: string[]): boolean {
+	return mayCancelJob(j, user, perms);
+}
+
+export function canArchiveAny(jobs: QueueJob[], user: string | null | undefined, perms: string[]): boolean {
+	return jobs.some((j) => canArchiveJob(j, user, perms));
+}
+
 /** The job's note may be written by whoever may cancel it, or manage the queue
  *  (the server checks the same). With login off everybody may. */
 export function canWriteNote(j: QueueJob, user: string | null | undefined, perms: string[]): boolean {
 	if (!user) return true;
-	return perms.includes('queue.manage') || perms.includes('job.cancel_any') || (perms.includes('job.cancel_own') && j.owner === user);
+	return perms.includes('queue.manage') || mayCancelJob(j, user, perms);
 }
 
 /** From the print's start its record owns the labels; before that the job does.
@@ -313,22 +329,25 @@ export function linkedPrinterVisible(j: QueueJob, printers: Printers): boolean {
 
 /** The list: the Inbox, what is printing, what waits (in the server's order), and what is finished. */
 export function listSections(jobs: QueueJob[]) {
+	const live = jobs.filter((j) => !j.archived_at);
 	return {
-		inbox: jobs.filter((j) => j.status === 'queued' && j.inbox),
-		printing: jobs.filter((j) => j.status === 'printing'),
-		active: jobs.filter((j) => isWaiting(j) && !j.inbox),
-		finished: jobs.filter((j) => FINISHED.includes(j.status))
+		inbox: live.filter((j) => j.status === 'queued' && j.inbox),
+		printing: live.filter((j) => j.status === 'printing'),
+		active: live.filter((j) => isWaiting(j) && !j.inbox),
+		finished: live.filter((j) => FINISHED.includes(j.status)),
+		archived: jobs.filter((j) => !!j.archived_at)
 	};
 }
 
 /** The board: Inbox → Waiting (ready on a printer first) → Printing (per printer)
  *  → Check it (printed, no verdict yet) → Finished. */
 export function boardColumns(jobs: QueueJob[]) {
+	const live = jobs.filter((j) => !j.archived_at);
 	return {
-		inbox: jobs.filter((j) => j.status === 'queued' && j.inbox),
-		waiting: [...jobs.filter((j) => j.status === 'assigned'), ...jobs.filter((j) => j.status === 'queued' && !j.inbox)],
-		check: jobs.filter((j) => ['done', 'error', 'stopped'].includes(j.status) && !j.result),
-		finished: jobs.filter((j) => j.status === 'cancelled' || (FINISHED.includes(j.status) && !!j.result))
+		inbox: live.filter((j) => j.status === 'queued' && j.inbox),
+		waiting: [...live.filter((j) => j.status === 'assigned'), ...live.filter((j) => j.status === 'queued' && !j.inbox)],
+		check: live.filter((j) => ['done', 'error', 'stopped'].includes(j.status) && !j.result),
+		finished: live.filter((j) => j.status === 'cancelled' || (FINISHED.includes(j.status) && !!j.result))
 	};
 }
 

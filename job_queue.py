@@ -862,6 +862,7 @@ def add_job(local_path: Path, filename: str, requirements: dict) -> dict:
         "finish_by": finish_by,
         "inbox": bool(requirements.get("inbox")),
         "error": None,
+        "archived_at": None,
     }
     if job["due"]:
         job["priority"] = due_priority(job, time.time())
@@ -912,6 +913,7 @@ def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict
         "finish_by": clean_job_time(requirements.get("finish_by"), "finish-by"),
         "inbox": bool(requirements.get("inbox")),
         "error": None,
+        "archived_at": None,
     }
     _check_finish_by(job)
     if job["due"]:
@@ -1203,6 +1205,41 @@ def print_again(job_id: str, owner: str | None = None) -> dict:
         return add_job(copy, old["filename"], requirements)
     finally:
         copy.unlink(missing_ok=True)      # add_job moved it in; this only cleans up after a failure
+
+
+def set_archived(job_ids: list[str], archived: bool = True) -> int:
+    """Archive (or restore) finished jobs without touching their files or outcome.
+
+    All ids must be finished; nothing changes when any is unknown or still in
+    the queue. The stamp is kept when already archived, so repeated archiving is
+    a no-op. Returns how many records changed."""
+    ids = list(dict.fromkeys(job_ids))
+    if not ids:
+        return 0
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with _lock:
+        jobs = _load()
+        by_id = {j["id"]: j for j in jobs}
+        for job_id in ids:
+            job = by_id.get(job_id)
+            if job is None:
+                raise QueueError("Job not found.")
+            if job["status"] not in FINISHED:
+                raise QueueError("Only a finished job can be archived or restored.")
+        changed = 0
+        for job_id in ids:
+            job = by_id[job_id]
+            if archived:
+                if not job.get("archived_at"):
+                    job["archived_at"] = now
+                    changed += 1
+            elif job.get("archived_at"):
+                job["archived_at"] = None
+                changed += 1
+        _save(jobs)
+    if changed:
+        state.publish("queue_changed")
+    return changed
 
 
 def delete_job(job_id: str) -> None:

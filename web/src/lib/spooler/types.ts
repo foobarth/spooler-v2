@@ -347,6 +347,10 @@ export interface paths {
     /** List queued jobs and the quiet-hours summary */
     get: operations["queue_list_api_queue_get"];
   };
+  "/api/queue/archive": {
+    /** Archive or restore finished queue jobs */
+    post: operations["queue_archive_api_queue_archive_post"];
+  };
   "/api/queue/from-printer": {
     /** Queue a file already on a printer */
     post: operations["queue_from_printer_api_queue_from_printer_post"];
@@ -3079,6 +3083,13 @@ export interface components {
       /** Ok */
       ok: boolean;
     };
+    /** QueueArchiveResponse */
+    QueueArchiveResponse: {
+      /** Changed */
+      changed: number;
+      /** Ok */
+      ok: boolean;
+    };
     /** QueueColorTool */
     QueueColorTool: {
       /** Color */
@@ -3094,6 +3105,8 @@ export interface components {
     QueueJob: {
       /** Added At */
       added_at?: string | null;
+      /** Archived At */
+      archived_at?: string | null;
       /** Assigned Printer Id */
       assigned_printer_id?: string | null;
       /** Colour */
@@ -10017,6 +10030,84 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["QueueList"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Archive or restore finished queue jobs */
+  queue_archive_api_queue_archive_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /**
+           * Archived
+           * @default true
+           */
+          archived?: boolean;
+          /** Ids */
+          ids: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueArchiveResponse"];
         };
       };
       /** @description Bad request */
