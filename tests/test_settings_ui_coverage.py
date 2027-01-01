@@ -64,6 +64,18 @@ def test_every_config_field_has_an_integration_group():
         f"to web/src/lib/spooler/integration-groups.ts, or to the allowlist here")
 
 
+def test_integration_group_gates_and_advanced_fields_exist():
+    """Feature gates and Show advanced lists must name real features and config fields."""
+    source = (_LIB / "integration-groups.ts").read_text()
+    for key in re.findall(r"feature: '([a-z_0-9]+)'", source):
+        assert key in features.FEATURES, f"integration group feature {key!r} is not registered"
+    for key in re.findall(r"enabledField: '([^']+)'", source):
+        assert key in config.FIELDS, f"integration group enabledField {key!r} is not a config field"
+    for block in re.findall(r"advanced: \[([^\]]*)\]", source):
+        for key in re.findall(r"'([^']+)'", block):
+            assert key in config.FIELDS, f"Show advanced field {key!r} is not a config field"
+
+
 # ── Config field TYPES must reach an operable control ────────────────────────
 # Reachability alone does not catch a type the renderer never learned: a channel renderer
 # once shipped type-blind, so a bool showed as a textbox saying "true" (fixed in #84).

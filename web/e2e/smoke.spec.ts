@@ -218,9 +218,9 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 	await signIn(page, 'boss');
 	const pages: [string, string[], string[], string[]][] = [
 		['/settings/mqtt', ['MQTT integration'], ['MQTT broker address'], ['Spoolman URL']],
-		['/settings/spoolman', ['Spoolman integration', 'Canvas auto-link'], ['Spoolman URL'], ['Slicer URL']],
-		['/settings/slicer', ['Print queue', 'Upload from slicer', 'Print requests'], ['Slicer URL', 'Queue starts only inside quiet hours'], ['Spoolman URL']],
-		['/settings/camera', ['Camera', 'Print pictures', 'Spaghetti detection', 'Picture collection'], ['Detector address (Obico ML API)', 'Folder for the pictures (full path, empty = off)'], ['MQTT broker address']],
+		['/settings/spoolman', ['Spoolman integration', 'Canvas auto-link'], [], ['Spoolman URL', 'Slicer URL']],
+		['/settings/slicer', ['Print queue', 'Upload from slicer', 'Print requests', 'Quiet hours window enabled'], [], ['Spoolman URL', 'Queue starts only inside quiet hours']],
+		['/settings/camera', ['Camera', 'Print pictures', 'Spaghetti detection', 'Picture collection'], [], ['Detector address (Obico ML API)', 'Folder for the pictures (full path, empty = off)', 'MQTT broker address']],
 		['/settings/features', ['Statistics', 'Service logbook'], [], ['New version notice']],
 		['/settings/server', ['New version notice'], [], ['Slicer URL']]
 	];
@@ -230,7 +230,91 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 		for (const name of switches) await expect(page.getByRole('switch', { name, exact: true }), `${path}: ${name}`).toBeVisible();
 		for (const label of fields) await expect(page.getByLabel(label, { exact: true }), `${path}: ${label}`).toBeVisible();
 		for (const label of absent) await expect(page.getByLabel(label, { exact: true }), `${path}: ${label}`).toHaveCount(0);
-		await expect(page.locator('main details'), path).toHaveCount(0);
+		for (const details of await page.locator('main details').all()) await expect(details.locator('summary')).toHaveText('Show advanced');
+	}
+});
+
+test('feature setup is shown only while on, with Show advanced and Review when configured', async ({ page }) => {
+	await signIn(page, 'boss');
+	const restore = async () => {
+		await page.request.patch('/api/features', { data: { key: 'spaghetti_detection', enabled: false } });
+		await page.request.patch('/api/features', { data: { key: 'mqtt_integration', enabled: true } });
+		await page.request.patch('/api/features', { data: { key: 'notify_mqtt', enabled: true } });
+		await page.request.patch('/api/features', { data: { key: 'dataset_collection', enabled: false } });
+		await page.request.patch('/api/features', { data: { key: 'spoolman', enabled: false } });
+		await page.request.patch('/api/features', { data: { key: 'slicer_upload', enabled: false } });
+		await page.request.patch('/api/integrations', { data: { clear: ['spaghetti.url', 'spaghetti.spooler_url', 'spaghetti.token', 'dataset.dir', 'spoolman.auth_user', 'spoolman.auth_pass'] } });
+	};
+	try {
+		await page.request.patch('/api/features', { data: { key: 'spaghetti_detection', enabled: false } });
+		await page.request.patch('/api/integrations', { data: { clear: ['spaghetti.url', 'spaghetti.spooler_url', 'spaghetti.token'] } });
+		await page.goto('/settings/camera');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toHaveCount(0);
+		const spaghetti = page.getByRole('switch', { name: 'Spaghetti detection', exact: true });
+		await spaghetti.click();
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toBeVisible();
+		await expect(page.getByLabel('Sensitivity: confidence % that counts (10-95)', { exact: true })).toBeHidden();
+		await page.getByText('Show advanced', { exact: true }).click();
+		await expect(page.getByLabel('Sensitivity: confidence % that counts (10-95)', { exact: true })).toBeVisible();
+		await page.getByLabel('Detector address (Obico ML API)', { exact: true }).fill('http://ml.example:3333');
+		const card = page.locator('[data-slot="card"]').filter({ has: page.getByLabel('Detector address (Obico ML API)') });
+		await card.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+		await spaghetti.click();
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toHaveCount(0);
+		await expect(page.getByText('Configured · saved settings are kept while this is off', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Review', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Hide', exact: true })).toBeVisible();
+		const reviewCard = page.locator('[data-slot="card"]').filter({ has: page.getByText('This feature is off; turn it on above to change these settings.', { exact: true }) });
+		await expect(reviewCard.getByLabel('Detector address (Obico ML API)', { exact: true })).toHaveValue('http://ml.example:3333');
+		await expect(reviewCard.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+		await expect(reviewCard.getByLabel('Detector address (Obico ML API)', { exact: true })).toBeDisabled();
+		await page.getByRole('button', { name: 'Hide', exact: true }).click();
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toHaveCount(0);
+		await page.getByRole('button', { name: 'Review', exact: true }).click();
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toBeDisabled();
+		// Turning the feature on leaves review; turning it off again starts collapsed.
+		await spaghetti.click();
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toBeEnabled();
+		await spaghetti.click();
+		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toHaveCount(0);
+
+		await page.goto('/settings/mqtt');
+		await page.waitForLoadState('networkidle');
+		const mqtt = page.getByRole('switch', { name: 'MQTT integration', exact: true });
+		await expect(page.getByLabel('MQTT broker address', { exact: true })).toBeVisible();
+		await mqtt.click();
+		await expect(page.getByLabel('MQTT broker address', { exact: true })).toHaveCount(0);
+		await mqtt.click();
+		await expect(page.getByLabel('MQTT broker address', { exact: true })).toBeVisible();
+
+		await page.goto('/settings/slicer');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByLabel('Slicer URL', { exact: true })).toHaveCount(0);
+		await page.getByRole('switch', { name: 'Upload from slicer', exact: true }).click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Enable' }).click();
+		await expect(page.getByLabel('Slicer URL', { exact: true })).toBeVisible();
+		await expect(page.locator('main details')).toHaveCount(0);
+		await expect(page.getByLabel('Start (HH:MM)', { exact: true })).toHaveCount(0);
+		await page.getByRole('switch', { name: 'Quiet hours window enabled', exact: true }).click();
+		await expect(page.getByLabel('Start (HH:MM)', { exact: true })).toBeVisible();
+
+		await page.goto('/settings/camera');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByLabel('Folder for the pictures (full path, empty = off)', { exact: true })).toHaveCount(0);
+		await page.getByRole('switch', { name: 'Picture collection', exact: true }).click();
+		await expect(page.getByLabel('Folder for the pictures (full path, empty = off)', { exact: true })).toBeVisible();
+
+		await page.goto('/settings/spoolman');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByLabel('Spoolman URL', { exact: true })).toHaveCount(0);
+		await page.getByRole('switch', { name: 'Spoolman integration', exact: true }).click();
+		await expect(page.getByLabel('Spoolman URL', { exact: true })).toBeVisible();
+		await page.getByText('Show advanced', { exact: true }).click();
+		await expect(page.getByLabel('Basic auth username (optional)', { exact: true })).toBeVisible();
+	} finally {
+		await restore();
 	}
 });
 
@@ -1053,6 +1137,17 @@ test.describe('at 360 px no control is cut off', () => {
 			for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
 			expect(await cutOff(page), path).toEqual([]);
 		}
+	});
+
+	test('in dark mode with an integration advanced section open', async ({ page }) => {
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await signIn(page, 'boss');
+		await page.goto('/settings/mqtt');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByLabel('MQTT broker address', { exact: true })).toBeVisible();
+		await page.getByText('Show advanced', { exact: true }).click();
+		await expect(page.getByLabel('TLS CA bundle file (optional, mqtts:// only)', { exact: true })).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
 	});
 
 	test('in dark mode with notification presets open', async ({ page }) => {

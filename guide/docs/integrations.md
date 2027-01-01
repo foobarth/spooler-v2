@@ -10,13 +10,14 @@ Connect Spooler to the rest of your home: an MQTT broker and Home Assistant, you
 
 Spooler can publish what your printers are doing to your own MQTT broker. Home Assistant then finds them by itself.
 
-Under **Settings → MQTT**, fill in:
+Under **Settings → MQTT**, switch the integration on and fill in:
 
 - **MQTT broker address**: `mqtt://<broker>:1883`, or `mqtts://<broker>:8883` for TLS;
 - **MQTT username** and **MQTT password**, if your broker needs them;
-- **TLS CA bundle file**, for `mqtts://` with your own certificate authority;
 - **Publish Home Assistant discovery entities**: on by default;
-- **Camera snapshot cadence while printing**: how often a camera picture is published, in seconds (10 by default).
+- under **Show advanced**: the **TLS CA bundle file**, for `mqtts://` with your own certificate authority, and the **camera snapshot cadence while printing** (how often a picture is published, in seconds, 10 by default).
+
+Switching the integration off collapses its setup; saved values stay under **Review**.
 
 What Spooler publishes:
 
@@ -67,9 +68,8 @@ On the printer card the power button knows the switch state: pressing it turns t
 The Docker install connects Spooler and Spoolman for you. To use another Spoolman, or one behind a reverse proxy, go to **Settings → Spoolman**:
 
 - the **Spoolman URL** Spooler talks to;
-- a **basic-auth** username and password, for a Spoolman behind a proxy that asks for one;
 - whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy. The proxied Spoolman page runs on Spooler's own address and origin, so treat Spoolman as trusted as Spooler itself (a compromised Spoolman can act with a signed-in Spooler session);
-- the **address the browser should use**, when the Spoolman URL is only reachable from Spooler (a container-internal name, for example). The Spoolman button then opens that address.
+- under **Show advanced**: a **basic-auth** username and password for a Spoolman behind a proxy that asks for one, and the **address the browser should use** when the Spoolman URL is only reachable from Spooler (a container-internal name, for example). The Spoolman button then opens that address.
 
 **Test connection** checks it at once. The same settings can come from `.env` (`SPOOLMAN_URL`, `PROXY_SPOOLMAN`, `SPOOLMAN_EXTERNAL_URL`). They're the default until something is changed in the interface.
 
