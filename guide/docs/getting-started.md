@@ -108,7 +108,7 @@ Without switching anything on, Spooler gives you:
 - [webhook buttons](integrations.md#webhook-buttons) and the [MQTT integration](integrations.md#mqtt-and-home-assistant);
 - [backup and restore](backup.md), and the **Report bug** button.
 
-Each of these can be switched off on its own page in Settings.
+Each of these can be switched off on its own page in Settings. Use **Search settings** in Settings to find a page by name or keyword (for example `spaghetti`, `quiet hours` or `backup`).
 
 ## What you can switch on
 

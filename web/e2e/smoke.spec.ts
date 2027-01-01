@@ -151,6 +151,84 @@ test('Settings is a split view on wide screens and a stacked list on phones', as
 	await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
 });
 
+test('Settings search finds pages by keyword and feature, with keyboard navigation', async ({ page }) => {
+	await page.setViewportSize({ width: 1400, height: 900 });
+	await signIn(page, 'boss');
+	await page.goto('/settings');
+	const input = page.getByLabel('Search settings').filter({ visible: true });
+	const results = page.getByRole('navigation', { name: 'Settings search results' });
+	await input.fill('quiet hours');
+	await expect(results.getByRole('option', { name: /Slicer & print requests/ })).toBeVisible();
+	await input.fill('notify');
+	await expect(results.getByRole('option', { name: /Notifications/ })).toBeVisible();
+	await input.fill('camera');
+	const options = results.getByRole('option');
+	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+	await input.press('ArrowDown');
+	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+	await input.fill('e');
+	const many = results.getByRole('option');
+	const count = await many.count();
+	expect(count).toBeGreaterThan(12);
+	await input.press('ArrowUp');
+	await input.press('ArrowDown');
+	for (let i = 0; i < count; i++) await input.press('ArrowDown');
+	const activeBox = (await many.nth(count - 1).boundingBox())!;
+	expect(activeBox.y + activeBox.height).toBeLessThanOrEqual(900);
+	await input.fill('camera');
+	await input.press('ArrowDown');
+	await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+	await input.press('ArrowUp');
+	await expect(options.first()).toHaveAttribute('aria-selected', 'true');
+	await input.fill('obico');
+	await expect(results).toBeVisible();
+	await expect(results.getByRole('option', { name: /Camera & monitoring/ })).toBeVisible();
+	await expect(results.getByRole('option', { name: /Spoolman/ })).toHaveCount(0);
+	await input.press('Enter');
+	await expect(page).toHaveURL(/\/settings\/camera$/);
+	await expect(page.getByRole('heading', { name: 'Camera & monitoring', exact: true })).toBeVisible();
+});
+
+test('Settings search works on a phone and shows no match clearly', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'boss');
+	await page.goto('/settings');
+	await page.waitForLoadState('networkidle');
+	const input = page.getByLabel('Search settings').filter({ visible: true });
+	await input.fill('quiet hours');
+	const results = page.getByRole('navigation', { name: 'Settings search results' });
+	await expect(results.getByRole('option', { name: /Slicer & print requests/ })).toBeVisible();
+	await input.fill('zzzz');
+	await expect(page.getByText('No settings match “zzzz”.', { exact: true })).toBeVisible();
+	await input.press('Escape');
+	await expect(input).toHaveValue('');
+	await expect(page.getByRole('navigation', { name: 'Settings sections' }).filter({ visible: true })).toBeVisible();
+	await expect(page.getByText('Add, edit and remove printers.', { exact: true })).toBeVisible();
+});
+
+test('Settings search respects roles', async ({ page }) => {
+	await signIn(page, 'emma');
+	await page.goto('/settings');
+	const input = page.getByLabel('Search settings').filter({ visible: true });
+	await input.fill('users and roles');
+	await expect(page.getByText('No settings match “users and roles”.', { exact: true })).toBeVisible();
+	await input.fill('notifications');
+	await expect(page.getByRole('navigation', { name: 'Settings search results' }).getByRole('option', { name: /Notifications/ })).toBeVisible();
+});
+
+test('Settings search works in dark mode at 360 px', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await signIn(page, 'boss');
+	await page.goto('/settings');
+	await page.waitForLoadState('networkidle');
+	const input = page.getByLabel('Search settings').filter({ visible: true });
+	await input.fill('firmware');
+	const results = page.getByRole('navigation', { name: 'Settings search results' });
+	await expect(results.getByRole('option', { name: /Printers/ })).toBeVisible();
+	expect(await cutOff(page)).toEqual([]);
+});
+
 test('on a phone the printer card header sits above the picture and hides the wide overlay', async ({ page }) => {
 	await page.setViewportSize({ width: 360, height: 800 });
 	await signIn(page, 'boss');
