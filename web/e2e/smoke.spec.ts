@@ -254,6 +254,8 @@ test.describe('API access empty state', () => {
 		await expect(page.getByText('How to connect this key', { exact: true })).toBeVisible();
 		await page.unroute('**/api/api-tokens');
 	});
+});
+
 test('on a phone the printer card header sits above the picture and hides the wide overlay', async ({ page }) => {
 	await page.setViewportSize({ width: 360, height: 800 });
 	await signIn(page, 'boss');

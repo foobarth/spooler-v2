@@ -159,7 +159,7 @@
 <SettingsHeader title="API access" description="Keys for other programs: a key opens only this API (a reading key also its printers’ cameras), nothing else in Spooler." />
 
 <div class="max-w-2xl space-y-4">
-	{#if canCreate && !tokensError && tokens.length === 0 && !created}
+	{#if canCreate && tokensLoaded && !tokensError && tokens.length === 0 && !created}
 		{@render createKeyCard()}
 	{/if}
 
