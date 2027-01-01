@@ -177,6 +177,7 @@ class DriverSpec:
     model_hints: tuple[str, ...] = ()
     manufacturer: str | None = None
     model: str | None = None
+    experimental: bool = False
     #: The driver factory implements ``discover(known_ips)``; a scan may load
     #: a bundled discovery driver to find devices of its type.
     discovery: bool = False
@@ -424,13 +425,20 @@ def _requires(value, plugin_id: str) -> tuple[str, ...]:
 
 # ── [driver] ────────────────────────────────────────────────────────────────
 
+def _driver_bool(raw: dict, key: str, where: str) -> bool:
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise PluginError(f"{where}.{key} must be true or false")
+    return value
+
+
 def _driver(raw, directory: Path) -> DriverSpec:
     where = f"{directory / MANIFEST_NAME} [driver]"
     if not isinstance(raw, dict):
         raise PluginError(f"{where} must be a table")
     _only_keys(raw, {"type", "capabilities", "label", "access_code_label",
                      "access_code_required", "access_code_hint", "model_hints",
-                     "manufacturer", "model", "discovery"}, where)
+                     "manufacturer", "model", "experimental", "discovery"}, where)
     if "type" not in raw:
         raise PluginError(f"{where} needs type")
     dtype = raw["type"]
@@ -464,9 +472,7 @@ def _driver(raw, directory: Path) -> DriverSpec:
         _optional_driver_text(raw["access_code_hint"], f"{where}.access_code_hint",
                               MAX_DRIVER_HINT)
         if "access_code_hint" in raw else None)
-    access_code_required = raw.get("access_code_required", False)
-    if not isinstance(access_code_required, bool):
-        raise PluginError(f"{where}.access_code_required must be true or false")
+    access_code_required = _driver_bool(raw, "access_code_required", where)
     model_hints: list[str] = []
     if "model_hints" in raw:
         raw_hints = raw["model_hints"]
@@ -495,15 +501,15 @@ def _driver(raw, directory: Path) -> DriverSpec:
     model = (
         _optional_driver_text(raw["model"], f"{where}.model", MAX_DRIVER_MODEL)
         if "model" in raw else None)
-    discovery = raw.get("discovery", False)
-    if not isinstance(discovery, bool):
-        raise PluginError(f"{where}.discovery must be true or false")
+    experimental = _driver_bool(raw, "experimental", where)
+    discovery = _driver_bool(raw, "discovery", where)
     return DriverSpec(
         type=dtype, capabilities=tuple(caps), label=label,
         access_code_label=access_code_label,
         access_code_required=access_code_required,
         access_code_hint=access_code_hint, model_hints=tuple(model_hints),
-        manufacturer=manufacturer, model=model, discovery=discovery)
+        manufacturer=manufacturer, model=model, experimental=experimental,
+        discovery=discovery)
 
 
 # ── [channel] ───────────────────────────────────────────────────────────────

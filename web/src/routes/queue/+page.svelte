@@ -2,7 +2,7 @@
 	// The print queue, as the previous interface: jobs wait until a matching printer
 	// is free, and nothing starts by itself. Add a file, see when each printer is
 	// done with its share, filter, and act on each job.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { resolve } from '$app/paths';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -17,6 +17,7 @@
 	import { ChevronDown, Upload } from '@lucide/svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { queueUi } from '#lib/spooler/queue-ui.svelte.js';
+	import { archiveJobs } from '#lib/spooler/queue-api.js';
 	import { requests } from '#lib/spooler/requests.svelte.js';
 	import JobCard from '#lib/spooler/JobCard.svelte';
 	import ProjectChip from '#lib/spooler/ProjectChip.svelte';
@@ -26,7 +27,7 @@
 	import Board from './Board.svelte';
 	import { inboxRequests, inboxWhat, linkableJobs } from '#lib/spooler/requests.js';
 	import {
-		PRIORITIES, timeFromInput, projectsByState, finishAt, jobMaterials, listSections, printerName, queueFiltered, queueLength, queueProjects, queueSchedule, timeBoundsText
+		PRIORITIES, timeFromInput, projectsByState, finishAt, jobMaterials, listSections, printerName, queueFiltered, queueLength, queueProjects, queueSchedule, timeBoundsText, canArchiveJob
 	} from '#lib/spooler/queue.js';
 	import type { QueueJob } from '#lib/spooler/models.js';
 
@@ -43,6 +44,8 @@
 
 	// List or board, remembered on this device (the same key as before the new interface).
 	let view = $state<'list' | 'board'>(typeof localStorage !== 'undefined' && localStorage.getItem('spooler.queueView') === 'board' ? 'board' : 'list');
+	let archivedOpen = $state(false);
+	let archivedTrigger = $state<HTMLElement | null>(null);
 	$effect(() => {
 		try {
 			localStorage.setItem('spooler.queueView', view);
@@ -50,6 +53,29 @@
 			/* private mode */
 		}
 	});
+
+	// Archive finished hides jobs from the active queue and board; files stay.
+	async function archiveFinished(jobs: QueueJob[]) {
+		const ids = jobs.filter((j) => canArchiveJob(j, live.user, live.perms)).map((j) => j.id);
+		if (!ids.length) return;
+		const changed = await archiveJobs(ids, true);
+		if (changed == null) return;
+		const message = changed === 1 ? 'Archived 1 finished job' : `Archived ${changed} finished jobs`;
+		toast(message, {
+			action: {
+				label: 'Undo',
+				onClick: () => {
+					void (async () => {
+						const restored = await archiveJobs(ids, false);
+						if (restored != null) toast(restored === 1 ? 'Restored 1 job' : `Restored ${restored} jobs`);
+					})();
+				}
+			}
+		});
+		// The button that was pressed may be gone now; keep keyboard focus nearby.
+		await tick();
+		if (view === 'list' && (document.activeElement === document.body || !document.activeElement)) archivedTrigger?.focus();
+	}
 
 	// ── Filters, kept while the page is open ──
 	const ui = queueUi;
@@ -67,6 +93,7 @@
 	const plan = $derived(queueSchedule(live.queue, live.printers, live.now * 1000));
 	const times = $derived(Object.entries(plan.printers).filter(([, s]) => s.count));
 	const s = $derived(listSections(shown));
+	const archivableFinished = $derived(s.finished.filter((j) => canArchiveJob(j, live.user, live.perms)));
 	// A request has no file, project or printer yet, so a filter hides them.
 	const reqs = $derived(filtered || !requests.allowed ? [] : inboxRequests(requests.list, requests.manage));
 	const linkable = $derived(linkableJobs(requests.list, live.queue));
@@ -104,6 +131,7 @@
 			} catch {
 				/* not JSON */
 			}
+			if (live.sessionResponse(xhr.status, body)) return;
 			if (xhr.status === 200 && body.ok) {
 				upload = { pct: 100, text: 'Added to queue', failed: false };
 				q.note = q.reference = q.due = q.not_before = q.finish_by = '';
@@ -267,10 +295,13 @@
 	</div>
 {/if}
 
-{#snippet section(title: string, hint: string, list: QueueJob[], ordered = false)}
-	<div class="mt-5 mb-2 flex items-baseline gap-2 px-0.5">
+{#snippet section(title: string, hint: string, list: QueueJob[], ordered = false, archivable: QueueJob[] = [])}
+	<div class="mt-5 mb-2 flex items-center gap-2 px-0.5">
 		<h2 class="text-sm font-semibold">{title}</h2>
 		{#if hint}<span class="text-muted-foreground text-xs">{hint}</span>{/if}
+		{#if archivable.length}
+			<Button size="sm" variant="secondary" class="ml-auto" title="Hide finished jobs from the queue and board; their files stay." onclick={() => archiveFinished(archivable)}>Archive finished</Button>
+		{/if}
 	</div>
 	<div class="grid gap-2">
 		{#each list as j, i (j.id)}
@@ -280,7 +311,7 @@
 {/snippet}
 
 {#if view === 'board'}
-	<Board jobs={shown} {plan} {reqs} {linkable} onstart={start} onproject={toggleProject} onrequests={reloadRequests} />
+	<Board jobs={shown} {plan} {reqs} {linkable} onstart={start} onproject={toggleProject} onrequests={reloadRequests} onarchive={archiveFinished} />
 {:else}
 {#if s.inbox.length || reqs.length}
 	<div class="mt-5 mb-2 flex items-baseline gap-2 px-0.5">
@@ -299,7 +330,21 @@
 	<div class="mt-5 mb-2 px-0.5"><h2 class="text-sm font-semibold">In queue</h2></div>
 	<Card.Root size="sm" class="text-muted-foreground py-5 text-center text-sm">Nothing queued.</Card.Root>
 {/if}
-{#if s.finished.length}{@render section('Finished', '', s.finished)}{/if}
+{#if s.finished.length}{@render section('Finished', '', s.finished, false, archivableFinished)}{/if}
+{#if s.archived.length}
+	<Collapsible.Root bind:open={archivedOpen} class="mt-5">
+		<Collapsible.Trigger bind:ref={archivedTrigger} class="mb-2 flex w-full items-center gap-2 px-0.5 text-left">
+			<h2 class="text-sm font-semibold">Archived</h2>
+			<span class="text-muted-foreground text-xs">{s.archived.length} job{s.archived.length === 1 ? '' : 's'} · files kept</span>
+			<ChevronDown class="text-muted-foreground ml-auto size-4 transition-transform {archivedOpen ? 'rotate-180' : ''}" />
+		</Collapsible.Trigger>
+		<Collapsible.Content>
+			<div class="grid gap-2">
+				{#each s.archived as j (j.id)}<JobCard job={j} {plan} onstart={start} onproject={toggleProject} />{/each}
+			</div>
+		</Collapsible.Content>
+	</Collapsible.Root>
+{/if}
 {/if}
 
 {/if}

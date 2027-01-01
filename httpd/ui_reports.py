@@ -25,6 +25,7 @@ from api_models import (
     SpoolmanDbFilament, json_response,
 )
 import auth
+from httpd import outbound
 import export
 import features
 from httpd import common as http_common
@@ -38,7 +39,7 @@ import users
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 1024 * 1024  # JSON bodies
 FILAMENT_MANAGE = "filament.manage"
 
 ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -92,11 +93,12 @@ def _first(params: dict[str, list[str]], key: str, default: str = "") -> str:
 
 
 def _check_auth(request: Request) -> Response | None:
-    if auth._auth_ok(_AuthRequest(request)):
+    view = _AuthRequest(request)
+    if auth._auth_ok(view):
         return None
     if _raw_path(request).startswith("/api/"):
-        return _json({"error": "Unauthorized"}, 401)
-    return Response(status_code=302, headers={"Location": "/login"})
+        return _json(auth.unauthorized_body(view), 401)
+    return Response(status_code=302, headers={"Location": auth.login_location(view, _raw_path(request))})
 
 
 async def _require(request: Request, perm: str) -> Response | None:
@@ -115,45 +117,27 @@ def _feature_gate(key: str) -> Response | None:
 
 
 async def _read_limited_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return raw, None
 
 
 def _can_see_printer_sync(view: _AuthRequest, printer_id: str) -> bool:
-    if not auth.AUTH_ENABLED:
-        return True
-    user = auth.current_user(view)
-    if not user:
-        return True
-    return users.can_see_printer(user, printer_id)
+    return auth.user_can_see(auth.current_user(view), printer_id)
 
 
 def _visible_history_printer_ids_sync(view: _AuthRequest) -> set[str] | None:
-    """The history printer ids this caller may see, or None when login is
-    off/unbound (no filtering). Derived from the history itself so removed
-    or offline printers keep their prints."""
+    """The history printer ids this caller may see, or None when login is off
+    (no filtering). Under login an empty identity sees none. Derived from the
+    history itself so removed or offline printers keep their prints."""
     if not auth.AUTH_ENABLED:
         return None
     user = auth.current_user(view)
     if not user:
-        return None
+        return set()
     # Include configured printers too: a print finishing between this query
     # and the history load on a newly seen printer must not be omitted.
     candidates = persistence.history_printer_ids() | set(state.printers)
@@ -186,15 +170,28 @@ def _history_export_sync(view: _AuthRequest) -> bytes:
     return export.history_json(history).encode()
 
 
-def _ledger_list_sync() -> dict:
+def _ledger_list_sync(view: _AuthRequest) -> dict:
     """Deductions not (yet) taken by Spoolman, plus recent ones that were
     discarded, so it is visible when filament use wasn't counted. With
     them, what Spoolman has of a print still listed (its parts, #142, so
-    the total is whole) and a sent part a corrected link asks to check."""
-    names = {p.id: p.name for p in state.printers.values()}
-    files = {e.get("id"): e.get("filename") for e in persistence.load_history()}
-    cutoff = time.time() - 30 * 86400
+    the total is whole) and a sent part a corrected link asks to check.
+    Only the caller's visible printers are listed."""
+    user = auth.current_user(view) if auth.AUTH_ENABLED else ""
     entries = ledger.all_entries()
+    visible = None
+    if user:
+        candidates = set(state.printers) | persistence.history_printer_ids()
+        for e in entries:
+            if e.get("printer_id"):
+                candidates.add(str(e["printer_id"]))
+        visible = users.visible_printer_ids(user, candidates)
+        entries = [e for e in entries
+                   if not e.get("printer_id") or str(e["printer_id"]) in visible]
+    names = {p.id: p.name for p in state.printers.values()
+             if visible is None or p.id in visible}
+    files = {e.get("id"): e.get("filename")
+             for e in persistence.load_history(printer_ids=visible)}
+    cutoff = time.time() - 30 * 86400
     open_prints = {e.get("history_id") for e in entries if e["status"] in ledger.UNSENT}
     items = []
     for e in entries:
@@ -207,10 +204,14 @@ def _ledger_list_sync() -> dict:
         items.append({**e, "printer_name": names.get(e.get("printer_id")) or e.get("location"),
                       "filename": files.get(e.get("history_id"))})
     items.sort(key=lambda x: x.get("created_at", 0), reverse=True)
-    return {"summary": ledger.summary(), "items": items}
+    return {"summary": ledger.summary(entries), "items": items}
 
 
-def _ledger_action_sync(action: str, eid: str) -> bool:
+def _ledger_action_sync(view: _AuthRequest, action: str, eid: str) -> bool:
+    entry = ledger.get(eid)
+    if (entry is not None and entry.get("printer_id")
+            and not _can_see_printer_sync(view, entry["printer_id"])):
+        return False
     if action == "retry":
         return ledger.retry_now(eid)
     return bool(ledger.discard(eid, "Discarded by the user") or ledger.dismiss(eid))
@@ -252,8 +253,9 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
     try:
         vurl = (f"{spoolman.get_spoolman_url()}/api/v1/vendor?name="
                 f"{urllib.parse.quote(brand)}")
-        with urllib.request.urlopen(vurl, timeout=5) as r:
-            vendors = json.loads(r.read())
+        with outbound.urlopen(vurl, timeout=5) as r:
+            vendors = json.loads(outbound.read_bounded(
+                r, spoolman.SPOOLMAN_MAX_RESPONSE_BYTES, timeout=5))
         if vendors:
             vendor_id = vendors[0]["id"]
         else:
@@ -263,15 +265,18 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(vreq, timeout=5) as r:
-                vendor_id = json.loads(r.read())["id"]
+            with outbound.urlopen(vreq, timeout=5) as r:
+                vendor_id = json.loads(outbound.read_bounded(
+                    r, spoolman.SPOOLMAN_MAX_RESPONSE_BYTES, timeout=5))["id"]
     except Exception as e:
         return 500, {"error": f"Vendor error: {e}"}
     try:
-        with urllib.request.urlopen(
+        with outbound.urlopen(
             f"{spoolman.get_spoolman_url()}/api/v1/filament?limit=10000", timeout=5
         ) as r:
-            existing = {f["article_number"] for f in json.loads(r.read()) if f.get("article_number")}
+            existing = {f["article_number"] for f in json.loads(outbound.read_bounded(
+                r, spoolman.SPOOLMAN_MAX_RESPONSE_BYTES, timeout=5))
+                if f.get("article_number")}
     except Exception:
         existing = set()
     created = skipped = 0
@@ -300,8 +305,8 @@ def _import_filaments_sync(brand: str) -> tuple[int, Any]:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            with urllib.request.urlopen(freq, timeout=5) as r:
-                r.read()
+            with outbound.urlopen(freq, timeout=5) as r:
+                outbound.read_bounded(r, 1024 * 1024, timeout=5)
             created += 1
         except Exception:
             skipped += 1
@@ -317,7 +322,7 @@ router = APIRouter()
 @router.get("/api/history", response_model=list[HistoryEntry], tags=["history"],
             summary="List finished prints", responses=ERROR_RESPONSES)
 async def history_list(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     data = await asyncio.to_thread(
@@ -333,7 +338,7 @@ async def history_list(request: Request) -> Response:
                              "content": {"text/csv": {"schema": {"type": "string"}}}},
                        **ERROR_RESPONSES})
 async def history_csv(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("statistics")
@@ -361,7 +366,7 @@ async def history_csv(request: Request) -> Response:
                                  "schema": {"type": "string"}}}},
                        **ERROR_RESPONSES})
 async def history_export(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     data = await asyncio.to_thread(_history_export_sync, _AuthRequest(request))
@@ -406,7 +411,7 @@ async def history_update(request: Request, entry_id: str) -> Response:
 @router.get("/api/stats", response_model=HistoryStats, tags=["stats"],
             summary="Print statistics", responses=ERROR_RESPONSES)
 async def stats_get(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("statistics")
@@ -426,13 +431,13 @@ async def stats_get(request: Request) -> Response:
             summary="List filament deductions not yet in Spoolman",
             responses=ERROR_RESPONSES)
 async def ledger_list(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("spoolman")
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_ledger_list_sync))
+    return _json(await asyncio.to_thread(_ledger_list_sync, _AuthRequest(request)))
 
 
 @router.post("/api/spoolman-ledger/{entry_id:path}/retry", response_model=OkResponse,
@@ -459,7 +464,7 @@ async def _ledger_action(request: Request, action: str, entry_id: str) -> Respon
     _, err = await _read_limited_body(request)
     if err is not None:
         return err
-    ok = await asyncio.to_thread(_ledger_action_sync, action, entry_id)
+    ok = await asyncio.to_thread(_ledger_action_sync, _AuthRequest(request), action, entry_id)
     if not ok:
         return _json({"error": "No such deduction waiting to be sent"}, 404)
     await asyncio.to_thread(_ledger_changed_sync)
@@ -470,7 +475,7 @@ async def _ledger_action(request: Request, action: str, entry_id: str) -> Respon
             summary="Look up a filament in SpoolmanDB by barcode",
             responses=ERROR_RESPONSES)
 async def lookup_ean(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("spoolman")
@@ -488,7 +493,7 @@ async def lookup_ean(request: Request) -> Response:
 @router.get("/api/filament-meta", response_model=FilamentMeta, tags=["spoolman"],
             summary="Brands and materials from SpoolmanDB", responses=ERROR_RESPONSES)
 async def filament_meta(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("spoolman")

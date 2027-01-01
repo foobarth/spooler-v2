@@ -43,6 +43,7 @@ _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b")
 _LONG_TOKEN = re.compile(r"\b[0-9A-Za-z_\-]{24,}\b")
 _COOKIE = re.compile(r"(?i)(token|cookie|authorization|api[_-]?key|password|access[_-]?code)(\"?\s*[:=]\s*\"?)[^\s\"',;}]+")
+_URL_USERINFO = re.compile(r"(?i)((?:[a-z][a-z0-9+.-]*:)?//)[^/\s]*@")
 _SENSITIVE_ATTR_KEYS = ("serial", "mainboard", "hostname", "mac", "uuid", "sn")
 
 # Literal plugin secret values (at most 4096 each) registered by the plugin
@@ -67,6 +68,12 @@ def clear_plugin_secrets() -> None:
     """Forget registered plugin secrets (tests call this between cases)."""
     with _plugin_secrets_lock:
         _plugin_secrets.clear()
+
+
+def plugin_secrets() -> list[str]:
+    """The registered plugin secret values, longest first (forensics shares them)."""
+    with _plugin_secrets_lock:
+        return sorted(_plugin_secrets, key=len, reverse=True)
 
 
 class _Tee:
@@ -130,6 +137,7 @@ def redact(text: str, secrets: list | None = None) -> str:
     home = str(Path.home())
     if len(home) > 2:
         text = text.replace(home, "<home>")
+    text = _URL_USERINFO.sub(lambda m: f"{m.group(1)}<redacted>@", text)
     text = _COOKIE.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>", text)
     text = _MAC.sub("<mac>", text)
     text = _IPV4.sub("<ip>", text)
@@ -146,8 +154,8 @@ def record(subsystem: str, code: str, message: str = "",
     stable subsystem/code pair is what the report groups by; the message is for
     the operator.
     """
-    text = " ".join((message or "").split())[:RECORD_MESSAGE_LIMIT]
-    message = redact(text)
+    text = " ".join((message or "").split())
+    message = redact(text)[:RECORD_MESSAGE_LIMIT]
     printer_id = printer_id or None
     now = time.strftime("%Y-%m-%dT%H:%M:%S")
     with _records_lock:
@@ -317,7 +325,7 @@ def build_report(printer_id: str | None = None,
         printers = [{"label": labels[p.id], **printer_summary(p)} for p in selected]
     raw_status = {}
     for i, p in enumerate(selected, 1):
-        raw_status[f"printer_{i}"] = redact(json.dumps(p.status, default=str)[:3000], secrets)
+        raw_status[f"printer_{i}"] = redact(json.dumps(p.status, default=str), secrets)[:3000]
     fs = store.filesystem_type(persistence.DATA_DIR)
     if fs:
         fs_line = f"Data store filesystem: {fs}"

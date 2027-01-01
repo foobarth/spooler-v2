@@ -30,6 +30,7 @@
 	let removing = $state(false);
 	let toggling = $state(false);
 	const canManage = $derived(spoolerLive.perms.includes('plugins.install') || !spoolerLive.user);
+	const canManageSettings = $derived(spoolerLive.perms.includes('settings.manage') || !spoolerLive.user);
 	const enabled = $derived(view.enabled !== false);
 	const isBundled = $derived(view.source === 'bundled');
 	const sourceLabel = $derived(isBundled ? 'Bundled' : view.source === 'user' ? 'User plugin' : '');
@@ -154,7 +155,10 @@
 			</p>
 		{/if}
 
-		{#each groups as g (g.key)}
+		{#if !canManageSettings && view.schema !== null}
+			<p class="text-muted-foreground text-sm">Settings for this plugin need the settings permission.</p>
+		{/if}
+		{#each canManageSettings ? groups : [] as g (g.key)}
 			<section class="space-y-4">
 				{#if g.label}
 					<div>
@@ -204,18 +208,20 @@
 			</section>
 		{/each}
 
-		{#if view.fields.length || view.actions.length}
-			<div class="flex flex-wrap items-center gap-2">
-				{#if view.fields.length}<Button size="sm" disabled={!dirty || saving} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>{/if}
+		{#if canManageSettings}
+			{#if view.fields.length || view.actions.length}
+				<div class="flex flex-wrap items-center gap-2">
+					{#if view.fields.length}<Button size="sm" disabled={!dirty || saving} onclick={save}>{saving ? 'Saving…' : 'Save'}</Button>{/if}
+					{#each view.actions as a (a.key)}
+						<Button size="sm" variant="secondary" disabled={running !== null || view.state !== 'started'} onclick={() => run(a)}>{running === a.key ? 'Running…' : a.label}</Button>
+					{/each}
+				</div>
 				{#each view.actions as a (a.key)}
-					<Button size="sm" variant="secondary" disabled={running !== null || view.state !== 'started'} onclick={() => run(a)}>{running === a.key ? 'Running…' : a.label}</Button>
+					{#if results[a.key]}<p class="text-xs break-words {results[a.key].ok ? 'text-success' : 'text-danger'}" role="status">{a.label}: {results[a.key].message || (results[a.key].ok ? 'OK' : 'Failed')}</p>{/if}
 				{/each}
-			</div>
-			{#each view.actions as a (a.key)}
-				{#if results[a.key]}<p class="text-xs break-words {results[a.key].ok ? 'text-success' : 'text-danger'}" role="status">{a.label}: {results[a.key].message || (results[a.key].ok ? 'OK' : 'Failed')}</p>{/if}
-			{/each}
-		{:else if !live}
-			<p class="text-muted-foreground text-sm">This plugin has no settings.</p>
+			{:else if !live}
+				<p class="text-muted-foreground text-sm">This plugin has no settings.</p>
+			{/if}
 		{/if}
 
 		{#if live?.components.length}

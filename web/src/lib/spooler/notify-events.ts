@@ -35,3 +35,49 @@ export const EVENT_GROUPS: EventGroup[] = [
 		]
 	}
 ];
+
+/** The useful default for a group chat or personal alerts. */
+export const IMPORTANT_EVENT_KEYS: readonly string[] = [
+	'finished', 'paused', 'nozzle_printing', 'error', 'filament_runout', 'spaghetti',
+	'offline', 'service'
+];
+
+export type EventPreset = 'important' | 'everything' | 'custom';
+export type EventChoice = { enabled?: boolean };
+
+export const EVENT_PRESETS: readonly { key: Exclude<EventPreset, 'custom'>; label: string }[] = [
+	{ key: 'important', label: 'Important only' },
+	{ key: 'everything', label: 'Everything' }
+];
+
+const IMPORTANT_SET = new Set(IMPORTANT_EVENT_KEYS);
+
+/** Which preset the current switches match, over only the events this page shows. */
+export function presetOf(events: Record<string, EventChoice>, keys: readonly string[], extra: EventChoice[] = []): EventPreset {
+	if (!keys.length) return 'custom';
+	if (keys.every((k) => !!events[k]?.enabled) && extra.every((e) => !!e.enabled)) return 'everything';
+	return keys.every((k) => !!events[k]?.enabled === IMPORTANT_SET.has(k)) && extra.every((e) => !e.enabled)
+		? 'important' : 'custom';
+}
+
+/** Apply a preset's on/off switches, keeping per-event photos and parameters untouched. */
+export function applyPreset<T extends EventChoice>(
+	events: Record<string, T>, keys: readonly string[], preset: EventPreset, extra: EventChoice[] = []
+): void {
+	if (preset === 'custom') return;
+	for (const key of keys) {
+		if (!events[key]) continue;
+		events[key].enabled = preset === 'everything' ? true : IMPORTANT_SET.has(key);
+	}
+	for (const event of extra) event.enabled = preset === 'everything';
+}
+
+/** What a preset switches on, named from the events this page shows. */
+export function presetDescription(preset: EventPreset, events: readonly NotifyEvent[], plugins = false): string {
+	if (preset === 'important') {
+		const names = events.filter((e) => IMPORTANT_SET.has(e.key)).map((e, i) => (i ? e.label[0].toLowerCase() + e.label.slice(1) : e.label));
+		return `${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names.join('')}.`;
+	}
+	if (preset === 'everything') return plugins ? 'Every event below, and the plugin events.' : 'Every event below.';
+	return 'Your own mix. Pick individual events below.';
+}

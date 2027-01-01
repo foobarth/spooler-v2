@@ -6,17 +6,22 @@ import asyncio
 import httpx
 import pytest
 
+import auth
 from httpd import common as http_common
 from httpd import ui_printers as http_ui_printers
 from httpd import transport
 
 
-def _get(path, accept="text/html"):
+def _get(path, accept="text/html", cookie=None):
+    headers = {"Accept": accept}
+    if cookie:
+        headers["Cookie"] = f"{auth.SESSION_COOKIE}={cookie}"
+
     async def go():
         app = transport.create_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://test") as c:
-            return await c.get(path, headers={"Accept": accept}, follow_redirects=False)
+            return await c.get(path, headers=headers, follow_redirects=False)
     r = asyncio.run(go())
     head = f"HTTP/1.1 {r.status_code}\r\n" + "\r\n".join(
         f"{k.title()}: {v}" for k, v in r.headers.items())
@@ -118,6 +123,7 @@ def test_the_old_frontends_folder_is_gone():
 def test_our_pages_win_over_the_spoolman_proxy(build, monkeypatch):
     """With the Spoolman UI proxied, an unknown page used to go to Spoolman. /spools is ours."""
     from starlette.responses import Response
+    import users
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     _, body = _get("/spools")
     assert b"<title>spools</title>" in body
@@ -128,8 +134,17 @@ def test_our_pages_win_over_the_spoolman_proxy(build, monkeypatch):
         return Response(content=b'{"ok": true}', status_code=200,
                         headers={"Content-Type": "application/json"})
     monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", proxy)
-    _get("/spool/show/3")
-    assert called == ["/"]
+    users.ensure_initialised()
+    try:
+        users.create_user("boss", "secret12", "admin")
+    except ValueError:
+        pass
+    token = auth._create_session("boss")
+    try:
+        _get("/spool/show/3", cookie=token)
+        assert called == ["/"]
+    finally:
+        auth._sessions.clear()
 
 
 def test_without_a_build_the_pages_say_how_to_build_it(tmp_path, monkeypatch):

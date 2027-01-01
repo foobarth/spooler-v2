@@ -1,6 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { PASSWORD, dress, signIn, watch } from './helpers';
 
+// A page may ask again just as a test ends (a reload after Save). A page.route handler still
+// reading that answer would then fail a test that has passed, so the handlers are let go first.
+test.afterEach(async ({ page }) => {
+	await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 const PAGES = [
 	'/', '/queue', '/requests', '/spools', '/stats', '/service', '/me', '/settings',
 	'/settings/account', '/settings/api', '/settings/appearance', '/settings/backup', '/settings/buttons',
@@ -110,13 +116,18 @@ test.describe('plugin slots', () => {
 
 test('a user without the permission gets "no access" on admin pages and does not see them in Settings', async ({ page }) => {
 	await signIn(page, 'emma');
-	for (const path of ['/settings/users', '/settings/api', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server', '/settings/shared-destinations', '/settings/plugins']) {
+	for (const path of ['/settings/users', '/settings/backup', '/settings/integrations', '/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/features', '/settings/server', '/settings/shared-destinations', '/settings/plugins']) {
 		await page.goto(path);
 		await expect(page.getByText("You don't have access to this page")).toBeVisible();
 	}
 	await page.goto('/settings');
 	await expect(page.getByText('Users and roles')).toHaveCount(0);
-	await expect(page.getByText('API access')).toHaveCount(0);
+	const nav = page.getByRole('navigation', { name: 'Settings sections' }).filter({ visible: true });
+	await expect(nav.getByRole('link', { name: 'API access' })).toHaveCount(1);
+	// People see their own API keys, but only API-key managers can create them.
+	await page.goto('/settings/api');
+	await expect(page.getByRole('heading', { name: 'API access', exact: true })).toBeVisible();
+	await expect(page.getByText('Create a key', { exact: true })).toHaveCount(0);
 });
 
 test('Settings is a split view on wide screens and a stacked list on phones', async ({ page }) => {
@@ -243,6 +254,67 @@ test.describe('API access empty state', () => {
 		await expect(page.getByText('How to connect this key', { exact: true })).toBeVisible();
 		await page.unroute('**/api/api-tokens');
 	});
+test('on a phone the printer card header sits above the picture and hides the wide overlay', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'boss');
+	await page.goto('/');
+	await page.waitForLoadState('networkidle');
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+	const mobileHead = card.locator('.mobile-head');
+	const wideHead = card.locator('.picture-head');
+	await expect(mobileHead).toBeVisible();
+	await expect(wideHead).toBeHidden();
+	const headBox = await mobileHead.boundingBox();
+	const pictureBox = await card.locator('.picture').boundingBox();
+	expect(headBox && pictureBox).toBeTruthy();
+	expect(headBox!.y + headBox!.height).toBeLessThanOrEqual(pictureBox!.y + 1);
+	await page.setViewportSize({ width: 1400, height: 900 });
+	await expect(wideHead).toBeVisible();
+	await expect(mobileHead).toBeHidden();
+});
+
+test('on a phone a long state badge shrinks instead of crushing the title', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'boss');
+	const show = await dress(page, 'mock-cc1');
+	await page.goto('/');
+	await show({
+		state: 'preparing',
+		phase: 'Recovering after power loss',
+		filename: 'a-really-long-file-name-for-the-shelf-bracket.gcode',
+		firmware_tested: false,
+		firmware_version: '9.9.9'
+	});
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+	const title = card.locator('.mobile-filename');
+	await expect(title).toBeVisible();
+	for (const width of [360, 320]) {
+		await page.setViewportSize({ width, height: 800 });
+		const box = await title.boundingBox();
+		expect(box?.width ?? 0).toBeGreaterThan(90);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	}
+});
+
+test('a family user sees an Obico alert as plain text without a settings link', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await signIn(page, 'emma');
+	const show = await dress(page, 'mock-cc1');
+	await page.goto('/');
+	await show({
+		state: 'printing',
+		filename: 'hook.gcode',
+		progress: 42,
+		spaghetti: { state: 'alert', at: 1_700_000_000 },
+		firmware_tested: false,
+		firmware_version: '9.9.9'
+	});
+	const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+	await card.getByRole('button', { name: /^2 alerts:/ }).click();
+	const menu = page.getByRole('menu');
+	await expect(menu.getByText('Possible print failure')).toBeVisible();
+	await expect(menu.getByRole('menuitem', { name: /Possible print failure/ })).toHaveCount(0);
+	await expect(menu.getByRole('menuitem', { name: /Firmware untested/ })).toBeVisible();
 });
 
 test('each integration page owns its switches and fields', async ({ page }) => {
@@ -265,15 +337,48 @@ test('each integration page owns its switches and fields', async ({ page }) => {
 	}
 });
 
-test('Notifications lays out destinations and events flat, without accordions', async ({ page }) => {
+test('Notifications starts with a destination empty state and previews collapsed events', async ({ page }) => {
 	await signIn(page, 'boss');
 	await page.goto('/settings/notifications');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
 	await expect(page.getByText('My destinations', { exact: true })).toBeVisible();
+	await expect(page.getByText('Choose where your notifications go', { exact: true })).toBeVisible();
+	await expect(page.getByText('These events apply to all of your destinations.', { exact: false })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
+	// Nothing to save while the events are hidden.
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Preview events', exact: true }).press('Enter');
+	await expect(page.getByRole('button', { name: 'Important only', exact: true })).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Important only', exact: true }).click();
+	await expect(page.getByRole('button', { name: 'Important only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+	await page.getByRole('button', { name: 'Problems', exact: true }).click();
+	await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Problems', exact: true }).click();
+	await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toHaveCount(0);
+	await page.getByRole('button', { name: 'Print progress', exact: true }).click();
+	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toHaveCount(0);
 	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test('Notifications shows events directly when a destination exists', async ({ page }) => {
+	await signIn(page, 'boss');
+	const mine = await page.request.post('/api/my-destinations', {
+		data: { transport: 'ntfy', name: 'Events visible e2e', values: { url: 'https://ntfy.example', topic: 'events-visible-e2e' } }
+	});
+	expect(mine.ok()).toBeTruthy();
+	const id = ((await mine.json()) as { destination: { id: string } }).destination.id;
+	try {
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+		await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
+	} finally {
+		await page.request.delete(`/api/my-destinations/${id}`);
+	}
 });
 
 test('Shared destinations edits destinations and shared events', async ({ page }) => {
@@ -281,12 +386,14 @@ test('Shared destinations edits destinations and shared events', async ({ page }
 	await page.goto('/settings/shared-destinations');
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByRole('heading', { name: 'Shared destinations', exact: true })).toBeVisible();
-	await expect(page.getByText('Destinations', { exact: true })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Shared events', exact: true })).toBeVisible();
-	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	const destinationsTab = page.getByRole('tab', { name: /^Destinations \(\d+\)$/ });
+	const eventsTab = page.getByRole('tab', { name: /^Shared events \(\d+ on\)$/ });
+	await expect(destinationsTab).toHaveAttribute('aria-selected', 'true');
+	await expect(eventsTab).toHaveAttribute('aria-selected', 'false');
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
 	await expect(page.locator('main details')).toHaveCount(0);
 	// Adding a destination opens its field card; saving its topic works.
-	await page.getByRole('button', { name: 'Add destination' }).click();
+	await page.getByRole('button', { name: 'Add destination', exact: true }).click();
 	const dialog = page.getByRole('dialog');
 	await dialog.getByLabel('Transport').selectOption('ntfy');
 	await dialog.getByLabel('Name').fill('E2E ntfy');
@@ -299,6 +406,90 @@ test('Shared destinations edits destinations and shared events', async ({ page }
 	await card.getByRole('button', { name: 'Delete', exact: true }).click();
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(page.getByText('E2E ntfy', { exact: true })).toHaveCount(0);
+	// Shared events are a separate view, with the shared-scope wording and a link to personal events.
+	await eventsTab.click();
+	await expect(eventsTab).toHaveAttribute('aria-selected', 'true');
+	await expect(page).toHaveURL(/\/settings\/shared-destinations\?tab=events$/);
+	const scopeLine = page.getByText('These events go to every shared destination.', { exact: false });
+	await expect(scopeLine).toBeVisible();
+	await expect(scopeLine.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test('Shared destinations uses presets and collapsed groups', async ({ page }) => {
+	await signIn(page, 'boss');
+	const before = (await (await page.request.get('/api/shared-notifications')).json()) as {
+		events: Record<string, { enabled: boolean }>;
+	};
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('tab', { name: /^Shared events/ }).click();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Important only', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Important only', exact: true })).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByText('2 of 4 on', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Everything', exact: true }).click();
+		await expect(page.getByText('4 of 4 on', { exact: true })).toBeVisible();
+		await page.getByRole('switch', { name: 'Layer checkpoint', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Choose events', exact: true })).toHaveAttribute('aria-pressed', 'true');
+		await expect(page.getByText('3 of 4 on', { exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Choose events', exact: true }).click();
+		await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Save shared events', exact: true }).click();
+		await expect(page.getByText('Shared events saved', { exact: true })).toBeVisible();
+		const saved = (await (await page.request.get('/api/shared-notifications')).json()) as {
+			events: Record<string, { enabled: boolean }>;
+		};
+		expect(saved.events.layer.enabled).toBe(false);
+		expect(saved.events.finished.enabled).toBe(true);
+		expect(saved.events.error.enabled).toBe(true);
+		await page.getByRole('button', { name: 'Print progress', exact: true }).click();
+		await expect(page.getByRole('switch', { name: 'Layer checkpoint', exact: true })).toHaveCount(0);
+		await expect(page.getByText('3 of 4 on', { exact: true })).toBeVisible();
+	} finally {
+		await page.request.post('/api/shared-notifications', { data: { events: before.events } });
+	}
+});
+
+test.describe('Shared destinations empty state', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('shows an empty state until one exists and keeps the two views separate', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/destinations', (route) =>
+			route.request().method() === 'GET' ? route.fulfill({ json: { destinations: [] } }) : route.continue()
+		);
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: 'Destinations (0)', exact: true })).toHaveAttribute('aria-selected', 'true');
+		await expect(page.getByText('Add your first shared destination', { exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
+		await page.getByRole('tab', { name: /^Shared events/ }).click();
+		await expect(page.getByText('These events go to every shared destination.', { exact: false })).toBeVisible();
+		await expect(page.getByText('Add a shared destination first', { exact: true })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
+		await page.getByRole('tab', { name: /^Destinations/ }).click();
+		await expect(page.getByText('Add your first shared destination', { exact: true })).toBeVisible();
+	});
+
+	test('opens Shared events directly from a link and refreshes into the same tab', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/shared-destinations?tab=events');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Shared events/ })).toHaveAttribute('aria-selected', 'true');
+		await expect(page.getByText('These events go to every shared destination.', { exact: false })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Shared events/ })).toHaveAttribute('aria-selected', 'true');
+		await page.getByRole('tab', { name: /^Destinations/ }).click();
+		await expect(page).not.toHaveURL(/tab=events/);
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Destinations/ })).toHaveAttribute('aria-selected', 'true');
+	});
 });
 
 test('Notifications edits a personal destination', async ({ page }) => {
@@ -436,6 +627,8 @@ test('Shared destinations lists and saves plugin event switches', async ({ page 
 	});
 	await page.goto('/settings/shared-destinations');
 	await page.waitForLoadState('networkidle');
+	await page.getByRole('tab', { name: /^Shared events/ }).click();
+	await page.getByRole('button', { name: 'Plugin events', exact: true }).click();
 	const sw = page.getByRole('switch', { name: 'Example Example alert' });
 	await expect(sw).toBeChecked();
 	await sw.click();
@@ -727,6 +920,25 @@ test('old Services and data links redirect to MQTT settings', async ({ page }) =
 	await expect(page.getByRole('heading', { name: 'MQTT', exact: true })).toBeVisible();
 });
 
+test('risky modules and experimental printer types are marked', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/printers');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Advanced control', { exact: true }).locator('..')).toContainText('Risky');
+	await page.getByRole('button', { name: 'Add printer', exact: true }).click();
+	await page.getByRole('combobox', { name: 'Printer type' }).click();
+	await expect(page.getByRole('option', { name: /Klipper – Moonraker HTTP API.*Experimental/ })).toBeVisible();
+	await expect(page.getByRole('option', { name: /CC2.*Centauri Carbon 2/ })).not.toContainText('Experimental');
+	await page.keyboard.press('Escape');
+	await page.keyboard.press('Escape');
+	await page.goto('/settings/slicer');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Upload from slicer', { exact: true }).locator('..')).toContainText('Risky');
+	await page.goto('/settings/api');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Allow API access', { exact: true }).locator('..')).toContainText('Risky');
+});
+
 test('a risky feature asks before it is enabled', async ({ page }) => {
 	await signIn(page, 'boss');
 	const all = (await (await page.request.get('/api/features')).json()) as { key: string; enabled: boolean }[];
@@ -910,6 +1122,32 @@ test.describe('at 360 px no control is cut off', () => {
 		expect(await cutOff(page)).toEqual([]);
 	});
 
+	test('in Add printer with an experimental type', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/printers');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Add printer', exact: true }).click();
+		await page.getByRole('combobox', { name: 'Printer type' }).click();
+		const option = page.getByRole('option', { name: /Klipper – Moonraker HTTP API.*Experimental/ });
+		await expect(option).toBeVisible();
+		const box = (await option.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(360);
+	});
+
+	test('on Shared destinations, both tabs fit and read in dark mode', async ({ page }) => {
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await signIn(page, 'boss');
+		await page.goto('/settings/shared-destinations?tab=events');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByRole('tab', { name: /^Shared events/ })).toBeVisible();
+		await expect(page.getByText('These events go to every shared destination.', { exact: false })).toBeVisible();
+		expect(await cutOff(page), 'Shared events').toEqual([]);
+		await page.getByRole('tab', { name: /^Destinations/ }).click();
+		await expect(page.getByRole('button', { name: 'Add destination', exact: true })).toBeVisible();
+		expect(await cutOff(page), 'Destinations').toEqual([]);
+	});
+
 	test('on the integration pages, Optional modules and Server', async ({ page }) => {
 		await signIn(page, 'boss');
 		for (const path of ['/settings/mqtt', '/settings/spoolman', '/settings/slicer', '/settings/camera', '/settings/notifications', '/settings/shared-destinations', '/settings/features', '/settings/server']) {
@@ -930,6 +1168,19 @@ test.describe('at 360 px no control is cut off', () => {
 		}
 		await page.locator('main details summary').filter({ hasText: 'Advanced diagnostics' }).click();
 		expect(await cutOff(page), 'Forensics advanced').toEqual([]);
+		expect(await cutOff(page)).toEqual([]);
+	});
+
+	test('in dark mode with notification presets open', async ({ page }) => {
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await signIn(page, 'boss');
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Preview events', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Important only', exact: true })).toBeVisible();
+		await page.getByRole('button', { name: 'Problems', exact: true }).click();
+		await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
+		expect(await cutOff(page)).toEqual([]);
 	});
 
 	test('in Report a bug and Add part', async ({ page }) => {
@@ -964,6 +1215,8 @@ test.describe('at 360 px no control is cut off', () => {
 		await signIn(page, 'boss');
 		await page.goto('/settings/notifications');
 		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Preview events', exact: true }).click();
+		await page.getByRole('button', { name: 'Problems', exact: true }).click();
 		const desc = page.getByText('When a printer has been unreachable for a while, and when it comes back');
 		for (const width of [360, 390, 430]) {
 			await page.setViewportSize({ width, height: 800 });
@@ -1021,7 +1274,7 @@ test.describe('the printer card', () => {
 			const places: Record<string, unknown> = {};
 			for (const s of states) {
 				await show(s);
-				await expect(card.getByText(new RegExp(`^${s.state}\\b`, 'i')).first()).toBeVisible();
+				await expect(card.getByText(new RegExp(`^${s.state}\\b`, 'i')).filter({ visible: true }).first()).toBeVisible();
 				const top = (await card.boundingBox())!;
 				const at = async (name: RegExp) => {
 					const b = (await card.getByRole('button', { name }).boundingBox())!;
@@ -1112,6 +1365,90 @@ test('closing a button card keeps unsaved edits', async ({ page }) => {
 	await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
 	await expect(card).toHaveCount(0);
 	expect(faults).toEqual([]);
+});
+
+test('a custom power button warns about a hot nozzle before sending', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/buttons');
+	await page.getByRole('button', { name: 'Add button' }).click();
+	const adding = page.locator('[data-slot="card"]').filter({ hasText: 'New button' });
+	await adding.getByPlaceholder('Power printer').fill('Hot power');
+	await adding.locator('select').nth(0).selectOption('power');
+	await adding.getByPlaceholder('https://home.example/api/webhook/…').fill('http://127.0.0.1:8090/api/health');
+	await adding.locator('select').nth(2).selectOption('GET');
+	await adding.locator('select').nth(3).selectOption('mock-cc1');
+	await adding.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.locator('[data-slot="card"]').filter({ hasText: 'Hot power' })).toBeVisible();
+	try {
+		const show = await dress(page, 'mock-cc1');
+		await page.goto('/');
+		const now = Math.floor(Date.now() / 1000);
+		await show({
+			state: 'idle',
+			connected: true,
+			filename: '',
+			nozzle_temp: 112,
+			last_seen: now,
+			server_time: now
+		});
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Mock CC1' }).first();
+		const power = card.getByRole('button', { name: /^Hot power:/ });
+		await expect(power).toBeVisible();
+		await power.click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog.getByRole('heading', { name: 'Power off Mock CC1 while the nozzle is hot?' })).toBeVisible();
+		await expect(dialog).toContainText('112 °C');
+		await expect(dialog).toContainText('50 °C');
+		await dialog.getByRole('button', { name: 'Wait for cooling' }).click();
+		await expect(dialog).toHaveCount(0);
+
+		await power.click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Power off anyway' }).click();
+		await expect(page.getByText('Hot power: turned off')).toBeVisible();
+	} finally {
+		await page.goto('/settings/buttons');
+		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Hot power' });
+		await card.locator('button[aria-expanded]').click();
+		await card.getByRole('button', { name: 'Delete' }).click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
+	}
+});
+
+test('skipping auto-off for a print shows on the power button and can be undone', async ({ page }) => {
+	// The mock has no smart plug: give its CC1 a print and a power button, and answer as the server does.
+	const sent: Record<string, unknown>[] = [];
+	const plug = { id: 'plug', label: 'Plug', kind: 'power', vendor: 'home_assistant', placement: 'mock-cc1', state: 'on', auto_off: true, auto_off_delay_min: 5, auto_off_mode: 'always' };
+	await page.routeWebSocket(/\/ws$/, (ws) => {
+		const server = ws.connectToServer();
+		ws.onMessage((m) => {
+			const msg = JSON.parse(String(m));
+			if (msg.action !== 'skip_auto_off') return server.send(m);
+			sent.push(msg);
+			ws.send(JSON.stringify({ type: 'button_state', button_id: 'plug', auto_off_skipped: msg.skip }));
+		});
+		server.onMessage((m) => {
+			const msg = JSON.parse(String(m));
+			if (msg.type === 'buttons') msg.buttons = [plug];
+			for (const p of [msg.printer, ...(msg.printers ?? [])]) if (p?.id === 'mock-cc1') Object.assign(p, { state: 'printing', connected: true });
+			ws.send(JSON.stringify(msg));
+		});
+	});
+	await signIn(page, 'boss');
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.goto('/');
+	const power = page.getByRole('button', { name: /^Plug:/ });
+	await expect(power).toHaveAccessibleName(/switches off 5 min after the nozzle cools/);
+	await power.click();
+	await page.getByRole('menuitem', { name: /Skip auto-off after this print/ }).click();
+	await expect(power).toHaveAccessibleName(/auto-off is skipped for this print/);
+
+	await power.click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toContainText('Auto-off skipped for this print');
+	await expect(menu.getByRole('menuitem', { name: /Skip auto-off after this print/ })).toHaveCount(0);
+	await menu.getByRole('menuitem', { name: /Undo skip/ }).click();
+	await expect(power).toHaveAccessibleName(/switches off 5 min after the nozzle cools/);
+	expect(sent.map((m) => m.skip)).toEqual([true, false]);
 });
 
 // The service worker is blocked so page.route can answer /api/me.

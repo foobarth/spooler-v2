@@ -46,8 +46,9 @@ reason is visible without the log: it becomes a `plugin/refused`,
 (**Report bug** at the foot of every page) has a `Plugins` section with each plugin's state
 and, when it is not running, the error that stopped it. Both are shown to a
 user with the `maintenance` permission only: a plugin error can name a file or
-a printer, like the log tee. A removed or renamed plugin id is not mistaken for
-a failure (uninstall is explicit).
+a printer, like the log tee; registered secrets and addresses are redacted from
+these errors and logs. A removed or renamed plugin id is not mistaken for a
+failure (uninstall is explicit).
 
 ## The core object
 
@@ -130,7 +131,9 @@ value says whether it is known. Reporting and control are separate names:
 - `progress`, `time_elapsed` and `tray_slots` always exist and stay numeric
   (`0` when there is nothing to report yet). `phase` and `firmware_version`
   are `null` rather than `""`; `gcode_pauses` and `gcode_events` are `[]`
-  when Spooler saw the file with none and `null` when it never saw the file.
+  when Spooler saw the file with none and `null` when it never saw the file;
+  `slot_map` is the tool -> Canvas tray mapping the running print was started
+  with, or `null` when no mapping is known.
 
 This null rule is the canonical state (WebSocket `printer_update`, plugin
 `core.printers` and `core.prints`). The old versionless `GET /api/printers`
@@ -154,12 +157,13 @@ access_code_label = "Access code"
 access_code_required = true
 access_code_hint = "From the printer"
 model_hints = ["Example"]
+experimental = false             # optional: mark an experimental driver in Settings
 discovery = true                 # optional: the factory offers a network scan
 ```
 
 The optional `label`, `manufacturer`, `model`, `access_code_label`,
-`access_code_required`, `access_code_hint`, `model_hints` and `discovery`
-fields let the catalog show a bundled driver that is still disabled (manifest
+`access_code_required`, `access_code_hint`, `model_hints`, `experimental` and
+`discovery` fields let the catalog show a bundled driver that is still disabled (manifest
 metadata only, no plugin code runs). After the plugin starts, the factory's own
 descriptor metadata remains authoritative. `discovery = true` means the driver
 factory implements the optional `discover(known_ips)` hook described below; a
@@ -212,7 +216,10 @@ The factory receives one config dict (`id`, `name`, `ip`, `mainboard_id`,
   `host.make_upload_temp_path(prefix, suffix)`. Optional lifecycle hooks
   `reset_per_print_extrusion()` and `forget_stale_temperatures()` let a
   driver clear its own per-print or pre-outage state when the core resets
-  accounting or drops stale readings.
+  accounting or drops stale readings. A driver whose protocol uses Canvas
+  slot maps overrides `accepted_slot_map()` to return the `[{"t", "canvas_id",
+  "tray_id"}]` mapping its last accepted start actually sent (or `None`); the
+  core keeps it with the running print and shows it on the card.
 - Optional network discovery: a factory with `discovery = true` declares
   `@classmethod async def discover(cls, known_ips)` and returns a list of
   `{"ip": "...", "name": "...", "id": "..."}` devices (`name` and `id` are
@@ -231,7 +238,7 @@ Optional descriptor metadata is read from attributes on the factory: `label`
 (the type-list display name),
 `limits`, `controls_verified`, `estimated_filament`, `tray_slots`,
 `silence_timeout_s`, `retry_backoff`, `access_code_label`,
-`access_code_required`, `access_code_hint`, `model_hints`,
+`access_code_required`, `access_code_hint`, `model_hints`, `experimental`,
 `levelling_statuses`, `upload_unsupported_reason`, `firmware_tested`,
 `firmware_notes` and `error_codes`. Optional `manufacturer` and `model` describe
 the device for integrations such as Home Assistant. `retry_backoff` defaults to `true`; set it
@@ -301,6 +308,10 @@ What `spooler_plugin` exports:
   `CHUNK`, `CC1_UPLOAD_CHUNK`, `CC2_UPLOAD_CHUNK`, `post_multipart_file`,
   `post_multipart_chunked`, `put_file`, `put_file_chunked` and
   `get_file_from_cc2`.
+- **HTTP helpers** (`spooler_plugin.http`): `urlopen`, `build_opener`,
+  `SameOriginRedirectHandler` and `RedirectRefused`. They follow same-origin
+  redirects only and refuse a redirect to another origin, so credentials in
+  headers are never forwarded to another host.
 - **Channel notification contract** (`spooler_plugin.channel`):
   `ChannelNotification`, `ChannelError`, `notification_payload` and
   `WEBHOOK_SCHEMA_VERSION`.
@@ -318,8 +329,8 @@ while any configured or live printer uses its type is refused with a clear
 `PluginInUse` message naming the printers; remove or change those printers
 first. A plugin driver's
 `host.storage` lives in the plugin's own data folder
-(`plugin-data/<plugin_id>/drivers/`), so uninstalling with **Remove data**
-removes it too. An upgrade stops the old
+(`plugin-data/<plugin_id>/drivers/`), so **Remove plugin** with
+**Also delete its data and secrets** switched on removes it too. An upgrade stops the old
 copy and its sessions before the new copy loads; a failed upgrade restores the
 old plugin and reconnects its printers. Uninstalling never deletes printer
 configs.
@@ -328,7 +339,7 @@ configs.
 by Settings → Printers:
 `[{type, name, capabilities, access_code_label, access_code_required,
 access_code_hint, builtin, plugin, model_hints, manufacturer, model, enabled,
-source}]`. `manufacturer` and `model` come from the driver factory metadata
+source, experimental}]`. `manufacturer` and `model` come from the driver factory metadata
 when active, or the manifest metadata while a bundled driver is still disabled
 (the cards, bug report and Home Assistant use them when a protocol does not
 report a vendor/model itself). The Add printer dialog's types, labels and
@@ -370,8 +381,9 @@ bundled plugins disabled until Add printer (or Settings → Plugins) enables one
 Settings → Plugins lists disabled and available catalog entries as well as
 running plugins, with an **All / Transports / Printer drivers / Other plugins**
 filter. Each plugin row stays compact; open it to see and change its settings.
-An admin with `plugins.install` can enable or disable a plugin
-there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
+The Settings entry follows `plugins.install`; changing a plugin's settings
+still needs `settings.manage`. An admin with `plugins.install` can enable or
+disable a plugin there; `PATCH /api/plugins/<id>` with `{"enabled": true|false}` does the same
 over HTTP (login must be on, like install/remove) and returns the updated
 plugin view in the same shape as `GET /api/plugins`. Disabling asks for
 confirmation in Settings because the plugin's tasks, UI and driver stop, while
@@ -631,9 +643,12 @@ core.ui.clear("printer.card.status", printer_id)
   print's printer is hidden or the print is unknown. Changes are sent to
   connected browsers as `{"type": "ui_update", "contract": 1, "slots": [...]}`
   (a full filtered snapshot), never on ordinary status frames.
-- `GET /api/plugins` (permission `settings.manage`) returns
+- `GET /api/plugins` (permission `plugins.install`) returns
   `{"plugins": [settings_view, ...], "refused": [{directory, state, error}, ...]}`
   for the Settings → Plugins page (refused manifests have no settings view).
+  The settings form's `groups`/`fields`/`actions` are included only when the
+  caller also holds `settings.manage`; `GET/PATCH /api/plugins/<id>/settings`
+  still need `settings.manage`.
 - `ui_update` is sent only when the visible items change: an item set/clear,
   a plugin starting/stopping/suspending/resuming, a printer change that
   changes visibility or a `when` predicate, or a printer being added/removed.
@@ -791,8 +806,8 @@ def setup(core):
   diagnostics and included in backups according to Include plugin secrets.
   Deleting a user deletes their destinations and secrets. Uninstalling a
   transport without data deletion keeps its destinations visible as
-  unavailable; **Uninstall and delete data** removes that transport's
-  destinations.
+  unavailable; **Remove plugin** with **Also delete its data and secrets**
+  switched on removes that transport's destinations.
 - New routes: `GET /api/transports` lists the uniform transport catalog;
   `PATCH /api/transports/<transport>` chooses `commands_destination_id` for
   Telegram commands (an explicit shared Telegram destination; the bot stops if
@@ -810,14 +825,21 @@ def setup(core):
   `POST /api/integrations/<channel>/test`, `GET/PATCH /api/my-channels`,
   `POST /api/my-channels/<channel>/test`) remain as compatibility shims over
   the single destination for that transport/owner and return `409` when more
-  than one exists. They are removed after the 3.0 compatibility minor.
+  than one exists. `GET /api/notification-settings` returns shared channel
+  details (fields and values) only to users with `settings.manage`; other
+  signed-in users get only each channel's `key` and `label` (type and name),
+  while the shared event settings stay readable as before. They are removed
+  after the 3.0 compatibility minor.
 
 The bundled channels are `spooler.notify.ntfy`, `spooler.notify.telegram`
 (notification send plus the read-only Telegram command bot),
 `spooler.notify.discord`, `spooler.notify.mattermost` and `spooler.notify.webhook`. Existing shared/per-user
 plugin-data channel settings and feature flags are migrated once into
 destinations on upgrade (keeping the old files for downgrade); an install that
-was not using a channel keeps its plugin disabled. Telegram commands use the
+was not using a channel keeps its plugin disabled. The old
+`notification_channels.json` is kept for downgrading and still holds those old
+channel tokens in plain text, owner-only (`0600`); delete it after the upgrade
+if you do not need to downgrade. A backup made without secrets redacts it. Telegram commands use the
 shared Telegram destination migrated from the old channel, or an explicit
 choice made under `/api/transports/telegram`.
 

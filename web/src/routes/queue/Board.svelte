@@ -6,6 +6,7 @@
 	// printer to start it there; a card dragged from Check it to Finished is
 	// marked OK. Every move also has a button on the card.
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
 	import { toast } from 'svelte-sonner';
 	import { live } from '#lib/spooler/live.svelte.js';
@@ -13,7 +14,7 @@
 	import RequestCard from '#lib/spooler/RequestCard.svelte';
 	import { boardDrag, type Drop } from '#lib/spooler/drag.js';
 	import { patchJob, startOn } from '#lib/spooler/queue-api.js';
-	import { FINISHED, boardColumns, canEditLabels, linkedPrinterVisible, printerName, type Schedule } from '#lib/spooler/queue.js';
+	import { FINISHED, boardColumns, canArchiveAny, canEditLabels, linkedPrinterVisible, printerName, type Schedule } from '#lib/spooler/queue.js';
 	import type { PrintRequest, QueueJob } from '#lib/spooler/models.js';
 
 	let {
@@ -23,7 +24,8 @@
 		linkable,
 		onstart,
 		onproject,
-		onrequests
+		onrequests,
+		onarchive
 	}: {
 		jobs: QueueJob[];
 		plan: Schedule;
@@ -32,11 +34,13 @@
 		onstart: (j: QueueJob) => void;
 		onproject: (name: string) => void;
 		onrequests: () => void;
+		onarchive: (jobs: QueueJob[]) => void;
 	} = $props();
 
 	const cols = $derived(boardColumns(jobs));
 	const canMove = $derived(live.perms.includes('queue.manage'));
 	const canStart = $derived(live.perms.includes('print.start'));
+	const canArchiveFinished = $derived(canArchiveAny(cols.finished, live.user, live.perms));
 	const writable = (j: QueueJob) => canEditLabels(j, live.user, live.perms, linkedPrinterVisible(j, live.printers));
 	const off = (id: string) => live.printers[id]?.connected === false || live.printers[id]?.state === 'offline';
 	const printingOn = (id: string) => jobs.filter((j) => j.status === 'printing' && j.assigned_printer_id === id);
@@ -80,7 +84,12 @@
 
 {#snippet column(key: string, title: string, count: number, note: string, body: import('svelte').Snippet)}
 	<section class="bg-muted/40 flex min-h-72 flex-col gap-2 rounded-xl border p-2.5" data-drop={key}>
-		<header class="flex items-center justify-between px-1 text-sm font-semibold">{title}<Badge variant="secondary">{count}</Badge></header>
+		<header class="flex items-center justify-between gap-2 px-1 text-sm font-semibold">
+		<span class="flex items-center gap-2">{title}<Badge variant="secondary">{count}</Badge></span>
+		{#if key === 'finished' && canArchiveFinished}
+			<Button size="xs" variant="secondary" title="Hide finished jobs from the board; their files stay." onclick={() => onarchive(cols.finished)}>Archive finished</Button>
+		{/if}
+	</header>
 		{#if note}<p class="text-muted-foreground px-1 text-xs">{note}</p>{/if}
 		{@render body()}
 	</section>

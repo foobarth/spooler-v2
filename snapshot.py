@@ -13,7 +13,7 @@ def grab_jpeg(url: str, timeout: float = 5.0) -> bytes | None:
     if not url:
         return None
     try:
-        if urllib.parse.urlparse(url).scheme not in ("http", ""):
+        if urllib.parse.urlparse(url).scheme.lower() not in ("http", "https"):
             return None
         return camera_hub.hubs.picture(url, timeout)
     except Exception:

@@ -40,6 +40,7 @@ raw/
 /features.json
 /onboarding.json
 /buttons.json
+/power_skips.json
 /control_log.json
 /firmware_seen.json
 /gcode_meta.json

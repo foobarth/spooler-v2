@@ -13,6 +13,7 @@ runs against the real production wiring.
 
 import asyncio
 import json
+import threading
 import time
 
 import state
@@ -271,13 +272,24 @@ def test_an_empty_user_sees_every_printer():
 def test_a_user_only_sees_printers_the_permission_says(monkeypatch):
     import users
 
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
     monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: pid == "p1")
     assert state._client_can_see(_WSClient("ralf"), "p1") is True
     assert state._client_can_see(_WSClient("ralf"), "p2") is False
 
 
+def test_a_user_without_view_gets_no_printer_updates(monkeypatch):
+    import users
+
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: False)
+    monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: True)
+    assert state._client_can_see(_WSClient("ralf"), "p1") is False
+
+
 def test_a_permission_check_failure_fails_closed(monkeypatch):
     import users
+
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
 
     def boom(*a, **kw):
         raise RuntimeError("permission store unreadable")
@@ -320,6 +332,7 @@ async def test_broadcast_reaches_every_client_and_extracts_the_printer_id():
 async def test_broadcast_skips_clients_that_may_not_see_the_printer(monkeypatch):
     import users
 
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
     monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: pid == "p1")
     admin, restricted = _Browser(user=""), _Browser(user="ralf")   # '' sees everything
     state.browser_clients.update({admin, restricted})
@@ -333,6 +346,7 @@ async def test_a_history_entry_is_filtered_by_its_printers_visibility(monkeypatc
     """A finished print's browser update carries the printer id inside `entry`;
     a user who may not see that printer must not receive it."""
     import users
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
     monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: pid == "p1")
     admin, restricted = _Browser(), _Browser(user="ralf")
     state.browser_clients.update({admin, restricted})
@@ -346,6 +360,7 @@ async def test_a_history_entry_is_filtered_by_its_printers_visibility(monkeypatc
 
 async def test_history_update_and_snapshot_are_filtered_by_printer(monkeypatch):
     import users
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
     monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: pid == "p1")
     admin, restricted = _Browser(), _Browser(user="ralf")
     state.browser_clients.update({admin, restricted})
@@ -359,6 +374,70 @@ async def test_history_update_and_snapshot_are_filtered_by_printer(monkeypatch):
 
     assert [json.loads(m)["id"] for m in restricted.sent] == ["a" * 32]
     assert len(admin.sent) == 3
+
+
+async def test_tray_map_broadcast_is_filtered_per_client(monkeypatch):
+    import users
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
+    monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: pid == "p1")
+    admin, restricted = _Browser(), _Browser(user="ralf")
+    state.browser_clients.update({admin, restricted})
+
+    await state.broadcast_to_browsers(
+        {"type": "tray_map", "tray_map": {"p1": {"0": 7}, "p2": {"0": 8}}})
+
+    assert json.loads(admin.sent[0])["tray_map"] == {"p1": {"0": 7}, "p2": {"0": 8}}
+    assert json.loads(restricted.sent[0])["tray_map"] == {"p1": {"0": 7}}
+
+
+async def test_tray_map_broadcast_is_empty_without_view(monkeypatch):
+    import users
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: False)
+    monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: True)
+    client = _Browser(user="ralf")
+    state.browser_clients.add(client)
+
+    await state.broadcast_to_browsers({"type": "tray_map", "tray_map": {"p1": {"0": 7}}})
+
+    assert json.loads(client.sent[0])["tray_map"] == {}
+
+
+async def test_ledger_update_counts_are_filtered_per_client(monkeypatch):
+    import ledger
+    import users
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
+    monkeypatch.setattr(users, "can_see_printer", lambda user, pid, all_ids=None: pid == "p1")
+    entries = [
+        {"id": "a", "printer_id": "p1", "status": "failed", "attempts": 9, "next_try_at": None},
+        {"id": "b", "printer_id": "p2", "status": "failed", "attempts": 9, "next_try_at": None},
+    ]
+    monkeypatch.setattr(ledger, "all_entries", lambda: entries)
+    admin, restricted = _Browser(), _Browser(user="ralf")
+    state.browser_clients.update({admin, restricted})
+
+    await state.broadcast_to_browsers({"type": "ledger_update", "unsent": 2, "attention": 2})
+
+    assert json.loads(admin.sent[0]) == {"type": "ledger_update", "unsent": 2, "attention": 2}
+    assert json.loads(restricted.sent[0]) == {"type": "ledger_update", "unsent": 1, "attention": 1}
+
+
+async def test_ledger_update_reads_the_ledger_off_the_event_loop(monkeypatch):
+    import ledger
+    import users
+    loop_thread = threading.get_ident()
+    seen = []
+
+    def fake_entries():
+        seen.append(threading.get_ident())
+        return []
+
+    monkeypatch.setattr(users, "has_permission", lambda user, perm: True)
+    monkeypatch.setattr(ledger, "all_entries", fake_entries)
+    client = _Browser(user="ralf")
+    state.browser_clients.add(client)
+    await state.broadcast_to_browsers({"type": "ledger_update", "unsent": 0, "attention": 0})
+    assert seen and seen[0] != loop_thread
+    assert json.loads(client.sent[0]) == {"type": "ledger_update", "unsent": 0, "attention": 0}
 
 
 async def test_broadcast_prunes_dead_clients_but_serves_the_rest():

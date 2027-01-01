@@ -306,6 +306,7 @@ class DriverMetadata:
     capabilities: frozenset[str] = frozenset()
     limits: dict = field(default_factory=dict)
     controls_verified: bool = False
+    experimental: bool = False
     estimated_filament: bool = False
     tray_slots: int = 0
     silence_timeout_s: float | None = None
@@ -369,6 +370,7 @@ class PrinterDriver:
     capabilities: frozenset[str] = frozenset()
     limits: dict = {}
     controls_verified: bool = False
+    experimental: bool = False
     estimated_filament: bool = False
     tray_slots: int = 0
     silence_timeout_s: float | None = None
@@ -393,6 +395,7 @@ class PrinterDriver:
             capabilities=frozenset(cls.capabilities),
             limits=dict(cls.limits),
             controls_verified=bool(cls.controls_verified),
+            experimental=bool(cls.experimental),
             estimated_filament=bool(cls.estimated_filament),
             tray_slots=int(cls.tray_slots),
             silence_timeout_s=cls.silence_timeout_s,
@@ -439,6 +442,11 @@ class PrinterDriver:
 
     async def start_file(self, filename: str, opts: dict | None = None) -> bool:
         return False
+
+    def accepted_slot_map(self) -> list[dict] | None:
+        """The tool -> Canvas tray mapping the last accepted start actually sent,
+        when the protocol uses one; None for protocols without slot maps."""
+        return None
 
     async def request_status(self) -> bool:
         return False

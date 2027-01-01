@@ -377,7 +377,9 @@ def test_hidden_printer_is_not_a_recipient(plugins_root, sent, monkeypatch):
     users.ensure_initialised()
     users.create_user("kid", "secret1", "operator", printers=["p2"])
     users.create_user("boss", "secret1", "admin")
-    push.add_subscription({"endpoint": "https://push.example.org/kid", "keys": {}}, owner="kid")
+    from push_keys import PUSH_ENDPOINT, PUSH_KEYS
+    push.add_subscription({"endpoint": PUSH_ENDPOINT + "kid", "keys": PUSH_KEYS},
+                          owner="kid")
     push.save_user_event_choices("kid", {"plugin.example.notice": True})
     try:
         # p1 is hidden from kid, and boss has no own choice/push subscription.

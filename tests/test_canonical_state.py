@@ -8,6 +8,7 @@ bridge, future channels — reads these keys and owns no protocol logic.
 
 import pytest
 
+from printaccount import PrintAccounting
 from printers import make_printer
 
 
@@ -121,6 +122,14 @@ def test_the_card_carries_the_slots_waiting_for_a_spool_pick(monkeypatch):
     assert _p({}).to_dict()["tray_choices"] == {"2": [1, 22]}
     monkeypatch.setattr(state, "tray_choices", {})
     assert _p({}).to_dict()["tray_choices"] == {}
+
+
+def test_the_card_carries_the_running_prints_slot_map():
+    p = _p({})
+    assert p.to_dict()["slot_map"] is None
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
+    p._acct = PrintAccounting(slot_map=slot_map)
+    assert p.to_dict()["slot_map"] == slot_map
 
 
 def test_canonical_tray_slots_report_the_hardware_count(cc1_plugin):

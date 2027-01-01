@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import urllib.parse
 from pathlib import Path
 
 import state
@@ -16,6 +17,58 @@ WEB_STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
 
 # The asyncio loop; set by printers.runtime.startup() at startup.
 _ws_loop: asyncio.AbstractEventLoop | None = None
+
+
+async def read_limited_body(request, limit: int) -> tuple[bytes | None, str | None]:
+    """Read a request body up to `limit` bytes, streaming (chunked bodies too).
+    Returns (data, None) or (None, "too_large" | "bad_request")."""
+    header = request.headers.get("Content-Length")
+    if header is not None:
+        try:
+            length = int(header)
+        except ValueError:
+            return None, "bad_request"
+        if length < 0:
+            return None, "bad_request"
+        if length > limit:
+            return None, "too_large"
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > limit:
+            return None, "too_large"
+        chunks.append(bytes(chunk))
+    return b"".join(chunks), None
+
+
+def _hostname(value: str) -> str:
+    """The host of a URL or a Host header, without scheme, port or case."""
+    return (urllib.parse.urlsplit(value if "//" in value else f"//{value}").hostname or "").lower()
+
+
+def origin_allowed(headers) -> bool:
+    """Whether a browser request may come from the page that made it.
+
+    Browsers send Origin on cross-site requests (and on WebSocket handshakes),
+    and a page can't change it. Spooler's own page may sit on another port
+    (the frontend dev server, or 8080 -> the old 8765 WebSocket port), so only
+    the host is compared: with the Host header, with X-Forwarded-Host from a
+    proxy that rewrites Host, and with any origin in WS_ALLOWED_ORIGINS. A
+    client that sends no Origin is not a browser and is let through."""
+    origin = (headers.get("origin") or "").strip()
+    if not origin:
+        return True
+    allowed = {o.strip().rstrip("/").lower()
+               for o in os.getenv("WS_ALLOWED_ORIGINS", "").split(",") if o.strip()}
+    if origin.rstrip("/").lower() in allowed:
+        return True
+    host = _hostname(origin)
+    hosts = {_hostname(headers.get("host") or "")}
+    hosts |= {_hostname(h) for h in (headers.get("x-forwarded-host") or "").split(",")}
+    return bool(host) and host in hosts
 
 
 def ws_loop() -> asyncio.AbstractEventLoop | None:

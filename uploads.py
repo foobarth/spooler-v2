@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from persistence import DATA_DIR
+from persistence import DATA_DIR, ensure_private_dir, open_private
 import plugins.checks as plugin_checks
 import state
 from starlette.requests import ClientDisconnect
@@ -52,11 +52,11 @@ def save_stream(rfile, length: int, filename: str, max_bytes: int | None = None)
         raise UploadError("Empty upload.")
     if length > limit:
         raise UploadError(f"File too large (limit {limit // (1024 * 1024)} MB).")
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_private_dir(UPLOAD_DIR)
     dest = UPLOAD_DIR / f"{uuid.uuid4().hex}-{filename}"
     remaining = length
     try:
-        with open(dest, "wb") as f:
+        with open_private(dest) as f:
             while remaining > 0:
                 chunk = rfile.read(min(CHUNK, remaining))
                 if not chunk:
@@ -82,9 +82,9 @@ async def save_stream_async(stream, length: int, filename: str,
         raise UploadError("Empty upload.")
     if length > limit:
         raise UploadError(f"File too large (limit {limit // (1024 * 1024)} MB).")
-    await asyncio.to_thread(UPLOAD_DIR.mkdir, parents=True, exist_ok=True)
+    await asyncio.to_thread(ensure_private_dir, UPLOAD_DIR)
     dest = UPLOAD_DIR / f"{uuid.uuid4().hex}-{filename}"
-    f = await asyncio.to_thread(open, dest, "wb")
+    f = await asyncio.to_thread(open_private, dest)
     remaining = length
     try:
         try:
@@ -111,16 +111,34 @@ async def save_stream_async(stream, length: int, filename: str,
 def remove_stale_uploads(max_age_s: int = STALE_AFTER_S) -> int:
     if not UPLOAD_DIR.is_dir():
         return 0
+    ensure_private_dir(UPLOAD_DIR)
     cutoff = time.time() - max_age_s
     removed = 0
     for p in UPLOAD_DIR.iterdir():
         try:
-            if p.is_file() and p.stat().st_mtime < cutoff:
-                p.unlink()
-                removed += 1
+            if p.is_file():
+                from persistence import restrict_private_file
+                restrict_private_file(p)
+                if p.stat().st_mtime < cutoff:
+                    p.unlink()
+                    removed += 1
         except OSError:
             pass
     return removed
+
+
+async def cleanup_loop() -> None:
+    """Periodically remove upload leftovers older than STALE_AFTER_S (startup
+    also cleans once, so a malformed request can't fill the disk over time)."""
+    while True:
+        await asyncio.sleep(3600)
+        try:
+            removed = await asyncio.to_thread(remove_stale_uploads)
+        except Exception as e:
+            log.warning("[Uploads] Stale upload cleanup failed: %s", e)
+            continue
+        if removed:
+            log.info(f"[Uploads] Removed {removed} stale upload file(s)")
 
 
 def get_file_from_cc2(host: str, port: int, filename: str, token: str, dest: Path,
@@ -223,7 +241,7 @@ def on_file_uploaded(printer_id: str, local_path: Path, filename: str) -> None:
 __all__ = [
     "ALLOWED_EXTENSIONS", "CC1_UPLOAD_CHUNK", "CC2_UPLOAD_CHUNK", "CHUNK",
     "MAX_NAME_LEN", "READ_BACK_DEADLINE_S", "STALE_AFTER_S", "UPLOAD_DIR",
-    "UploadError", "file_md5", "forward_timeout", "get_file_from_cc2",
+    "UploadError", "cleanup_loop", "file_md5", "forward_timeout", "get_file_from_cc2",
     "max_upload_bytes", "on_file_uploaded", "post_multipart_chunked",
     "post_multipart_file", "put_file", "put_file_chunked", "refusal",
     "remove_stale_uploads", "reserved", "sanitize_filename", "save_stream",

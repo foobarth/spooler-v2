@@ -6,19 +6,21 @@
 	import Controls from './Controls.svelte';
 	import PluginItem from './PluginItem.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
-	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette } from '@lucide/svelte';
+	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import type { Printer, Spool } from './models';
 	import { live } from './live.svelte';
 	import { history } from './history.svelte';
 	import { service } from './service.svelte';
 	import { resolve } from '$app/paths';
+	import { goto } from '$app/navigation';
 	import { ISSUES_URL } from './project';
 	import { plannedText } from './planned';
 	import { ask } from './confirm.svelte';
 	import { queueCall } from './queue-api';
 	import { toast } from 'svelte-sonner';
-	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, nextEventText, offlineText, reasonText, singleSpool, slots, stateOf, tempView } from './view';
+	import { ago, badgeText, cameraSrc, doneAt, duration, layersText, paceText, timeLeft, faultText, filament, isActive, isPaused, isPrinting, isStale, lastPrint, fileEvents, fileEventTitle, nextEventText, shortEventText, offlineText, reasonText, singleSpool, slots, stateOf, tempView } from './view';
 	import { cameraFeed } from './camera-feed.svelte';
 	import { cardPrefs, type TimeView } from './card-prefs.svelte';
 
@@ -49,6 +51,7 @@
 	// A print planned to start later here (#313), and whether this user may call it off.
 	const planned = $derived(plannedText(p));
 	const canStart = $derived(live.perms.includes('print.start') || !live.user);
+	const canLabel = $derived(live.perms.includes('maintenance') || !live.user);
 	async function cancelPlan() {
 		if (!(await ask({ title: 'Cancel the planned start?', description: `${p.planned?.filename.split('/').pop() ?? ''} · ${planned}`, action: 'Cancel start' }))) return;
 		try {
@@ -117,6 +120,19 @@
 		danger: 'bg-danger text-background hover:bg-danger/80'
 	};
 	const pill = $derived(PILL_TONE[/text-(\w+)$/.exec(st.tone)?.[1] ?? ''] ?? 'bg-black/70 text-foreground hover:bg-black/80');
+	const serviceDue = $derived(live.enabled('service_log') && service.duePrinters.has(p.id));
+	const firmwareUntested = $derived(p.firmware_tested === false && !!p.firmware_version);
+	const obicoAlert = $derived(isPrinting(p) && p.spaghetti?.state === 'alert');
+	const alertCount = $derived(Number(obicoAlert) + Number(capturing) + Number(serviceDue) + Number(firmwareUntested));
+	const alertLabels = $derived([
+		obicoAlert ? 'Possible print failure' : '',
+		capturing ? 'Capturing' : '',
+		serviceDue ? 'Service due' : '',
+		firmwareUntested ? `fw ${p.firmware_version} untested` : ''
+	].filter(Boolean));
+	const alertSummary = $derived(`${alertCount} ${alertCount === 1 ? 'alert' : 'alerts'}: ${alertLabels.join(', ')}`);
+	const alertTone = $derived(obicoAlert ? PILL_TONE.danger : PILL_TONE.warning);
+	const serviceHref = $derived(`${resolve('/service/printer')}?id=${encodeURIComponent(p.id)}`);
 	const temps = $derived([
 		{ label: 'Nozzle', now: p.nozzle_temp, target: p.nozzle_target, tone: 'text-primary-ink' },
 		{ label: 'Bed', now: p.bed_temp, target: p.bed_target, tone: 'text-warning' },
@@ -131,13 +147,6 @@
 		FAN_DEFS.filter((f) => (p.capabilities ?? []).includes(f.key) || p[f.key] != null)
 			.map((f) => ({ label: f.label, now: p[f.key] ?? null }))
 	);
-	// The bar's icon carries the kind of planned event; the visible value stays short.
-	const shortEvent = (e: { kind: string; layer: number; eta: number | null; material: string }) => {
-		const when = e.eta == null ? '' : e.eta < 60 ? ' (any moment)' : ` (~${duration(e.eta)})`;
-		return e.kind === 'pause'
-			? `Layer ${e.layer}${when}`
-			: `${e.material || 'Filament change'} at layer ${e.layer}${when}`;
-	};
 	const heat = (t: (typeof temps)[number]) => {
 		const v = tempView(t.now, t.target, active);
 		const tone = !p.connected ? 'text-muted-foreground' : v.tone === 'own' ? t.tone : v.tone === 'hot' ? 'text-warning' : '';
@@ -196,10 +205,10 @@
 				{/if}
 				{#if active && pl.next}
 					<div class="fact" title={nextEventText(pl.next)}>
-						{#if pl.next.kind === 'pause'}<CirclePause class="size-4" />{:else}<Palette class="size-4" />{/if}
+						{#if pl.next.kind === 'pause'}<CirclePause class="size-4" />{:else}<span class="swatch size-3.5 shrink-0" style:--swatch={pl.next.color || null} aria-hidden="true"></span>{/if}
 						<span class={factLabel}>{'Next: '}</span>
 						<span class="sr-only">{nextEventText(pl.next)}</span>
-						<span class="tabular-nums" aria-hidden="true">{shortEvent(pl.next)}</span>
+						<span class="tabular-nums" aria-hidden="true">{shortEventText(pl.next)}</span>
 					</div>
 				{/if}
 				{#if isPaused(p)}
@@ -250,8 +259,10 @@
 		{#if isPrinting(p) && p.dataset}
 			<li class="flex-wrap" title="Pictures saved for the failure-detection data">
 				<span class="text-muted-foreground flex-1">Collecting pictures ({p.dataset.pictures})</span>
-				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'ok')}>Looks OK</Button>
-				<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'failed')}>Failing now</Button>
+				{#if canLabel}
+					<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'ok')}>Looks OK</Button>
+					<Button size="xs" variant="secondary" onclick={() => live.markPicture(p.id, 'failed')}>Failing now</Button>
+				{/if}
 			</li>
 		{/if}
 	</ul>
@@ -268,12 +279,70 @@
 <Card.Root size="sm" class="gap-0 py-0 [container-type:inline-size]">
 	<div class="card-body">
 		<div class="camera-col">
+			<!-- Narrow cards keep the camera clear: title, status and grouped alerts sit in a normal header above it. -->
+			<div class="mobile-head">
+				<div class="mobile-title">
+					{#if shown}
+						<Card.Title class="mobile-filename truncate text-sm! font-semibold" title={p.filename}>{p.filename || 'Print'}</Card.Title>
+						<div class="mobile-name text-muted-foreground truncate text-xs" title={p.name}>{p.name}</div>
+					{:else}
+						<Card.Title class="mobile-filename truncate text-sm! font-semibold" title={p.name}>{p.name}</Card.Title>
+					{/if}
+				</div>
+				<div class="mobile-head-actions">
+					<Badge variant="ghost" class="min-w-0 shrink {st.tone}"><span class="min-w-0 truncate">{badgeText(p)}</span></Badge>
+					{#if alertCount > 0}
+						<DropdownMenu.Root>
+							<DropdownMenu.Trigger>
+								{#snippet child({ props })}
+									<Button {...props} size="sm" variant="ghost" class="h-7 gap-1 rounded-full px-2 text-xs font-semibold {alertTone}" aria-label={alertSummary} title={alertSummary}>
+										<TriangleAlert class="size-3.5" aria-hidden="true" />{alertCount}
+									</Button>
+								{/snippet}
+							</DropdownMenu.Trigger>
+							<DropdownMenu.Content align="end" class="w-64">
+								{#if obicoAlert}
+									{#if live.perms.includes('settings.manage')}
+										<DropdownMenu.Item onSelect={() => goto(resolve('/settings/camera'))}>
+											<TriangleAlert class="text-danger size-4" aria-hidden="true" />
+											<span class="flex min-w-0 flex-col"><span>Possible print failure</span><span class="text-muted-foreground text-2xs">Obico thinks this print may have failed</span></span>
+										</DropdownMenu.Item>
+									{:else}
+										<div class="flex items-start gap-2 rounded-sm px-2 py-1.5 text-sm">
+											<TriangleAlert class="text-danger size-4 shrink-0" aria-hidden="true" />
+											<span class="flex min-w-0 flex-col"><span>Possible print failure</span><span class="text-muted-foreground text-2xs">Obico thinks this print may have failed</span></span>
+										</div>
+									{/if}
+								{/if}
+								{#if capturing}
+									<DropdownMenu.Item onSelect={() => goto(resolve('/settings/forensics'))}>
+										<Bug class="text-warning size-4" aria-hidden="true" />
+										<span class="flex min-w-0 flex-col"><span>Capturing</span><span class="text-muted-foreground text-2xs">Forensics capture is recording</span></span>
+									</DropdownMenu.Item>
+								{/if}
+								{#if serviceDue}
+									<DropdownMenu.Item onSelect={() => goto(serviceHref)}>
+										<Wrench class="text-warning size-4" aria-hidden="true" />
+										<span class="flex min-w-0 flex-col"><span>Service due</span><span class="text-muted-foreground text-2xs">Open this printer's service book</span></span>
+									</DropdownMenu.Item>
+								{/if}
+								{#if firmwareUntested}
+									<DropdownMenu.Item onSelect={() => window.open(ISSUES_URL, '_blank', 'noopener')}>
+										<TriangleAlert class="text-warning size-4" aria-hidden="true" />
+										<span class="flex min-w-0 flex-col"><span>Firmware untested</span><span class="text-muted-foreground text-2xs">fw {p.firmware_version} · report on GitHub</span></span>
+									</DropdownMenu.Item>
+								{/if}
+							</DropdownMenu.Content>
+						</DropdownMenu.Root>
+					{/if}
+				</div>
+			</div>
 			<!-- The dark theme's tokens in both modes: this text lies on a picture, not on the page. -->
 			<div class="picture dark text-foreground relative isolate flex flex-col overflow-hidden bg-black" class:has-camera={showsCamera}>
 				{#if showsCamera}
 					<img src={camShown} alt="Camera of {p.name}" class="absolute inset-0 -z-10 size-full scale-[1.01] object-cover" onerror={() => (camFailed = true)} />
 				{/if}
-				<div class="flex flex-wrap items-start gap-x-2 gap-y-1.5 bg-linear-to-b from-black/80 via-black/65 to-transparent px-4 pt-2.5 pb-6">
+				<div class="picture-head flex flex-wrap items-start gap-x-2 gap-y-1.5 bg-linear-to-b from-black/80 via-black/65 to-transparent px-4 pt-2.5 pb-6">
 					<div class="camera-title flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
 						{#if shown}
 							<Card.Title class="line-clamp-2 text-base! font-semibold break-words @max-[559px]:text-sm!" title={p.filename}>{p.filename || 'Print'}</Card.Title>
@@ -288,7 +357,7 @@
 							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
 						{/if}
 						{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
-							<Badge href="{resolve('/service/printer')}?id={encodeURIComponent(p.id)}" variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>
+							<Badge href={serviceHref} variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>
 						{/if}
 						{#if p.firmware_tested === false && p.firmware_version}
 							<Badge href={ISSUES_URL} target="_blank" rel="noopener" variant="ghost" class={PILL_TONE.warning}
@@ -339,7 +408,7 @@
 								<span class="tick left-(--at) bg-warning" style:--at="{t.at}%" title="Pause at layer {t.layer}"></span>
 							{:else}
 								<!-- A filament change, in the colour it changes to (#396). -->
-								<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title="Filament change{t.material ? ` to ${t.material}` : ''} at layer {t.layer}"></span>
+								<span class="tick tick-colour left-(--at)" style:--at="{t.at}%" style:--swatch={t.color || null} title={fileEventTitle(t)}></span>
 							{/if}
 						{/each}
 					</div>
@@ -441,6 +510,39 @@
 	.detail-col,
 	.detail-col > .temps-block {
 		border-top: 1px solid var(--border);
+	}
+
+	.mobile-head {
+		display: none;
+	}
+
+	.mobile-title {
+		min-width: 6.5rem;
+		flex: 1;
+	}
+
+	.mobile-head-actions {
+		display: flex;
+		min-width: 0;
+		flex: 0 1 auto;
+		align-items: center;
+		gap: 6px;
+	}
+
+	@container (max-width: 559px) {
+		.mobile-head {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			height: 56px;
+			padding: 7px 12px;
+			overflow: hidden;
+			border-bottom: 1px solid var(--border);
+		}
+
+		.picture-head {
+			display: none;
+		}
 	}
 
 	/* Tall enough for a two-line file name in every state, so the controls below never move. */

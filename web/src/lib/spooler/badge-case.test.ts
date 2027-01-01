@@ -21,6 +21,9 @@ describe('pills and badges use sentence case', () => {
 			'../../routes/settings/users/+page.svelte',
 			'../../routes/settings/notifications/+page.svelte',
 			'../../routes/settings/features/+page.svelte',
+			'../../routes/settings/api/+page.svelte',
+			'../../routes/settings/printers/+page.svelte',
+			'./AddPrinterDialog.svelte',
 			'../../routes/settings/buttons/+page.svelte',
 			'../../routes/settings/forensics/+page.svelte',
 			'../../routes/settings/backup/+page.svelte',
@@ -42,6 +45,8 @@ describe('pills and badges use sentence case', () => {
 		expect(source).toContain('Full access');
 		expect(source).toContain('Built-in');
 		expect(source).toContain('None on');
+		expect(source).toContain('>Risky<');
+		expect(source).toContain('>Experimental<');
 		expect(source).toContain("'Power' : name(b.placement)");
 		expect(source).toContain("'On' : 'Off'");
 		expect(source).toContain("'Recording' : 'Saved'");

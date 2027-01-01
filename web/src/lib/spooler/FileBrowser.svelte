@@ -61,6 +61,7 @@
 			try {
 				body = JSON.parse(xhr.responseText);
 			} catch {}
+			if (live.sessionResponse(xhr.status, body)) return;
 			if (xhr.status === 200 && body.ok) {
 				progress = 100;
 				done(start ? 'Uploaded – print started' : 'Uploaded', false);

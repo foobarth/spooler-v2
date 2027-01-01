@@ -4,7 +4,8 @@ import { canOpenSettings, settingsBlock, settingsNeeds } from './settings-access
 describe('settingsNeeds', () => {
 	it('names the permission the page\'s own API demands', () => {
 		expect(settingsNeeds('/settings/users')).toBe('users.manage');
-		expect(settingsNeeds('/settings/api')).toBe('apitokens.manage');
+		expect(settingsNeeds('/settings/api')).toBeNull();
+		expect(settingsNeeds('/settings/plugins')).toBe('plugins.install');
 		expect(settingsNeeds('/settings/backup')).toBe('backup.manage');
 		expect(settingsNeeds('/settings/mqtt')).toBe('settings.manage');
 		expect(settingsNeeds('/settings/spoolman')).toBe('settings.manage');
@@ -25,6 +26,7 @@ describe('settingsNeeds', () => {
 
 	it('needs nothing for the overview, the password page and pages for everyone', () => {
 		expect(settingsNeeds('/settings')).toBeNull();
+		expect(settingsNeeds('/settings/api')).toBeNull();
 		expect(settingsNeeds('/settings/account')).toBeNull();
 		expect(settingsNeeds('/settings/appearance')).toBeNull();
 		expect(settingsNeeds('/settings/password')).toBeNull();
@@ -37,6 +39,9 @@ describe('canOpenSettings', () => {
 	it('is true when the permission is held or the page needs none', () => {
 		expect(canOpenSettings('/settings/users', ['users.manage'])).toBe(true);
 		expect(canOpenSettings('/settings/password', [])).toBe(true);
+		expect(canOpenSettings('/settings/api', [])).toBe(true);
+		expect(canOpenSettings('/settings/plugins', ['settings.manage'])).toBe(false);
+		expect(canOpenSettings('/settings/plugins', ['plugins.install'])).toBe(true);
 	});
 
 	it('is false without the permission', () => {

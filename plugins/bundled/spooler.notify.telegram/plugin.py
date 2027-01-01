@@ -13,14 +13,64 @@ import json
 import logging
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
-from spooler_plugin import ChannelError, ChannelNotification
+from spooler_plugin import ChannelError, ChannelNotification, ResponseTooLarge, read_bounded
 
 log = logging.getLogger(__name__)
 
 TIMEOUT = 10.0
+MAX_RESPONSE_BYTES = 256 * 1024
+
+
+def _redirect_error(req, newurl: str) -> str:
+    def port_of(parts):
+        port = parts.port
+        default = 80 if parts.scheme == "http" else 443 if parts.scheme == "https" else None
+        return None if port is None or port == default else port
+
+    try:
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        old_port, new_port = port_of(old), port_of(new)
+    except ValueError:
+        return "The server redirects to another address. Use that address instead."
+    old_host, new_host = old.hostname or "", new.hostname or ""
+
+    def host_only(host, port):
+        if ":" in host:
+            host = f"[{host}]"
+        return f"{host}:{port}" if port is not None else host
+
+    if old_host == new_host:
+        if old_port == new_port:
+            if new.scheme and new.scheme != old.scheme:
+                return f"The server redirects to {new.scheme}. Use the {new.scheme} address instead."
+            return "The server redirects to another path. Use the address it redirects to instead."
+        scheme = new.scheme or old.scheme or "https"
+        if new.scheme and new.scheme != old.scheme:
+            if new_port is not None:
+                return f"The server redirects to {scheme} on port {new_port}. Use that address instead."
+            return f"The server redirects to {scheme} on its default port. Use that address instead."
+        if new_port is not None:
+            return f"The server redirects to port {new_port}. Use that address instead."
+        return f"The server redirects to the default {scheme} port. Use that address instead."
+    host = host_only(new_host, new_port)
+    if not host:
+        return "The server redirects to another address. Use that address instead."
+    scheme = new.scheme or old.scheme or "https"
+    return f"The server redirects to a different host ({scheme}://{host}). Use that address instead."
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ChannelError(_redirect_error(req, newurl))
+
+
+def _open(req, timeout):
+    return urllib.request.build_opener(_NoRedirect).open(req, timeout=timeout)
 
 POLL_TIMEOUT_S = 25
 REQUEST_TIMEOUT_S = 10.0
@@ -69,8 +119,12 @@ def _request(url: str, data: bytes | None = None, headers: dict | None = None,
         headers["User-Agent"] = "Spooler"
     try:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return r.read()
+        with _open(req, TIMEOUT) as r:
+            return read_bounded(r, MAX_RESPONSE_BYTES, timeout=TIMEOUT)
+    except ResponseTooLarge:
+        raise ChannelError("The service sent a response that is too large.") from None
+    except TimeoutError:
+        raise ChannelError("The service took too long to answer.") from None
     except (http.client.InvalidURL, ValueError):
         raise ChannelError("The service address or token is not valid (check for unsupported characters).") from None
     except urllib.error.HTTPError as e:
@@ -218,8 +272,14 @@ def _api(token: str, method: str, data: bytes | None = None,
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=data,
                                  headers={"Content-Type": ctype, "User-Agent": "Spooler"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read() or b"{}")
+        with _open(req, timeout) as r:
+            return json.loads(read_bounded(r, MAX_RESPONSE_BYTES, timeout=timeout) or b"{}")
+    except ChannelError as e:
+        raise TelegramError(str(e)) from None
+    except ResponseTooLarge:
+        raise TelegramError("Telegram sent a response that is too large.") from None
+    except TimeoutError:
+        raise TelegramError("Telegram took too long to answer.") from None
     except urllib.error.HTTPError as e:
         raise TelegramError(f"Telegram answered HTTP {e.code} on {method}.") from None
     except (urllib.error.URLError, OSError, ValueError) as e:

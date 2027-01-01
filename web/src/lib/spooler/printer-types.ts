@@ -27,7 +27,8 @@ export function parsePrinterTypes(raw: unknown): PrinterTypeInfo[] {
 			manufacturer: typeof item.manufacturer === 'string' ? item.manufacturer : null,
 			model: typeof item.model === 'string' ? item.model : null,
 			enabled: item.enabled !== false,
-			source: typeof item.source === 'string' ? item.source : null
+			source: typeof item.source === 'string' ? item.source : null,
+			experimental: item.experimental === true
 		});
 	}
 	return out;
@@ -37,6 +38,10 @@ const findType = (types: PrinterTypeInfo[], type: string): PrinterTypeInfo | und
 
 export function typeLabel(types: PrinterTypeInfo[], type: string): string {
 	return findType(types, type)?.name ?? type.toUpperCase();
+}
+
+export function typeExperimental(types: PrinterTypeInfo[], type: string): boolean {
+	return findType(types, type)?.experimental === true;
 }
 
 export function typeNeedsAccessCode(types: PrinterTypeInfo[], type: string): boolean {
