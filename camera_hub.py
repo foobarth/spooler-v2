@@ -18,7 +18,10 @@ times one is opened and cut off mid-stream, as low as it can:
 """
 
 import http.client
+import ipaddress
 import logging
+import os
+import socket
 import threading
 import time
 import urllib.parse
@@ -31,6 +34,90 @@ READ_TIMEOUT = 10.0          # no bytes for this long: the stream is stalled, re
 BACKOFF = (2, 5, 10, 30, 60)
 LINGER = 90.0                # keep the stream open this long after a single picture
 FRESH = 5.0                  # a frame this young counts as "now" for a single picture
+
+
+def _allowed_camera_hosts() -> list[str]:
+    return [part.strip() for part in os.getenv("CAMERA_ALLOWED_HOSTS", "").split(",")
+            if part.strip()]
+
+
+def _host_allowed(host: str, entries) -> bool:
+    for raw in entries:
+        entry = str(raw).strip().lower().rstrip(".")
+        if not entry:
+            continue
+        if entry.startswith(".") and host.endswith(entry):
+            return True
+        if host == entry:
+            return True
+        try:
+            network = ipaddress.ip_network(entry, strict=False)
+            if ipaddress.ip_address(host) in network:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _host_addresses(host: str) -> set[str]:
+    """IP addresses a host literal or name stands for (blocking DNS for names)."""
+    if not host:
+        return set()
+    try:
+        return {str(ipaddress.ip_address(host))}
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return set()
+    out = set()
+    for info in infos:
+        try:
+            out.add(str(ipaddress.ip_address(info[4][0])))
+        except (IndexError, ValueError):
+            continue
+    return out
+
+
+def validate_camera_url(url, printer_ip: str | None = None, allowed_hosts=None) -> str | None:
+    """A safe camera URL, or None. Only http/https without credentials or a
+    fragment, whose host is the printer's own address (its configured name or
+    an address that name resolves to) or an admin-entered CAMERA_ALLOWED_HOSTS
+    entry (hostname, leading-dot suffix, IP or CIDR). An HTTPS URL is returned
+    as HTTPS and never downgraded. DNS resolution can block, so async callers
+    run this in a worker thread."""
+    if not isinstance(url, str):
+        return None
+    raw = url.strip()
+    if not raw or any(ord(c) < 32 for c in raw) or raw.startswith("//"):
+        return None
+    if "://" not in raw:
+        raw = "http://" + raw
+    try:
+        parsed = urllib.parse.urlparse(raw)
+        _ = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme.lower() not in ("http", "https") or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None
+            or parsed.fragment):
+        return None
+    host = parsed.hostname.lower().rstrip(".")
+    own = str(printer_ip or "").strip().lower().rstrip(".")
+    if own and host == own:
+        return raw
+    entries = allowed_hosts if allowed_hosts is not None else _allowed_camera_hosts()
+    if _host_allowed(host, entries):
+        return raw
+    if own:
+        printer_addresses = _host_addresses(own)
+        if host in printer_addresses:
+            return raw
+        camera_addresses = _host_addresses(host)
+        if printer_addresses & camera_addresses:
+            return raw
+    return None
 
 
 class Subscriber:
@@ -153,10 +240,14 @@ class _Hub:
             path = parsed.path or "/"
             if parsed.query:
                 path += "?" + parsed.query
-            if not parsed.hostname:
-                log.warning(f"[Camera] {self.url}: no host in the camera URL")
+            scheme = parsed.scheme.lower()
+            if (scheme not in ("http", "https") or not parsed.hostname
+                    or parsed.username is not None or parsed.password is not None):
+                log.warning("[Camera] %s: invalid camera URL", parsed.hostname or "(no host)")
                 return False
-            conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=READ_TIMEOUT)
+            port = parsed.port or (443 if scheme == "https" else 80)
+            conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+            conn = conn_cls(parsed.hostname, port, timeout=READ_TIMEOUT)
             conn.request("GET", path)
             resp = conn.getresponse()
             if resp.status != 200:

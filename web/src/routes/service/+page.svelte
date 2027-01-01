@@ -9,7 +9,7 @@
 	import { ChevronRight, TriangleAlert } from '@lucide/svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
 	import { service } from '#lib/spooler/service.svelte.js';
-	import { dueCount, printerParts } from '#lib/spooler/service.js';
+	import { dueCount, mostUrgentFirst, printerParts } from '#lib/spooler/service.js';
 	import ServicePart from '#lib/spooler/ServicePart.svelte';
 
 	const on = $derived(live.enabled('service_log'));
@@ -40,7 +40,7 @@
 	{/if}
 	<div class="mt-4 grid items-start gap-3 md:grid-cols-2">
 		{#each d.printers as p (p.id)}
-			{@const parts = printerParts(d, p.id)}
+			{@const parts = mostUrgentFirst(printerParts(d, p.id))}
 			{@const due = dueCount(d, p.id)}
 			<a href={href(p.id)} class="group focus-visible:ring-ring/50 rounded-xl outline-none focus-visible:ring-[3px]">
 				<Card.Root class="group-hover:bg-accent/50 gap-3 py-4 transition-colors">

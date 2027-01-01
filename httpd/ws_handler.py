@@ -3,21 +3,26 @@ Browser WebSocket handler: connection management and action dispatch.
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import logging
 import os
-import urllib.parse
 import uuid
 
+import control
 import plugins.checks as plugin_checks
 import power
 import printer_actions
 from power import vendors
+import quiet_hours
 import state
 import buttons
 import features
-from auth import AUTH_ENABLED, _parse_sid, _session_user, _validate_session, permissions_for_user
+from auth import (AUTH_ENABLED, _parse_sid, _session_user, _validate_session,
+                  is_trusted_proxy, permissions_for_user, unauthorized_close_reason,
+                  user_can_see, user_has_permission)
+from httpd.common import origin_allowed
 import users
 
 
@@ -26,22 +31,21 @@ def _ws_user(ws) -> str:
 
 
 def _ws_can_see(ws, printer_id: str) -> bool:
-    user = _ws_user(ws)
-    if not AUTH_ENABLED or not user:
+    if not AUTH_ENABLED:
         return True
-    return users.can_see_printer(user, printer_id)
+    return user_can_see(_ws_user(ws), printer_id)
 
 
 def _ws_has(ws, perm: str) -> bool:
-    """Same rule as auth.has_permission: login off or no bound identity → allowed."""
-    user = _ws_user(ws)
-    if not AUTH_ENABLED or not user:
+    if not AUTH_ENABLED:
         return True
-    return users.has_permission(user, perm)
+    return user_has_permission(_ws_user(ws), perm)
 
 
 def _ws_permissions(ws) -> set[str]:
-    """The permission keys this browser client holds (all when unbound/login off)."""
+    """The permission keys this browser client holds (all when login is off)."""
+    if not AUTH_ENABLED:
+        return set(users.PERMISSION_KEYS)
     return permissions_for_user(_ws_user(ws))
 
 
@@ -75,6 +79,9 @@ ACTION_PERMISSIONS = {
     "test_power_button": "settings.manage",
     "convert_button": "settings.manage",
     "cancel_auto_off": "buttons.trigger",
+    "set_power": "buttons.trigger",
+    "skip_auto_off": "buttons.trigger",
+    "set_auto_off": "settings.manage",
 }
 DEFAULT_ACTION_PERMISSION = "printer.control"
 from persistence import save_printers
@@ -84,6 +91,8 @@ from tray_links import set_tray_link
 log = logging.getLogger(__name__)
 
 MAX_WS_MSG = 1 * 1024 * 1024  # 1 MB
+FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
+SESSION_CHECK_S = 30.0  # how often an idle authenticated socket rechecks its session
 
 
 def _valid_ip_or_host(value: str) -> bool:
@@ -97,34 +106,7 @@ def _valid_ip_or_host(value: str) -> bool:
     return bool(value) and all(c in allowed for c in value) and not value.startswith(".")
 
 
-def _hostname(value: str) -> str:
-    """The host of a URL or a Host header, without scheme, port or case."""
-    return (urllib.parse.urlsplit(value if "//" in value else f"//{value}").hostname or "").lower()
-
-
 _origin_warned: set[str] = set()
-
-
-def origin_allowed(headers) -> bool:
-    """Whether a WebSocket handshake may come from the page that opened it.
-
-    Browsers always send Origin on a WebSocket and a page can't change it, so a
-    page on another site is refused (with login off, nothing else would stop
-    it from driving the printers). Spooler's own page may sit on another port
-    (8080 → the old 8765), so only the host is compared: with the Host header,
-    with X-Forwarded-Host from a proxy that rewrites Host, and with any origin
-    in WS_ALLOWED_ORIGINS. A client that sends no Origin is not a browser."""
-    origin = (headers.get("origin") or "").strip()
-    if not origin:
-        return True
-    allowed = {o.strip().rstrip("/").lower()
-               for o in os.getenv("WS_ALLOWED_ORIGINS", "").split(",") if o.strip()}
-    if origin.rstrip("/").lower() in allowed:
-        return True
-    host = _hostname(origin)
-    hosts = {_hostname(headers.get("host") or "")}
-    hosts |= {_hostname(h) for h in (headers.get("x-forwarded-host") or "").split(",")}
-    return bool(host) and host in hosts
 
 
 async def browser_handler(websocket) -> None:
@@ -141,6 +123,17 @@ async def browser_handler(websocket) -> None:
                         "add the address to WS_ALLOWED_ORIGINS.")
         await websocket.close(1008, "Origin not allowed")
         return
+    if FORCE_HTTPS:
+        scheme = getattr(getattr(websocket, "url", None), "scheme", "") or "ws"
+        client = getattr(websocket, "client", None) or ()
+        peer = client[0] if client else ""
+        proto = (headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+        if scheme not in ("https", "wss") and not (
+                proto == "https" and is_trusted_proxy(peer)):
+            log.info("[Browser] Refused a plain WebSocket: HTTPS is required")
+            await websocket.close(1008, "HTTPS required")
+            return
+    token = ""
     if AUTH_ENABLED:
         cookie_header = headers.get("cookie", "")
         token = _parse_sid(cookie_header)
@@ -149,20 +142,49 @@ async def browser_handler(websocket) -> None:
             # No token material here: even an 8-character prefix is a secret
             # fragment, and a stale cookie after a restart is routine.
             log.info("[Browser][Auth] Rejected WS connection — no valid session")
-            await websocket.close(1008, "Unauthorized")
+            await websocket.close(1008, unauthorized_close_reason(token))
             return
 
     websocket._spooler_user = _session_user(token) if AUTH_ENABLED else ""
     state.browser_clients.add(websocket)
     log.info(f"[Browser] Client connected ({len(state.browser_clients)} total)")
 
-    for p in state.printers.values():
-        if _ws_can_see(websocket, p.id):
-            await websocket.send(json.dumps({"type": "printer_update", "printer": p.to_dict()}))
-    await websocket.send(json.dumps({"type": "tray_map", "tray_map": state.tray_map}))
+    if _ws_has(websocket, "view"):
+        for p in state.printers.values():
+            if _ws_can_see(websocket, p.id):
+                await websocket.send(json.dumps({"type": "printer_update", "printer": p.to_dict()}))
+    await websocket.send(json.dumps({
+        "type": "tray_map",
+        "tray_map": state.tray_map_for_user(_ws_user(websocket)),
+    }))
 
     try:
-        async for raw in websocket:
+        iterator = websocket.__aiter__()
+        read_task: asyncio.Task | None = None
+        while True:
+            if read_task is None:
+                read_task = asyncio.ensure_future(iterator.__anext__())
+            if AUTH_ENABLED and token:
+                done, _ = await asyncio.wait({read_task}, timeout=SESSION_CHECK_S)
+                if not done:
+                    if not _validate_session(token):
+                        log.info("[Browser][Auth] Closing WS — session is no longer valid")
+                        await websocket.close(1008, unauthorized_close_reason(token))
+                        read_task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                            await read_task
+                        return
+                    continue
+            try:
+                raw = await read_task
+            except StopAsyncIteration:
+                break
+            finally:
+                read_task = None
+            if AUTH_ENABLED and token and not _validate_session(token):
+                log.info("[Browser][Auth] Closing WS — session is no longer valid")
+                await websocket.close(1008, unauthorized_close_reason(token))
+                return
             if len(raw) > MAX_WS_MSG:
                 await websocket.send(json.dumps({"type": "error", "message": "Message too large"}))
                 continue
@@ -246,6 +268,7 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
 
     if action == "list_buttons":
         full = _ws_has(ws, "settings.manage")
+        skips = await loop.run_in_executor(None, power.saved_skips)
         listing = []
         for b in buttons.list_buttons():
             placement = b.get("placement")
@@ -259,9 +282,13 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
                 # see the button gets it, so all browsers show the same state.
                 entry = {**entry, "state": buttons.get_state(b["id"]),
                          "auto_off_state": power.state_for(b["id"]),
+                         "auto_off_skipped": (placement, b["id"]) in skips,
                          "auto_off_mode": b.get("auto_off_mode") or "always"}
             listing.append(entry)
-        await ws.send(json.dumps({"type": "buttons", "buttons": listing}))
+        threshold = await loop.run_in_executor(None, power.threshold)
+        await ws.send(json.dumps({"type": "buttons", "buttons": listing,
+                                  "nozzle_cooled_threshold": threshold,
+                                  "quiet_hours": quiet_hours.summary()}))
         return
 
     if action == "save_button":
@@ -398,6 +425,94 @@ async def _handle_button_action(ws, action, msg, printer_id, loop) -> None:
         # clients without settings.manage, and webhook URLs can carry tokens.
         await state.broadcast_to_browsers({"type": "buttons_changed"})
         state.publish("buttons_changed", data={"button_id": removed})
+        return
+
+    if action == "set_power":
+        b = buttons.get_button(msg.get("button_id") or "")
+        if not b:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        if b.get("kind") != "power":
+            await ws.send(json.dumps({"type": "error", "message": "Not a power button"}))
+            return
+        on = msg.get("on")
+        if not isinstance(on, bool):
+            await ws.send(json.dumps({"type": "error", "message": "Bad request"}))
+            return
+        pid = printer_id or b.get("placement")
+        printer = state.printers.get(pid)
+        if not printer or not _ws_can_see(ws, printer.id):
+            await ws.send(json.dumps({"type": "error", "message": "Printer not found"}))
+            return
+        if b.get("placement") != printer.id:
+            await ws.send(json.dumps({"type": "error", "message": "This button is not for this printer"}))
+            return
+        state.publish("button_pressed", printer_id=printer.id, data={"button_id": b["id"]})
+        res = await loop.run_in_executor(None, buttons.set_power, b, printer, on, _ws_user(ws))
+        await ws.send(json.dumps({"type": "button_result", "button_id": b["id"],
+                                  "label": b.get("label"), **res}))
+        if res.get("state") is not None:
+            await state.broadcast_to_browsers({"type": "button_state",
+                                               "button_id": b["id"],
+                                               "state": res["state"]})
+        return
+
+    if action == "skip_auto_off":
+        b = buttons.get_button(msg.get("button_id") or "")
+        if not b:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        if b.get("kind") != "power" or not b.get("auto_off"):
+            await ws.send(json.dumps({"type": "error", "message": "Auto-off is not enabled for this button"}))
+            return
+        skip = msg.get("skip", True)              # False undoes an earlier skip
+        if not isinstance(skip, bool):
+            await ws.send(json.dumps({"type": "error", "message": "Bad request"}))
+            return
+        pid = printer_id or b.get("placement")
+        printer = state.printers.get(pid)
+        if not printer or not _ws_can_see(ws, printer.id):
+            await ws.send(json.dumps({"type": "error", "message": "Printer not found"}))
+            return
+        if b.get("placement") != printer.id:
+            await ws.send(json.dumps({"type": "error", "message": "This button is not for this printer"}))
+            return
+        if control.display_state(printer) not in control.BUSY_STATES:
+            await ws.send(json.dumps({"type": "error", "message": "No print is running on this printer"}))
+            return
+        await loop.run_in_executor(
+            None, power.skip_for_print if skip else power.undo_skip, printer.id, b["id"])
+        await power.broadcast_skipped(b["id"], skip)
+        await ws.send(json.dumps({"type": "info",
+                                  "message": "Auto-off will be skipped after this print" if skip
+                                             else "Auto-off will run after this print"}))
+        return
+
+    if action == "set_auto_off":
+        b = buttons.get_button(msg.get("button_id") or "")
+        placement = b.get("placement") if b else None
+        if not b or (placement is not None and not _ws_can_see(ws, placement)):
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        enabled = msg.get("auto_off")
+        if not isinstance(enabled, bool):
+            await ws.send(json.dumps({"type": "error", "message": "Bad request"}))
+            return
+        try:
+            updated = await loop.run_in_executor(None, buttons.set_auto_off, b["id"], enabled)
+        except ValueError as e:
+            await ws.send(json.dumps({"type": "error", "message": str(e)}))
+            return
+        if updated is None:
+            await ws.send(json.dumps({"type": "error", "message": "Unknown button"}))
+            return
+        state.publish("buttons_changed", data={"button_id": b["id"]})
+        await state.broadcast_to_browsers({"type": "buttons_changed"})
+        await ws.send(json.dumps({
+            "type": "info",
+            "message": "Auto-off turned on for later prints" if enabled
+                       else "Auto-off turned off for later prints",
+        }))
         return
 
     # run_button — a button has exactly one placement: the menu (fired without
@@ -621,7 +736,8 @@ async def handle_browser_message(ws, raw: str) -> None:
 
     if action in ("list_buttons", "save_button", "delete_button", "run_button",
                   "detect_power_vendor", "list_power_targets", "test_power_button",
-                  "convert_button", "cancel_auto_off"):
+                  "convert_button", "cancel_auto_off",
+                  "set_power", "skip_auto_off", "set_auto_off"):
         await _handle_button_action(ws, action, msg, printer_id, loop)
         return
 

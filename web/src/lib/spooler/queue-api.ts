@@ -29,6 +29,19 @@ export async function patchJob(id: string, changes: Record<string, unknown>): Pr
 	}
 }
 
+/** Archive or restore finished jobs. Returns how many changed, or null on failure. */
+export async function archiveJobs(ids: string[], archived = true): Promise<number | null> {
+	try {
+		const d = await queueCall<{ ok: boolean; changed: number }>('POST', '/api/queue/archive', { ids, archived });
+		await live.loadQueue();
+		return d.changed;
+	} catch (e) {
+		toast.error((e as Error).message);
+		await live.loadQueue();
+		return null;
+	}
+}
+
 export async function removeJob(id: string) {
 	try {
 		await queueCall('DELETE', jobPath(id));

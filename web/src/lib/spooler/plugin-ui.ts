@@ -71,7 +71,23 @@ function component(raw: unknown, allowed: readonly string[]): UIComponent | null
 	const data: Record<string, unknown> = { ...raw.data };
 	if ('icon' in data && !ICON_SET.has(String(data.icon))) delete data.icon;
 	if ('tone' in data && !TONES.has(String(data.tone))) delete data.tone;
+	if ('href' in data && !isSafeHref(data.href)) delete data.href;
 	return { component: raw.component, data } as UIComponent;
+}
+
+/** An href this build may put in a link: http(s) URL or a single-slash path. */
+export function isSafeHref(href: unknown): href is string {
+	if (typeof href !== 'string' || !href) return false;
+	// Backslash and whitespace/control characters let browsers reinterpret the link.
+	// eslint-disable-next-line no-control-regex
+	if (/[\s\x00-\x1f\x7f\\]/.test(href)) return false;
+	if (href.startsWith('/')) return !href.startsWith('//');
+	try {
+		const url = new URL(href);
+		return (url.protocol === 'http:' || url.protocol === 'https:') && !!url.host;
+	} catch {
+		return false;
+	}
 }
 
 /** The items of a /api/ui answer or a ui_update message this build can draw. */

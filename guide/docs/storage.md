@@ -20,7 +20,7 @@ Spooler's files are listed by class, with file count, total size and oldest/newe
 - files attached to print requests;
 - failure dataset pictures (zero when no dataset folder is set);
 - forensic captures and saved sessions;
-- raw debug dumps (only written when `SPOOLER_DEBUG_RAW=1`);
+- raw debug dumps (only written when `SPOOLER_DEBUG_RAW=1`, owner-only and rotated at 8 MiB per printer);
 - logs (Spooler logs to standard output; no log files are counted);
 - plugin data and installed plugins;
 - backups.

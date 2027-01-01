@@ -126,14 +126,13 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 		id: 'api', group: 'access', label: 'API access', path: '/settings/api', icon: Code,
 		description: 'API keys for other programs, slicers and request pages.',
 		keywords: ['keys', 'token', 'external api', 'octoprint', 'moonraker', 'camera', 'home assistant', 'requests', 'delete'],
-		permission: 'apitokens.manage',
 		searchFeatures: ['external_api']
 	},
 	{
 		id: 'plugins', group: 'system', label: 'Plugins', path: '/settings/plugins', icon: Puzzle,
 		description: 'Transports, printer drivers and installed plugins.',
 		keywords: ['telegram', 'discord', 'ntfy', 'webhook', 'mattermost', 'matrix', 'printer drivers', 'transports', 'install plugin', 'delete'],
-		permission: 'settings.manage'
+		permission: 'plugins.install'
 	},
 	{
 		id: 'features', group: 'system', label: 'Optional modules', path: '/settings/features', icon: ToggleLeft,

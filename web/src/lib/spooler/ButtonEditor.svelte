@@ -160,7 +160,7 @@
 		<select class={sel} bind:value={vendor}>
 			<option value="custom">Detect or custom HTTP request</option><option value="home_assistant">Home Assistant</option><option value="shelly_gen2">Shelly Gen2</option><option value="shelly_gen1">Shelly Gen1</option>
 		</select>
-		<p class="text-muted-foreground text-xs">A built-in vendor reads the switch state and toggles it for you; Custom sends exactly the request you write below.</p>
+		<p class="text-muted-foreground text-xs">A built-in vendor reads the switch state and switches it on or off for you; Custom sends exactly the request you write below.</p>
 	</div>
 
 	{#if isVendor}

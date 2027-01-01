@@ -145,13 +145,15 @@ def channel_meta(key: str, host_obj=None) -> dict | None:
     return _plugin_legacy_meta(meta, host_obj)
 
 
-def describe_shared_channels(host_obj=None) -> list[dict]:
+def describe_shared_channels(host_obj=None, *, summary: bool = False) -> list[dict]:
     out: list[dict] = []
     for key in CORE_CHANNELS:
         out.append(_core_meta(key))
     h = host() if host_obj is None else host_obj
     for entry in h.channel_catalog():
         out.append(_plugin_legacy_meta(destinations._plugin_transport(entry, h), h))
+    if summary:
+        return [{"key": c["key"], "label": c["label"]} for c in out]
     return out
 
 

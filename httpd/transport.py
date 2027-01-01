@@ -20,7 +20,6 @@ import socket
 import ssl
 import subprocess
 import threading
-import time
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -47,7 +46,6 @@ from httpd import ui_reports as http_ui_reports
 import moonraker_host
 import persistence
 import spaghetti
-import state
 import users
 from api_models import ErrorResponse
 from notify.push import WEBPUSH_AVAILABLE, get_public_key
@@ -55,7 +53,10 @@ from spoolman import spoolman_ui_url
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 16 * 1024  # auth/setup JSON only takes a few fields
+FORCE_HTTPS = os.getenv("FORCE_HTTPS", "false").lower() == "true"
+HTTPS_PORT = int(os.getenv("HTTPS_PORT", "8443"))
+HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
 
 CERT_FILE = persistence.DATA_DIR / "cert.pem"
 KEY_FILE = persistence.DATA_DIR / "key.pem"
@@ -162,30 +163,105 @@ def _serve_not_built() -> Response:
     })
 
 
+def _secure_connection(scheme: str, headers, peer: str) -> bool:
+    if scheme in ("https", "wss"):
+        return True
+    proto = (headers.get("x-forwarded-proto") or "").split(",")[-1].strip().lower()
+    return proto == "https" and auth.is_trusted_proxy(peer)
+
+
 def _is_https(request: Request) -> bool:
-    return request.url.scheme == "https" or bool(getattr(request, "_is_https", False))
+    if bool(getattr(request, "_is_https", False)):
+        return True
+    client = request.scope.get("client")
+    peer = client[0] if client else ""
+    return _secure_connection(request.url.scheme, request.headers, peer)
+
+
+def _safe_host_header(host_header: str) -> tuple[str, int | None] | None:
+    if not host_header or any(c in host_header for c in "/\\?#@ \t\r\n"):
+        return None
+    try:
+        parsed = urllib.parse.urlsplit(f"//{host_header}")
+        hostname = parsed.hostname or ""
+        port = parsed.port
+    except ValueError:
+        return None
+    if not hostname or (port is not None and not 1 <= port <= 65535):
+        return None
+    if ":" in hostname:
+        import ipaddress
+        try:
+            ipaddress.IPv6Address(hostname)
+        except ValueError:
+            return None
+    elif not all(c.isalnum() or c in ".-" for c in hostname):
+        return None
+    return hostname, port
+
+
+def _https_redirect_location(request: Request) -> str | None:
+    host_header = request.headers.get("host") or ""
+    parsed = _safe_host_header(host_header)
+    if parsed is None:
+        return None
+    hostname, port = parsed
+    if port == HTTP_PORT:
+        shown = f"[{hostname}]" if ":" in hostname else hostname
+        host = f"{shown}:{HTTPS_PORT}" if HTTPS_PORT != 443 else shown
+    else:
+        host = host_header
+    query = request.url.query
+    return f"https://{host}{request.url.path}" + (f"?{query}" if query else "")
+
+
+def _frame_ancestors() -> list[str]:
+    """Origins allowed to frame Spooler, from FRAME_ANCESTORS (comma-separated)."""
+    allowed: list[str] = []
+    for raw in os.getenv("FRAME_ANCESTORS", "").split(","):
+        origin = raw.strip().rstrip("/")
+        if not origin:
+            continue
+        try:
+            parsed = urllib.parse.urlsplit(origin)
+            _ = parsed.port
+        except ValueError:
+            parsed = None
+        if (parsed is None or parsed.scheme not in ("http", "https")
+                or not parsed.netloc or parsed.username is not None
+                or parsed.password is not None or parsed.path not in ("", "/")
+                or parsed.query or parsed.fragment or any(c.isspace() for c in origin)):
+            log.warning("[HTTP] Ignoring invalid FRAME_ANCESTORS entry %r", origin[:100])
+            continue
+        allowed.append(origin)
+    return allowed
+
+
+def _apply_security_headers(request: Request, response: Response) -> Response:
+    headers = response.headers
+    headers.setdefault("X-Content-Type-Options", "nosniff")
+    ancestors = _frame_ancestors()
+    if ancestors:
+        headers.setdefault("Content-Security-Policy",
+                           "frame-ancestors " + " ".join(ancestors))
+    else:
+        headers.setdefault("X-Frame-Options", "DENY")
+        headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+    headers.setdefault("Referrer-Policy", "no-referrer")
+    path = request.url.path
+    if path in ("/login", "/login/"):
+        headers["Cache-Control"] = "no-store"
+    elif path.startswith("/api/"):
+        headers.setdefault("Cache-Control", "no-store")
+    if FORCE_HTTPS and _is_https(request):
+        headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 
 
 def _client_ip(request: Request) -> str:
     client = request.scope.get("client")
-    return client[0] if client else ""
-
-
-async def _read_body(request: Request, limit: int = MAX_BODY) -> bytes | None:
-    try:
-        raw_len = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        raw_len = 0
-    if raw_len > limit:
-        return None
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            return None
-        chunks.append(chunk)
-    return b"".join(chunks)
+    peer = client[0] if client else ""
+    return auth.client_ip(peer, request.headers)
 
 
 def _json_body(raw: bytes) -> dict:
@@ -196,11 +272,13 @@ def _json_body(raw: bytes) -> dict:
 
 
 async def _json_request(request: Request) -> tuple[dict | None, Response | None]:
-    raw = await _read_body(request)
-    if raw is None:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _response_json({"error": "Request body too large"}, 413)
+    if error is not None:
+        return None, _response_json({"error": "Invalid Content-Length"}, 400)
     try:
-        return _json_body(raw), None
+        return _json_body(raw or b""), None
     except Exception:
         return None, _response_json({"error": "Bad request"}, 400)
 
@@ -240,9 +318,6 @@ def _auth_status(request: Request) -> Response:
 
 
 async def _login(request: Request) -> Response:
-    ip = _client_ip(request)
-    if not auth._check_rate_limit(ip):
-        return _response_json({"error": "Too many login attempts, try again later"}, 429)
     body, error = await _json_request(request)
     if error is not None:
         return error
@@ -251,13 +326,21 @@ async def _login(request: Request) -> Response:
     password = _text_field(body, "password")
     if username is None or password is None:
         return _response_json({"error": "Bad request"}, 400)
+    ip = _client_ip(request)
+    if not auth._reserve_address_attempt(ip):
+        return _response_json({"error": "Too many login attempts, try again later"}, 429)
+    if not auth._check_rate_limit(ip, username):
+        auth._release_address_attempt(ip)
+        return _response_json({"error": "Too many login attempts, try again later"}, 429)
     try:
         ok = auth.AUTH_ENABLED and await asyncio.to_thread(users.authenticate, username, password)
     except users.UsersFileError as e:
+        auth._release_address_attempt(ip)
         return _response_json({"error": str(e)}, 503)
     if not ok:
         return _response_json({"error": "Invalid credentials"}, 401)
-    auth._reset_rate_limit(ip)
+    auth._reset_rate_limit(ip, username)
+    auth._release_address_attempt(ip)
     token = auth._create_session(username)
     return _response_json({"ok": True}, headers={
         "Set-Cookie": auth.session_cookie(token, secure=_is_https(request) or auth.SECURE_COOKIES)})
@@ -298,7 +381,9 @@ async def _setup(request: Request) -> Response:
     if len(password) < 8:
         return _response_json({"error": "Password must be at least 8 characters"}, 400)
     try:
-        await asyncio.to_thread(users.create_user, username, password, users.ADMIN_ROLE)
+        await asyncio.to_thread(users.create_first_admin, username, password)
+    except users.AlreadyConfigured:
+        return _response_json({"error": "Already configured"}, 403)
     except users.UsersFileError as e:
         return _response_json({"error": str(e)}, 503)
     except ValueError as e:
@@ -313,11 +398,17 @@ async def _setup(request: Request) -> Response:
 
 async def _change_password(request: Request) -> Response:
     if not _auth_ok(request):
-        return _response_json({"error": "Unauthorized"}, 401)
+        return _response_json(auth.unauthorized_body(request), 401)
     if not auth.BCRYPT_AVAILABLE:
         return _response_json({"error": "bcrypt not installed on server"}, 500)
     ip = _client_ip(request)
-    if not auth._check_rate_limit(ip):
+    username = auth.current_user(request)
+    if not username:
+        return _response_json({"error": "Not signed in"}, 401)
+    if not auth._reserve_address_attempt(ip):
+        return _response_json({"error": "Too many attempts, try again later"}, 429)
+    if not auth._check_rate_limit(ip, username):
+        auth._release_address_attempt(ip)
         return _response_json({"error": "Too many attempts, try again later"}, 429)
     body, error = await _json_request(request)
     if error is not None:
@@ -331,12 +422,10 @@ async def _change_password(request: Request) -> Response:
     current = _text_field(body, "current_password")
     if not current:
         return _response_json({"error": "Current password is required"}, 400)
-    username = auth.current_user(request)
-    if not username:
-        return _response_json({"error": "Not signed in"}, 401)
     if not await asyncio.to_thread(users.authenticate, username, current):
         return _response_json({"error": "Current password is incorrect"}, 400)
-    auth._reset_rate_limit(ip)
+    auth._reset_rate_limit(ip, username)
+    auth._release_address_attempt(ip)
     try:
         await asyncio.to_thread(users.set_password, username, password)
     except users.UsersFileError as e:
@@ -345,7 +434,8 @@ async def _change_password(request: Request) -> Response:
         return _response_json({"error": str(e)}, 400)
     except Exception as e:
         return _response_json({"error": str(e)}, 500)
-    auth.sign_out_other_sessions(username, auth._parse_sid(request.headers.get("Cookie", "")))
+    auth.sign_out_other_sessions(username, auth._parse_sid(request.headers.get("Cookie", "")),
+                                 reason="password_changed")
     log.info(f"[Auth] Password changed for user '{username}'")
     return _response_json({"ok": True})
 
@@ -354,16 +444,6 @@ def _health() -> Response:
     return _response_json({
         "status": "ok",
         "version": persistence.current_version(),
-        "uptime_s": round(time.time() - state.START_TIME),
-        "printers": [
-            {
-                "id": p.id,
-                "name": p.name,
-                "type": p.printer_type,
-                "connected": p.connected,
-            }
-            for p in state.printers.values()
-        ],
     })
 
 
@@ -517,9 +597,9 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
     if _web_built() and not _auth_ok(request):
         if _web_is_open(raw_path):
             return _serve_web(raw_path)
-        return _redirect("/login?next=" + urllib.parse.quote(raw_path, safe="/"))
+        return _redirect(auth.login_location(request, raw_path))
     if not _auth_ok(request):
-        return _redirect("/login")
+        return _redirect(auth.login_location(request))
 
     if bare == "/old" or bare.startswith("/old/"):
         rel = bare[len("/old"):].lstrip("/\\")  # never //host or /\host, see /new above
@@ -558,8 +638,8 @@ def _native_static(request: Request, raw_path: str) -> Response | None:
 def _unknown_response(request: Request, raw_path: str) -> Response:
     if not _auth_ok(request):
         if raw_path.split("?", 1)[0].startswith("/api/"):
-            return _response_json({"error": "Unauthorized"}, 401)
-        return _redirect("/login")
+            return _response_json(auth.unauthorized_body(request), 401)
+        return _redirect(auth.login_location(request))
     return _response_json({"error": "Not found"}, 404)
 
 
@@ -570,7 +650,11 @@ async def _fallback(request: Request) -> Response:
     if method in ("GET", "HEAD"):
         response = await asyncio.to_thread(_native_static, request, raw_path)
         if response is None and method == "GET":
-            response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
+            if not _auth_ok(request):
+                if not raw_path.split("?", 1)[0].startswith("/api/"):
+                    response = _redirect(auth.login_location(request, raw_path))
+            else:
+                response = await http_ui_printers.proxy_ui_fallback(request, raw_path)
         if response is not None:
             if method == "HEAD":
                 headers = dict(response.headers)
@@ -663,6 +747,17 @@ async def legacy_browser_handler(websocket: Any) -> None:
 
 # ── app factory ────────────────────────────────────────────────────────────
 
+# Token-authenticated programs (and public token URLs) may call from another
+# origin; the browser UI and login routes share Spooler's own origin rule.
+_ORIGIN_EXEMPT_PREFIXES = ("/api/external", "/api/public", "/api/spaghetti-image",
+                           "/octoprint", "/server", "/printer")
+
+
+def _origin_exempt(path: str) -> bool:
+    return any(path == prefix or path.startswith(prefix + "/")
+               for prefix in _ORIGIN_EXEMPT_PREFIXES)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Spooler API",
@@ -698,17 +793,36 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
-    async def _cors_options(request: Request, call_next):
+    async def _origin_and_cors(request: Request, call_next):
+        path = request.url.path
+        if not _origin_exempt(path) and not http_common.origin_allowed(request.headers):
+            origin = str(request.headers.get("origin") or "")[:200]
+            log.warning("[HTTP] Refused a cross-origin %s %s from %s: it is not this "
+                        "Spooler's address. Behind a proxy, pass the Host header on, or "
+                        "add the address to WS_ALLOWED_ORIGINS.", request.method, path, origin)
+            return _apply_security_headers(
+                request, _response_json({"error": "Origin not allowed"}, 403))
+        if FORCE_HTTPS and not _is_https(request):
+            location = _https_redirect_location(request)
+            if location is None:
+                return _apply_security_headers(
+                    request, _response_json({"error": "Invalid Host header"}, 400))
+            return _apply_security_headers(
+                request, Response(status_code=308, headers={"Location": location}))
         if request.method == "OPTIONS":
-            return Response(status_code=200, headers={
-                "Access-Control-Allow-Origin": "*",
+            headers = {
                 "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization",
-            })
+            }
+            if not http_ui_printers.is_spoolman_proxy_path(request.url.path):
+                headers["Access-Control-Allow-Origin"] = "*"
+            return _apply_security_headers(
+                request, Response(status_code=200, headers=headers))
         response = await call_next(request)
         if (request.url.path.startswith("/api/external/")
                 and "access-control-allow-origin" not in response.headers):
             response.headers["Access-Control-Allow-Origin"] = "*"
+        _apply_security_headers(request, response)
         if response.status_code >= 500:
             _record_error(response.status_code, request.method, request.url.path)
         return response
@@ -729,9 +843,10 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def _unhandled_exception(request: Request, exc: Exception):
         log.error("[HTTP] %s %s failed: %s: %s", request.method,
-                  request.url.path, type(exc).__name__, exc)
+                  request.url.path, type(exc).__name__, diagnostics.redact(str(exc)))
         _record_error(500, request.method, request.url.path)
-        return _response_json({"error": "Internal server error"}, 500)
+        return _apply_security_headers(
+            request, _response_json({"error": "Internal server error"}, 500))
 
     app.add_api_route("/api/health", lambda: _health(), methods=["GET"])
     app.add_api_route("/api/auth-status", _auth_status, methods=["GET"])

@@ -14,6 +14,8 @@ Spooler keeps **one connection per camera**, however many people are watching. P
 
 Switch cameras off for everyone under **Settings → Camera & monitoring → Camera**.
 
+A camera URL reported by a printer is only used when it points at that printer's own address or a host an admin allows: set `CAMERA_ALLOWED_HOSTS` to comma-separated hostnames, IPs or CIDR ranges (a leading dot allows subdomains). HTTPS camera URLs stay HTTPS and are never downgraded to HTTP. Spooler verifies the camera's TLS certificate, so a camera with a self-signed certificate will not show over HTTPS.
+
 ## Print pictures
 
 When a print ends, completes, is cancelled or fails, Spooler saves a picture from the camera with the print. You see it on the finished queue job, and on the print in [Statistics and history](history.md). A picture is about 50–150 KB, and it's removed together with its history entry.
@@ -85,4 +87,4 @@ Each print gets its own folder, with:
 - `pictures.jsonl`: progress and layer for each picture;
 - `job.json`: the file name, start, end and how the print ended.
 
-While a print runs, the card has two buttons, **Looks OK** and **Failing now**. Each takes a picture on the spot and keeps it with that label. Nothing is sent anywhere; whether to share pictures is up to you.
+While a print runs, the card has two buttons, **Looks OK** and **Failing now**. Each takes a picture on the spot and keeps it with that label. Nothing is sent anywhere; whether to share pictures is up to you. Labelling needs the **Run service tasks and diagnostics** permission and access to that printer.

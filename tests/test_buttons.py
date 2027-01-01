@@ -428,6 +428,54 @@ class TestWsPermissions:
         ws = await _do("boss", action="run_button", button_id=b["id"])
         assert any("turned off" in m.get("message", "") for m in ws.sent)
 
+class TestPowerActions:
+    def _vendor(self, **kw):
+        fields = dict(label="Plug", url=None, kind="power", placement="p1",
+                      vendor="home_assistant", base_url="http://ha.example.com:8123",
+                      target="switch.plug", token="tok")
+        fields.update(kw)
+        return buttons.add_button(**fields)
+
+    def test_set_power_uses_explicit_vendor_actions(self, monkeypatch):
+        calls = []
+
+        def turn_on(vendor, base, target, creds):
+            calls.append(("on", vendor, target))
+            return {"state": "on", "status": 200}
+
+        def turn_off(vendor, base, target, creds):
+            calls.append(("off", vendor, target))
+            return {"state": "off", "status": 200}
+
+        monkeypatch.setattr(buttons.vendors, "turn_on", turn_on)
+        monkeypatch.setattr(buttons.vendors, "turn_off", turn_off)
+        b = self._vendor()
+        p = _StatePrinter(pid="p1")
+        res = buttons.set_power(b, p, True, user="ralf")
+        assert res["ok"] is True and res["state"] == "on" and buttons.get_state(b["id"]) == "on"
+        res = buttons.set_power(b, p, False, user="ralf")
+        assert res["ok"] is True and res["state"] == "off" and buttons.get_state(b["id"]) == "off"
+        assert calls == [("on", "home_assistant", "switch.plug"), ("off", "home_assistant", "switch.plug")]
+
+    def test_set_power_refuses_off_while_busy_before_touching_the_switch(self, monkeypatch):
+        called = []
+        monkeypatch.setattr(buttons.vendors, "turn_off", lambda *a: called.append(1) or {"state": "off", "status": 200})
+        b = self._vendor()
+        res = buttons.set_power(b, _StatePrinter(status_code=2), False, user="ralf")
+        assert res["ok"] is False and "stop the print" in res["error"].lower()
+        assert called == []
+
+    def test_set_auto_off_changes_the_setting_without_forgetting_the_switch_state(self, monkeypatch):
+        monkeypatch.setattr(buttons.vendors, "turn_on", lambda *a: {"state": "on", "status": 200})
+        b = self._vendor(auto_off=True, auto_off_delay_min=8)
+        buttons.set_power(b, _StatePrinter(pid="p1"), True, user="ralf")
+        updated = buttons.set_auto_off(b["id"], False)
+        assert updated["auto_off"] is False and updated["auto_off_delay_min"] == 8
+        assert buttons.get_state(b["id"]) == "on"
+        enabled = buttons.set_auto_off(b["id"], True)
+        assert enabled["auto_off"] is True and enabled["auto_off_delay_min"] == 8
+
+
 class TestWsConfig:
     async def test_viewer_sees_buttons_without_their_urls(self, ws_env, loopback):
         buttons.add_button("Power", loopback + "?token=secret")
@@ -963,6 +1011,122 @@ def test_power_vendor_actions_need_settings_manage(action):
     """These reach a plug on the network; falling back to the default
     (printer.control) would let an operator drive a plug."""
     assert ws_handler.ACTION_PERMISSIONS[action] == "settings.manage"
+
+@pytest.mark.parametrize("action,need", [
+    ("set_power", "buttons.trigger"),
+    ("skip_auto_off", "buttons.trigger"),
+    ("set_auto_off", "settings.manage"),
+])
+def test_power_control_actions_need_their_permissions(action, need):
+    assert ws_handler.ACTION_PERMISSIONS[action] == need
+
+
+class TestWsPowerActions:
+    def _vendor(self, **kw):
+        fields = dict(label="Plug", url=None, kind="power", placement="a",
+                      vendor="home_assistant", base_url="http://ha.example.com:8123",
+                      target="switch.plug", token="tok", auto_off=True,
+                      auto_off_delay_min=5)
+        fields.update(kw)
+        return buttons.add_button(**fields)
+
+    async def test_set_power_requires_permission_and_calls_explicit_vendor_action(self, ws_env, monkeypatch):
+        called = []
+        monkeypatch.setattr(buttons.vendors, "turn_on",
+                            lambda *a: called.append("on") or {"state": "on", "status": 200})
+        monkeypatch.setattr(buttons.vendors, "turn_off",
+                            lambda *a: called.append("off") or {"state": "off", "status": 200})
+        b = self._vendor()
+        watcher = await _do("watcher", action="set_power", button_id=b["id"], on=False)
+        assert any("permission" in m.get("message", "") for m in watcher.sent)
+        assert called == []
+        ws = await _do("boss", action="set_power", button_id=b["id"], on=True)
+        result = next(m for m in ws.sent if m.get("type") == "button_result")
+        assert result["ok"] is True and result["state"] == "on" and called == ["on"]
+
+    async def test_skip_auto_off_applies_only_while_a_print_is_running(self, ws_env):
+        b = self._vendor()
+        ws = await _do("boss", action="skip_auto_off", button_id=b["id"])
+        assert any("no print" in m.get("message", "").lower() for m in ws.sent)
+        assert not power.has_skip("a", b["id"])
+        ws_env._code = 2
+        ws = await _do("boss", action="skip_auto_off", button_id=b["id"])
+        assert power.has_skip("a", b["id"])
+        assert any("skipped" in m.get("message", "").lower() for m in ws.sent)
+
+    async def test_a_skipped_auto_off_is_shown_to_everyone_and_can_be_undone(self, ws_env, monkeypatch):
+        sent = []
+
+        async def broadcast(msg):
+            sent.append(msg)
+        monkeypatch.setattr(state, "broadcast_to_browsers", broadcast)
+        b = self._vendor()
+        ws_env._code = 2
+
+        async def listed():
+            ws = await _do("boss", action="list_buttons")
+            msg = next(m for m in ws.sent if m.get("type") == "buttons")
+            return next(x for x in msg["buttons"] if x["id"] == b["id"])["auto_off_skipped"]
+
+        assert await listed() is False
+        await _do("boss", action="skip_auto_off", button_id=b["id"])
+        assert await listed() is True
+        assert sent[-1] == {"type": "button_state", "button_id": b["id"], "auto_off_skipped": True}
+        ws = await _do("boss", action="skip_auto_off", button_id=b["id"], skip=False)
+        assert any("will run after this print" in m.get("message", "") for m in ws.sent)
+        assert await listed() is False
+        assert sent[-1] == {"type": "button_state", "button_id": b["id"], "auto_off_skipped": False}
+
+    async def test_the_saved_skips_are_not_read_on_the_event_loop(self, ws_env, monkeypatch):
+        b = self._vendor()
+        power.skip_for_print("a", b["id"])
+        power.reset()                       # after a restart the first list reads the file
+        readers = []
+
+        class SkipsFile:
+            def read_text(self):
+                readers.append(threading.current_thread())
+                return json.dumps([{"printer_id": "a", "button_id": b["id"]}])
+        monkeypatch.setattr(power, "SKIPS_FILE", SkipsFile())
+        ws = await _do("boss", action="list_buttons")
+        listed = next(m for m in ws.sent if m.get("type") == "buttons")["buttons"]
+        assert next(x for x in listed if x["id"] == b["id"])["auto_off_skipped"] is True
+        assert readers and threading.current_thread() not in readers
+
+    async def test_a_skip_that_is_not_true_or_false_is_refused(self, ws_env):
+        b = self._vendor()
+        ws_env._code = 2
+        ws = await _do("boss", action="skip_auto_off", button_id=b["id"], skip="no")
+        assert any(m.get("message") == "Bad request" for m in ws.sent)
+        assert not power.has_skip("a", b["id"])
+
+    async def test_set_auto_off_requires_settings_manage_and_disarms_pending(self, ws_env, monkeypatch):
+        b = self._vendor()
+        published = []
+        monkeypatch.setattr(state, "publish", lambda event, **kw: published.append((event, kw)))
+        watcher = await _do("watcher", action="set_auto_off", button_id=b["id"], auto_off=False)
+        assert any("permission" in m.get("message", "") for m in watcher.sent)
+        assert buttons.get_button(b["id"])["auto_off"] is True
+        ws = await _do("boss", action="set_auto_off", button_id=b["id"], auto_off=False)
+        assert buttons.get_button(b["id"])["auto_off"] is False
+        assert any(event == "buttons_changed" for event, _ in published)
+        assert any(m.get("type") == "info" and "turned off" in m.get("message", "").lower() for m in ws.sent)
+
+    async def test_set_auto_off_refuses_a_button_on_an_invisible_printer(self, ws_env, monkeypatch):
+        b = self._vendor()
+        monkeypatch.setattr(ws_handler, "_ws_can_see", lambda ws, pid: False)
+        ws = await _do("boss", action="set_auto_off", button_id=b["id"], auto_off=False)
+        assert any("unknown button" in m.get("message", "").lower() for m in ws.sent)
+        assert buttons.get_button(b["id"])["auto_off"] is True
+
+    async def test_list_buttons_carries_the_hot_threshold_and_quiet_hours(self, ws_env):
+        from notify.push import save_notif_settings
+        save_notif_settings({"nozzle_cooled": {"enabled": True, "threshold": 45}})
+        self._vendor()
+        ws = await _do("boss", action="list_buttons")
+        msg = next(m for m in ws.sent if m.get("type") == "buttons")
+        assert msg["nozzle_cooled_threshold"] == 45.0
+        assert isinstance(msg["quiet_hours"], dict) and "open" in msg["quiet_hours"]
 
 
 # ── auto-off mode (#400) ─────────────────────────────────────────────────────

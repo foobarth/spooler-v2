@@ -370,6 +370,7 @@ async def test_a_cc1_that_got_a_new_address_is_not_offered_as_a_new_printer(cc1_
         discover_devices=cc1_plugin.plugins["spooler.printer.elegoo.cc1"].driver_descriptor.factory.discover))
     monkeypatch.setattr(state, "printers", {
         "p1": SimpleNamespace(id="p1", ip="192.0.2.40", mainboard_id="MB40")})
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     sent = []
 
     class WS:

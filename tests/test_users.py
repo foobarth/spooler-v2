@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -121,6 +122,36 @@ def test_an_unreadable_users_file_refuses_and_logs(monkeypatch, caplog):
         users.any_users()
     assert str(path) in caplog.text and "Permission denied" in caplog.text
     assert real_read(path) == json.dumps({"users": {}, "roles": {}})
+
+
+def test_create_first_admin_is_atomic_and_refuses_a_second_setup():
+    users.ensure_initialised()
+    users.create_first_admin("boss", "secret12")
+    with pytest.raises(users.AlreadyConfigured):
+        users.create_first_admin("evil", "secret12")
+    assert [u["username"] for u in users.list_users()] == ["boss"]
+    assert users.authenticate("boss", "secret12") is True
+
+
+def test_only_one_of_two_concurrent_first_admins_wins():
+    users.ensure_initialised()
+    results = []
+    barrier = threading.Barrier(2)
+
+    def make(name):
+        barrier.wait()
+        try:
+            results.append(users.create_first_admin(name, "secret12")["username"])
+        except users.AlreadyConfigured:
+            results.append(None)
+
+    threads = [threading.Thread(target=make, args=(name,)) for name in ("alice", "bob")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len([r for r in results if r is not None]) == 1
+    assert len(users.list_users()) == 1
 
 
 def test_create_user_validation():

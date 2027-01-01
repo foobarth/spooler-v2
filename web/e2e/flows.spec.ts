@@ -20,6 +20,7 @@ test('signing in with a wrong password shows an error; a protected page returns 
 	await page.getByRole('button', { name: /sign in/i }).click();
 	await expect(page.getByRole('alert')).toHaveText('Wrong username or password.');
 	await expect(page).toHaveURL(/\/login\?next=/);
+	await expect(page.getByRole('status')).toHaveCount(0);
 
 	const faults = watch(page);
 	await page.getByLabel(/password/i).first().fill(PASSWORD);
@@ -28,6 +29,66 @@ test('signing in with a wrong password shows an error; a protected page returns 
 	await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
 	await page.waitForLoadState('networkidle');
 	expect(faults).toEqual([]);
+});
+
+test('a stale session cookie sends you to sign in with the reason and back to the page', async ({ page, context }) => {
+	await page.goto('/login');
+	const origin = new URL(page.url()).origin;
+	await context.addCookies([{ name: 'spooler_sid', value: 'stale-session-cookie', url: origin }]);
+	await page.goto('/queue');
+	await expect(page).toHaveURL(/\/login\?next=(%2F|\/)queue&reason=session_invalid/);
+	await expect(page.getByRole('status')).toContainText('Your session is no longer valid. Spooler may have restarted; sign in again.');
+	await page.getByLabel(/user/i).fill('boss');
+	await page.getByLabel(/password/i).first().fill(PASSWORD);
+	await page.getByRole('button', { name: /sign in/i }).click();
+	await expect(page).toHaveURL(/\/queue$/);
+	await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
+});
+
+test('opening sign in directly with an unknown cookie does not guess a reason', async ({ page, context }) => {
+	await page.goto('/login');
+	const origin = new URL(page.url()).origin;
+	await context.addCookies([{ name: 'spooler_sid', value: 'unknown-cookie', url: origin }]);
+	await page.goto('/login');
+	await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+	await expect(page.getByRole('status')).toHaveCount(0);
+});
+
+test('an upload that gets 401 sends you to sign in with the reason', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	await page.goto('/queue');
+	await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeVisible();
+	const other = await browser.newContext();
+	const otherPage = await other.newPage();
+	try {
+		await signIn(otherPage, 'boss');
+		expect((await otherPage.request.post('/api/me/sign-out-others')).ok()).toBeTruthy();
+		await page.getByRole('button', { name: /Add to queue/ }).click();
+		await page.locator('input[type=file]').setInputFiles({ name: 'expired.gcode', mimeType: 'text/plain', buffer: Buffer.from('; test\nG1 X0 Y0\n') });
+		await expect(page).toHaveURL(/\/login\?next=(%2F|\/)queue&reason=signed_out_elsewhere/);
+		await expect(page.getByRole('status')).toContainText('You were signed out somewhere else. Sign in again to continue.');
+	} finally {
+		await other.close();
+	}
+});
+
+test('a session ended elsewhere sends any page to sign in with the reason', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	await page.goto('/');
+	await expect(page.getByRole('heading', { name: 'Printers', exact: true })).toBeVisible();
+	const other = await browser.newContext();
+	const otherPage = await other.newPage();
+	try {
+		await signIn(otherPage, 'boss');
+		const r = await otherPage.request.post('/api/me/sign-out-others');
+		expect(r.ok()).toBeTruthy();
+		// The first page is still open; its next API call gets 401 and leaves the page.
+		await page.evaluate(() => fetch('/api/queue').catch(() => null));
+		await expect(page).toHaveURL(/\/login\?next=(%2F|\/)&reason=signed_out_elsewhere/);
+		await expect(page.getByRole('status')).toContainText('You were signed out somewhere else. Sign in again to continue.');
+	} finally {
+		await other.close();
+	}
 });
 
 test('a signed-in user can sign out and is sent back to sign in', async ({ page }) => {
@@ -57,10 +118,10 @@ test('printer cards show both mock printers; light and advanced control work on 
 	await expect(cc1).toBeVisible();
 	await expect(cc2).toBeVisible();
 	// The CC1 speaks SDCP over the mock WebSocket; its live state arrives as Idle.
-	await expect(cc1.getByText('Idle', { exact: true })).toBeVisible({ timeout: 10_000 });
+	await expect(cc1.getByText('Idle', { exact: true }).filter({ visible: true })).toBeVisible({ timeout: 10_000 });
 	await expect(cc1.getByText('Offline', { exact: true })).toHaveCount(0);
 	// The CC2 is skipped (and shows Offline) when a local broker holds port 1883.
-	await expect(cc2.locator('[data-slot="card-title"]')).toHaveText('Mock CC2');
+	await expect(cc2.locator('[data-slot="card-title"]').filter({ visible: true })).toHaveText('Mock CC2');
 
 	const light = cc1.getByRole('button', { name: /^Light (on|off)$/ });
 	await expect(light).toBeEnabled();
@@ -165,6 +226,88 @@ test('queue: add a file tied to the CC1, edit its details, open the start dialog
 	}
 
 	expect(faults).toEqual([]);
+});
+
+test('finished jobs archive without deleting files, stay out of the board, and unarchive', async ({ page, browser }) => {
+	await signIn(page, 'boss');
+	const ids: string[] = [];
+	try {
+		for (const name of ['archive-one.gcode', 'archive-two.gcode']) {
+			const r = await page.request.post(`/api/queue/upload?name=${name}`, {
+				headers: { 'Content-Type': 'application/octet-stream' },
+				data: '; test\nG1 X0 Y0\n'
+			});
+			expect(r.ok()).toBeTruthy();
+			const uploaded = await asJson<{ job: { id: string } }>(r);
+			ids.push(uploaded.job.id);
+			const cancelled = await page.request.patch(`/api/queue/${uploaded.job.id}`, { data: { status: 'cancelled' } });
+			expect(cancelled.ok()).toBeTruthy();
+		}
+		// A user without job-cancel permissions sees the finished job but no archive controls.
+		const emma = await browser.newContext();
+		try {
+			const emmaPage = await emma.newPage();
+			await signIn(emmaPage, 'emma');
+			await emmaPage.goto('/queue');
+			await expect(jobCard(emmaPage, 'archive-one.gcode')).toBeVisible();
+			await expect(emmaPage.getByRole('button', { name: 'Archive finished', exact: true })).toHaveCount(0);
+			await expect(jobCard(emmaPage, 'archive-one.gcode').getByRole('button', { name: 'Archive', exact: true })).toHaveCount(0);
+		} finally {
+			await emma.close();
+		}
+		await page.goto('/queue');
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
+		await page.getByRole('button', { name: 'Archive finished', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeHidden();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeHidden();
+		// The button is gone; focus moves to the Archived toggle instead of the page top.
+		const archivedToggle = page.getByRole('button', { name: /Archived/ });
+		await expect(archivedToggle).toContainText('2 jobs');
+		await expect(archivedToggle).toBeFocused();
+		// Undo puts them back, then archive again for the rest of the flow.
+		await page.getByRole('button', { name: 'Undo', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
+		await page.getByRole('button', { name: 'Archive finished', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeHidden();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeHidden();
+		await archivedToggle.click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(jobCard(page, 'archive-two.gcode')).toBeVisible();
+
+		// The board never shows archived jobs.
+		await page.getByRole('radio', { name: 'Board' }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toHaveCount(0);
+		await expect(jobCard(page, 'archive-two.gcode')).toHaveCount(0);
+		await page.getByRole('radio', { name: 'List' }).click();
+		const one = jobCard(page, 'archive-one.gcode');
+		await one.getByRole('button', { name: 'Unarchive', exact: true }).click();
+		await expect(jobCard(page, 'archive-one.gcode')).toBeVisible();
+		await expect(page.getByRole('button', { name: /Archived/ })).toContainText('1 job');
+		// The file is kept after both archiving and unarchiving.
+		const files = await page.request.get('/api/queue');
+		const listed = await asJson<{ jobs: { id: string; archived_at?: string | null; status: string }[] }>(files);
+		const byId = Object.fromEntries(listed.jobs.map((j) => [j.id, j]));
+		expect(byId[ids[0]].status).toBe('cancelled');
+		expect(byId[ids[0]].archived_at).toBeFalsy();
+		expect(byId[ids[1]].archived_at).toBeTruthy();
+		// Remove is offered on an archived job only, warns that the file goes, and deletes it.
+		const two = jobCard(page, 'archive-two.gcode');
+		await expect(two.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+		await two.getByRole('button', { name: 'Remove', exact: true }).click();
+		const dialog = page.getByRole('alertdialog');
+		await expect(dialog).toContainText('file and thumbnail are deleted');
+		await expect(dialog).toContainText('print history and outcome stay');
+		await expect(dialog).toContainText("Print again will not work afterwards");
+		await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
+		await expect(jobCard(page, 'archive-two.gcode')).toHaveCount(0);
+		const after = await asJson<{ jobs: { id: string }[] }>(await page.request.get('/api/queue'));
+		expect(after.jobs.map((j) => j.id)).not.toContain(ids[1]);
+		await expect(jobCard(page, 'archive-one.gcode').getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
+	} finally {
+		for (const id of ids) await page.request.delete(`/api/queue/${id}`).catch(() => {});
+	}
 });
 
 test('features toggle persists; an integration value saves and clears', async ({ page }) => {
@@ -294,7 +437,7 @@ test('mock CC1 print flow: start, pause, resume, stop', async ({ page }) => {
 		await expect(confirm).toHaveCount(0);
 		await expect.poll(printerState, { timeout: 10_000 }).toBe('cancelled');
 		await expect.poll(jobStatus, { timeout: 10_000 }).toBe('stopped');
-		await expect(cc1.getByText('Cancelled', { exact: true })).toBeVisible();
+		await expect(cc1.getByText('Cancelled', { exact: true }).filter({ visible: true })).toBeVisible();
 	} finally {
 		if (jobId) await page.request.delete(`/api/queue/${jobId}`).catch(() => {});
 	}

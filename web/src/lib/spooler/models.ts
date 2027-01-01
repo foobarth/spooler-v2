@@ -39,6 +39,7 @@ export type SpoolerButton = {
 	confirm?: boolean;
 	state?: 'on' | 'off' | null;
 	auto_off_state?: 'armed' | 'cooling' | 'switching_off' | null;
+	auto_off_skipped?: boolean; // for the running print only
 	// What an admin (settings.manage) also gets, to edit the button.
 	when?: 'any' | 'idle';
 	url?: string | null;

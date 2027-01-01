@@ -47,7 +47,7 @@ BY_PRINTER = {"prints": int, "hours": N, "grams": N, "layers": int}
 SERIES = {"key": S, "prints": int, "grams": N, "hours": N}
 PRINTERS = {"items": list}
 PRINTER = {"id": S, "name": S, "type": S, "connected": B, "state": (S, NULL), "trays": list,
-           "gcode_pauses": list, "gcode_layers": (int, NULL), "gcode_events": list}
+           "gcode_pauses": list, "gcode_layers": (int, NULL), "gcode_events": list, "slot_map": list}
 TRAY = {"tray_id": int, "spool_id": (int, NULL), "name": (S, NULL), "material": (S, NULL),
         "vendor": (S, NULL), "color_hex": (S, NULL), "remaining_g": (N, NULL),
         "total_g": (N, NULL), "remaining_pct": (int, NULL), "archived": (B, NULL),
@@ -238,9 +238,10 @@ def test_feature_off_is_403_with_the_documented_body(api):
 def test_lockout_is_429(api):
     for _ in range(api_tokens.MAX_FAILURES):
         call("GET", f"{B1}/history", "spl_wrong")
-    s, d = jcall("GET", f"{B1}/history", api.read)
+    s, d = jcall("GET", f"{B1}/history", "spl_wrong")
     conforms(d, ERROR, "429")
     assert s == 429
+    assert jcall("GET", f"{B1}/history", api.read)[0] == 200
 
 
 def test_oversized_or_malformed_patch_bodies_are_refused(api):

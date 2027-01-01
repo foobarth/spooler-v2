@@ -147,10 +147,11 @@ def _is_sensitive_key(key: str) -> bool:
 def _known_secrets(include_printer_names: bool = False) -> list[str]:
     """Sensitive values to scrub. Printer names stay readable locally (a printer
     called CC2 must not replace every CC2 in a filename); the redacted share
-    bundle adds names back in at export time."""
-    secrets = set()
+    bundle adds names back in at export time. Registered plugin secrets are
+    always scrubbed, like diagnostics does."""
+    secrets = set(diagnostics.plugin_secrets())
     for p in list(state.printers.values()):
-        values = [p.ip, p.access_code, p.mainboard_id]
+        values = [p.id, p.ip, p.access_code, p.mainboard_id]
         if include_printer_names:
             values.append(p.name)
         for v in values:
@@ -161,11 +162,6 @@ def _known_secrets(include_printer_names: bool = False) -> list[str]:
                     s in k.lower() for s in ("serial", "mainboard", "hostname", "mac", "uuid", "sn")):
                 secrets.add(v)
     return sorted(secrets, key=len, reverse=True)
-
-
-def _printer_name_secrets() -> list[str]:
-    return sorted({str(p.name) for p in state.printers.values() if p.name and len(str(p.name)) >= 3},
-                  key=len, reverse=True)
 
 
 def _redact_value(value: Any, secrets: list[str], depth: int = 0) -> Any:
@@ -182,13 +178,12 @@ def _redact_value(value: Any, secrets: list[str], depth: int = 0) -> Any:
     if isinstance(value, (list, tuple)):
         return [_redact_value(v, secrets, depth + 1) for v in value[:500]]
     if isinstance(value, str):
-        text = value[:MAX_PAYLOAD_STR]
-        return diagnostics.redact(text, secrets)
+        return diagnostics.redact(value, secrets)[:MAX_PAYLOAD_STR]
     if isinstance(value, (bytes, bytearray)):
         return f"<{len(value)} bytes>"
     if value is None or isinstance(value, (bool, int, float)):
         return value
-    return diagnostics.redact(str(value)[:MAX_PAYLOAD_STR], secrets)
+    return diagnostics.redact(str(value), secrets)[:MAX_PAYLOAD_STR]
 
 
 def _clean_payload(payload: Any | None) -> dict:
@@ -219,14 +214,15 @@ def _clean_decoded(decoded: Any) -> Any:
         if isinstance(v, (list, tuple)):
             return [walk(x, depth + 1) for x in v[:500]]
         if isinstance(v, str):
+            redacted = diagnostics.redact(v, secrets)
             if len(v) > MAX_PAYLOAD_STR:
-                return f"{diagnostics.redact(v[:MAX_PAYLOAD_STR], secrets)}…<truncated {len(v)} chars>"
-            return diagnostics.redact(v, secrets)
+                return f"{redacted[:MAX_PAYLOAD_STR]}…<truncated {len(v)} chars>"
+            return redacted
         if isinstance(v, (bytes, bytearray)):
             return f"<{len(v)} bytes>"
         if v is None or isinstance(v, (bool, int, float)):
             return v
-        return diagnostics.redact(str(v)[:MAX_PAYLOAD_STR], secrets)
+        return diagnostics.redact(str(v), secrets)[:MAX_PAYLOAD_STR]
 
     return walk(decoded)
 
@@ -520,6 +516,56 @@ def reset() -> None:
 
 # ── Export ────────────────────────────────────────────────────────────────────
 
+_PRINTER_ID_KEYS = ("printer_id", "assigned_printer_id")
+
+
+def _collect_printer_ids(value: Any, out: set[str]) -> None:
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            if (key in _PRINTER_ID_KEYS and isinstance(inner, str) and inner
+                    and not inner.startswith("<")):
+                out.add(inner)
+            else:
+                _collect_printer_ids(inner, out)
+    elif isinstance(value, list):
+        for inner in value:
+            _collect_printer_ids(inner, out)
+
+
+def _share_printer_labels(meta: dict, records: list[dict],
+                          devices: list[dict]) -> dict[str, str]:
+    ids: set[str] = set()
+    _collect_printer_ids(meta, ids)
+    _collect_printer_ids(records, ids)
+    for device in devices:
+        if device.get("printer_id"):
+            ids.add(str(device["printer_id"]))
+    return {pid: f"printer_{i}" for i, pid in enumerate(sorted(ids), 1)}
+
+
+def _scrub_printer_ids(text: str, labels: dict[str, str]) -> str:
+    for pid in sorted((p for p in labels if len(p) >= 3), key=len, reverse=True):
+        text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(pid)}(?![A-Za-z0-9])",
+                      labels[pid], text)
+    return text
+
+
+def _remap_printer_ids(value: Any, labels: dict[str, str]) -> Any:
+    if isinstance(value, dict):
+        out = {}
+        for key, inner in value.items():
+            if key in _PRINTER_ID_KEYS and isinstance(inner, str) and inner:
+                out[key] = labels.get(inner, inner)
+            else:
+                out[key] = _remap_printer_ids(inner, labels)
+        return out
+    if isinstance(value, list):
+        return [_remap_printer_ids(inner, labels) for inner in value]
+    if isinstance(value, str):
+        return _scrub_printer_ids(value, labels)
+    return value
+
+
 def _devices(printer_ids: set[str] | None = None) -> list[dict]:
     out = []
     try:
@@ -582,9 +628,19 @@ def export_bundle_with_name(session_id: str | None = None, *, include_raw: bool 
         records = _filter_records(records, printer_ids)
 
     raw_records = [r for r in records if r.get("raw") is not None]
-    name_secrets = [] if include_raw else _printer_name_secrets()
+    devices = _devices(None if printer_ids is None else printer_ids)
+    labels = {} if include_raw else _share_printer_labels(meta, records, devices)
+    share_secrets = [] if include_raw else _known_secrets(include_printer_names=True)
     if not include_raw:
-        records = [_redact_value(r, name_secrets) for r in records] if name_secrets else records
+        # Remap IDs before the generic redactor can turn a long/UUID printer id
+        # into <token>, and before truncation can split an id at the boundary.
+        records = [_redact_value(_remap_printer_ids(r, labels), share_secrets)
+                   for r in records]
+        manifest_meta = _redact_value(_remap_printer_ids(meta, labels), share_secrets)
+        devices = [_redact_value(_remap_printer_ids(d, labels), share_secrets)
+                   for d in devices]
+    else:
+        manifest_meta = meta
     timeline = []
     for r in records:
         copy_r = copy.deepcopy(r)
@@ -593,7 +649,6 @@ def export_bundle_with_name(session_id: str | None = None, *, include_raw: bool 
         timeline.append(copy_r)
     has_raw = bool(include_raw and raw_records)
 
-    manifest_meta = _redact_value(meta, name_secrets) if name_secrets else meta
     manifest: dict[str, Any] = {
         "bundle_version": BUNDLE_VERSION,
         "schema_version": SCHEMA_VERSION,
@@ -603,7 +658,7 @@ def export_bundle_with_name(session_id: str | None = None, *, include_raw: bool 
         "record_count": len(records),
         "wire_count": len(raw_records),
         "include_raw": has_raw,
-        "devices": _devices(None if printer_ids is None else printer_ids),
+        "devices": devices,
     }
     timeline_bytes = "".join(json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n"
                              for r in timeline).encode()
@@ -615,15 +670,18 @@ def export_bundle_with_name(session_id: str | None = None, *, include_raw: bool 
         checksums["raw.ndjson"] = hashlib.sha256(raw_bytes).hexdigest()
     manifest["checksums"] = checksums
     note_text = str(meta.get("note") or "(none)").strip()
-    if name_secrets:
-        note_text = diagnostics.redact(note_text, name_secrets)
+    printer_shown = meta.get("printer_id") or "all"
+    if not include_raw:
+        note_text = diagnostics.redact(_scrub_printer_ids(note_text, labels), share_secrets)
+        if meta.get("printer_id"):
+            printer_shown = labels.get(str(meta["printer_id"]), printer_shown)
     notes = [
         "# Forensics notes",
         "",
         f"Session: {meta.get('id')}",
         f"Started: {meta.get('started_at')}",
         f"Ended: {meta.get('ended_at') or '(still active)'}",
-        f"Printer: {meta.get('printer_id') or 'all'}",
+        f"Printer: {printer_shown}",
         f"Raw frames: {'included' if has_raw else 'not included' }",
         "",
         "## Note",
@@ -647,8 +705,9 @@ def export_bundle_with_name(session_id: str | None = None, *, include_raw: bool 
     else:
         mode = "full" if include_raw else "share"
         note_for_name = str(meta.get("note") or "")
-        if name_secrets:
-            note_for_name = diagnostics.redact(note_for_name, name_secrets)
+        if not include_raw:
+            note_for_name = diagnostics.redact(
+                _scrub_printer_ids(note_for_name, labels), share_secrets)
         parts = ["spooler-forensics", mode, stamp, _filename_label(note_for_name), session_id]
         name = "-".join(p for p in parts if p) + ".zip"
     return name, buf.getvalue()

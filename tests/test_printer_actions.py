@@ -168,6 +168,7 @@ async def test_ws_handler_routes_and_reports_errors(monkeypatch):
     import state
     p = FakePrinter(connected=False)
     monkeypatch.setitem(state.printers, "p1", p)
+    monkeypatch.setattr(ws_handler, "AUTH_ENABLED", False)
     sent = []
 
     class WS:

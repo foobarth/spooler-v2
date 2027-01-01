@@ -26,8 +26,8 @@ Every request needs a key:
 Authorization: Bearer spl_xxxxxxxxxxxxxxxx
 ```
 
-**Creating a key.** Settings → **API access** → switch on **Allow API access**, then under
-**Create a key** give it a name (the program that will use it) and a scope:
+**Creating a key.** Settings → **API access** → an admin switches on **Allow API access**, then under
+**Create a key** give it a name (the program that will use it) and a scope. Creating keys needs *Manage external API tokens*; everyone sees and rotates their own keys, and an admin with that permission sees everyone's. Changing a password does not revoke existing keys:
 
 | Scope | Can |
 |---|---|
@@ -229,8 +229,10 @@ are empty/`null` when Spooler never saw the file (a slicer-direct print). `gcode
 file plans, in print order, with a `kind`: a `pause` has the same `layer`, `z` and `pct` as in `gcode_pauses`; a
 `filament_change` also has `tool` (the slicer's 0-based filament number, the `n` of its `T<n>`), `color` (`#RRGGBB`) and `material`, both `""`
 when the file doesn't say. Two events can share a layer; the list keeps the file's order. More kinds can be added
-later, so skip a `kind` you don't know. It is empty when Spooler never saw the file. `trays` lists the
-Spoolman spools linked to the printer's Canvas slots (empty for printers without slots or links).
+later, so skip a `kind` you don't know. It is empty when Spooler never saw the file. `slot_map` is the tool to
+Canvas tray mapping the print was started with (each entry has `t`, `canvas_id` and `tray_id`; trays are 0-based, so
+the screen shows slot `tray_id + 1`); it is empty when Spooler did not start the print or the printer has no slots.
+`trays` lists the Spoolman spools linked to the printer's Canvas slots (empty for printers without slots or links).
 
 ```json
 {
@@ -242,6 +244,7 @@ Spoolman spools linked to the printer's Canvas slots (empty for printers without
       {"kind": "filament_change", "layer": 12, "z": "2.6", "pct": 20.5, "tool": 1, "color": "#C12E1F", "material": "PLA"},
       {"kind": "pause", "layer": 26, "z": "5.2", "pct": 29.0}
     ],
+    "slot_map": [{"t": 1, "canvas_id": 0, "tray_id": 2}],
     "trays": [{
       "tray_id": 0, "spool_id": 12, "name": "Elegoo PETG Pro", "material": "PETG", "vendor": "Elegoo",
       "color_hex": "#FF0000", "remaining_g": 412.0, "total_g": 1000.0, "remaining_pct": 41,
@@ -264,7 +267,7 @@ same page put on another web server, or a web shop. These endpoints go with the 
 *Allow API access*: a key with the scope `requests` works with API access switched off, and opens nothing else.
 
 **Spooler's request page.** Create a key with the scope **Ask for prints**: Spooler shows a link,
-`http://<spooler>/ask#key=<key>`. Opened once, the page keeps the key on that device. **Download the page** gives the
+`http://<spooler>/ask#key=<key>`. Opened once, the page keeps the key for that browser tab (cleared when the tab closes). **Download the page** gives the
 same page with the address and key filled in, to put on any web server (the API answers any origin).
 
 ### `POST /requests`
@@ -404,6 +407,7 @@ Contract tests in the repository (`tests/test_external_api_contract.py`) fail if
 - Keep keys secret; revoke any that may have leaked.
 - Anyone who can reach Spooler's address can try keys. A key is long and random, wrong keys are rate limited, and the API is
   off by default, but if Spooler is reachable from the internet (for example through a tunnel), use HTTPS and prefer `read` keys.
-- Keys are stored hashed in `api_tokens.json` (not in git) and are part of backups, so a restored backup keeps working keys.
+- Keys are stored hashed in `api_tokens.json` (not in git) and are part of backups, so a restored backup keeps working keys. Deleting the user who created a key revokes it.
 - Cross-origin requests are allowed (`Access-Control-Allow-Origin: *`) so a web page can call the API. This is safe because the
-  API never uses cookies; it needs the key you send.
+  API never uses cookies; it needs the key you send. Token API routes are exempt from the browser Origin check used by the
+  signed-in UI, so browser programs keep working.

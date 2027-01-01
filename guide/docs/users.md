@@ -44,7 +44,7 @@ Change Operator, Viewer and Family to fit, or make your own roles by ticking per
 | Set up own notification channels | get **My destinations** (see [Notifications](notifications.md#per-person)) |
 | Run service tasks and diagnostics | use the service logbook, forensics and [storage](storage.md) |
 | Create and restore backups | handle [backups](backup.md) |
-| Manage external API tokens | create and revoke [API keys](#api-keys) |
+| Manage external API tokens | see, rotate and revoke everyone's [API keys](#api-keys) (everyone sees and rotates their own) |
 | Manage users and roles | everything on this page |
 | Install, upgrade and remove plugins | manage [plugins](plugins.md) |
 
@@ -69,7 +69,7 @@ Settings is grouped into **Personal** (Account, Appearance, Notifications), **Pr
 
 ## Logging in
 
-Logins are on by default. After 10 wrong passwords in 5 minutes from one address, Spooler refuses further login and password-change tries from it until the 5 minutes are up.
+Logins are on by default. If a session ends — it expires, Spooler restarts, you sign out elsewhere, your password changes or your account is removed — any open page returns you to sign-in with a short note saying why, and sends you back to the same page after you sign in. After 10 wrong passwords in 5 minutes for one username from one client address, Spooler refuses further login and password-change tries for that username from that address until the 5 minutes are up; other accounts keep working. Behind a reverse proxy, set `TRUSTED_PROXIES` to the proxy's address(es) so Spooler uses the real client address from `X-Forwarded-For` for this limit and marks session cookies `Secure` when that proxy sends `X-Forwarded-Proto: https`; otherwise set `SECURE_COOKIES=true` when TLS ends in front of Spooler. Set `FORCE_HTTPS=true` to redirect plain HTTP requests to HTTPS.
 
 To keep the login outside Spooler's data folder (for Docker secrets, for example), generate a password hash:
 
@@ -100,7 +100,7 @@ Without Docker, run `venv/bin/python server.py --reset-admin admin` from the Spo
 
 ## API keys
 
-Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. Switch on **Allow API access** first.
+Programs don't log in with a password; they use an **API key**. Create keys under **Settings → API access**. An admin with **Change settings** switches on **Allow API access** first, and someone with **Manage external API tokens** creates keys. Everyone sees, rotates and revokes their own keys; an admin with **Manage external API tokens** sees everyone's. Changing a password does not revoke existing keys; revoke them under **Settings → API access**.
 
 Give the key a name (the program that will use it) and a scope:
 
@@ -112,7 +112,7 @@ Give the key a name (the program that will use it) and a scope:
 | **Upload to the queue** | A [slicer](slicers.md) sending files into the queue. |
 | **Send to a printer and start it** | A slicer sending straight to one printer. |
 
-A key sees only the printers of the user who created it. You can also make it for **one printer**; a key for a slicer's Moonraker connection must be. Prints queued or started with the key count for its creator on **Me**, and History labels them **via** the key's name.
+A key sees only the printers of the user who created it. You can also make it for **one printer**; a key for a slicer's Moonraker connection must be. Prints queued or started with the key count for its creator on **Me**, and History labels them **via** the key's name. Deleting a user revokes every key they created.
 
 The key starts with `spl_` and is shown **once**. Spooler stores only a hash of it. Lost it? **Revoke** it and create a new one; revoking takes effect at once. Spooler holds up to 20 keys.
 
