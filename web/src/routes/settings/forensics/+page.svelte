@@ -151,12 +151,79 @@
 				</Card.Description>
 			</Card.Header>
 			<Card.Content class="flex flex-wrap items-center gap-3">
+				<div class="flex w-full flex-wrap items-center gap-2 text-xs">
+					<span class="text-muted-foreground">Diagnostic captures:</span>
+					<Badge variant={capturesEnabled ? 'default' : 'secondary'}>{capturesEnabled ? 'On' : 'Off'}</Badge>
+					{#if active.length}<Badge variant="default">{active.length} recording</Badge>{/if}
+				</div>
 				<Button href="/api/forensics/export" download data-sveltekit-reload><Download />Download recent timeline</Button>
 				<Button variant="secondary" href={resolve('/settings/storage')}><HardDrive />Storage overview</Button>
 				<span class="text-muted-foreground text-xs">No raw printer frames included.</span>
 			</Card.Content>
 		</Card.Root>
-
+		<Card.Root>
+			<Card.Header>
+				<Card.Title class="text-base">Captures</Card.Title>
+				<Card.Description>Sessions are saved on this server and can be downloaded as a zip bundle: manifest, timeline, notes, and optional raw frames.</Card.Description>
+			</Card.Header>
+			<Card.Content class="space-y-3">
+				{#if sessions.length === 0}
+					<p class="text-muted-foreground text-sm">No captures yet.</p>
+				{:else}
+					<div class="divide-y rounded-lg border">
+						{#each sessions as s (s.id)}
+							<div class="space-y-2 px-3 py-3 text-sm">
+								<div class="flex flex-wrap items-center gap-2">
+									<Badge variant={activeIds.has(s.id) ? 'default' : 'secondary'}>{activeIds.has(s.id) ? 'Recording' : 'Saved'}</Badge>
+									<span class="font-medium">{s.note || '(no note)'}</span>
+									<span class="text-muted-foreground text-xs">{printerName(s.printer_id)} · started {shortTime(s.started_at)}{#if s.record_count !== undefined} · {s.record_count} records{/if}</span>
+								</div>
+								<div class="flex flex-wrap gap-2">
+									{#if activeIds.has(s.id)}
+										<Button size="sm" variant="secondary" disabled={busy} onclick={() => stop(s.id)}><Square />Stop</Button>
+									{:else}
+										<Button size="sm" variant="secondary" href={`/api/forensics/export?id=${encodeURIComponent(s.id)}`} download data-sveltekit-reload><Download />Share bundle</Button>
+										{#if s.raw}
+											<Button size="sm" variant="secondary" href={`/api/forensics/export?id=${encodeURIComponent(s.id)}&raw=1`} download data-sveltekit-reload><Download />Full local bundle</Button>
+										{/if}
+										<Button size="sm" variant="ghost" disabled={busy} onclick={() => remove(s.id)} aria-label="Delete capture"><Trash2 />Delete</Button>
+									{/if}
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+				{#if sessions.length}
+					<p class="text-muted-foreground flex items-start gap-2 text-xs"><TriangleAlert class="mt-0.5 size-3.5 shrink-0" />Raw frames and notes are local and may identify your printer. Review a bundle before sharing it publicly; nothing is uploaded automatically.</p>
+				{/if}
+			</Card.Content>
+		</Card.Root>
+		<Card.Root>
+			<Card.Header>
+				<Card.Title class="text-base">Latest events</Card.Title>
+				<Card.Description>The newest redacted records from the recent timeline.</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				{#if recent.length === 0}
+					<p class="text-muted-foreground text-sm">Nothing recorded yet.</p>
+				{:else}
+					<div class="divide-y rounded-lg border text-xs">
+						{#each [...recent].reverse() as r (r.seq)}
+							<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
+								<span class="text-muted-foreground tabular-nums">{shortTime(r.time).slice(11)}</span>
+								<span class="font-medium">{r.subsystem}/{r.name}</span>
+								<span class="text-muted-foreground">{r.kind}</span>
+								{#if r.printer_id}<span class="text-muted-foreground">{printerName(r.printer_id)}</span>{/if}
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</Card.Content>
+		</Card.Root>
+		<details class="rounded-xl border border-border bg-card/40 px-4 py-3">
+			<summary class="cursor-pointer text-sm font-medium">Advanced diagnostics <span class="text-muted-foreground text-xs font-normal">Raw traffic captures and opt-in diagnostic probes</span></summary>
+			<div class="mt-4 space-y-4">
+		<p class="text-muted-foreground flex items-start gap-2 text-xs"><TriangleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />Raw frames and notes are local and may identify your printer. Review a bundle before sharing it publicly; nothing is uploaded automatically.</p>
 		<Card.Root>
 			<Card.Header>
 				<Card.Title class="text-base">Start a capture</Card.Title>
@@ -183,7 +250,6 @@
 				<Button disabled={busy} onclick={start}>{#if busy}<LoaderCircle class="animate-spin" />{:else}<CircleDot />{/if}Start capture</Button>
 			</Card.Content>
 		</Card.Root>
-
 		<Card.Root>
 			<Card.Header>
 				<Card.Title class="text-base">Diagnostic captures</Card.Title>
@@ -231,64 +297,7 @@
 				{/if}
 			</Card.Content>
 		</Card.Root>
-
-		<Card.Root>
-			<Card.Header>
-				<Card.Title class="text-base">Captures</Card.Title>
-				<Card.Description>Sessions are saved on this server and can be downloaded as a zip bundle: manifest, timeline, notes, and optional raw frames.</Card.Description>
-			</Card.Header>
-			<Card.Content class="space-y-3">
-				{#if sessions.length === 0}
-					<p class="text-muted-foreground text-sm">No captures yet.</p>
-				{:else}
-					<div class="divide-y rounded-lg border">
-						{#each sessions as s (s.id)}
-							<div class="space-y-2 px-3 py-3 text-sm">
-								<div class="flex flex-wrap items-center gap-2">
-									<Badge variant={activeIds.has(s.id) ? 'default' : 'secondary'}>{activeIds.has(s.id) ? 'Recording' : 'Saved'}</Badge>
-									<span class="font-medium">{s.note || '(no note)'}</span>
-									<span class="text-muted-foreground text-xs">{printerName(s.printer_id)} · started {shortTime(s.started_at)}{#if s.record_count !== undefined} · {s.record_count} records{/if}</span>
-								</div>
-								<div class="flex flex-wrap gap-2">
-									{#if activeIds.has(s.id)}
-										<Button size="sm" variant="secondary" disabled={busy} onclick={() => stop(s.id)}><Square />Stop</Button>
-									{:else}
-										<Button size="sm" variant="secondary" href={`/api/forensics/export?id=${encodeURIComponent(s.id)}`} download data-sveltekit-reload><Download />Share bundle</Button>
-										{#if s.raw}
-											<Button size="sm" variant="secondary" href={`/api/forensics/export?id=${encodeURIComponent(s.id)}&raw=1`} download data-sveltekit-reload><Download />Full local bundle</Button>
-										{/if}
-										<Button size="sm" variant="ghost" disabled={busy} onclick={() => remove(s.id)} aria-label="Delete capture"><Trash2 />Delete</Button>
-									{/if}
-								</div>
-							</div>
-						{/each}
-					</div>
-				{/if}
-				<p class="text-muted-foreground flex items-start gap-2 text-xs"><TriangleAlert class="mt-0.5 size-3.5 shrink-0" />Raw frames and notes are local and may identify your printer. Review a bundle before sharing it publicly; nothing is uploaded automatically.</p>
-			</Card.Content>
-		</Card.Root>
-
-		<Card.Root>
-			<Card.Header>
-				<Card.Title class="text-base">Latest events</Card.Title>
-				<Card.Description>The newest redacted records from the recent ring.</Card.Description>
-			</Card.Header>
-			<Card.Content>
-				{#if recent.length === 0}
-					<p class="text-muted-foreground text-sm">Nothing recorded yet.</p>
-				{:else}
-					<div class="divide-y rounded-lg border text-xs">
-						{#each [...recent].reverse() as r (r.seq)}
-							<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 py-2">
-								<span class="text-muted-foreground tabular-nums">{shortTime(r.time).slice(11)}</span>
-								<span class="font-medium">{r.subsystem}/{r.name}</span>
-								<span class="text-muted-foreground">{r.kind}</span>
-								{#if r.printer_id}<span class="text-muted-foreground">{printerName(r.printer_id)}</span>{/if}
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</Card.Content>
-		</Card.Root>
+			</div>
+		</details>
 	{/if}
 </div>

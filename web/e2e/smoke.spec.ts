@@ -151,6 +151,111 @@ test('Settings is a split view on wide screens and a stacked list on phones', as
 	await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
 });
 
+test('Plugins filters by category and keeps plugin settings collapsed', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/plugins');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByRole('heading', { name: 'Transports', exact: true })).toBeVisible();
+	const toggles = page.locator('[data-slot="toggle-group-item"]');
+	await toggles.filter({ hasText: /^Transports/ }).click();
+	await expect(page.getByRole('heading', { name: 'Transports', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Printer drivers', exact: true })).toHaveCount(0);
+	await expect(page.getByRole('heading', { name: 'Other plugins', exact: true })).toHaveCount(0);
+	await toggles.filter({ hasText: /^Printer drivers/ }).click();
+	await expect(page.getByRole('heading', { name: 'Printer drivers', exact: true })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Transports', exact: true })).toHaveCount(0);
+	await toggles.filter({ hasText: /^All$/ }).click();
+	await expect(page.getByRole('heading', { name: 'Transports', exact: true })).toBeVisible();
+	await expect(page.getByText(/Printer driver · cc2 · \d+ capabilities/)).toBeVisible();
+	await expect(page.getByText('Read new files before they are printed', { exact: true })).toBeHidden();
+	await page.getByRole('button', { name: /CC2/ }).first().click();
+	await expect(page.getByText('Read new files before they are printed', { exact: true })).toBeVisible();
+});
+
+test('Forensics puts recent and saved evidence first and folds advanced diagnostics', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.goto('/settings/forensics');
+	await page.waitForLoadState('networkidle');
+	await expect(page.getByText('Recent timeline', { exact: true })).toBeVisible();
+	await expect(page.getByText('Start a capture', { exact: true })).toBeHidden();
+	await expect(page.getByText('Diagnostic captures', { exact: true })).toBeHidden();
+	await page.locator('main details summary').filter({ hasText: 'Advanced diagnostics' }).click();
+	await expect(page.getByText('Start a capture', { exact: true })).toBeVisible();
+	await expect(page.getByText('Diagnostic captures', { exact: true })).toBeVisible();
+	await expect(page.getByText(/Raw frames and notes are local/)).toBeVisible();
+});
+
+test.describe('API access empty state', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('leads with Create a key when there are no keys and keeps the key list next to it', async ({ page }) => {
+		await signIn(page, 'boss');
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		await page.route('**/api/api-tokens', async (route) => {
+			if (route.request().method() !== 'GET') return route.continue();
+			await gate;
+			return route.fulfill({ json: { tokens: [] } });
+		});
+		await page.goto('/settings/api');
+		await expect(page.getByText('Create a key', { exact: true })).toHaveCount(0);
+		release();
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('API keys', { exact: true })).toHaveCount(0);
+		await expect(page.getByText('Create a key', { exact: true })).toBeVisible();
+		const allowBox = (await page.getByText('Allow API access', { exact: true }).boundingBox())!;
+		const createBox = (await page.getByText('Create a key', { exact: true }).boundingBox())!;
+		expect(createBox.y).toBeLessThan(allowBox.y);
+		const tokens = [{ id: 't1', name: 'Test key', hint: 'spl_…', scope: 'read', printers: '*', created: '2026-01-01T00:00:00', last_used: null }];
+		await page.unroute('**/api/api-tokens');
+		await page.route('**/api/api-tokens', (route) => {
+			if (route.request().method() === 'GET') return route.fulfill({ json: { tokens } });
+			if (route.request().method() === 'POST') return route.fulfill({ json: { key: 'spl_test', token: { id: 't2', name: 'New key', hint: 'spl_…', scope: 'read', printers: '*', created: '2026-01-01T00:00:00', last_used: null } } });
+			return route.continue();
+		});
+		await page.reload();
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('Test key', { exact: true })).toBeVisible();
+		const keysBox = (await page.getByText('API keys', { exact: true }).boundingBox())!;
+		const createAgain = (await page.getByText('Create a key', { exact: true }).boundingBox())!;
+		expect(createAgain.y).toBeGreaterThan(keysBox.y);
+		await page.getByLabel('Key name').fill('New key');
+		await page.getByRole('button', { name: 'Create', exact: true }).click();
+		await expect(page.getByText('spl_test', { exact: true })).toBeVisible();
+		await expect(page.getByText('For a camera in Home Assistant', { exact: false })).toBeHidden();
+		await page.getByText('How to connect this key', { exact: true }).click();
+		await expect(page.getByText('For a camera in Home Assistant', { exact: false })).toBeVisible();
+	});
+
+	test('shows an error instead of the empty state when the key list fails to load', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/api-tokens', (route) =>
+			route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'boom' } }) : route.continue()
+		);
+		await page.goto('/settings/api');
+		await page.waitForLoadState('networkidle');
+		await expect(page.getByText('Could not load your keys.', { exact: true })).toBeVisible();
+		await expect(page.getByText('Create a key', { exact: true })).toHaveCount(0);
+		await page.unroute('**/api/api-tokens');
+	});
+
+	test('opens the connection help by default for a request-page key', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/api-tokens', (route) =>
+			route.request().method() === 'GET' ? route.fulfill({ json: { tokens: [] } }) : route.continue()
+		);
+		await page.goto('/settings/api');
+		await page.waitForLoadState('networkidle');
+		await page.getByLabel('Key name').fill('Shop');
+		await page.getByLabel('What the key may do').click();
+		await page.getByRole('option', { name: 'Ask for prints (a request page or a web shop)' }).click();
+		await page.getByRole('button', { name: 'Create', exact: true }).click();
+		await expect(page.getByText('The request page: share this link.', { exact: false })).toBeVisible();
+		await expect(page.getByText('How to connect this key', { exact: true })).toBeVisible();
+		await page.unroute('**/api/api-tokens');
+	});
+	});
+
 test('Settings search finds pages by keyword and feature, with keyboard navigation', async ({ page }) => {
 	await page.setViewportSize({ width: 1400, height: 900 });
 	await signIn(page, 'boss');
@@ -1215,6 +1320,19 @@ test.describe('at 360 px no control is cut off', () => {
 			for (const group of await page.locator('main details').all()) await group.evaluate((d: HTMLDetailsElement) => (d.open = true));
 			expect(await cutOff(page), path).toEqual([]);
 		}
+	});
+
+	test('on Plugins, API access and Forensics in dark mode', async ({ page }) => {
+		await page.emulateMedia({ colorScheme: 'dark' });
+		await signIn(page, 'boss');
+		for (const path of ['/settings/plugins', '/settings/api', '/settings/forensics']) {
+			await page.goto(path);
+			await page.waitForLoadState('networkidle');
+			expect(await cutOff(page), path).toEqual([]);
+		}
+		await page.locator('main details summary').filter({ hasText: 'Advanced diagnostics' }).click();
+		expect(await cutOff(page), 'Forensics advanced').toEqual([]);
+		expect(await cutOff(page)).toEqual([]);
 	});
 
 	test('in dark mode with an integration advanced section open', async ({ page }) => {
