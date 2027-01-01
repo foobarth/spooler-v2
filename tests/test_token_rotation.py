@@ -49,7 +49,7 @@ def test_rotating_replaces_the_key_and_sets_a_24_hour_grace():
     key, rec = api_tokens.create("Home dashboard", "write", printers=["p1"])
     before = time.time()
 
-    result = api_tokens.rotate(rec["id"])
+    result = api_tokens.rotate(rec["id"], manage_all=True)
 
     assert result is not None
     new_key, new, old = result
@@ -72,12 +72,12 @@ def test_rotating_replaces_the_key_and_sets_a_24_hour_grace():
 
 def test_rotating_a_key_that_is_already_expiring_is_refused():
     key, rec = api_tokens.create("Home dashboard", "read")
-    _, new, old = api_tokens.rotate(rec["id"])
+    _, new, old = api_tokens.rotate(rec["id"], manage_all=True)
     before = old["expires_at"]
     count = len(api_tokens.list_tokens())
 
     with pytest.raises(ValueError, match="already being replaced"):
-        api_tokens.rotate(rec["id"])
+        api_tokens.rotate(rec["id"], manage_all=True)
 
     assert api_tokens.get_token(rec["id"])["expires_at"] == before
     assert len(api_tokens.list_tokens()) == count
@@ -85,7 +85,7 @@ def test_rotating_a_key_that_is_already_expiring_is_refused():
 
 
 def test_rotating_an_unknown_key_returns_none():
-    assert api_tokens.rotate("nope") is None
+    assert api_tokens.rotate("nope", manage_all=True) is None
 
 
 def test_rotation_respects_the_key_limit():
@@ -94,7 +94,7 @@ def test_rotation_respects_the_key_limit():
     first = api_tokens.list_tokens()[0]
 
     with pytest.raises(ValueError, match="At most"):
-        api_tokens.rotate(first["id"])
+        api_tokens.rotate(first["id"], manage_all=True)
 
 
 def test_rotating_an_old_name_scoped_key_stores_the_expanded_scopes():
@@ -105,7 +105,7 @@ def test_rotating_an_old_name_scoped_key_stores_the_expanded_scopes():
         "created": "2026-12-14T10:00:00", "last_used": None,
     }]))
 
-    new_key, new, old = api_tokens.rotate("custom")
+    new_key, new, old = api_tokens.rotate("custom", manage_all=True)
 
     assert new["scope"] == "write"
     assert new["scopes"] == ["view", "history.edit", "print.request"]
@@ -211,7 +211,7 @@ def test_a_key_removed_while_rotating_returns_404(monkeypatch):
     assert status == 404 and data == {"error": "No such key"}
 
 
-def test_the_rotate_route_requires_apitokens_manage(login_on):
+def test_the_rotate_route_only_rotates_own_or_managed_keys(login_on):
     users.create_user("boss", "secret1", "admin")
     users.create_role("viewer2", ["view"], "Viewer")
     users.create_user("viewer", "secret1", "viewer2")
@@ -220,7 +220,7 @@ def test_the_rotate_route_requires_apitokens_manage(login_on):
     status, data = _call("POST", f"/api/api-tokens/{rec['id']}/rotate",
                          cookie=_session("viewer"))
 
-    assert status == 403 and data == {"error": "forbidden", "need": "apitokens.manage"}
+    assert status == 404 and data == {"error": "No such key"}
     assert api_tokens.get_token(rec["id"])["expires_at"] is None
 
 

@@ -189,19 +189,67 @@ async def _dispatch(cb, payload: dict) -> None:
 
 
 def _client_can_see(client, printer_id: str) -> bool:
-    """A browser WS client may only receive updates for printers its user can see.
-    The user (or '' for login-off / single-admin) is stashed on the socket at
-    connect time; '' sees everything."""
+    """A browser WS client may only receive updates for printers its user can
+    see (and only if it may view printer data at all). The user (or '' for
+    login-off / single-admin) is stashed on the socket at connect time; ''
+    sees everything."""
     user = getattr(client, "_spooler_user", "")
     if not user:
         return True
     try:
         import users
-        return users.can_see_printer(user, printer_id)
+        return users.has_permission(user, "view") and users.can_see_printer(user, printer_id)
     except Exception as e:
         log.warning("[State] Could not check if %r may see printer %s (%s); hiding the update.",
                     user, printer_id, e)
         return False
+
+
+def _filtered_tray_map(user: str, mapping: dict) -> dict:
+    """The tray links this user may see: empty without view, otherwise only
+    the visible printers' trays."""
+    if not user:
+        return dict(mapping)
+    try:
+        import users
+        if not users.has_permission(user, "view"):
+            return {}
+        return {pid: links for pid, links in mapping.items()
+                if users.can_see_printer(user, pid)}
+    except Exception as e:
+        log.warning("[State] Could not filter the tray map for %r (%s); hiding it.", user, e)
+        return {}
+
+
+def tray_map_for_user(user: str) -> dict:
+    return _filtered_tray_map(user, tray_map)
+
+
+def _filtered_ledger_summaries(user_set) -> dict:
+    """The ledger badge counts each user may see (hidden printers left out)."""
+    hidden = {"unsent": 0, "attention": 0}
+    try:
+        import ledger
+        entries = ledger.all_entries()
+    except Exception as e:
+        log.warning("[State] Could not read the ledger for live counts (%s); hiding them.", e)
+        return {user: dict(hidden) for user in user_set}
+    out: dict = {}
+    for user in user_set:
+        try:
+            import users
+            if not users.has_permission(user, "view"):
+                out[user] = dict(hidden)
+                continue
+            visible = [e for e in entries
+                       if not e.get("printer_id")
+                       or users.can_see_printer(user, e["printer_id"])]
+            out[user] = ledger.summary(visible)
+        except Exception as e:
+            log.warning("[State] Could not filter the ledger summary for %r (%s); hiding it.",
+                        user, e)
+            out[user] = dict(hidden)
+    return out
 
 
 async def broadcast_to_browsers(msg: dict) -> None:
@@ -213,13 +261,29 @@ async def broadcast_to_browsers(msg: dict) -> None:
         pid = msg["printer"].get("id")
     if pid is None and isinstance(msg.get("entry"), dict):
         pid = msg["entry"].get("printer_id")      # a history entry
+    is_tray = msg.get("type") == "tray_map" and isinstance(msg.get("tray_map"), dict)
+    is_ledger = msg.get("type") == "ledger_update"
+    clients = list(browser_clients)
+    ledger_cache: dict = {}
+    if is_ledger:
+        ledger_users = {getattr(c, "_spooler_user", "") for c in clients}
+        ledger_users.discard("")
+        if ledger_users:
+            ledger_cache = await asyncio.to_thread(_filtered_ledger_summaries, ledger_users)
     data = json.dumps(msg)
     dead = set()
-    for client in list(browser_clients):
+    for client in clients:
         try:
             if pid is not None and not _client_can_see(client, pid):
                 continue
-            await client.send(data)
+            user = getattr(client, "_spooler_user", "")
+            if is_tray:
+                payload = {**msg, "tray_map": _filtered_tray_map(user, msg["tray_map"])}
+                await client.send(json.dumps(payload))
+            elif is_ledger and user:
+                await client.send(json.dumps({**msg, **ledger_cache[user]}))
+            else:
+                await client.send(data)
         except Exception:
             dead.add(client)
     browser_clients.difference_update(dead)

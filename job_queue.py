@@ -167,10 +167,20 @@ def _insert(jobs: list, job: dict) -> None:
     jobs.append(job)
 
 
-def list_jobs() -> list:
+def _job_in_scope(job: dict, visible: set[str] | None) -> bool:
+    """A job is visible when neither its target nor its assigned printer is
+    outside the caller's visible set (a job with no printer is visible)."""
+    if visible is None:
+        return True
+    return all(not pid or str(pid) in visible
+               for pid in (job.get("printer_id"), job.get("assigned_printer_id")))
+
+
+def list_jobs(visible_printers: set[str] | None = None) -> list:
     """Jobs on a printer first, then the waiting ones in queue order (next one
     first), finished ones last. Uploaded files queued before their print info
-    was kept get it now."""
+    was kept get it now. With visible_printers, jobs on hidden printers are
+    left out and ready-on/override choices only name visible printers."""
     with _lock:
         jobs = _load()
         missing = [j for j in jobs if j.get("source") == "upload"
@@ -185,24 +195,46 @@ def list_jobs() -> list:
             j["thumbnail"] = _save_thumbnail(j["id"], path) if path.exists() else None
         if missing:
             _save(jobs)
+    if visible_printers is not None:
+        jobs = [j for j in jobs if _job_in_scope(j, visible_printers)]
     queued = {j["id"]: i for i, j in enumerate(_queue_order(jobs))}
     finished = sorted((j for j in jobs if j["status"] not in _LIST_RANK),
                       key=lambda j: j.get("finished_at") or "", reverse=True)    # newest first
     active = sorted((j for j in jobs if j["status"] in _LIST_RANK),
                     key=lambda j: (_LIST_RANK[j["status"]], queued.get(j["id"], 0)))
-    _mark_ready_on(active)
+    _mark_ready_on(active, visible_printers)
     return active + finished
 
 
-def _mark_ready_on(jobs: list) -> None:
+def _owner_can_see(owner: str | None, printer_id: str) -> bool:
+    """A job's owner (when a real user account) may only have it assigned to a
+    printer they can see. Legacy/slicer labels without an account stay open."""
+    if not owner:
+        return True
+    try:
+        import users
+        if users.get_user(str(owner)) is None:
+            return True
+        return users.can_see_printer(str(owner), printer_id)
+    except Exception as e:
+        log.warning("[Queue] Could not check printer visibility for %r (%s); not assigning.",
+                    owner, e)
+        return False
+
+
+def _mark_ready_on(jobs: list, visible_printers: set[str] | None = None) -> None:
     """Give each waiting job the computed fields list_jobs() shows: "ready_on"
     (a free printer it can start on now instead of the job ready there, see
     _take_instead), the quiet-hours wait reason and the printer a manual
     override can start it on. Only in the list, never saved."""
+    def allowed(pid) -> bool:
+        return visible_printers is None or str(pid) in visible_printers
+
     free = [state.printers[j["assigned_printer_id"]] for j in jobs
-            if j["status"] == "assigned" and j["assigned_printer_id"] in state.printers]
+            if j["status"] == "assigned" and j["assigned_printer_id"] in state.printers
+            and allowed(j["assigned_printer_id"])]
     idle_printers = [p for p in state.printers.values()
-                     if getattr(p, "connected", False)
+                     if allowed(p.id) and getattr(p, "connected", False)
                      and p.to_dict().get("state") in ("idle", "complete", "cancelled")]
     now = time.time()
     window = quiet_hours.load_queue_window()
@@ -217,11 +249,15 @@ def _mark_ready_on(jobs: list) -> None:
             continue
         if window is not None:
             if j["status"] == "assigned":
-                printer = state.printers.get(j.get("assigned_printer_id"))
+                printer = (state.printers.get(j.get("assigned_printer_id"))
+                           if allowed(j.get("assigned_printer_id")) else None)
                 j["quiet_hours_wait"] = _quiet_block(j, printer, now, window)
             else:
-                candidates = ([p for p in idle_printers if _matches(j, p)]
-                              or [p for p in free if _matches(j, p)])
+                candidates = (
+                    [p for p in idle_printers
+                     if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)]
+                    or [p for p in free
+                        if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)])
                 if not candidates:
                     # still report an outside-window or missing-estimate wait
                     j["quiet_hours_wait"] = _quiet_block(j, None, now, window)
@@ -231,11 +267,14 @@ def _mark_ready_on(jobs: list) -> None:
                                              else reasons[0])
         if j["status"] == "queued":
             j["ready_on"] = next(
-                (p.id for p in free if _matches(j, p) and _can_start_at(j, p, now, window)), None)
+                (p.id for p in free
+                 if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)
+                 and _can_start_at(j, p, now, window)), None)
             if j["quiet_hours_wait"] is not None:
                 j["quiet_hours_override_on"] = next(
                     (p.id for p in idle_printers
-                     if _matches(j, p) and _time_allows(j, p, now)
+                     if _matches(j, p) and _owner_can_see(j.get("owner"), p.id)
+                     and _time_allows(j, p, now)
                      and _quiet_block(j, p, now, window) is not None), None)
 
 
@@ -862,6 +901,7 @@ def add_job(local_path: Path, filename: str, requirements: dict) -> dict:
         "finish_by": finish_by,
         "inbox": bool(requirements.get("inbox")),
         "error": None,
+        "archived_at": None,
     }
     if job["due"]:
         job["priority"] = due_priority(job, time.time())
@@ -912,6 +952,7 @@ def add_existing_job(printer_id: str, filename: str, requirements: dict) -> dict
         "finish_by": clean_job_time(requirements.get("finish_by"), "finish-by"),
         "inbox": bool(requirements.get("inbox")),
         "error": None,
+        "archived_at": None,
     }
     _check_finish_by(job)
     if job["due"]:
@@ -1205,6 +1246,41 @@ def print_again(job_id: str, owner: str | None = None) -> dict:
         copy.unlink(missing_ok=True)      # add_job moved it in; this only cleans up after a failure
 
 
+def set_archived(job_ids: list[str], archived: bool = True) -> int:
+    """Archive (or restore) finished jobs without touching their files or outcome.
+
+    All ids must be finished; nothing changes when any is unknown or still in
+    the queue. The stamp is kept when already archived, so repeated archiving is
+    a no-op. Returns how many records changed."""
+    ids = list(dict.fromkeys(job_ids))
+    if not ids:
+        return 0
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with _lock:
+        jobs = _load()
+        by_id = {j["id"]: j for j in jobs}
+        for job_id in ids:
+            job = by_id.get(job_id)
+            if job is None:
+                raise QueueError("Job not found.")
+            if job["status"] not in FINISHED:
+                raise QueueError("Only a finished job can be archived or restored.")
+        changed = 0
+        for job_id in ids:
+            job = by_id[job_id]
+            if archived:
+                if not job.get("archived_at"):
+                    job["archived_at"] = now
+                    changed += 1
+            elif job.get("archived_at"):
+                job["archived_at"] = None
+                changed += 1
+        _save(jobs)
+    if changed:
+        state.publish("queue_changed")
+    return changed
+
+
 def delete_job(job_id: str) -> None:
     with _lock:
         jobs = _load()
@@ -1297,7 +1373,9 @@ def _matches(job: dict, printer) -> bool:
 def _best_printer_for(job: dict, available: list, now: float | None = None,
                       window=_UNSET) -> "PrinterConnection | None":
     now = time.time() if now is None else now
-    candidates = [p for p in available if _matches(job, p) and _can_start_at(job, p, now, window)]
+    candidates = [p for p in available
+                  if _matches(job, p) and _owner_can_see(job.get("owner"), p.id)
+                  and _can_start_at(job, p, now, window)]
     if not candidates:
         return None
     material = (job["material"] or "").lower()
@@ -1333,6 +1411,12 @@ def assign_ready_jobs() -> bool:
                     job["assigned_printer_id"] = None
                     changed = True
                     log.info("[Queue] %s waits for quiet hours (%s)", job.get("filename"), reason)
+        for job in jobs:
+            if (job["status"] == "assigned" and job.get("assigned_printer_id")
+                    and not _owner_can_see(job.get("owner"), job["assigned_printer_id"])):
+                job["status"] = "queued"
+                job["assigned_printer_id"] = None
+                changed = True
         # a printer that was just sent a job may not report printing yet
         assigned_printers = {j["assigned_printer_id"] for j in jobs
                              if j["status"] == "assigned" or (j["status"] == "printing" and not j.get("print_seen"))}

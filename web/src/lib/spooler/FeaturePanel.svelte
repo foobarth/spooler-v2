@@ -1,10 +1,12 @@
 <script lang="ts">
 	// Switch one or more server features on or off, inline on the page they configure.
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { toast } from 'svelte-sonner';
 	import { ask } from './confirm.svelte';
 	import { live } from './live.svelte';
+	import { WARNING_BADGE } from './badges';
 	import type { FeatureInfo as F } from './api-types.js';
 
 	let { keys }: { keys: string[] } = $props();
@@ -37,7 +39,10 @@
 				{#if f}
 					<div class="flex items-center gap-4 px-4 py-3">
 						<div class="min-w-0 flex-1">
-							<div class="text-sm font-medium">{f.name}</div>
+							<div class="flex flex-wrap items-center gap-2">
+								<span class="text-sm font-medium">{f.name}</span>
+								{#if f.risky}<Badge variant="secondary" class={WARNING_BADGE}>Risky</Badge>{/if}
+							</div>
 							<div class="text-muted-foreground text-xs">{f.description}</div>
 							{#if f.locked}<div class="mt-1 text-xs text-warning">{f.lock_reason || 'Locked off by server configuration'}</div>
 							{:else if f.missing}<div class="mt-1 text-xs text-warning">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}

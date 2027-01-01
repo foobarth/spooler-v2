@@ -4,6 +4,7 @@ File-backed persistence: printers list, print history, filament utilities.
 
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import re
@@ -25,8 +26,69 @@ except ImportError:
 
 import store
 
-DATA_DIR      = Path(os.getenv("DATA_DIR", Path(__file__).parent))
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+log = logging.getLogger(__name__)
+
+
+def ensure_private_dir(path: Path) -> None:
+    """Create `path` and any missing parents owner-only (0700)."""
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o700, exist_ok=True)
+        except OSError as e:
+            log.warning("[Persistence] Could not create private directory %s: %s", directory, e)
+            raise
+        _restrict_dir(directory)
+
+
+def _restrict_dir(path: Path) -> None:
+    try:
+        os.chmod(path, 0o700)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("[Persistence] Could not restrict directory %s: %s", path, e)
+
+
+def restrict_private_file(path: Path) -> None:
+    """Best-effort owner-only mode on an existing file, with a log on failure."""
+    try:
+        os.chmod(path, 0o600)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("[Persistence] Could not restrict file %s: %s", path, e)
+
+
+def tighten_private_files(paths) -> None:
+    """Tighten existing sensitive files on startup (missing files are ignored)."""
+    for path in paths:
+        restrict_private_file(Path(path))
+
+
+def open_private(path: Path, *, append: bool = False):
+    """Open a binary file for writing with owner-only permissions."""
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if append else os.O_TRUNC)
+    fd = os.open(path, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    except (AttributeError, OSError) as e:
+        log.warning("[Persistence] Could not restrict file %s: %s", path, e)
+    return os.fdopen(fd, "ab" if append else "wb")
+
+
+_DEFAULT_DATA_DIR = Path(__file__).parent
+DATA_DIR = Path(os.getenv("DATA_DIR", _DEFAULT_DATA_DIR))
+if DATA_DIR == _DEFAULT_DATA_DIR:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+else:
+    ensure_private_dir(DATA_DIR)
 PRINTERS_FILE = DATA_DIR / "printers.json"
 HISTORY_FILE  = DATA_DIR / "history.json"
 LEDGER_FILE   = DATA_DIR / "spoolman_ledger.json"
@@ -79,26 +141,60 @@ def version_channel() -> str | None:
 # a printer owner's hardware for tests/fixtures/ — never enabled by default,
 # since messages may contain serial numbers or access codes.
 DEBUG_RAW = os.getenv("SPOOLER_DEBUG_RAW", "").lower() in ("1", "true", "yes")
+RAW_MAX_FILE_BYTES = 8 * 1024 * 1024
+RAW_MAX_LINE_CHARS = 1_000_000
 _RAW_LOCK = threading.Lock()
 
 
-def dump_raw_message(printer_id: str, source: str, raw) -> None:
-    """Append one raw printer message to RAW_DIR/<printer_id>.ndjson.
+def _raw_filename(printer_id: str) -> str:
+    """A safe flat file name for a printer id (no path separators or dots).
+    An id that needed changing gets a short hash so distinct ids cannot
+    collide after sanitizing."""
+    raw_id = str(printer_id)
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", raw_id)[:64]
+    if safe and safe == raw_id:
+        name = safe
+    else:
+        digest = hashlib.sha256(raw_id.encode("utf-8")).hexdigest()[:8]
+        name = f"{safe or 'printer'}-{digest}"
+    return f"{name}.ndjson"
+
+
+def dump_raw_message(printer_id: str, source: str, raw,
+                     direction: str = "") -> None:
+    """Append one raw printer message to RAW_DIR/<safe printer id>.ndjson.
 
     No-op unless SPOOLER_DEBUG_RAW is set. Best-effort: never raises, so a
     debug-dump failure can't take down the printer connection it's attached to.
-    """
+    Each file is capped and rotated to `.1` when full; an oversized single
+    message is truncated with a visible marker."""
     if not DEBUG_RAW:
         return
     try:
-        RAW_DIR.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(RAW_DIR)
+        _restrict_dir(RAW_DIR)
         text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
-        line = json.dumps({"ts": time.time(), "source": source, "raw": text})
-        path = RAW_DIR / f"{printer_id}.ndjson"
-        with _RAW_LOCK, open(path, "a") as f:
-            f.write(line + "\n")
-    except Exception:
-        pass
+        if len(text) > RAW_MAX_LINE_CHARS:
+            text = f"{text[:RAW_MAX_LINE_CHARS]}…<truncated {len(text)} chars>"
+        entry = {"ts": time.time(), "source": source, "raw": text}
+        if direction:
+            entry["direction"] = direction
+        data = (json.dumps(entry) + "\n").encode("utf-8")
+        path = RAW_DIR / _raw_filename(printer_id)
+        with _RAW_LOCK:
+            try:
+                restrict_private_file(path)
+                full = path.stat().st_size + len(data) > RAW_MAX_FILE_BYTES
+            except FileNotFoundError:
+                full = False
+            if full:
+                backup = path.with_name(path.name + ".1")
+                restrict_private_file(backup)
+                os.replace(path, backup)
+            with open_private(path, append=True) as f:
+                f.write(data)
+    except Exception as e:
+        log.warning("[Persistence] Could not write raw debug dump: %s", e)
 
 FILAMENT_DENSITY    = 1.24   # g/cm³ for 1.75 mm PLA (default)
 FILAMENT_RADIUS_CM  = 0.175 / 2  # 1.75 mm → cm

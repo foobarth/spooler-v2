@@ -10,7 +10,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Eye, EyeOff } from '@lucide/svelte';
-	import { safeNext } from '#lib/spooler/account.js';
+	import { safeNext, sessionReasonText } from '#lib/spooler/account.js';
 
 	let setup = $state(false);
 	let usersError = $state('');
@@ -20,10 +20,12 @@
 	let show = $state(false);
 	let busy = $state(false);
 	let error = $state('');
+	let reason = $state('');
 	let userEl = $state<HTMLInputElement | null>(null);
 	const next = $derived(safeNext(page.url.searchParams.get('next')));
 
 	onMount(async () => {
+		reason = sessionReasonText(page.url.searchParams.get('reason'));
 		// Already signed in (a bookmark, the back button): straight on.
 		const me = await fetch('/api/me').catch(() => null);
 		if (me?.ok) return location.replace(next);
@@ -73,6 +75,9 @@
 		{#if usersError}
 			<p role="alert" class="border-danger/40 bg-danger/10 text-danger rounded-lg border px-3 py-2 text-sm">{usersError} Fix the file or its permissions on the server, then reload this page.</p>
 		{:else}
+		{#if reason && !setup}
+			<p role="status" class="border-warning/40 bg-warning/10 text-warning rounded-lg border px-3 py-2 text-sm">{reason}</p>
+		{/if}
 		<form class="grid gap-3.5" onsubmit={submit}>
 			<div class="grid gap-1.5">
 				<Label for="username">Username</Label>

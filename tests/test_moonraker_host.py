@@ -90,11 +90,12 @@ def test_a_read_key_cannot_use_the_moonraker_host():
     assert call("GET", "/server/info", _key(scope="read"))[0] == 403
 
 
-def test_a_wrong_key_is_refused_and_counted_toward_the_lockout():
+def test_a_wrong_key_is_refused_and_counted_toward_its_lockout():
     for _ in range(api_tokens.MAX_FAILURES):
         assert call("GET", "/server/info", "spl_wrong")[0] == 401
 
-    assert call("GET", "/server/info", _key())[0] == 429
+    assert call("GET", "/server/info", "spl_wrong")[0] == 429
+    assert call("GET", "/server/info", _key())[0] == 200
 
 
 # ── filament sync: lane_data ────────────────────────────────────────────────
@@ -175,6 +176,10 @@ def test_upload_and_print_queues_the_file_ready_for_the_keys_printer():
 
 
 def _owned_key(scope="upload", name="Home dashboard", owner="sam"):
+    import users
+    users.ensure_initialised()
+    if users.get_user(owner) is None:
+        users.create_user(owner, "secret12", "operator")
     return api_tokens.create(name, scope, printers=["p1"], owner=owner)[0]
 
 

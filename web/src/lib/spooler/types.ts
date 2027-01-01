@@ -347,6 +347,10 @@ export interface paths {
     /** List queued jobs and the quiet-hours summary */
     get: operations["queue_list_api_queue_get"];
   };
+  "/api/queue/archive": {
+    /** Archive or restore finished queue jobs */
+    post: operations["queue_archive_api_queue_archive_post"];
+  };
   "/api/queue/from-printer": {
     /** Queue a file already on a printer */
     post: operations["queue_from_printer_api_queue_from_printer_post"];
@@ -749,6 +753,8 @@ export interface components {
       } | null;
       /** Need */
       need?: string | null;
+      /** Reason */
+      reason?: string | null;
     };
     /** EtaInfo */
     EtaInfo: {
@@ -934,6 +940,8 @@ export interface components {
       offline_reason?: string | null;
       /** Offline Since */
       offline_since?: number | null;
+      /** Slot Map */
+      slot_map: components["schemas"]["ExternalSlotMap"][];
       /** State */
       state?: string | null;
       /** Trays */
@@ -1007,6 +1015,18 @@ export interface components {
       stage: string;
       /** Title */
       title: string;
+    };
+    /** ExternalSlotMap */
+    ExternalSlotMap: {
+      /**
+       * Canvas Id
+       * @default 0
+       */
+      canvas_id?: number;
+      /** T */
+      t: number;
+      /** Tray Id */
+      tray_id: number;
     };
     /** ExternalSpool */
     ExternalSpool: {
@@ -2913,6 +2933,8 @@ export interface components {
       progress: number | null;
       /** Server Time */
       server_time: number;
+      /** Slot Map */
+      slot_map?: components["schemas"]["PrinterSlotMap"][] | null;
       spaghetti?: components["schemas"]["SpaghettiStatus"] | null;
       /** Speed Factor */
       speed_factor?: number | null;
@@ -3015,6 +3037,18 @@ export interface components {
       /** Printspeedpct */
       PrintSpeedPct?: number | null;
     };
+    /** PrinterSlotMap */
+    PrinterSlotMap: {
+      /**
+       * Canvas Id
+       * @default 0
+       */
+      canvas_id?: number;
+      /** T */
+      t: number;
+      /** Tray Id */
+      tray_id: number;
+    };
     /** PrinterStatus */
     PrinterStatus: {
       /** Fanspeed */
@@ -3059,6 +3093,11 @@ export interface components {
        * @default true
        */
       enabled?: boolean;
+      /**
+       * Experimental
+       * @default false
+       */
+      experimental?: boolean;
       /** Manufacturer */
       manufacturer?: string | null;
       /** Model */
@@ -3079,6 +3118,13 @@ export interface components {
       /** Ok */
       ok: boolean;
     };
+    /** QueueArchiveResponse */
+    QueueArchiveResponse: {
+      /** Changed */
+      changed: number;
+      /** Ok */
+      ok: boolean;
+    };
     /** QueueColorTool */
     QueueColorTool: {
       /** Color */
@@ -3094,6 +3140,8 @@ export interface components {
     QueueJob: {
       /** Added At */
       added_at?: string | null;
+      /** Archived At */
+      archived_at?: string | null;
       /** Assigned Printer Id */
       assigned_printer_id?: string | null;
       /** Colour */
@@ -10017,6 +10065,84 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["QueueList"];
+        };
+      };
+      /** @description Bad request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Forbidden or feature disabled */
+      403: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Not found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Request body too large */
+      413: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Upstream failed */
+      502: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+      /** @description Error */
+      default: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
+    };
+  };
+  /** Archive or restore finished queue jobs */
+  queue_archive_api_queue_archive_post: {
+    requestBody: {
+      content: {
+        "application/json": {
+          /**
+           * Archived
+           * @default true
+           */
+          archived?: boolean;
+          /** Ids */
+          ids: string[];
+        };
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["QueueArchiveResponse"];
         };
       };
       /** @description Bad request */

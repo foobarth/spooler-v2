@@ -40,7 +40,7 @@ assert d.get("version") == sys.argv[2], f"version is {d.get('version')!r}, the c
 PY
 
 # The websockets version in the image must be the one pinned in requirements.txt
-# (the Dockerfile pins it a second time, and the two have drifted before).
+# (the Dockerfile installs requirements.txt; this checks the image actually has it).
 pinned="$(sed -n 's/^websockets==\(.*\)$/\1/p' requirements.txt)"
 actual="$(docker exec "$name" python3 -c "import websockets; print(websockets.__version__)")"
 [ "$pinned" = "$actual" ] || fail "websockets is $actual in the image but requirements.txt pins $pinned"

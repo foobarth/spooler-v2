@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionBody, actionValues, fieldVisible, isExternal, itemsFor, kvRows, parseSnapshot, settingsPatch } from './plugin-ui';
+import { actionBody, actionValues, fieldVisible, isExternal, isSafeHref, itemsFor, kvRows, parseSnapshot, settingsPatch } from './plugin-ui';
 import type { SettingsField } from './plugin-ui';
 
 const status = { slot: 'printer.card.status', plugin_id: 'dryer', key: 'p1', permission: 'view', components: [{ component: 'text', data: { text: 'Drying', tone: 'info' } }] };
@@ -66,6 +66,22 @@ describe('links from a plugin', () => {
 	it('opens an http(s) link outside Spooler, and a path inside it', () => {
 		expect(isExternal('https://example.com/x')).toBe(true);
 		expect(isExternal('/stats')).toBe(false);
+	});
+
+	it('accepts only http(s) URLs and single-slash internal paths', () => {
+		expect(isSafeHref('https://example.com/x')).toBe(true);
+		expect(isSafeHref('/stats')).toBe(true);
+		for (const bad of ['/\\evil.example', '\\evil.example', '//evil.example', 'javascript:alert(1)', 'https://example.com/a b', '']) {
+			expect(isSafeHref(bad), bad).toBe(false);
+		}
+	});
+
+	it('drops an unsafe href from a snapshot component', () => {
+		const [item] = parseSnapshot({
+			contract: 1,
+			slots: [{ ...status, components: [{ component: 'text', data: { text: 'Open', href: '/\\evil.example' } }] }]
+		});
+		expect(item.components[0].data).toEqual({ text: 'Open' });
 	});
 });
 

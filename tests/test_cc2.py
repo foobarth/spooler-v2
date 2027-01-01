@@ -521,6 +521,70 @@ def test_reregister_publishes_a_new_request(printer):
     assert printer.driver._mqtt_registered is False and printer.driver._unanswered == 0
 
 
+@pytest.mark.asyncio
+async def test_a_status_push_during_reregistration_still_publishes(printer, monkeypatch):
+    """Re-registering a still-connected printer must not freeze live status."""
+    class _Client:
+        async def publish(self, topic, payload):
+            pass
+    printer.driver._mqtt_client = _Client()
+
+    async def fake_send(cmd, data=None):
+        return True
+    monkeypatch.setattr(printer, "send_cmd", fake_send)
+    await printer.driver._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/api_status", {"result": {
+            "machine_status": {"status": 2, "sub_status": 2075},
+            "print_status": {"state": "printing", "print_duration": 10,
+                             "remaining_time_sec": 100},
+            "extruder": {"temperature": 210, "target": 210},
+            "heater_bed": {"temperature": 70, "target": 70},
+        }}))
+    assert printer.snapshot()["temps"]["nozzle"] == 210
+    await printer.driver._reregister()
+    assert printer.driver._mqtt_registered is False
+    await printer.driver._handle_mqtt_message(_FakeMessage(
+        "elegoo/SN123/api_status",
+        {"result": {"extruder": {"temperature": 81.5, "target": 81.5}}}))
+    assert printer.snapshot()["temps"]["nozzle"] == 81.5
+
+
+@pytest.mark.asyncio
+async def test_a_print_ending_while_registration_is_refused_still_counts_as_complete(printer):
+    """A connection loss followed by a refused registration must not swallow
+    the completion push; later seeing the printer idle would otherwise save the
+    finished print as cancelled."""
+    import persistence
+    printer.driver._current_filename = "part.gcode"
+
+    async def push(print_state, machine_status, nozzle, bed):
+        await printer.driver._handle_mqtt_message(_FakeMessage(
+            "elegoo/SN123/api_status", {"result": {
+                "machine_status": machine_status,
+                "print_status": print_state,
+                "extruder": {"temperature": nozzle, "target": nozzle},
+                "heater_bed": {"temperature": bed, "target": bed},
+            }}))
+
+    await push({"state": "", "print_duration": 0, "remaining_time_sec": 0},
+               {"status": 1, "sub_status": 0}, 24, 24)
+    await push({"state": "printing", "print_duration": 10, "remaining_time_sec": 100},
+               {"status": 2, "sub_status": 2075}, 210, 70)
+    assert printer._acct is not None
+
+    # The connection drops and the printer refuses our registration.
+    printer.connected = False
+    printer._mark_offline("timeout")
+    printer.driver._mqtt_registered = False
+    await printer.driver._handle_mqtt_message(_reg("cli1", "too many clients"))
+    assert printer.driver._mqtt_registered is False
+
+    await push({"state": "complete", "print_duration": 20, "remaining_time_sec": 0},
+               {"status": 1, "sub_status": 0}, 24, 23)
+    history = persistence.load_history()
+    assert [e["end_state"] for e in history] == ["complete"]
+
+
 def test_cc1_status_20_is_leveling_not_heating(cc1_plugin):
     """Seen on a real CC1: PrintInfo.Status 20 while leveling, temperatures already at target."""
     from printers import make_printer
@@ -690,6 +754,42 @@ def _start_with(printer, monkeypatch, slot_map):
 def test_start_print_sends_a_valid_slot_map(printer, monkeypatch):
     cfg = _start_with(printer, monkeypatch, [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}])
     assert cfg["slot_map"] == [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
+
+
+def test_start_print_keeps_the_slot_map_for_the_running_print(printer, monkeypatch):
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}, {"t": 1, "canvas_id": 0, "tray_id": 0}]
+    _start_with(printer, monkeypatch, slot_map)
+    assert printer.driver.accepted_slot_map() == slot_map
+    assert printer._pending_slot_map == slot_map
+
+
+def test_start_print_keeps_the_auto_slot_map_it_sent(printer, monkeypatch):
+    meta = {"filament_colour": "#d3efff", "filament_type": "PETG", "filament_used_g_tools": [52.88]}
+    ok, sent = _auto_start(printer, monkeypatch, meta, [
+        (0, 0, "PLA", "#F6F6F6"), (1, 0, "PLA", "#000000"), (2, 1, "PETG", "#D3EFFF")])
+    assert ok is True
+    auto = sent[0][1]["config"]["slot_map"]
+    assert auto == [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+    assert printer.driver.accepted_slot_map() == auto and printer._pending_slot_map == auto
+
+
+def test_an_invalid_requested_slot_map_is_replaced_by_the_auto_map_for_the_card(printer, monkeypatch):
+    meta = {"filament_colour": "#d3efff", "filament_type": "PETG"}
+    requested = [{"t": 0, "canvas_id": 0, "tray_id": 9}]
+    ok, sent = _auto_start(printer, monkeypatch, meta, [(2, 1, "PETG", "#D3EFFF")], opts={"slot_map": requested})
+    assert ok is True
+    auto = sent[0][1]["config"]["slot_map"]
+    assert auto == [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+    assert printer.driver.accepted_slot_map() == auto and printer._pending_slot_map == auto
+
+
+def test_a_failed_start_leaves_no_slot_map_pending(printer, monkeypatch):
+    async def fake_send(cmd, data=None):
+        return False
+    monkeypatch.setattr(printer, "send_cmd", fake_send)
+    slot_map = [{"t": 0, "canvas_id": 0, "tray_id": 2}]
+    assert _run(printer.start_print_file("a.gcode", print_opts={"slot_map": slot_map})) is False
+    assert printer._pending_slot_map is None and printer.driver.accepted_slot_map() is None
 
 
 @pytest.mark.parametrize("bad", [

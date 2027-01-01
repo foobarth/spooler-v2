@@ -31,6 +31,8 @@ What Spooler publishes:
 
 Spooler only reads from the printers for this; nothing on MQTT can control a printer. When you switch the integration off (**Settings → MQTT**) or change the broker, Spooler removes what it published, so the entities disappear from Home Assistant instead of going stale.
 
+To show Spooler itself in a Home Assistant dashboard card or another start page, Spooler refuses framing by default; set `FRAME_ANCESTORS` to the comma-separated origins allowed to frame it (for example `FRAME_ANCESTORS=http://homeassistant.local:8123`).
+
 For a camera in Home Assistant with a live picture, see [Camera](camera.md#a-camera-for-home-assistant).
 
 ## Webhook buttons {#webhook-buttons}
@@ -59,12 +61,14 @@ A power button can switch a **Home Assistant** switch or a **Shelly** plug direc
 
 Under **Switch off**, choose **Always** (the behaviour above) or **Only during quiet hours**. In quiet-hours mode Spooler arms auto-off only when a print ends inside the quiet-hours window (set under **Settings → Slicer & print requests → Quiet hours**); if the window ends before the switch-off is due, the pending switch-off is cancelled and the printer stays on instead of waiting for the next night.
 
+On the printer card the power button knows the switch state: pressing it turns the plug on or off explicitly (never a blind toggle). Before switching off while the nozzle is still hot (or its temperature is unknown or stale), Spooler explains the heat-creep risk and asks you to **Wait for cooling** or confirm **Power off anyway**. **Ask before sending** still applies to cold power actions, together with the hot warning rather than as a second prompt. While a print is running the button never cuts power: with auto-off enabled it opens a menu to **Skip auto-off after this print** or, for users who can change settings, **Turn off auto-off in general**. After a skip the button and its menu say **Auto-off skipped for this print**, on every device, and **Undo skip** takes it back until the print ends. Clicking a pulsating button while auto-off is pending still cancels the switch-off, and also offers the general setting. If the switch state is unknown, the card asks for an explicit **Turn on** or **Turn off**.
+
 ## Spoolman connection {#spoolman-connection}
 
 The Docker install connects Spooler and Spoolman for you. To use another Spoolman, or one behind a reverse proxy, go to **Settings → Spoolman**:
 
 - the **Spoolman URL** Spooler talks to;
-- whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy;
+- whether Spooler **proxies** the Spoolman interface through itself. On by default, so one port covers everything. Off, the browser goes to Spoolman directly, which helps with your own reverse proxy. The proxied Spoolman page runs on Spooler's own address and origin, so treat Spoolman as trusted as Spooler itself (a compromised Spoolman can act with a signed-in Spooler session);
 - under **Show advanced**: a **basic-auth** username and password for a Spoolman behind a proxy that asks for one, and the **address the browser should use** when the Spoolman URL is only reachable from Spooler (a container-internal name, for example). The Spoolman button then opens that address.
 
 **Test connection** checks it at once. The same settings can come from `.env` (`SPOOLMAN_URL`, `PROXY_SPOOLMAN`, `SPOOLMAN_EXTERNAL_URL`). They're the default until something is changed in the interface.
@@ -73,7 +77,7 @@ The Docker install connects Spooler and Spoolman for you. To use another Spoolma
 Set `SPOOLER_LOCK_CONFIG=1` in `.env` to make the environment win every time. The fields on the integration pages are then read-only.
 :::
 
-Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder.
+Spooler keeps these values, including the Spoolman password, unencrypted in its data folder (`integrations.json`). Make sure nobody you don't trust can read that folder. Put the basic-auth credentials in the username and password fields, not in the Spoolman URL: URLs with an embedded username or password are refused. Configured secrets of 6 characters or more (Spoolman password, MQTT password, Obico token) are redacted from logs and diagnostics; a shorter password is not added to the redaction list, since it would hide ordinary text, so it can appear in a log.
 
 ## The external API
 

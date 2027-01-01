@@ -18,6 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import camera_hub
 import config
 import eta
 import forensics
@@ -48,7 +49,7 @@ import dataset
 import spaghetti
 from printaccount import (
     PrintAccounting, PrintFinishingError, begin_finish, begin_finish_from_store,
-    clear_active, load_active, save_active_data,
+    clean_slot_map, clear_active, load_active, save_active_data,
 )
 from spoolman import (get_spool_density, last_spool_info, lookup_spool_filament_info,
                       spool_filament_info, spoolman_set_location)
@@ -280,9 +281,10 @@ class _DriverHost:
             mbid = attrs.get("MainboardID")
             if mbid and not p.mainboard_id:
                 p.mainboard_id = mbid
-        for key in ("camera_url", "camera_connected"):
-            if key in fields:
-                setattr(p, key, fields[key])
+        if "camera_url" in fields:
+            p._schedule_camera_url(fields.get("camera_url"))
+        if "camera_connected" in fields:
+            p.camera_connected = fields["camera_connected"]
 
     async def file_list(self, files: list, error: str | None = None) -> None:
         msg = {"type": "file_list", "printer_id": self.printer.id, "files": list(files)}
@@ -311,8 +313,8 @@ class _DriverHost:
         p = self.printer
         direction = str(meta.get("direction", "rx"))
         try:
-            if direction == "rx":
-                dump_raw_message(p.id, meta.get("dump_surface", surface), payload)
+            dump_raw_message(p.id, meta.get("dump_surface", surface), payload,
+                             direction=direction)
             forensics.record_wire(
                 p.id, surface, direction, payload,
                 decoded=meta.get("decoded"),
@@ -510,6 +512,9 @@ class PrinterConnection:
         self.status: dict = {}
         self.attrs: dict  = {}
         self.camera_url: str | None = None
+        self._bad_camera_url: str | None = None
+        self._camera_checked_ip: str | None = None
+        self._camera_tasks: set[asyncio.Task] = set()
         # True/False when the protocol actually reports whether a camera
         # module is physically connected (currently CC2 only, via
         # external_device.camera); None when the protocol doesn't report
@@ -595,6 +600,7 @@ class PrinterConnection:
         self._pending_labels: dict | None = None  # that job's reference/project/note, carried at start
         self._pending_started_by: str | None = None  # who pressed start on that queue job
         self._pending_leveling: bool | None = None   # the levelling a Spooler start asked for (#315)
+        self._pending_slot_map: list[dict] | None = None  # the tool -> Canvas tray map a Spooler start sent
         self._pending_via: str | None = None          # the API key name it came through, when one sent it
         self._current_print_owner: str | None = None
         self._current_print_via: str | None = None
@@ -651,6 +657,54 @@ class PrinterConnection:
                     return code
         return None
 
+    def _apply_camera_url(self, raw, url) -> None:
+        if url is None:
+            if raw and raw != self._bad_camera_url:
+                log.warning("[Printer %s] Ignoring a camera URL that is not this printer's "
+                            "address or an allowed camera host", self.id)
+            self._bad_camera_url = raw or None
+            self.camera_url = None
+            self._camera_checked_ip = self.ip if raw else None
+            return
+        self._bad_camera_url = None
+        self.camera_url = url
+        self._camera_checked_ip = self.ip
+
+    def _set_camera_url(self, raw) -> None:
+        if not raw:
+            self._apply_camera_url(None, None)
+            return
+        if raw == self.camera_url and self._camera_checked_ip == self.ip:
+            return
+        if raw == self._bad_camera_url and self._camera_checked_ip == self.ip:
+            return
+        url = camera_hub.validate_camera_url(raw, self.ip)
+        self._apply_camera_url(raw, url)
+
+    async def _set_camera_url_async(self, raw) -> None:
+        if not raw:
+            self._apply_camera_url(None, None)
+            return
+        if raw == self.camera_url and self._camera_checked_ip == self.ip:
+            return
+        if raw == self._bad_camera_url and self._camera_checked_ip == self.ip:
+            return
+        url = await asyncio.to_thread(camera_hub.validate_camera_url, raw, self.ip)
+        self._apply_camera_url(raw, url)
+
+    def _schedule_camera_url(self, raw) -> None:
+        if not raw:
+            self._apply_camera_url(None, None)
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._set_camera_url(raw)
+            return
+        task = loop.create_task(self._set_camera_url_async(raw))
+        self._camera_tasks.add(task)
+        task.add_done_callback(self._camera_tasks.discard)
+
     async def _apply_snapshot(self, snapshot: dict, *, check_transition: bool = True) -> None:
         """Core reaction to one driver snapshot: store it, update the legacy
         browser shape, run the state machine and broadcast."""
@@ -665,7 +719,7 @@ class PrinterConnection:
             if mbid and not self.mainboard_id:
                 self.mainboard_id = mbid
         if "camera_url" in incoming:
-            self.camera_url = snap.get("camera_url")
+            await self._set_camera_url_async(snap.get("camera_url"))
         if "camera_connected" in incoming:
             self.camera_connected = snap.get("camera_connected")
         self.phase = snap.get("phase") or ""
@@ -919,6 +973,7 @@ class PrinterConnection:
             "gcode_pauses":       pauses,
             "gcode_layers":       pause_layers,
             "gcode_events":       self._events(filename),
+            "slot_map":           [dict(x) for x in self._acct.slot_map] if self._acct is not None and self._acct.slot_map else None,
             "eta":                self._eta_view(pauses),
             "warmup":             state.warmups.get(self.id),
             "planned":            state.planned.get(self.id),
@@ -1938,6 +1993,7 @@ class PrinterConnection:
         self._pending_labels = None
         self._pending_started_by = None
         self._pending_leveling = None
+        self._pending_slot_map = None
         self._pending_via = None
 
     # How long an edit waits for the printer's loop to take the labels before
@@ -2142,6 +2198,7 @@ class PrinterConnection:
         self._acct = None
         self._current_print_owner = None
         self._current_print_via = None
+        self._pending_slot_map = None
         self._max_total_layer = 0.0
         self._max_current_layer = 0.0
         await asyncio.to_thread(state.clear_print_finishing, entry["id"])
@@ -2322,7 +2379,18 @@ class PrinterConnection:
         return await self._driver_op("learn_file", filename)
 
     async def start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
-        return await self._driver_op("start_file", filename, print_opts)
+        self._pending_slot_map = None
+        ok = await self._driver_op("start_file", filename, print_opts)
+        if not ok:
+            return False
+        accepted = clean_slot_map(self.driver.accepted_slot_map() if self.driver is not None else None)
+        # The printer may report the start before start_file() returns; in that
+        # case the accounting already exists and gets the mapping directly.
+        if self._acct is not None and self._acct.filename == filename:
+            self._acct.slot_map = accepted
+        else:
+            self._pending_slot_map = accepted
+        return True
 
     async def delete_files(self, names: list[str]) -> bool:
         return await self._driver_op("delete_files", names)
@@ -2375,11 +2443,18 @@ class PrinterConnection:
         if self.driver is None:
             raise UploadError(self.upload_unsupported_reason)
         try:
-            return await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
+            ok = await self._driver_op("upload_file", local_path, remote_name, start_after=start_after)
         except UploadError:
             raise
         except DriverError as e:
             raise UploadError(str(e)) from e
+        if ok and start_after:
+            accepted = clean_slot_map(self.driver.accepted_slot_map() if self.driver is not None else None)
+            if self._acct is not None and self._acct.filename == remote_name:
+                self._acct.slot_map = accepted
+            else:
+                self._pending_slot_map = accepted
+        return ok
 
     # ── Internal helpers ───────────────────────────────────────────────────────
 
@@ -2606,6 +2681,16 @@ class PrinterConnection:
             # Re-arm only when a print starts or the nozzle has cooled: a status that
             # flickers away from idle for a moment (preparing, busy) must not repeat the warning.
             ns["nozzle_idle_fired"] = False
+
+        # A status push can arrive before host.connected() after a long outage
+        # (for example while a CC2 registration is still refused). A pre-outage
+        # hot reading is stale after that long offline; clear it here too so the
+        # first cold reading cannot announce a cool-down before _mark_online()
+        # runs. A still-hot reading below arms it again normally.
+        if ((self.offline_since is not None)
+                and time.time() - self.offline_since >= COOLED_STALE_OFFLINE_S):
+            ns["nozzle_hot_seen"] = False
+            ns["bed_hot_seen"] = False
 
         # Nozzle cooled: its own block and threshold. Armed hot while idle,
         # fires exactly once on the crossing below. The flag survives a print
@@ -2959,6 +3044,7 @@ class PrinterConnection:
             self._pending_labels = None
             started_by, self._pending_started_by = self._pending_started_by, None
             leveling, self._pending_leveling = self._pending_leveling, None
+            slot_map, self._pending_slot_map = self._pending_slot_map, None
             self._print_start_time = time.time()
             self._max_total_layer   = total_value
             self._max_current_layer = layer_value
@@ -2971,7 +3057,8 @@ class PrinterConnection:
             acct = PrintAccounting(current_spool=self._tray_spool(), filename=filename,
                                    started_at=self._print_start_time, job_id=job_id,
                                    owner=self._current_print_owner, labels=labels,
-                                   started_by=started_by, via=self._current_print_via)
+                                   started_by=started_by, via=self._current_print_via,
+                                   slot_map=slot_map)
             self._acct = acct
             state.publish("print_started", printer_id=self.id, printer=self.to_dict(),
                           data={"filename": filename,
@@ -3108,6 +3195,7 @@ class PrinterConnection:
                 self._acct = None
                 self._current_print_owner = None
                 self._current_print_via = None
+                self._pending_slot_map = None
                 self._max_total_layer = 0.0
                 self._max_current_layer = 0.0
                 if not extras_started:

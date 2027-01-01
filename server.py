@@ -48,6 +48,7 @@ except ImportError:
     except ImportError:
         ws_serve = None  # type: ignore
 
+import api_tokens
 import auth
 import state
 from auth import AUTH_ENABLED, BCRYPT_AVAILABLE, session_cleanup_loop
@@ -158,6 +159,9 @@ async def main() -> None:
         log.warning("[Startup] Another Spooler instance is using this data folder — "
                     "waiting for it to stop …")
     acquire_instance_lock(on_wait=_waiting_for_instance_lock)
+    removed_keys = await asyncio.to_thread(api_tokens.revoke_orphans)
+    if removed_keys:
+        log.info(f"[Auth] Removed {removed_keys} API key(s) whose user no longer exists")
 
     if ws_serve is None:
         print("\n[ERROR] Please install the 'websockets' package first.")
@@ -195,7 +199,7 @@ async def main() -> None:
     removed = await asyncio.to_thread(cleanup_orphan_snapshots)
     if removed:
         log.info(f"[Snapshots] Removed {removed} orphaned picture file(s)")
-    uploads.remove_stale_uploads()
+    await asyncio.to_thread(uploads.remove_stale_uploads)
 
     state.tray_map = load_tray_map()
     state.manual_links = load_manual_links()
@@ -210,6 +214,7 @@ async def main() -> None:
         log.info(f"[Config] Loaded {len(state.printers)} saved printer(s)")
 
     asyncio.create_task(session_cleanup_loop())
+    asyncio.create_task(uploads.cleanup_loop())
     asyncio.create_task(daily_backup_loop())
     asyncio.create_task(_ledger_sender())
     asyncio.create_task(spaghetti.watch_loop())

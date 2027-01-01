@@ -2,6 +2,8 @@
 	// Add a printer: scan the network, or enter it by hand. Like the printers
 	// panel in the previous interface; ws_handler.py checks printers.manage.
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -10,8 +12,9 @@
 	import { Search, Plus, LoaderCircle } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { live } from './live.svelte';
+	import { WARNING_BADGE } from './badges';
 	import { autoPick, type DiscoveredPrinter } from './discovery';
-	import { accessCodeHint, accessCodeLabel, typeEnabled, typeLabel, typeShowsAccessCode } from './printer-types';
+	import { accessCodeHint, accessCodeLabel, typeEnabled, typeExperimental, typeLabel, typeShowsAccessCode } from './printer-types';
 
 	let name = $state('');
 	let ip = $state('');
@@ -23,6 +26,8 @@
 	const keyLabel = $derived(accessCodeLabel(live.printerTypes, type));
 	const keyHint = $derived(accessCodeHint(live.printerTypes, type));
 	const driverDisabled = $derived(live.printerTypes.some((t) => t.type === type) && !typeEnabled(live.printerTypes, type));
+	const selectedType = $derived(live.printerTypes.find((t) => t.type === type));
+	const selectedExperimental = $derived(typeExperimental(live.printerTypes, type));
 
 	let codeInput = $state<HTMLInputElement | null>(null);
 
@@ -107,7 +112,11 @@
 							onclick={() => choose(d)}
 						>
 							<span class="text-sm font-medium">{d.name}</span>
-							<span class="text-xs opacity-80">{typeLabel(live.printerTypes, d.type)} · {d.ip}</span>
+							<span class="flex flex-wrap items-center gap-1.5 text-xs opacity-80">
+								<span>{typeLabel(live.printerTypes, d.type)}</span>
+								{#if typeExperimental(live.printerTypes, d.type)}<Badge variant="secondary" class={WARNING_BADGE}>Experimental</Badge>{/if}
+								<span>· {d.ip}</span>
+							</span>
 						</Button>
 					{/each}
 				</div>
@@ -122,9 +131,25 @@
 			<div class="space-y-1.5"><Label for="ap-ip">IP address</Label><Input id="ap-ip" placeholder="192.168.1.100" bind:value={ip} oninput={() => (touched = true)} /></div>
 			<div class="space-y-1.5">
 				<Label for="ap-type">Printer type</Label>
-				<select id="ap-type" bind:value={type} onchange={() => (touched = true)} class="border-input bg-background h-9 w-full rounded-md border px-3 text-sm">
-					{#each live.printerTypes as t (t.type)}<option value={t.type}>{t.name}</option>{/each}
-				</select>
+				<Select.Root type="single" bind:value={type} onValueChange={() => (touched = true)}>
+					<Select.Trigger id="ap-type" class="w-full" aria-label="Printer type">
+						<span class="min-w-0 truncate">{selectedType?.name ?? type}</span>
+					</Select.Trigger>
+					<Select.Content>
+						{#each live.printerTypes as t (t.type)}
+							<Select.Item value={t.type} label={t.name}>
+								<span class="min-w-0 truncate">{t.name}</span>
+								{#if typeExperimental(live.printerTypes, t.type)}<Badge variant="secondary" class="ml-auto {WARNING_BADGE}">Experimental</Badge>{/if}
+							</Select.Item>
+						{/each}
+					</Select.Content>
+				</Select.Root>
+				{#if selectedExperimental}
+					<p class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+						<Badge variant="secondary" class={WARNING_BADGE}>Experimental</Badge>
+						<span>Written against the documented API; not tested on many real printers yet.</span>
+					</p>
+				{/if}
 				{#if driverDisabled}
 					<p class="text-muted-foreground text-xs">This driver plugin will be enabled when you add the printer.</p>
 				{/if}

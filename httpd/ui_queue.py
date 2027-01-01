@@ -24,7 +24,7 @@ from starlette.responses import Response, StreamingResponse
 
 from api_models import (
     ErrorResponse, OkResponse, PlannedResponse, PrintRequestList, PrintRequestResponse,
-    QueueJobResponse, QueueList, json_response,
+    QueueArchiveRequest, QueueArchiveResponse, QueueJobResponse, QueueList, json_response,
 )
 import auth
 import features
@@ -41,7 +41,7 @@ import users
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 1024 * 1024  # JSON bodies
 MANAGE = "requests.manage"
 REQUEST = "print.request"
 _INLINE_TYPES = {"image/png", "image/jpeg", "image/webp"}
@@ -114,11 +114,12 @@ def _first(params: dict[str, list[str]], key: str, default: str = "") -> str:
 
 
 def _check_auth(request: Request) -> Response | None:
-    if auth._auth_ok(_AuthRequest(request)):
+    view = _AuthRequest(request)
+    if auth._auth_ok(view):
         return None
     if _raw_path(request).startswith("/api/"):
-        return _json({"error": "Unauthorized"}, 401)
-    return Response(status_code=302, headers={"Location": "/login"})
+        return _json(auth.unauthorized_body(view), 401)
+    return Response(status_code=302, headers={"Location": auth.login_location(view, _raw_path(request))})
 
 
 async def _require(request: Request, perm: str) -> Response | None:
@@ -137,12 +138,7 @@ def _feature_gate(key: str) -> Response | None:
 
 
 def _can_see_printer_sync(view: _AuthRequest, printer_id: str) -> bool:
-    if not auth.AUTH_ENABLED:
-        return True
-    user = auth.current_user(view)
-    if not user:
-        return True
-    return users.can_see_printer(user, printer_id)
+    return auth.user_can_see(auth.current_user(view), printer_id)
 
 
 async def _can_see_printer(request: Request, printer_id: str) -> bool:
@@ -150,25 +146,12 @@ async def _can_see_printer(request: Request, printer_id: str) -> bool:
 
 
 async def _read_limited_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return raw, None
 
 
 def _time_field(v: Any) -> float:
@@ -184,8 +167,22 @@ def _time_field(v: Any) -> float:
 
 # ── queue ────────────────────────────────────────────────────────────────────
 
-def _queue_list_sync() -> dict:
-    jobs = job_queue.list_jobs()
+def _job_visible_sync(view: _AuthRequest, job: dict) -> bool:
+    return all(not pid or _can_see_printer_sync(view, pid)
+               for pid in (job.get("printer_id"), job.get("assigned_printer_id")))
+
+
+def _queue_list_sync(view: _AuthRequest) -> dict:
+    user = auth.current_user(view) if auth.AUTH_ENABLED else ""
+    visible = None
+    if user:
+        all_ids = set(state.printers)
+        for job in job_queue.jobs_by_id().values():
+            for pid in (job.get("printer_id"), job.get("assigned_printer_id")):
+                if pid:
+                    all_ids.add(str(pid))
+        visible = users.visible_printer_ids(user, all_ids)
+    jobs = job_queue.list_jobs(visible_printers=visible)
     try:
         warnings = job_queue.filament_warnings(jobs)
     except Exception as e:      # a check that can't be made is no reason to hide the queue
@@ -197,8 +194,13 @@ def _queue_list_sync() -> dict:
     return {"jobs": jobs, "quiet_hours": quiet_hours.summary()}
 
 
-def _queue_thumbnail_sync(job_id: str) -> tuple[bytes, str] | None:
-    found = job_queue.thumbnail(job_id) if re.fullmatch(r"[0-9a-f]{32}", job_id) else None
+def _queue_thumbnail_sync(view: _AuthRequest, job_id: str) -> tuple[bytes, str] | None:
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        return None
+    job = job_queue.get_job(job_id)
+    if job is None or not _job_visible_sync(view, job):
+        return None
+    found = job_queue.thumbnail(job_id)
     if found is None:
         return None
     path, mime = found
@@ -324,6 +326,39 @@ def _queue_delete_sync(view: _AuthRequest, job_id: str) -> tuple[int, Any]:
         return 200, {"ok": True}
     except job_queue.QueueError as e:
         return 404, {"error": str(e)}
+
+
+def _queue_archive_sync(view: _AuthRequest, raw: bytes | None) -> tuple[int, Any]:
+    try:
+        body = json.loads(raw or b"{}")
+    except Exception:
+        return 400, {"error": "Bad request"}
+    if not isinstance(body, dict):
+        return 400, {"error": "Bad request"}
+    ids = body.get("ids")
+    archived = body.get("archived", True)
+    if (not isinstance(ids, list) or not ids or len(ids) > 10_000
+            or not all(isinstance(job_id, str) and job_id for job_id in ids)):
+        return 400, {"error": "ids must be a non-empty list of job ids"}
+    if not isinstance(archived, bool):
+        return 400, {"error": "archived must be true or false"}
+    ids = list(dict.fromkeys(ids))
+    by_id = {job["id"]: job for job in job_queue.list_jobs()}
+    user = auth.current_user(view)
+    for job_id in ids:
+        job = by_id.get(job_id)
+        if job is None:
+            return 404, {"error": "Job not found"}
+        if (auth.AUTH_ENABLED and user
+                and not users.can_cancel_job(user, job.get("owner"))):
+            return 403, {"error": "forbidden", "need": "job.cancel_any"}
+    try:
+        changed = job_queue.set_archived(ids, archived)
+    except job_queue.QueueError as e:
+        return (404 if "not found" in str(e).lower() else 400), {"error": str(e)}
+    except Exception as e:
+        return 500, {"error": f"Could not archive the jobs: {e}"}
+    return 200, {"ok": True, "changed": changed}
 
 
 def _queue_again_sync(view: _AuthRequest, job_id: str) -> tuple[int, Any]:
@@ -492,26 +527,26 @@ router = APIRouter()
             summary="List queued jobs and the quiet-hours summary",
             responses=ERROR_RESPONSES)
 async def queue_list(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("job_queue")
     if err is not None:
         return err
-    return _json(await asyncio.to_thread(_queue_list_sync))
+    return _json(await asyncio.to_thread(_queue_list_sync, _AuthRequest(request)))
 
 
 @router.get("/api/queue/{job_id:path}/thumbnail", response_class=Response, tags=["queue"],
             summary="The slicer's preview picture of a queued file",
             responses=ERROR_RESPONSES)
 async def queue_thumbnail(request: Request, job_id: str) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("job_queue")
     if err is not None:
         return err
-    found = await asyncio.to_thread(_queue_thumbnail_sync, job_id)
+    found = await asyncio.to_thread(_queue_thumbnail_sync, _AuthRequest(request), job_id)
     if found is None:
         return _json({"error": "No picture"}, 404)
     data, mime = found
@@ -628,6 +663,27 @@ async def queue_delete(request: Request, job_id: str) -> Response:
         return err
     return _reply(await asyncio.to_thread(
         _queue_delete_sync, _AuthRequest(request), job_id))
+
+
+@router.post("/api/queue/archive", response_model=QueueArchiveResponse,
+             tags=["queue"], summary="Archive or restore finished queue jobs",
+             openapi_extra={"requestBody": {
+                 "required": True,
+                 "content": {"application/json": {"schema": QueueArchiveRequest.model_json_schema()}},
+             }},
+             responses=ERROR_RESPONSES)
+async def queue_archive(request: Request) -> Response:
+    err = _check_auth(request)
+    if err is not None:
+        return err
+    err = _feature_gate("job_queue")
+    if err is not None:
+        return err
+    raw, err = await _read_limited_body(request)
+    if err is not None:
+        return err
+    return _reply(await asyncio.to_thread(
+        _queue_archive_sync, _AuthRequest(request), raw))
 
 
 @router.post("/api/queue/{job_id:path}/again", response_model=QueueJobResponse,

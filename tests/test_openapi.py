@@ -124,6 +124,8 @@ def test_openapi_schema_names_the_ui_printer_contract():
             "camera_url", "tray_spools"} <= set(printer["properties"])
     assert {"id", "name", "state", "status"} <= set(printer["required"])
     assert "WarmupInfo" in schemas
+    assert {"type", "name", "capabilities", "experimental"} <= set(
+        schemas["PrinterTypeInfo"]["properties"])
     assert {"tray_id", "spool_id", "link_status"} <= set(
         schemas["TraySpool"]["properties"])
     # UI routes are tagged per surface and carry the Spooler error model.

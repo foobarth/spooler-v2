@@ -3,6 +3,7 @@
 	// page (the previous interface). The server checks printers.manage.
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Dialog from '#lib/components/ui/dialog/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -15,8 +16,9 @@
 	import FeaturePanel from '#lib/spooler/FeaturePanel.svelte';
 	import AddPrinterDialog from '#lib/spooler/AddPrinterDialog.svelte';
 	import { live } from '#lib/spooler/live.svelte.js';
+	import { WARNING_BADGE } from '#lib/spooler/badges.js';
 	import { ask } from '#lib/spooler/confirm.svelte.js';
-	import { accessCodeHint, accessCodeLabel, typeHasCapability, typeLabel, typeShowsAccessCode } from '#lib/spooler/printer-types.js';
+	import { accessCodeHint, accessCodeLabel, typeExperimental, typeHasCapability, typeLabel, typeShowsAccessCode } from '#lib/spooler/printer-types.js';
 	const printers = $derived(Object.values(live.printers).sort((a, b) => a.name.localeCompare(b.name)));
 	const canManage = $derived(live.perms.includes('printers.manage'));
 	const canManageButtons = $derived(live.enabled('webhook_buttons') && live.perms.includes('settings.manage'));
@@ -79,7 +81,10 @@
 			<span class="size-2 shrink-0 rounded-full {x.connected ? 'bg-info' : 'bg-muted-foreground'}"></span>
 			<div class="min-w-0 flex-1">
 				<div class="text-sm font-medium">{x.name}</div>
-				<div class="text-muted-foreground text-xs">{x.ip} · {typeLabel(live.printerTypes, x.printer_type)}</div>
+				<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+					<span>{x.ip} · {typeLabel(live.printerTypes, x.printer_type)}</span>
+					{#if typeExperimental(live.printerTypes, x.printer_type)}<Badge variant="secondary" class={WARNING_BADGE}>Experimental</Badge>{/if}
+				</div>
 				{#each buttonsFor(x.id) as b (b.id)}
 					<a href="{resolve('/settings/buttons')}#button-{encodeURIComponent(b.id)}" class="text-primary-ink mt-1 inline-flex items-center gap-1 text-xs hover:underline"><Zap class="size-4" />{b.label || 'Button'}</a>
 				{/each}
@@ -97,7 +102,13 @@
 		<form class="space-y-3" onsubmit={save}>
 			<div class="space-y-1.5"><Label for="ep-name">Name</Label><Input id="ep-name" bind:value={name} /></div>
 			<div class="space-y-1.5"><Label for="ep-ip">IP address</Label><Input id="ep-ip" bind:value={ip} /></div>
-			<div class="space-y-1.5"><Label>Printer type</Label><p class="text-muted-foreground text-sm">{p ? typeLabel(live.printerTypes, p.printer_type) : ''}</p></div>
+			<div class="space-y-1.5">
+				<Label>Printer type</Label>
+				<p class="text-muted-foreground flex flex-wrap items-center gap-1.5 text-sm">
+					<span>{p ? typeLabel(live.printerTypes, p.printer_type) : ''}</span>
+					{#if p && typeExperimental(live.printerTypes, p.printer_type)}<Badge variant="secondary" class={WARNING_BADGE}>Experimental</Badge>{/if}
+				</p>
+			</div>
 			{#if needsKey && p}
 				<div class="space-y-1.5">
 					<Label for="ep-code">{codeLabel}</Label>

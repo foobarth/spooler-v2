@@ -14,6 +14,14 @@ from .channel import (
     ChannelNotification,
     notification_payload,
 )
+from .http import (
+    RedirectRefused,
+    ResponseTooLarge,
+    SameOriginRedirectHandler,
+    build_opener,
+    read_bounded,
+    urlopen,
+)
 from .contract import (
     ACTIVE_STATES,
     END_STATES,
@@ -79,6 +87,7 @@ from .uploads import (
     put_file,
     put_file_chunked,
     sanitize_filename,
+    valid_thumbnail_name,
 )
 
 __all__ = [
@@ -121,7 +130,11 @@ __all__ = [
     "DriverHost",
     "DriverMetadata",
     "PrinterDriver",
+    "RedirectRefused",
+    "ResponseTooLarge",
+    "SameOriginRedirectHandler",
     "UploadError",
+    "build_opener",
     "canonical_canvas",
     "classify_offline_reason",
     "classify_state_transition",
@@ -143,7 +156,10 @@ __all__ = [
     "progress_percent",
     "put_file",
     "put_file_chunked",
+    "read_bounded",
     "sanitize_filename",
     "speed_factor",
     "state_from_status_code",
+    "urlopen",
+    "valid_thumbnail_name",
 ]

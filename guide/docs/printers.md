@@ -15,7 +15,7 @@ The printers Spooler supports, what each printer's card shows, and what you can 
 | Klipper (Moonraker) | Moonraker's HTTP API (port 7125) | Experimental |
 | Prusa (PrusaLink) | PrusaLink's HTTP API | Experimental |
 
-**Experimental** means status, the file list and the basic controls work, but they haven't been tested on many real printers, and some features are missing. [Getting started](getting-started.md#add-your-printers) shows how to add each type. Have one of these? [Help test Klipper and Prusa](testing-printers.md).
+**Experimental** means status, the file list and the basic controls work, but they haven't been tested on many real printers, and some features are missing. These types carry an **Experimental** pill where you pick the printer type and on the printer's settings row. [Getting started](getting-started.md#add-your-printers) shows how to add each type. Have one of these? [Help test Klipper and Prusa](testing-printers.md).
 
 CC1, CC2, PrusaLink and Klipper (Moonraker) are shipped as bundled driver plugins, disabled on a fresh install. Picking the printer type under **Add printer** enables the matching plugin automatically, and an existing configured CC1, CC2, Prusa or Moonraker printer enables it on upgrade. You can also switch any of them on or off under **Settings → Plugins**; a printer using it must be removed or changed before the plugin can be disabled. See [Writing a plugin](plugins.md#printer-drivers).
 
@@ -29,9 +29,9 @@ The **Printers** page has a card for each printer you may see. A card shows:
 
 
 - **Status**: idle, preparing, printing, paused, complete, cancelled or error. While a printer prepares, the card says what it's doing: heating, homing, levelling or loading filament. When a print pauses or fails, it shows the printer's reason and error code, with the text the printer shows on its own screen.
-- **Camera**: the printer's live picture, with the printer's name and the print's progress on it, sent through Spooler behind your login (see [Camera](camera.md)).
+- **Camera**: the printer's live picture with the print's progress on it, sent through Spooler behind your login (see [Camera](camera.md)). On a wide card the printer's name sits on the picture; on a phone a compact fixed-height header above the picture holds the title, status badge and grouped alerts so the camera stays clear.
 - **Progress**: percentage, current and total layers, time spent, time left and when it should be done.
-- **Pauses and filament changes**: what the slicer planned in the file. A pause (`M600`) is a yellow mark on the progress bar. A filament change in a multi-colour print is a mark in the colour it changes to. Under the controls, the next two are listed: what, at which layer and about when. While the print is paused the times are left out. Spooler reads these from files it has seen, such as ones sent through Spooler or the queue; filament changes are read from OrcaSlicer and ElegooSlicer files. When the printer itself reports that it is loading or unloading filament (or changing filament mid-print), the card's status badge says **Filament change** while that is happening.
+- **Pauses and filament changes**: what the slicer planned in the file. A pause (`M600`) is a yellow mark on the progress bar. A filament change in a multi-colour print is a mark in the colour it changes to, including changes on the first layer. Under the controls, the next one is listed: what, at which layer and about when; a filament change shows the filament colour and its material, and names its slot and the linked spool when Spooler knows the slot mapping from the start (prints started from Spooler with Canvas slots). A print started elsewhere, or a printer without slots, shows the material and colour without guessing a slot. While the print is paused the times are left out. Spooler reads these from files it has seen, such as ones sent through Spooler or the queue; filament changes are read from OrcaSlicer and ElegooSlicer files. When the printer itself reports that it is loading or unloading filament (or changing filament mid-print), the card's status badge says **Filament change** while that is happening.
 - **Temperatures**: nozzle, bed and chamber, and what each heater is doing: heating to or holding its target, off, or off but still hot. The numbers have colour while the printer is in use or still hot.
 - **Filament**: what this print has used so far, and the spool or Canvas slot it comes from (see [Spools](spools.md)).
 - **Errors**: a recent error with its code and the printer's own wording.
@@ -44,7 +44,7 @@ Spooler also learns how long each printer takes to get ready before its own cloc
 
 ### Firmware
 
-Spooler talks to printers with protocols worked out from what the printers send, and a new firmware version can change them. When a printer runs a version that hasn't been tested with this Spooler, its card shows a small yellow **Untested** pill (on a wide screen it reads **fw** and the version, then **untested**). Nothing is blocked; the notice is only there so you know where to look if something breaks. If it works, tell us the version in an issue, so it can be added to the list.
+Spooler talks to printers with protocols worked out from what the printers send, and a new firmware version can change them. When a printer runs a version that hasn't been tested with this Spooler, its card shows a warning alert: on a wide screen a small yellow **Untested** pill (with **fw** and the version), and on a phone it is included in the grouped alert menu next to the state badge. Nothing is blocked; the notice is only there so you know where to look if something breaks. If it works, tell us the version in an issue, so it can be added to the list.
 
 Under **Settings → Notifications** you can choose to be told when a printer's firmware changes.
 

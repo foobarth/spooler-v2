@@ -62,9 +62,13 @@ def test_detector_call_sends_token_and_a_one_time_address(monkeypatch):
     seen = {}
 
     class Resp:
+        def __init__(self):
+            self._data = json.dumps({"detections": [["failure", 0.8, [1, 2, 3, 4]]]}).encode()
         def __enter__(self): return self
         def __exit__(self, *a): pass
-        def read(self, n): return json.dumps({"detections": [["failure", 0.8, [1, 2, 3, 4]]]}).encode()
+        def read(self, n):
+            data, self._data = self._data, b""
+            return data if n is None or n < 0 else data[:n]
 
     def fake_open(req, timeout):
         seen["url"], seen["auth"] = req.full_url, req.get_header("Authorization")
@@ -73,7 +77,7 @@ def test_detector_call_sends_token_and_a_one_time_address(monkeypatch):
         seen["served"] = spaghetti.take_image(img.rsplit("/", 1)[1])
         return Resp()
 
-    monkeypatch.setattr(spaghetti.urllib.request, "urlopen", fake_open)
+    monkeypatch.setattr(spaghetti.outbound, "urlopen", fake_open)
     assert spaghetti.best_confidence(spaghetti.ask_detector(b"frame")) == 0.8
     assert seen["auth"] == "Bearer secret"
     assert seen["url"].startswith("http://ml.example.com:3333/p/?img=http%3A%2F%2Fspooler.example.com%3A8080%2Fapi%2Fspaghetti-image%2F")
@@ -88,7 +92,7 @@ def test_detector_errors_are_readable(monkeypatch):
 
     def refuse(req, timeout):
         raise spaghetti.urllib.error.HTTPError(req.full_url, 401, "no", {}, None)
-    monkeypatch.setattr(spaghetti.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(spaghetti.outbound, "urlopen", refuse)
     assert "token" in spaghetti.test_connection()["message"]
 
 

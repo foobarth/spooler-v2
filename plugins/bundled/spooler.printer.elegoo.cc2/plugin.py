@@ -509,6 +509,7 @@ class CC2Driver(PrinterDriver):
         # at a time, and its answer serves both the browser and our own check.
         self._file_list_asked: float | None = None
         self._current_filename    = ""
+        self._accepted_slot_map: list[dict] | None = None
         self._extruded_this_print = False  # this print has had a non-zero duration
         self._unanswered          = 0  # requests sent since the printer last answered this client
         self._pending_thumb_fut: asyncio.Future | None = None
@@ -617,6 +618,10 @@ class CC2Driver(PrinterDriver):
         }
 
     async def _publish(self) -> None:
+        # Publish status pushes even before register_response: a print may end
+        # while registration is refused, and swallowing that push would make the
+        # print look cancelled once the printer is seen idle. Notification checks
+        # drop pre-outage hot flags while an outage is long enough instead.
         if self._print_status_seen:
             await self.host.update(self.translate_status())
         else:
@@ -665,7 +670,7 @@ class CC2Driver(PrinterDriver):
                             "request_id": self._mqtt_request_id,
                         }),
                     )
-                    log.info(f"[Printer {self.name}] MQTT open — registration sent (cached SN {sn})")
+                    log.info(f"[Printer {self.name}] MQTT open — registration sent (cached SN)")
                 else:
                     await client.subscribe("elegoo/#")
                     log.info(f"[Printer {self.name}] MQTT open — listening for serial (cold start)…")
@@ -983,7 +988,7 @@ class CC2Driver(PrinterDriver):
                 sn = parts[1]
                 self._mqtt_serial = sn
                 await asyncio.to_thread(self.host.storage.set, "serial", sn)
-                log.info(f"[Printer {self.name}] SN discovered: {sn} (saved to cache)")
+                log.info(f"[Printer {self.name}] SN discovered (saved to cache)")
                 if self._mqtt_client:
                     # Switch from wildcard to specific subscriptions
                     await self._mqtt_client.unsubscribe("elegoo/#")
@@ -1620,6 +1625,7 @@ class CC2Driver(PrinterDriver):
 
     async def _start_print_file(self, filename: str, print_opts: dict | None = None) -> bool:
         self._current_filename = filename
+        self._accepted_slot_map = None
         self.start_error = ""
         opts = print_opts or {}
         leveling = bool(opts.get("leveling"))
@@ -1647,6 +1653,7 @@ class CC2Driver(PrinterDriver):
             slot_map = auto
         if slot_map:
             config["slot_map"] = slot_map
+        self._accepted_slot_map = [dict(x) for x in slot_map] if slot_map else None
         self._forensic_print_decision(filename, opts, requested_slot_map, slot_map, config)
         ok = await self._send(1020, {
             "filename":      filename,
@@ -1654,10 +1661,14 @@ class CC2Driver(PrinterDriver):
             "config":        config,
         })
         if not ok:
+            self._accepted_slot_map = None
             self.start_error = "The printer did not accept the start command."
         self.host.forensic_record("decision", "print_start_result",
                                   {"filename": filename, "sent": bool(ok)})
         return ok
+
+    def accepted_slot_map(self) -> list[dict] | None:
+        return [dict(x) for x in self._accepted_slot_map] if self._accepted_slot_map else None
 
     def _forensic_print_decision(self, filename: str, opts: dict, requested, cleaned,
                                  config: dict) -> None:

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-	categoryName, codeIssueUrl, dueCount, everyText, filterCodes, kindLabel, partLeft, partStatus, partTone, printerErrors, printerParts,
+	categoryName, codeIssueUrl, dueCount, everyText, filterCodes, kindLabel, mostUrgentFirst, partLeft, partStatus, partTone, printerErrors, printerParts,
 	serviceTab, urgent, type Part, type ServiceBook
 } from './service';
 
@@ -82,8 +82,20 @@ describe('categoryName', () => {
 });
 
 describe('printerParts, dueCount, printerErrors', () => {
-	it('lists one printer’s parts, the most urgent first', () => {
-		expect(printerParts(book, 'cc2').map((t) => t.id)).toEqual(['b', 'c', 'a']);
+	it('lists one printer’s parts in their fixed add order, also after a reset', () => {
+		expect(printerParts(book, 'cc2').map((t) => t.id)).toEqual(['a', 'b', 'c']);
+		const reset = {
+			...book,
+			tasks: book.tasks.map((t) => t.id === 'b'
+				? { ...t, since: 0, remaining: 100, due: false } : t)
+		};
+		expect(printerParts(reset, 'cc2').map((t) => t.id)).toEqual(['a', 'b', 'c']);
+	});
+
+	it('keeps the most urgent first for the overview without changing stored order', () => {
+		const parts = printerParts(book, 'cc2');
+		expect(mostUrgentFirst(parts).map((t) => t.id)).toEqual(['b', 'c', 'a']);
+		expect(parts.map((t) => t.id)).toEqual(['a', 'b', 'c']);
 	});
 
 	it('counts what is due, for one printer or all', () => {
