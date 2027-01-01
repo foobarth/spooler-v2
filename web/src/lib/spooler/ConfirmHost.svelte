@@ -16,7 +16,7 @@
 			{#if q?.description}<AlertDialog.Description class="max-w-full wrap-anywhere">{q.description}</AlertDialog.Description>{/if}
 		</AlertDialog.Header>
 		<AlertDialog.Footer>
-			<AlertDialog.Cancel onclick={() => confirmer.answer(false)}>Cancel</AlertDialog.Cancel>
+			<AlertDialog.Cancel onclick={() => confirmer.answer(false)}>{q?.cancel ?? 'Cancel'}</AlertDialog.Cancel>
 			<AlertDialog.Action class={buttonVariants({ variant: q?.destructive ? 'destructive' : 'default' })} onclick={() => confirmer.answer(true)}>
 				{q?.action ?? 'OK'}
 			</AlertDialog.Action>

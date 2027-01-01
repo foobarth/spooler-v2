@@ -70,6 +70,15 @@ def test_nothing_typed_by_people_is_put_into_the_page_as_html():
     assert "outerHTML" not in s
 
 
+def test_the_key_is_kept_in_session_storage_not_local_storage():
+    s = _page()
+    assert "sessionStorage.setItem(KEY_KEY" in s
+    assert "sessionStorage.getItem(KEY_KEY" in s
+    assert "localStorage.setItem(KEY_KEY" not in s
+    assert "localStorage.removeItem(KEY_KEY)" in s
+    assert "localStorage.getItem(MINE_KEY)" in s
+
+
 def test_it_asks_with_a_key_and_follows_without_one():
     s = _page()
     assert "/api/external/v1/requests" in s and "Bearer" in s

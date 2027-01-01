@@ -478,6 +478,17 @@
               }
             ],
             "title": "Need"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
@@ -1168,6 +1179,13 @@
             ],
             "title": "Offline Since"
           },
+          "slot_map": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalSlotMap"
+            },
+            "title": "Slot Map",
+            "type": "array"
+          },
           "state": {
             "anyOf": [
               {
@@ -1198,6 +1216,7 @@
           "connected",
           "gcode_pauses",
           "gcode_events",
+          "slot_map",
           "trays"
         ],
         "title": "ExternalPrinter",
@@ -1428,6 +1447,29 @@
           "history"
         ],
         "title": "ExternalRequestView",
+        "type": "object"
+      },
+      "ExternalSlotMap": {
+        "properties": {
+          "canvas_id": {
+            "default": 0,
+            "title": "Canvas Id",
+            "type": "integer"
+          },
+          "t": {
+            "title": "T",
+            "type": "integer"
+          },
+          "tray_id": {
+            "title": "Tray Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "t",
+          "tray_id"
+        ],
+        "title": "ExternalSlotMap",
         "type": "object"
       },
       "ExternalSpool": {
@@ -7552,6 +7594,20 @@
             "title": "Server Time",
             "type": "number"
           },
+          "slot_map": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PrinterSlotMap"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Map"
+          },
           "spaghetti": {
             "anyOf": [
               {
@@ -8034,6 +8090,29 @@
         "title": "PrinterPrintInfo",
         "type": "object"
       },
+      "PrinterSlotMap": {
+        "properties": {
+          "canvas_id": {
+            "default": 0,
+            "title": "Canvas Id",
+            "type": "integer"
+          },
+          "t": {
+            "title": "T",
+            "type": "integer"
+          },
+          "tray_id": {
+            "title": "Tray Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "t",
+          "tray_id"
+        ],
+        "title": "PrinterSlotMap",
+        "type": "object"
+      },
       "PrinterStatus": {
         "properties": {
           "FanSpeed": {
@@ -8207,6 +8286,11 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "experimental": {
+            "default": false,
+            "title": "Experimental",
+            "type": "boolean"
+          },
           "manufacturer": {
             "anyOf": [
               {
@@ -8290,6 +8374,24 @@
         "title": "PushResponse",
         "type": "object"
       },
+      "QueueArchiveResponse": {
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "changed"
+        ],
+        "title": "QueueArchiveResponse",
+        "type": "object"
+      },
       "QueueColorTool": {
         "properties": {
           "color": {
@@ -8352,6 +8454,17 @@
               }
             ],
             "title": "Added At"
+          },
+          "archived_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived At"
           },
           "assigned_printer_id": {
             "anyOf": [
@@ -22206,6 +22319,145 @@
           }
         },
         "summary": "List queued jobs and the quiet-hours summary",
+        "tags": [
+          "queue"
+        ]
+      }
+    },
+    "/api/queue/archive": {
+      "post": {
+        "operationId": "queue_archive_api_queue_archive_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "archived": {
+                    "default": true,
+                    "title": "Archived",
+                    "type": "boolean"
+                  },
+                  "ids": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "title": "Ids",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ids"
+                ],
+                "title": "QueueArchiveRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueArchiveResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden or feature disabled"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request body too large"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Upstream failed"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unavailable"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Archive or restore finished queue jobs",
         "tags": [
           "queue"
         ]

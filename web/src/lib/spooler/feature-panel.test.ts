@@ -35,6 +35,17 @@ describe('the inline feature switch panel', () => {
 		expect(body).toMatch(/aria-checked="true"|data-state="checked"/);
 	});
 
+	it('marks risky features and leaves ordinary ones unmarked', () => {
+		live.perms = ['settings.manage'];
+		live.features = {
+			advanced_control: feature({ key: 'advanced_control', name: 'Advanced control', risky: true }),
+			backup: feature({ key: 'backup', name: 'Backup' })
+		};
+		const body = show(['advanced_control', 'backup']);
+		expect(body.match(/>Risky</g) ?? []).toHaveLength(1);
+		expect(body).toContain('>Risky<');
+	});
+
 	it('stays hidden for someone who cannot manage settings', () => {
 		live.perms = ['view'];
 		live.features = { mqtt_integration: feature() };

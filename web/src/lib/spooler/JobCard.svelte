@@ -11,12 +11,13 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { ChevronUp, ChevronDown, Check, X, TriangleAlert } from '@lucide/svelte';
+	import { toast } from 'svelte-sonner';
 	import { live } from './live.svelte';
-	import { patchJob, removeJob, printAgain } from './queue-api';
+	import { archiveJobs, patchJob, printAgain, removeJob } from './queue-api';
 	import { ask } from './confirm.svelte';
 	import type { QueueJob } from './models';
 	import {
-		FINISHED, PRIORITIES, STATUS_LABEL, addedText, canEditLabels, dueText, finishAt, timeFromInput, timeToInput,
+		FINISHED, PRIORITIES, STATUS_LABEL, addedText, canArchiveJob, canEditLabels, dueText, finishAt, timeFromInput, timeToInput,
 		infoText, isWaiting, jobTimeText, labelsFollowPrint, linkedPrinterVisible, priorityLabel, priorityLevel, printerName, requirementsText, usedTools, type Schedule,
 		readyPrinterFor
 	} from './queue';
@@ -52,6 +53,8 @@
 	const writable = $derived(canEditLabels(j, live.user, perms, linkedPrinterVisible(j, live.printers)));
 	const waiting = $derived(isWaiting(j));
 	const finished = $derived(FINISHED.includes(j.status));
+	const archived = $derived(!!j.archived_at);
+	const canArchive = $derived(canArchiveJob(j, live.user, perms));
 	const prio = $derived(priorityLabel(j));
 	const lvl = $derived(priorityLevel(j.priority));
 	const info = $derived(infoText(j));
@@ -138,8 +141,17 @@
 	async function cancel() {
 		if (await ask({ title: 'Cancel this job?', description: `${j.filename} leaves the queue.`, action: 'Cancel job', destructive: true })) patchJob(j.id, { status: 'cancelled' });
 	}
+	async function archive(archived: boolean) {
+		const changed = await archiveJobs([j.id], archived);
+		if (changed != null) toast(archived ? 'Archived' : 'Back in finished jobs');
+	}
 	async function remove() {
-		if (await ask({ title: 'Remove this job?', description: `${j.filename} is removed from the list.`, action: 'Remove', destructive: true })) removeJob(j.id);
+		if (await ask({
+			title: `Remove ${j.filename}?`,
+			description: 'Its file and thumbnail are deleted from the queue. The print history and outcome stay, but Print again will not work afterwards.',
+			action: 'Remove',
+			destructive: true
+		})) removeJob(j.id);
 	}
 	// Setting a verdict is idempotent; Clear verdict moves the print back to Check it.
 	const verdict = (v: 'ok' | 'failed') => patchJob(j.id, { result: v });
@@ -274,7 +286,9 @@
 					{#if j.result}<Button size="sm" variant="ghost" title="Move this print back to Check it" onclick={() => patchJob(j.id, { result: null })}>Clear verdict</Button>{/if}
 				{/if}
 				{#if finished && perms.includes('print.queue')}<Button size="sm" variant="secondary" onclick={() => printAgain(j.id)}>Print again</Button>{/if}
-				{#if finished}<Button size="sm" variant="ghost" onclick={remove}>Remove</Button>{/if}
+				{#if finished && !archived && canArchive}<Button size="sm" variant="ghost" title="Hide from the active queue; the file stays" onclick={() => archive(true)}>Archive</Button>{/if}
+				{#if archived && canArchive}<Button size="sm" variant="ghost" title="Show in the finished list again" onclick={() => archive(false)}>Unarchive</Button>{/if}
+				{#if archived && canArchive}<Button size="sm" variant="ghost" class="text-danger hover:text-danger/80" title="Delete the file; the print history stays" onclick={remove}>Remove</Button>{/if}
 			</div>
 		{/if}
 	</div>

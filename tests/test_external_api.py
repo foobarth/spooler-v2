@@ -78,8 +78,8 @@ def test_verify_revoke_and_garbage():
     assert api_tokens.verify(key)["id"] == rec["id"]
     for bad in ("", "spl_nope", "nothing", None, 5, "spl_" + "x" * 500):
         assert api_tokens.verify(bad) is None
-    assert api_tokens.revoke(rec["id"]) and api_tokens.verify(key) is None
-    assert not api_tokens.revoke("deadbeef")
+    assert api_tokens.revoke(rec["id"], manage_all=True) and api_tokens.verify(key) is None
+    assert not api_tokens.revoke("deadbeef", manage_all=True)
 
 
 def test_create_validation_and_limit():
@@ -114,13 +114,36 @@ def test_requires_a_valid_key(history):
     assert status == 401 and "bearer" in hdrs["www-authenticate"].lower()
 
 
-def test_repeated_failures_lock_the_address_out(history):
+def test_repeated_failures_lock_only_that_key_and_client(history):
     enable()
     key, _ = api_tokens.create("x", "read")
     for _ in range(api_tokens.MAX_FAILURES):
         call("GET", "/api/external/v1/history", "spl_wrong", client="6.6.6.6")
-    assert call("GET", "/api/external/v1/history", key, client="6.6.6.6")[0] == 429
-    assert call("GET", "/api/external/v1/history", key, client="7.7.7.7")[0] == 200   # others unaffected
+    assert call("GET", "/api/external/v1/history", "spl_wrong", client="6.6.6.6")[0] == 429
+    assert call("GET", "/api/external/v1/history", key, client="6.6.6.6")[0] == 200
+    assert call("GET", "/api/external/v1/history", "spl_wrong", client="7.7.7.7")[0] == 401
+
+
+def test_many_distinct_wrong_keys_are_limited_per_address_and_valid_key_still_works(history):
+    enable()
+    key, _ = api_tokens.create("x", "read")
+    client = "6.6.6.6"
+    for i in range(api_tokens.MAX_ADDRESS_FAILURES):
+        status, _, _ = call("GET", "/api/external/v1/history", f"spl_wrong{i}", client=client)
+        assert status == 401
+    assert len(api_tokens._failures) <= api_tokens.MAX_ADDRESS_FAILURES + 2
+    assert call("GET", "/api/external/v1/history", "spl_wrong_more", client=client)[0] == 429
+    # A valid key is let through even after the address limit is reached.
+    assert call("GET", "/api/external/v1/history", key, client=client)[0] == 200
+    assert call("GET", "/api/external/v1/history", "spl_wrong_more", client="7.7.7.7")[0] == 401
+
+
+def test_old_failure_entries_are_cleaned_up():
+    api_tokens.record_failure("1.2.3.4", "spl_old")
+    for failure_key, (count, since) in list(api_tokens._failures.items()):
+        api_tokens._failures[failure_key] = (count, since - api_tokens.FAILURE_WINDOW_S * 3)
+    api_tokens.cleanup_failures()
+    assert api_tokens._failures == {}
 
 
 def test_a_key_does_not_open_the_rest_of_spooler(history):
@@ -427,6 +450,20 @@ def test_printers_carry_the_slicers_pauses(history, monkeypatch, cc1_plugin):
 
     assert item["gcode_pauses"] == [{"layer": 26, "z": "5.2", "pct": 29.0}]
     assert item["gcode_layers"] == 40
+
+
+def test_printers_carry_the_slot_map_used_for_the_running_print(history, monkeypatch, cc1_plugin):
+    enable()
+    from printaccount import PrintAccounting
+    from printers import make_printer
+    p = make_printer("cc1", "pid1", "10.9.9.9", "Bench")
+    monkeypatch.setattr(state, "printers", {"pid1": p})
+    key, _ = api_tokens.create("x", "read")
+    assert jcall("GET", "/api/external/v1/printers", key)[1]["items"][0]["slot_map"] == []
+
+    p._acct = PrintAccounting(slot_map=[{"t": 1, "canvas_id": 0, "tray_id": 2}])
+    item = jcall("GET", "/api/external/v1/printers", key)[1]["items"][0]
+    assert item["slot_map"] == [{"t": 1, "canvas_id": 0, "tray_id": 2}]
 
 
 def test_printers_have_no_pauses_without_slicer_metadata(history, monkeypatch, cc1_plugin):

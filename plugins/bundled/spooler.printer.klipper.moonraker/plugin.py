@@ -22,7 +22,8 @@ import urllib.parse
 import urllib.request
 
 from spooler_plugin import (
-    PrinterDriver, UploadError, canonical_canvas, decode_printinfo, first_num,
+    read_bounded,
+    PrinterDriver, UploadError, canonical_canvas, decode_printinfo, first_num, urlopen,
     forward_timeout, post_multipart_file, print_state_from_status_code,
     progress_percent, speed_factor, state_from_status_code,
 )
@@ -87,6 +88,7 @@ class MoonrakerDriver(PrinterDriver):
     access_code_label = "API key"
     access_code_required = False
     access_code_hint = "API key (optional)"
+    experimental = True
     # HTTP polling keeps the old fixed retry cadence.
     retry_backoff = False
 
@@ -116,8 +118,8 @@ class MoonrakerDriver(PrinterDriver):
         if data:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
-                raw = r.read()
+            with urlopen(req, timeout=5) as r:
+                raw = read_bounded(r, 4 * 1024 * 1024, timeout=5)
                 return json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as e:
             if e.code in (204, 205):

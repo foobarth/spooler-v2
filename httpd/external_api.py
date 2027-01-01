@@ -25,7 +25,9 @@ from api_models import (
     ReferenceUpdateResponse, json_response,
 )
 import api_tokens
+import auth
 import features
+from httpd import common as http_common
 from httpd import external as http_external
 import job_queue
 import persistence
@@ -74,36 +76,19 @@ def _query(request: Request) -> dict[str, list[str]]:
 
 def _client(request: Request) -> str:
     client = request.scope.get("client")
-    return client[0] if client else ""
-
-
-async def _read_bytes(request: Request, length: int) -> bytes:
-    if length <= 0:
-        return b""
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks)
+    peer = client[0] if client else ""
+    return auth.client_ip(peer, request.headers)
 
 
 async def _external_body(request: Request) -> tuple[dict | None, Response | None]:
     """The JSON object sent to the external API, or an error response."""
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad Content-Length"}, 400)
-    if length > MAX_EXTERNAL_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_EXTERNAL_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    raw = await _read_bytes(request, length)
+    if error is not None:
+        return None, _json({"error": "Bad Content-Length"}, 400)
     try:
-        body = json.loads(raw if length else b"{}")
+        body = json.loads(raw or b"{}")
     except Exception:
         body = None
     if not isinstance(body, dict):
@@ -150,6 +135,7 @@ def _external_printers(owner: dict) -> list[dict]:
             # #396: pauses and filament changes in print order; [] like
             # gcode_pauses when Spooler never saw the file (v1 shape).
             "gcode_events": d.get("gcode_events") or [],
+            "slot_map": d.get("slot_map") or [],
             "trays": [{
                 "tray_id": t.get("tray_id"),
                 "spool_id": t.get("spool_id"),
@@ -180,13 +166,15 @@ async def _authorize_external(request: Request, path: str) -> tuple[dict | None,
     if not asking and not features.is_enabled("external_api"):
         return None, _json({"error": "feature_disabled", "feature": "external_api"}, 403)
     client = _client(request)
-    if api_tokens.is_blocked(client):
-        return None, _json({"error": "Too many failed attempts, try again later"}, 429)
     header = request.headers.get("Authorization", "")
     key = header[7:].strip() if header[:7].lower() == "bearer " else ""
+    if api_tokens.is_blocked(client, key):
+        return None, _json({"error": "Too many failed attempts, try again later"}, 429)
     owner = await asyncio.to_thread(api_tokens.verify, key)
     if owner is None:
-        api_tokens.record_failure(client)
+        if api_tokens.is_address_blocked(client):
+            return None, _json({"error": "Too many failed attempts, try again later"}, 429)
+        api_tokens.record_failure(client, key)
         return None, _json(
             {"error": "Missing or invalid API key (send 'Authorization: Bearer <key>')"}, 401,
             headers={"WWW-Authenticate": 'Bearer realm="spooler"'})
@@ -371,14 +359,16 @@ def _octo_json(data: Any, status: int = 200) -> Response:
 
 async def _octoprint_auth(request: Request) -> tuple[dict | None, Response | None]:
     client = _client(request)
-    if api_tokens.is_blocked(client):
-        return None, _octo_json({"error": "Too many failed attempts, try again later"}, 429)
     header = request.headers.get("Authorization", "")
     key = ((request.headers.get("X-Api-Key") or "").strip()
            or (header[7:].strip() if header[:7].lower() == "bearer " else ""))
+    if api_tokens.is_blocked(client, key):
+        return None, _octo_json({"error": "Too many failed attempts, try again later"}, 429)
     owner = await asyncio.to_thread(api_tokens.verify, key)
     if owner is None:
-        api_tokens.record_failure(client)
+        if api_tokens.is_address_blocked(client):
+            return None, _octo_json({"error": "Too many failed attempts, try again later"}, 429)
+        api_tokens.record_failure(client, key)
         return None, _octo_json(
             {"error": "Missing or invalid API key: make one with the scope 'upload' "
                       "under Settings -> API access"}, 401)

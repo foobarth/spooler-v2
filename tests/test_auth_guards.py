@@ -15,6 +15,7 @@ from httpd import external_api as http_external_api
 from httpd import ui_printers as http_ui_printers
 import state
 from httpd import transport
+import users
 from features import Feature, FeatureError
 
 
@@ -184,7 +185,7 @@ def test_external_printer_list_exposes_state_only(monkeypatch, cc1_plugin):
     item = json.loads(body)["items"][0]
     assert status == 200 and set(item) == {"id", "name", "type", "connected", "state",
                                           "offline_reason", "offline_since",
-                                          "gcode_pauses", "gcode_layers", "gcode_events", "trays"}
+                                          "gcode_pauses", "gcode_layers", "gcode_events", "slot_map", "trays"}
     assert b"s3cret" not in body and b"10.9.9.9" not in body
 
 
@@ -215,16 +216,25 @@ def test_the_spoolman_proxy_needs_login(path, status, monkeypatch):
 def test_the_spoolman_proxy_still_works_when_signed_in(monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
-    monkeypatch.setattr(auth, "_auth_ok", lambda h: True)
+    users.ensure_initialised()
+    try:
+        users.create_user("boss", "secret12", "admin")
+    except ValueError:
+        pass
+    token = auth._create_session("boss")
     proxied = []
 
     async def fake(method, path, body=None):
         proxied.append((method, path))
         return await _fake_proxy(method, path, body)
     monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", fake)
-    _call("GET", "/api/v1/spool")
-    _call("GET", "/spoolman/")
-    assert proxied == [("GET", "/api/v1/spool"), ("GET", "/")]
+    try:
+        _call_as("GET", "/api/v1/spool", token)
+        got, _ = _call_as("GET", "/spoolman/", token)
+        assert got == 302
+        assert proxied == [("GET", "/api/v1/spool"), ("GET", "/")]
+    finally:
+        auth._sessions.clear()
 
 
 def test_posting_to_spoolman_needs_the_proxy_switched_on(monkeypatch):
@@ -286,6 +296,59 @@ def test_deleting_a_user_ends_their_sessions(accounts):
     assert _call_as("GET", "/api/printers", gone)[0] == 200
     assert _call_as("DELETE", "/api/users/grandma", auth._create_session("boss"))[0] == 200
     assert _call_as("GET", "/api/printers", gone)[0] == 401
+
+
+def _external_get_as_key(path, key):
+    async def go():
+        app = _app()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as c:
+            return await c.get(path, headers={"Authorization": f"Bearer {key}"})
+    return asyncio.run(go())
+
+
+def test_deleting_a_user_revokes_their_api_keys(accounts):
+    features.set_enabled("external_api", True)
+    key, record = api_tokens.create("grandma-key", "read", owner="grandma")
+    assert api_tokens.verify(key) is not None
+    assert _external_get_as_key("/api/external/v1/printers", key).status_code == 200
+    assert _call_as("DELETE", "/api/users/grandma", auth._create_session("boss"))[0] == 200
+    assert api_tokens.verify(key) is None and api_tokens.get_token(record["id"]) is None
+    assert _external_get_as_key("/api/external/v1/printers", key).status_code == 401
+    # Recreating the name must not revive the old key.
+    accounts.create_user("grandma", "secret12", "viewer")
+    assert api_tokens.verify(key) is None
+
+
+def test_an_orphaned_api_key_fails_closed(accounts):
+    features.set_enabled("external_api", True)
+    key, record = api_tokens.create("orphan", "read", owner="ghost")
+    assert api_tokens.verify(key) is None
+    assert all(t["id"] != record["id"] for t in api_tokens.list_tokens())
+    assert _external_get_as_key("/api/external/v1/printers", key).status_code == 401
+
+
+def test_an_orphaned_key_does_not_revive_when_the_name_is_recreated(accounts):
+    key, record = api_tokens.create("orphan", "read", owner="ghost")
+    assert api_tokens.verify(key) is None
+    accounts.create_user("ghost", "secret12", "viewer")
+    assert api_tokens.verify(key) is None
+    assert api_tokens.get_token(record["id"]) is None
+    assert all(t["id"] != record["id"] for t in api_tokens.list_tokens())
+
+
+def test_revoke_orphans_removes_only_keys_without_an_owner(accounts):
+    orphan_key, orphan = api_tokens.create("orphan", "read", owner="ghost")
+    live_key, live = api_tokens.create("live", "read", owner="boss")
+    unowned_key, unowned = api_tokens.create("legacy", "read")
+    assert api_tokens.revoke_orphans() == 1
+    assert api_tokens.verify(orphan_key) is None
+    assert api_tokens.get_token(orphan["id"]) is None
+    assert api_tokens.verify(live_key) is not None
+    assert api_tokens.verify(unowned_key) is not None
+    assert api_tokens.get_token(live["id"]) is not None
+    assert api_tokens.get_token(unowned["id"]) is not None
 
 
 def test_an_admin_password_reset_ends_the_users_sessions(accounts):

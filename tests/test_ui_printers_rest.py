@@ -7,6 +7,7 @@ Spooler error shape, streaming camera and upload bodies, and the JSON models.
 
 import asyncio
 import base64
+import io
 import json
 import threading
 import urllib.error
@@ -178,6 +179,39 @@ async def test_printers_payload_matches_the_model(client, monkeypatch):
 
 
 # ── printer types ───────────────────────────────────────────────────────────
+
+async def test_spoolman_proxy_paths_require_view_and_login(client, two_printers, monkeypatch):
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    called = []
+
+    async def proxy(method, path, body=None):
+        called.append(path)
+        return api_models.json_response({"path": path})
+    monkeypatch.setattr(http_ui_printers, "_proxy_spoolman_ui", proxy)
+    empty = _role_user("noview", [])
+    for path in ("/spoolman", "/spoolman/", "/spoolman/show/3", "/spool/anything"):
+        r = await client.get(path, headers={"Cookie": empty, "Accept": "text/html"},
+                             follow_redirects=False)
+        assert r.status_code == 403 and r.json() == {
+            "error": "forbidden", "need": "view"}, path
+    assert called == []
+
+    # /octoprint/... bypasses the static auth check in _native_static; an
+    # unauthenticated request must not reach the Spoolman proxy fallback.
+    r = await client.get("/octoprint/not-a-route", headers={"Accept": "text/html"},
+                         follow_redirects=False)
+    assert r.status_code in (302, 401, 403) and called == []
+
+
+async def test_read_routes_require_view(client, two_printers, monkeypatch):
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    empty = _role_user("noview", [])
+    for path in ("/api/printers", "/api/camera/p1", f"/api/snapshot/{'a' * 32}",
+                 "/api/thumbnail/p1/x.png", "/api/spoolman/api/v1/spool", "/api/v1/spool"):
+        r = await client.get(path, headers={"Cookie": empty})
+        assert r.status_code == 403, path
+        assert r.json() == {"error": "forbidden", "need": "view"}, path
+
 
 async def test_printer_types_requires_view_and_matches_the_model(client, cc2_plugin):
     r = await client.get("/api/printer-types")
@@ -489,7 +523,8 @@ async def test_thumbnail_fetches_through_the_driver_and_sets_headers(client, two
     r = await client.get("/api/thumbnail/p1/x%20y.png", headers={"Cookie": admin})
     assert r.status_code == 200 and r.content == b"png-bytes"
     assert r.headers["content-type"] == "image/png"
-    assert r.headers["cache-control"] == "max-age=300"
+    assert r.headers["cache-control"] == "private, max-age=300"
+    assert r.headers["x-content-type-options"] == "nosniff"
     assert seen == ["x y.png"]
 
 
@@ -520,14 +555,42 @@ async def test_thumbnail_gates_auth_feature_visibility_and_path(client, two_prin
     assert r.status_code == 404 and r.json() == {"error": "Thumbnail unavailable"}
 
 
+async def test_thumbnail_refuses_traversal_names_and_sanitizes_content_type(
+        client, two_printers):
+    p1, _ = two_printers
+    admin = _admin()
+    for bad in ("..%2Fsecret.png", "x%5Cy.png", "a%00b.png", "a" * 256 + ".png"):
+        r = await client.get(f"/api/thumbnail/p1/{bad}", headers={"Cookie": admin})
+        assert r.status_code == 400, bad
+        assert r.json() == {"error": "Invalid thumbnail name"}
+
+    for ctype, body, expected in (
+            ("text/html", b"<html>", "application/octet-stream"),
+            ("image/svg+xml", b"<svg/>", "application/octet-stream"),
+            ("text/plain", b"\xff\xd8\xff\xe0jpeg", "image/jpeg"),
+            ("image/png", b"\xff\xd8\xff\xe0jpeg", "image/jpeg"),
+            ("application/octet-stream", b"\x89PNG\r\n\x1a\nrest", "image/png"),
+            ("text/plain", b"GIF89a...", "image/gif"),
+            ("text/plain", b"RIFF\x00\x00\x00\x00WEBP...", "image/webp"),
+            ("image/jpg", b"jpg-bytes", "image/jpeg"),
+            ("image/png; charset=binary", b"png-bytes", "image/png")):
+        p1.thumbnail_result = (body, ctype)
+        r = await client.get("/api/thumbnail/p1/x.png", headers={"Cookie": admin})
+        assert r.status_code == 200
+        assert r.headers["content-type"] == expected, ctype
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["content-disposition"] == "inline"
+        assert r.headers["cache-control"] == "private, max-age=300"
+
+
 # ── proxies ─────────────────────────────────────────────────────────────────
 
 async def test_spoolman_proxy_needs_login_and_auth_status(client, monkeypatch):
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     for path, status, location in (
-        ("/spoolman/", 302, "/login"),
-        ("/spoolman/spool", 302, "/login"),
-        ("/spoolman", 302, "/login"),
+        ("/spoolman/", 302, "/login?next=/spoolman/"),
+        ("/spoolman/spool", 302, "/login?next=/spoolman/spool"),
+        ("/spoolman", 302, "/login?next=/spoolman"),
     ):
         r = await client.get(path, follow_redirects=False)
         assert r.status_code == status and r.headers["location"] == location
@@ -552,8 +615,9 @@ async def test_spoolman_redirects_and_ui_proxy_route_arguments(client, monkeypat
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     r = await client.get("/spoolman", headers={"Cookie": admin}, follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/spoolman/"
-    r = await client.get("/spoolman/", headers={"Cookie": admin})
-    assert r.status_code == 200 and r.json() == {"path": "/", "method": "GET"}
+    # The fake root page has no /_app/ (an older interface), so it goes to /spool.
+    r = await client.get("/spoolman/", headers={"Cookie": admin}, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/spool"
     r = await client.get("/spoolman/show/3?x=1", headers={"Cookie": admin})
     assert r.status_code == 200 and r.json() == {"path": "/show/3?x=1", "method": "GET"}
     assert calls == [("GET", "/", None), ("GET", "/show/3?x=1", None)]
@@ -698,8 +762,10 @@ class _Upstream:
         self.headers = type("Headers", (), {"get": lambda s, k, d=None: ctype})()
         self.url = "http://spoolman"
 
-    def read(self):
-        return self.body
+    def read(self, n=-1):
+        data = self.body
+        self.body = b""
+        return data if n is None or n < 0 else data[:n]
 
     def __enter__(self):
         return self
@@ -708,7 +774,7 @@ class _Upstream:
         return False
 
 
-async def test_spoolman_proxy_upstream_headers_cors_and_errors(client, monkeypatch):
+async def test_spoolman_proxy_upstream_headers_and_errors_without_cors(client, monkeypatch):
     monkeypatch.setattr(http_ui_printers, "get_spoolman_url",
                         lambda: "http://spoolman.example:7912")
     admin = _admin()
@@ -722,29 +788,29 @@ async def test_spoolman_proxy_upstream_headers_cors_and_errors(client, monkeypat
         requests.append((req.get_method(), req.full_url, req.data, timeout))
         return responses.pop(0)
 
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", fake_urlopen)
     r = await client.get("/api/spoolman/api/v1/spool/1?x=1", headers={"Cookie": admin})
     assert r.status_code == 200 and r.content == b'{"id": 1}'
     assert r.headers["content-type"] == "application/json"
-    assert r.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-origin" not in r.headers
     assert r.headers["content-length"] == "9"
     assert requests[0][:2] == ("GET",
                                "http://spoolman.example:7912/api/v1/spool/1?x=1")
 
     r = await client.get("/api/spoolman/api/v1/spool", headers={"Cookie": admin})
     assert r.status_code == 204 and r.content == b""
-    assert r.headers["access-control-allow-origin"] == "*"
+    assert "access-control-allow-origin" not in r.headers
 
     def http_error(req, timeout=0):
         raise urllib.error.HTTPError(req.full_url, 418, "Teapot", {}, None)
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", http_error)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", http_error)
     r = await client.get("/api/spoolman/api/v1/spool", headers={"Cookie": admin})
     assert r.status_code == 418 and "error" in r.json()
     assert "access-control-allow-origin" not in r.headers
 
     def unreachable(req, timeout=0):
         raise OSError("down")
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", unreachable)
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", unreachable)
     r = await client.get("/api/spoolman/api/v1/spool", headers={"Cookie": admin})
     assert r.status_code == 502 and r.json()["error"].startswith("Spoolman unreachable:")
 
@@ -755,24 +821,66 @@ async def test_spoolman_ui_proxy_rewrites_html_and_forwards_errors(client, monke
     monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
     admin = _admin()
     monkeypatch.setattr(
-        http_ui_printers.urllib.request, "urlopen",
+        http_ui_printers.outbound, "urlopen",
         lambda req, timeout=0: _Upstream(
-            b'<html><head></head><body><img src="/a.png"></body></html>',
+            b'<html><head><link href="/_app/app.css"></head><body><img src="/a.png"></body></html>',
             ctype="text/html"))
     r = await client.get("/api/v1/page", headers={"Cookie": admin})
     assert r.status_code == 200
     assert r.headers["content-type"] == "text/html; charset=utf-8"
+    assert "access-control-allow-origin" not in r.headers
     assert '/spoolman/a.png' in r.text and 'src="/spoolman/' in r.text
-    assert "history.replaceState" in r.text and "/spoolman/" in r.text
+    assert "history.replaceState" not in r.text and "<script" not in r.text
+    r = await client.get("/spoolman/", headers={"Cookie": admin}, follow_redirects=False)
+    assert r.status_code == 200 and '/spoolman/_app/app.css' in r.text
 
     def http_error(req, timeout=0):
-        err = urllib.error.HTTPError(req.full_url, 404, "Not found", {}, None)
-        err.read = lambda: b'{"detail": "gone"}'
-        raise err
-    monkeypatch.setattr(http_ui_printers.urllib.request, "urlopen", http_error)
+        raise urllib.error.HTTPError(
+            req.full_url, 404, "Not found", {}, io.BytesIO(b'{"detail": "gone"}'))
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", http_error)
     r = await client.get("/api/v1/page", headers={"Cookie": admin})
     assert r.status_code == 404 and r.content == b'{"detail": "gone"}'
     assert r.headers["content-type"] == "application/json"
+
+
+async def test_spool_path_serves_the_spoolman_index_for_older_versions(client, monkeypatch):
+    monkeypatch.setattr(http_ui_printers, "get_spoolman_url",
+                        lambda: "http://spoolman.example:7912")
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    admin = _admin()
+    seen = []
+
+    def fake_urlopen(req, timeout=0):
+        seen.append(req.full_url if hasattr(req, "full_url") else req)
+        return _Upstream(b'<html><head></head><body><a href="/filament"></a></body></html>',
+                         ctype="text/html")
+
+    monkeypatch.setattr(http_ui_printers.outbound, "urlopen", fake_urlopen)
+    r = await client.get("/spool", headers={"Cookie": admin, "Accept": "text/html"})
+    assert r.status_code == 200
+    assert seen == ["http://spoolman.example:7912/"]
+    assert "history.replaceState" not in r.text and "<script" not in r.text
+    assert 'href="/spoolman/filament"' in r.text
+
+
+async def test_spoolman_root_serves_new_interface_and_redirects_old_one(client, monkeypatch):
+    monkeypatch.setattr(http_ui_printers, "get_spoolman_url",
+                        lambda: "http://spoolman.example:7912")
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    admin = _admin()
+
+    def upstream(html):
+        monkeypatch.setattr(
+            http_ui_printers.outbound, "urlopen",
+            lambda req, timeout=0: _Upstream(html.encode(), ctype="text/html"))
+
+    upstream('<html><head><link href="/_app/app.css"></head></html>')
+    r = await client.get("/spoolman/", headers={"Cookie": admin}, follow_redirects=False)
+    assert r.status_code == 200 and '/spoolman/_app/app.css' in r.text
+
+    upstream('<html><head><link href="/style.css"></head></html>')
+    r = await client.get("/spoolman/", headers={"Cookie": admin}, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/spool"
 
 
 async def test_options_keeps_cors_behavior(client):
@@ -780,3 +888,12 @@ async def test_options_keeps_cors_behavior(client):
     assert r.status_code == 200
     assert r.headers["access-control-allow-origin"] == "*"
     assert "GET" in r.headers["access-control-allow-methods"]
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(http_ui_printers, "proxy_spoolman_enabled", lambda: True)
+    try:
+        for path in ("/api/spoolman/api/v1/spool", "/api/v1/spool", "/spoolman/",
+                     "/some-asset.js"):
+            r = await client.options(path)
+            assert r.status_code == 200 and "access-control-allow-origin" not in r.headers, path
+    finally:
+        monkeypatch.undo()

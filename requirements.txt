@@ -1,7 +1,7 @@
 websockets==17.1
-aiomqtt
-bcrypt
-pywebpush
+aiomqtt==2.5.1
+bcrypt==5.0.0
+pywebpush==2.5.0
 cryptography==50.0.2
 fastapi==0.168.3
 uvicorn==0.58.0

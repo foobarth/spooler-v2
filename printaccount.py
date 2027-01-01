@@ -33,6 +33,26 @@ class PrintFinishingError(Exception):
     ending, or the printer did not take or save the edit in time to apply it."""
 
 
+def clean_slot_map(raw) -> list[dict] | None:
+    """The start dialog's tool -> Canvas tray mapping, in the shape the card reads;
+    None when absent or malformed. Whether the trays exist is the driver's check."""
+    if not isinstance(raw, list) or not raw or len(raw) > 16:
+        return None
+    out, seen = [], set()
+    for entry in raw:
+        if not isinstance(entry, dict):
+            return None
+        t, tray_id = entry.get("t"), entry.get("tray_id")
+        canvas_id = entry.get("canvas_id", 0)
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 0 for v in (t, canvas_id, tray_id)):
+            return None
+        if t in seen:
+            return None
+        seen.add(t)
+        out.append({"t": t, "canvas_id": canvas_id, "tray_id": tray_id})
+    return out
+
+
 def _snapshot_finish(acct) -> dict:
     state.mark_print_finishing(acct.print_id)
     return dict(acct.labels)
@@ -87,11 +107,12 @@ class PrintAccounting:
     def __init__(self, print_id: str | None = None, current_spool=None, start_spool=None,
                  filename: str = "", started_at: float | None = None, job_id: str | None = None,
                  owner: str | None = None, labels: dict | None = None, started_by: str | None = None,
-                 via: str | None = None):
+                 via: str | None = None, slot_map: list | None = None):
         self.print_id = print_id or uuid.uuid4().hex
         self.job_id = job_id                  # the queue job that started this print, when there is one
         self.owner = owner                    # who queued it (a queue job), else who started it
         self.via = via                        # the API key name it came through, when one sent it
+        self.slot_map = clean_slot_map(slot_map)  # tool -> Canvas tray used at the start, when known
         self.labels = dict(labels or {})      # the queue's reference/project/note, carried from the start
         self.started_by = started_by          # who pressed start on a queued job, when known
         self.current_spool = current_spool    # spool feeding the extruder now (None = none linked)
@@ -257,7 +278,7 @@ class PrintAccounting:
     def to_dict(self) -> dict:
         return {
             "print_id": self.print_id, "job_id": self.job_id, "owner": self.owner,
-            "via": self.via,
+            "via": self.via, "slot_map": self.slot_map,
             "labels": dict(self.labels),
             "started_by": self.started_by,
             "current_spool": self.current_spool, "start_spool": self.start_spool,
@@ -275,7 +296,7 @@ class PrintAccounting:
         a = cls(d.get("print_id"), d.get("current_spool"), d.get("start_spool"),
                 d.get("filename", ""), d.get("started_at"), d.get("job_id"), d.get("owner"),
                 labels if isinstance(labels, dict) else None, d.get("started_by"),
-                via=d.get("via"))
+                via=d.get("via"), slot_map=d.get("slot_map"))
         a.carry_mm = float(d.get("carry_mm") or 0)
         a.last_raw_mm = float(d.get("last_raw_mm") or 0)
         a.snapshot_mm = float(d.get("snapshot_mm") or 0)

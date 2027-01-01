@@ -5,6 +5,7 @@ import os
 import stat
 import time
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -144,6 +145,134 @@ def test_validate_rejects_missing_declared_file():
 
 
 # ── restore_from_zip ─────────────────────────────────────────────────────────
+
+HEXID = "a" * 32
+
+
+def test_backup_skips_symlinked_optional_and_fixed_files(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    link = persistence.DATA_DIR / "queue" / f"{HEXID}.gcode"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    fixed = persistence.DATA_DIR / "printers.json"
+    fixed.symlink_to(outside)
+    manifest = backup.create_backup_zip(persistence.DATA_DIR / "b.zip",
+                                        include_secrets=True, include_files=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert f"queue/{HEXID}.gcode" not in names
+    assert "printers.json" not in names
+
+
+def test_validate_rejects_backup_over_member_size_and_ratio_caps(monkeypatch):
+    _write("printers.json", [{"id": "p1"}])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 1)
+    with pytest.raises(backup.RestoreError, match="too many files"):
+        backup.validate_backup_zip(zip_path)
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 100)
+    monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 1)
+    with pytest.raises(backup.RestoreError, match="too large"):
+        backup.validate_backup_zip(zip_path)
+    monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 100_000_000)
+
+    # The same caps are enforced when the backup is made, so the admin hears now.
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 0)
+    with pytest.raises(RuntimeError, match="too many files"):
+        backup.create_backup_zip(persistence.DATA_DIR / "c.zip", include_secrets=True)
+    monkeypatch.setattr(backup, "MAX_MEMBERS", 100)
+    monkeypatch.setattr(backup, "MAX_TOTAL_UNCOMPRESSED", 1)
+    with pytest.raises(RuntimeError, match="too large"):
+        backup.create_backup_zip(persistence.DATA_DIR / "c.zip", include_secrets=True)
+
+
+@pytest.mark.parametrize("manifest", [
+    ["not", "a", "dict"],
+    {"spooler_version": "1.0.0", "files": [{"name": ["x"], "sha256": "x"}]},
+    {"spooler_version": "1.0.0", "files": [{"name": "printers.json", "sha256": ["x"]}]},
+    {"spooler_version": ["1.0.0"], "files": []},
+    {"spooler_version": "not-a-version", "files": []},
+])
+def test_validate_rejects_malformed_manifests_with_a_restore_error(manifest):
+    path = persistence.DATA_DIR / "b.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+    with pytest.raises(backup.RestoreError):
+        backup.validate_backup_zip(path)
+
+
+def test_restore_refuses_a_symlinked_live_parent(tmp_path):
+    _write("queue/queue.json", [{"id": HEXID}])
+    (persistence.DATA_DIR / f"queue/{HEXID}.gcode").write_bytes(b"G28\n")
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True, include_files=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    queue = persistence.DATA_DIR / "queue"
+    for item in list(queue.iterdir()):
+        item.unlink()
+    queue.rmdir()
+    queue.symlink_to(outside)
+    with pytest.raises(backup.RestoreError, match="symlink"):
+        backup.restore_from_zip(zip_path)
+    assert list(outside.iterdir()) == []
+
+
+def test_restore_accepts_a_highly_compressible_request_file():
+    _write("requests/requests.json", [{"id": HEXID, "files": [{"name": "model.stl"}]}])
+    data = b"0" * (3 * 1024 * 1024)
+    (persistence.DATA_DIR / f"requests/{HEXID}").mkdir(parents=True, exist_ok=True)
+    (persistence.DATA_DIR / f"requests/{HEXID}/model.stl").write_bytes(data)
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True, include_files=True)
+    (persistence.DATA_DIR / f"requests/{HEXID}/model.stl").unlink()
+    backup.restore_from_zip(zip_path)
+    assert (persistence.DATA_DIR / f"requests/{HEXID}/model.stl").read_bytes() == data
+
+
+def test_restore_rejects_unsafe_request_file_names():
+    _write("requests/requests.json", [
+        {"id": HEXID, "files": [{"name": "../../../x"}]}])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    with pytest.raises(backup.RestoreError, match="unsafe file name"):
+        backup.restore_from_zip(zip_path)
+
+
+def test_restore_opens_the_backup_zip_once(monkeypatch):
+    _write("printers.json", [{"id": "p1"}])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    real = zipfile.ZipFile
+    opens = []
+
+    def counting(*args, **kwargs):
+        if args and Path(args[0]) == zip_path:
+            opens.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(backup.zipfile, "ZipFile", counting)
+    backup.restore_from_zip(zip_path)
+    assert len(opens) == 1
+
+
+@pytest.mark.parametrize("name,payload", [
+    ("requests/requests.json", [{"id": "../../escape"}]),
+    ("requests/requests.json", [{"id": HEXID, "job_id": "../x"}]),
+    ("queue/queue.json", [{"id": "a/../../escape"}]),
+    ("queue/queue.json", [{"id": HEXID, "run_of": "a\\b"}]),
+])
+def test_restore_rejects_unsafe_ids_in_requests_and_queue(name, payload):
+    _write("printers.json", [{"id": "live"}])
+    _write(name, payload)
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    _write("printers.json", [{"id": "untouched"}])
+    with pytest.raises(backup.RestoreError, match="unsafe"):
+        backup.restore_from_zip(zip_path)
+    assert json.loads((persistence.DATA_DIR / "printers.json").read_text()) == [{"id": "untouched"}]
+
 
 def test_restore_round_trip_produces_identical_content():
     _write("printers.json", [{"id": "p1", "name": "Printer A"}])
@@ -709,6 +838,7 @@ def test_files_come_along_when_asked_and_are_restored():
     backup.restore_from_zip(zip_path)
     for name, data in files.items():
         assert (persistence.DATA_DIR / name).read_bytes() == data
+        assert stat.S_IMODE((persistence.DATA_DIR / name).stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize("name", [
@@ -894,6 +1024,18 @@ def test_a_backup_without_plugin_secrets_leaves_the_key_out_but_keeps_the_data()
         assert "s3cret-value" not in zf.read("plugin-data/example/secrets.json").decode()
 
 
+def test_plugin_driver_storage_is_not_in_a_backup():
+    driver_dir = persistence.DATA_DIR / "plugin-data/example/drivers/cc2"
+    driver_dir.mkdir(parents=True, exist_ok=True)
+    (driver_dir / "p1.json").write_text(json.dumps({"serial": "SN123"}))
+    zip_path = persistence.DATA_DIR / "b.zip"
+    manifest = backup.create_backup_zip(zip_path, include_secrets=True)
+    names = {f["name"] for f in manifest["files"]}
+    assert not any(name.startswith("plugin-data/example/drivers/") for name in names)
+    with zipfile.ZipFile(zip_path) as zf:
+        assert not any("p1.json" in name for name in zf.namelist())
+
+
 def test_restore_brings_plugin_data_and_decrypts_with_the_restored_key():
     data = _plugin_data_secret()
     data.set_secret("token", "s3cret-value")
@@ -1065,6 +1207,67 @@ def test_restore_rejects_malformed_plugin_channel_json():
     backup.create_backup_zip(zip_path, include_secrets=True)
     with pytest.raises(backup.RestoreError, match="not valid JSON"):
         backup.restore_from_zip(zip_path)
+
+
+def test_backup_without_secrets_redacts_button_credentials():
+    _write("buttons.json", [{
+        "id": "b1", "label": "Power", "kind": "power", "vendor": "home_assistant",
+        "placement": "p1", "base_url": "http://192.0.2.10:8123", "target": "switch.plug",
+        "token": "ha-secret-token", "url": None, "body": None,
+        "username": None, "password": None, "auto_off": True,
+    }, {
+        "id": "b2", "label": "Hook", "kind": "webhook", "vendor": "custom",
+        "placement": None, "url": "https://example.org/hook?token=url-secret",
+        "body": "{\"key\": \"body-secret\"}", "token": "bearer-secret",
+        "username": None, "password": None,
+    }, {
+        "id": "b3", "label": "Plug", "kind": "power", "vendor": "shelly",
+        "placement": "p1", "base_url": "http://192.0.2.11", "target": "0",
+        "token": None, "url": None, "body": None,
+        "username": "admin-secret", "password": "pw-secret",
+    }])
+    zip_path = persistence.DATA_DIR / "b.zip"
+    backup.create_backup_zip(zip_path, include_secrets=False)
+    with zipfile.ZipFile(zip_path) as zf:
+        data = json.loads(zf.read("buttons.json"))
+    assert data[0]["label"] == "Power" and data[0]["target"] == "switch.plug"
+    assert data[0]["token"] == "" and data[0]["base_url"] == "http://192.0.2.10:8123"
+    assert data[1]["label"] == "Hook"
+    assert data[1]["url"] == "" and data[1]["body"] == "" and data[1]["token"] == ""
+    assert data[2]["label"] == "Plug" and data[2]["base_url"] == "http://192.0.2.11"
+    assert data[2]["username"] == "" and data[2]["password"] == ""
+    raw = zip_path.read_bytes()
+    for secret in (b"ha-secret-token", b"url-secret", b"body-secret", b"bearer-secret",
+                   b"admin-secret", b"pw-secret"):
+        assert secret not in raw
+
+    full = persistence.DATA_DIR / "full.zip"
+    backup.create_backup_zip(full, include_secrets=True)
+    with zipfile.ZipFile(full) as zf:
+        kept = json.loads(zf.read("buttons.json"))
+    assert kept[0]["token"] == "ha-secret-token" and kept[1]["token"] == "bearer-secret"
+    assert kept[2]["username"] == "admin-secret" and kept[2]["password"] == "pw-secret"
+
+
+@pytest.mark.parametrize("name", ["printers.json", "buttons.json", "notification_channels.json"])
+def test_backup_without_secrets_refuses_malformed_secret_files(name):
+    _write(name, "{not json secret-marker")
+    zip_path = persistence.DATA_DIR / "b.zip"
+    with pytest.raises(RuntimeError, match=rf"{name} is not valid JSON"):
+        backup.create_backup_zip(zip_path, include_secrets=False)
+    assert not zip_path.exists()
+    # Asking for secrets keeps the file as it is (still valid for restore).
+    backup.create_backup_zip(zip_path, include_secrets=True)
+    with zipfile.ZipFile(zip_path) as zf:
+        assert zf.read(name) == b"{not json secret-marker"
+
+
+def test_backup_without_secrets_refuses_unexpected_secret_file_shape():
+    _write("buttons.json", json.dumps("secret-marker-as-json-string"))
+    zip_path = persistence.DATA_DIR / "b.zip"
+    with pytest.raises(RuntimeError, match=r"buttons\.json has an unexpected format"):
+        backup.create_backup_zip(zip_path, include_secrets=False)
+    assert not zip_path.exists()
 
 
 def test_backup_without_secrets_redacts_legacy_user_and_integration_secrets():

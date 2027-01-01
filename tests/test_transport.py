@@ -40,22 +40,15 @@ def _cookie(response) -> str:
 
 # ── native health, public and auth routes ──────────────────────────────────
 
-async def test_health_reports_liveness_without_auth(client, monkeypatch):
-    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
-    r = await client.get("/api/health")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["status"] == "ok" and body["version"] == persistence.current_version()
-    assert body["printers"] == []
-
-
-async def test_health_names_printers_without_addresses(client, monkeypatch):
+async def test_health_reports_liveness_and_version_only_without_auth(client, monkeypatch):
     class Fake:
         id, name, printer_type, connected = "p1", "Bench", "cc1", True
 
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     monkeypatch.setattr(state, "printers", {"p1": Fake()})
     r = await client.get("/api/health")
-    assert r.json()["printers"] == [{"id": "p1", "name": "Bench", "type": "cc1", "connected": True}]
+    assert r.status_code == 200
+    assert r.json() == {"status": "ok", "version": persistence.current_version()}
 
 
 async def test_native_route_500_is_recorded_without_the_query_string(app, monkeypatch):
@@ -92,6 +85,19 @@ async def test_setup_creates_the_first_admin_and_signs_in(client, monkeypatch):
         assert auth._session_user(tok) == ""
     finally:
         auth._sessions.clear()
+
+
+async def test_a_racing_setup_cannot_create_a_second_admin(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    auth._sessions.clear()
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    # Simulate the stale pre-check a concurrent/slow setup request sees.
+    monkeypatch.setattr(users, "any_users", lambda: False)
+    r = await client.post("/api/setup", json={"username": "evil", "password": "secret12"})
+    assert r.status_code == 403
+    assert users.get_user("evil") is None
+    assert [u["username"] for u in users.list_users()] == ["boss"]
 
 
 @pytest.mark.parametrize("raw", [
@@ -167,10 +173,80 @@ async def test_setup_still_works_when_the_users_file_is_missing(client, monkeypa
     assert path.exists()
 
 
+async def test_security_headers_on_api_and_https_only(app, client, monkeypatch):
+    r = await client.get("/api/health")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["cache-control"] == "no-store"
+    assert "strict-transport-security" not in r.headers
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                 base_url="https://test") as https:
+        r = await https.get("/api/health")
+        assert "strict-transport-security" not in r.headers
+        monkeypatch.setattr(transport, "FORCE_HTTPS", True)
+        r = await https.get("/api/health")
+        assert r.headers["strict-transport-security"] == "max-age=31536000"
+
+    monkeypatch.setenv("FRAME_ANCESTORS", "http://homeassistant.local:8123, https://homepage.example/")
+    r = await client.get("/api/health")
+    assert r.headers["content-security-policy"] == (
+        "frame-ancestors http://homeassistant.local:8123 https://homepage.example")
+    assert "x-frame-options" not in r.headers
+    monkeypatch.setenv("FRAME_ANCESTORS", "javascript:alert(1), http://ok.example")
+    r = await client.get("/api/health")
+    assert r.headers["content-security-policy"] == "frame-ancestors http://ok.example"
+    monkeypatch.delenv("FRAME_ANCESTORS", raising=False)
+
+    monkeypatch.setattr(transport, "FORCE_HTTPS", False)
+    monkeypatch.setattr(transport.users, "any_users",
+                        lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test") as raw:
+        r = await raw.get("/api/auth-status")
+    assert r.status_code == 500 and r.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_force_https_redirects_http_requests(client, monkeypatch):
+    monkeypatch.setattr(transport, "FORCE_HTTPS", True)
+    r = await client.get("/api/health?x=1", headers={"Host": "spooler.example:8080"})
+    assert r.status_code == 308
+    assert r.headers["location"] == "https://spooler.example:8443/api/health?x=1"
+    assert r.headers["x-content-type-options"] == "nosniff"
+
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+    r = await client.get("/api/health", headers={
+        "Host": "spooler.example", "X-Forwarded-Proto": "https"})
+    assert r.status_code == 200
+    r = await client.get("/api/health", headers={"Host": "evil.example/path"})
+    assert r.status_code == 400
+    r = await client.get("/api/health", headers={
+        "Host": "spooler.example", "Origin": "https://evil.example"})
+    assert r.status_code == 403
+
+
 async def test_native_auth_body_limit_answers_413(client, monkeypatch):
     monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     r = await client.post("/api/login", content=b"x",
                           headers={"Content-Length": str(transport.MAX_BODY + 1)})
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+
+async def test_native_auth_body_limit_is_small_and_applies_to_chunked_bodies(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    too_big = 16 * 1024 + 1
+    r = await client.post("/api/login", content=b"x" * too_big)
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+
+    async def big():
+        yield b"x" * too_big
+
+    r = await client.post("/api/login", content=big())
+    assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
+    r = await client.post("/api/setup", content=big())
     assert r.status_code == 413 and r.json() == {"error": "Request body too large"}
 
 
@@ -188,9 +264,79 @@ async def test_login_rejects_bad_credentials_and_is_rate_limited(client, monkeyp
     try:
         r = await client.post("/api/login", json={"username": "boss", "password": "wrong"})
         assert r.status_code == 401 and r.json() == {"error": "Invalid credentials"}
-        auth._login_attempts["127.0.0.1"] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
+        auth._login_attempts[("127.0.0.1", "boss")] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
         r2 = await client.post("/api/login", json={"username": "boss", "password": "secret12"})
         assert r2.status_code == 429
+    finally:
+        auth._login_attempts.clear()
+
+
+async def test_login_rate_limit_is_per_username_and_does_not_reset_others(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    users.create_user("kid", "secret12", "viewer")
+    auth._login_attempts.clear()
+    try:
+        for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+            r = await client.post("/api/login", json={"username": "boss", "password": "wrong"})
+            assert r.status_code == 401
+        r = await client.post("/api/login", json={"username": "kid", "password": "secret12"})
+        assert r.status_code == 200
+        r = await client.post("/api/login", json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 429
+    finally:
+        auth._login_attempts.clear()
+
+
+async def test_login_address_limit_stops_many_usernames(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._login_attempts.clear()
+    try:
+        for i in range(auth.LOGIN_ADDRESS_MAX_ATTEMPTS):
+            r = await client.post("/api/login",
+                                  json={"username": f"ghost{i}", "password": "wrongpass"})
+            assert r.status_code == 401
+        assert len(auth._login_attempts) <= auth.LOGIN_ADDRESS_MAX_ATTEMPTS + 1
+        r = await client.post("/api/login",
+                              json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 429
+    finally:
+        auth._login_attempts.clear()
+
+
+async def test_trusted_proxy_uses_forwarded_client_ip_for_rate_limits(client, app, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._login_attempts.clear()
+    try:
+        monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+        for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+            r = await client.post("/api/login", headers={"X-Forwarded-For": "10.0.0.1"},
+                                  json={"username": "boss", "password": "wrong"})
+            assert r.status_code == 401
+        r = await client.post("/api/login", headers={"X-Forwarded-For": "10.0.0.1"},
+                              json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 429
+        r = await client.post("/api/login", headers={"X-Forwarded-For": "10.0.0.2"},
+                              json={"username": "boss", "password": "secret12"})
+        assert r.status_code == 200
+
+        # A peer that is not a trusted proxy cannot choose its client IP.
+        auth._login_attempts.clear()
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, client=("10.0.0.9", 1234)),
+                base_url="http://test") as other:
+            for _ in range(auth.LOGIN_MAX_ATTEMPTS):
+                r = await other.post("/api/login", headers={"X-Forwarded-For": "10.0.0.1"},
+                                     json={"username": "boss", "password": "wrong"})
+                assert r.status_code == 401
+            r = await other.post("/api/login", headers={"X-Forwarded-For": "10.0.0.2"},
+                                 json={"username": "boss", "password": "secret12"})
+            assert r.status_code == 429
     finally:
         auth._login_attempts.clear()
 
@@ -262,7 +408,7 @@ async def test_change_password_is_rate_limited_and_keeps_the_session_and_passwor
     auth._login_attempts.clear()
     token = auth._create_session("boss")
     try:
-        auth._login_attempts["127.0.0.1"] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
+        auth._login_attempts[("127.0.0.1", "boss")] = (auth.LOGIN_MAX_ATTEMPTS, time.time())
         r = await client.post("/api/change-password",
                               json={"current_password": "secret12", "password": "newsecret1"},
                               headers={"Cookie": f"spooler_sid={token}"})
@@ -519,3 +665,46 @@ async def test_legacy_handler_uses_the_same_protocol_with_the_warning(monkeypatc
         assert any(r["code"] == "legacy_ws_port" for r in diagnostics.recent_records())
     finally:
         transport.reset_legacy_ws_warnings()
+
+
+async def test_unhandled_http_errors_redact_registered_secrets(app, monkeypatch, caplog):
+    import diagnostics
+    secret = "transport-secret-value"
+    diagnostics.register_plugin_secret(secret)
+    try:
+        monkeypatch.setattr(transport.users, "any_users",
+                            lambda: (_ for _ in ()).throw(RuntimeError(f"boom {secret}")))
+        async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                base_url="http://test") as c:
+            r = await c.get("/api/auth-status")
+        assert r.status_code == 500 and r.json() == {"error": "Internal server error"}
+        assert secret not in caplog.text
+    finally:
+        diagnostics.clear_plugin_secrets()
+
+
+async def test_concurrent_logins_cannot_bypass_the_address_limit(client, monkeypatch):
+    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    users.ensure_initialised()
+    users.create_user("boss", "secret12", "admin")
+    auth._login_attempts.clear()
+    try:
+        responses = await asyncio.gather(*[
+            client.post("/api/login", json={"username": f"ghost{i}", "password": "wrongpass"})
+            for i in range(120)])
+        statuses = [r.status_code for r in responses]
+        assert statuses.count(401) == auth.LOGIN_ADDRESS_MAX_ATTEMPTS
+        assert statuses.count(429) == 120 - auth.LOGIN_ADDRESS_MAX_ATTEMPTS
+    finally:
+        auth._login_attempts.clear()
+
+
+def test_forwarded_for_uses_all_header_lines(monkeypatch):
+    from starlette.datastructures import Headers
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1")
+    headers = Headers(raw=[
+        (b"x-forwarded-for", b"6.6.6.6"),
+        (b"x-forwarded-for", b"10.0.0.1"),
+    ])
+    assert auth.client_ip("127.0.0.1", headers) == "10.0.0.1"

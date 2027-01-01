@@ -19,6 +19,7 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 from starlette.responses import Response, StreamingResponse
 
+from spooler_plugin.uploads import valid_thumbnail_name
 from api_models import (
     ControlLogEntry, ErrorResponse, IdleGuardStatus, Printer, PrinterTypeInfo,
     UploadResponse, json_response,
@@ -27,6 +28,7 @@ import auth
 import api_tokens
 import camera_hub
 import config
+from httpd import outbound
 import control
 import diagnostics
 import features
@@ -35,13 +37,12 @@ import idle_guard
 import persistence
 import state
 import uploads
-import users
 from httpd.ui_reports import FILAMENT_MANAGE
 from spoolman import get_spoolman_url, spoolman_auth_header
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 100 * 1024 * 1024  # 100 MB
+MAX_BODY = 1024 * 1024  # JSON bodies
 _CAMERA_CHUNK = 64 * 1024
 # Long-lived camera streams must not occupy Spooler's default executor
 # (accounting saves, login's bcrypt, static pages).
@@ -114,12 +115,23 @@ def proxy_spoolman_enabled() -> bool:
     return config.get("spoolman.proxy")
 
 
+def is_spoolman_proxy_path(path: str) -> bool:
+    """Whether this path is (or can be) served by the Spoolman proxy, so the
+    cookie-authenticated route should not get the token API's wildcard CORS."""
+    if any(path == prefix or path.startswith(prefix + "/")
+           for prefix in ("/spoolman", "/api/spoolman", "/api/v1")):
+        return True
+    return (proxy_spoolman_enabled() and not path.startswith("/api/")
+            and bool(Path(path).suffix))
+
+
 def _check_auth(request: Request) -> Response | None:
-    if auth._auth_ok(_AuthRequest(request)):
+    view = _AuthRequest(request)
+    if auth._auth_ok(view):
         return None
     if _raw_path(request).startswith("/api/"):
-        return _json({"error": "Unauthorized"}, 401)
-    return _redirect("/login")
+        return _json(auth.unauthorized_body(view), 401)
+    return _redirect(auth.login_location(view, _raw_path(request)))
 
 
 async def _require(request: Request, perm: str) -> Response | None:
@@ -138,24 +150,17 @@ def _feature_gate(key: str) -> Response | None:
 
 
 async def _visible_printer_ids(request: Request) -> set[str]:
-    if not auth.AUTH_ENABLED:
-        return set(state.printers)
     user = auth.current_user(_AuthRequest(request))
-    if not user:
-        return set(state.printers)
-    return await asyncio.to_thread(users.visible_printer_ids, user, list(state.printers))
+    return await asyncio.to_thread(
+        auth.user_visible_printer_ids, user, list(state.printers))
 
 
 async def _can_see_printer(request: Request, printer_id: str,
                            camera_key: dict | None = None) -> bool:
     if camera_key is not None:
         return api_tokens.covers(camera_key, printer_id)
-    if not auth.AUTH_ENABLED:
-        return True
     user = auth.current_user(_AuthRequest(request))
-    if not user:
-        return True
-    return await asyncio.to_thread(users.can_see_printer, user, printer_id)
+    return await asyncio.to_thread(auth.user_can_see, user, printer_id)
 
 
 async def _camera_gate(request: Request) -> tuple[dict | None, Response | None]:
@@ -166,19 +171,21 @@ async def _camera_gate(request: Request) -> tuple[dict | None, Response | None]:
         if reader.status == 429:
             return None, _json({"error": "Too many failed attempts, try again later"}, 429)
         headers = {"WWW-Authenticate": 'Basic realm="Spooler"'} if reader.challenge else None
-        return None, _json({"error": "Unauthorized"}, 401, headers=headers)
+        return None, _json(auth.unauthorized_body(_AuthRequest(request)), 401, headers=headers)
     if reader.kind == "key":
         if not await asyncio.to_thread(api_tokens.has_scope, reader.key or {}, "view"):
             return None, _json(
                 {"error": "This key can't read cameras: make one with the scope 'read'"}, 403)
         return reader.key, None
+    if not await asyncio.to_thread(auth.has_permission, _AuthRequest(request), "view"):
+        return None, _json({"error": "forbidden", "need": "view"}, 403)
     return None, None
 
 
 # ── printers and control ────────────────────────────────────────────────────
 
 async def _handle_printers(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     visible = await _visible_printer_ids(request)
@@ -226,6 +233,7 @@ async def _handle_printer_types(request: Request) -> Response:
                 "model_hints": list(d.metadata.model_hints),
                 "manufacturer": d.metadata.manufacturer,
                 "model": d.metadata.model,
+                "experimental": bool(d.metadata.experimental),
                 "enabled": True,
                 "source": source,
             })
@@ -250,6 +258,7 @@ async def _handle_printer_types(request: Request) -> Response:
                 "model_hints": list(driver.get("model_hints") or ()),
                 "manufacturer": driver.get("manufacturer"),
                 "model": driver.get("model"),
+                "experimental": bool(driver.get("experimental")),
                 "enabled": bool(entry["enabled"]),
                 "source": entry["source"],
             })
@@ -445,8 +454,28 @@ async def _handle_snapshot(request: Request, entry_id: str) -> Response:
     })
 
 
+_THUMBNAIL_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
+
+
+def _thumbnail_content_type(ct: str | None, data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    value = (ct or "").split(";", 1)[0].strip().lower()
+    if value == "image/jpg":
+        value = "image/jpeg"
+    if value in _THUMBNAIL_TYPES:
+        return value
+    return "application/octet-stream"
+
+
 async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     err = _feature_gate("camera")
@@ -459,6 +488,8 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
         return _json({"error": "Bad request"}, 400)
     printer_id = urllib.parse.unquote(parts[0])
     bare_name = urllib.parse.unquote(parts[1])
+    if not valid_thumbnail_name(bare_name):
+        return _json({"error": "Invalid thumbnail name"}, 400)
     if not await _can_see_printer(request, printer_id):
         return _json({"error": "Printer not found"}, 404)
     p = state.printers.get(printer_id)
@@ -473,54 +504,18 @@ async def _handle_thumbnail(request: Request, rest: str = "") -> Response:
         return _json({"error": "Thumbnail unavailable"}, 404)
     data, ct = result
     return Response(status_code=200, content=data, headers={
-        "Content-Type": ct,
+        "Content-Type": _thumbnail_content_type(ct, data),
         "Content-Length": str(len(data)),
-        "Cache-Control": "max-age=300",
+        "Cache-Control": "private, max-age=300",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
     })
 
 
 # ── Spoolman proxies ────────────────────────────────────────────────────────
 
-_SPOOLMAN_UI_PATCH = (
-    "<script>(function(){"
-    "if(window.location.pathname.startsWith('/spoolman')){"
-    "history.replaceState(null,'',"
-    "window.location.pathname.slice('/spoolman'.length)||'/');"
-    "}"
-    "document.addEventListener('click',function(e){"
-    "var el=e.target&&e.target.closest('a');"
-    "if(el&&(el.getAttribute('href')==='/'||el.pathname==='/')&&"
-    "el.origin===location.origin){"
-    "e.preventDefault();e.stopPropagation();"
-    "window.location.replace('/spoolman/');}},true);"
-    "function _rw(u){return(typeof u==='string'&&u.startsWith('/')&&"
-    "!u.startsWith('/spoolman')&&!u.startsWith('/api/')&&!u.startsWith('/ws'))"
-    "?'/spoolman'+u:u;}"
-    "var _f=window.fetch;"
-    "window.fetch=function(u,o){return _f.call(this,_rw(u),o);};"
-    "var _o=XMLHttpRequest.prototype.open;"
-    "XMLHttpRequest.prototype.open=function(m,u){"
-    "arguments[1]=_rw(u);return _o.apply(this,arguments);};"
-    "var _mo=new MutationObserver(function(ms){"
-    "ms.forEach(function(m){m.addedNodes.forEach(function(n){"
-    "if(n.nodeType!==1)return;"
-    "var els=[n].concat(Array.from(n.querySelectorAll('img,link')));"
-    "els.forEach(function(el){"
-    "var s=el.getAttribute('src');if(s&&el.tagName==='IMG')el.src=_rw(s);"
-    "var h=el.getAttribute('href');if(h&&el.tagName==='LINK')el.href=_rw(h);"
-    "});});});});"
-    "_mo.observe(document,{childList:true,subtree:true});"
-    "if('serviceWorker'in navigator){"
-    "navigator.serviceWorker.getRegistrations&&"
-    "navigator.serviceWorker.getRegistrations().then(function(rs){"
-    "rs.forEach(function(r){r.unregister();});});"
-    "'caches'in window&&caches.keys().then(function(ns){"
-    "ns.forEach(function(n){caches.delete(n);});});"
-    "navigator.serviceWorker.register=function(){"
-    "return Promise.resolve({scope:'/'});};"
-    "}"
-    "})();</script>"
-)
+SPOOLMAN_PROXY_MAX_BYTES = 8 * 1024 * 1024
+SPOOLMAN_UI_MAX_BYTES = 16 * 1024 * 1024
 
 
 def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response:
@@ -536,16 +531,14 @@ def _proxy_spoolman_sync(method: str, path: str, body: bytes | None) -> Response
             headers=headers,
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = resp.read()
+        with outbound.urlopen(req, timeout=5) as resp:
+            data = outbound.read_bounded(resp, SPOOLMAN_PROXY_MAX_BYTES, timeout=5)
             status = resp.status
         if not data:
-            return Response(status_code=status, headers={
-                "Access-Control-Allow-Origin": "*"})
+            return Response(status_code=status)
         return Response(content=data, status_code=status, headers={
             "Content-Type": "application/json",
             "Content-Length": str(len(data)),
-            "Access-Control-Allow-Origin": "*",
         })
     except urllib.error.HTTPError as e:
         return _json({"error": str(e)}, e.code)
@@ -565,8 +558,8 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             headers=headers,
             method=method,
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = resp.read()
+        with outbound.urlopen(req, timeout=10) as resp:
+            data = outbound.read_bounded(resp, SPOOLMAN_UI_MAX_BYTES, timeout=10)
             status = resp.status
             ct = resp.headers.get("Content-Type", "application/octet-stream")
         if "text/html" in ct:
@@ -575,7 +568,6 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             html = html.replace("src='/", "src='/spoolman/")
             html = html.replace('href="/', 'href="/spoolman/')
             html = html.replace("href='/", "href='/spoolman/")
-            html = html.replace("</head>", _SPOOLMAN_UI_PATCH + "</head>", 1)
             data = html.encode("utf-8")
             ct = "text/html; charset=utf-8"
         return Response(content=data, status_code=status, headers={
@@ -583,7 +575,12 @@ def _proxy_spoolman_ui_sync(method: str, sm_path: str,
             "Content-Length": str(len(data)),
         })
     except urllib.error.HTTPError as e:
-        body_err = e.read()
+        try:
+            body_err = outbound.read_bounded(e, 64 * 1024, timeout=10)
+        except (outbound.ResponseTooLarge, OSError) as read_error:
+            log.warning("[Spoolman] error response body not read: %s",
+                        diagnostics.redact(str(read_error)))
+            body_err = b""
         return Response(content=body_err, status_code=e.code, headers={
             "Content-Type": "application/json",
             "Content-Length": str(len(body_err)),
@@ -608,29 +605,16 @@ async def _proxy_spoolman_ui(method: str, sm_path: str,
 
 
 async def _read_proxy_body(request: Request) -> tuple[bytes | None, Response | None]:
-    try:
-        length = int(request.headers.get("Content-Length", 0) or 0)
-    except ValueError:
-        return None, _json({"error": "Bad request"}, 400)
-    if length > MAX_BODY:
+    raw, error = await http_common.read_limited_body(request, MAX_BODY)
+    if error == "too_large":
         return None, _json({"error": "Request body too large"}, 413)
-    if length <= 0:
-        return None, None
-    chunks: list[bytes] = []
-    remaining = length
-    async for chunk in request.stream():
-        if not chunk:
-            continue
-        piece = bytes(chunk[:remaining])
-        chunks.append(piece)
-        remaining -= len(piece)
-        if remaining <= 0:
-            break
-    return b"".join(chunks), None
+    if error is not None:
+        return None, _json({"error": "Invalid Content-Length"}, 400)
+    return (raw or None), None
 
 
 async def _handle_spoolman_redirect(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     if proxy_spoolman_enabled():
@@ -639,19 +623,27 @@ async def _handle_spoolman_redirect(request: Request) -> Response:
 
 
 async def _handle_spoolman_ui(request: Request) -> Response:
-    err = _check_auth(request)
+    err = await _require(request, "view")
     if err is not None:
         return err
     if not proxy_spoolman_enabled():
         return _redirect(get_spoolman_url() + "/")
     sm_path = _raw_target(request)[len("/spoolman"):]
-    return await _proxy_spoolman_ui("GET", sm_path or "/")
+    if sm_path in ("", "/"):
+        response = await _proxy_spoolman_ui("GET", "/")
+        if response.status_code == 200 and b"/_app/" not in response.body:
+            # Older Spoolman versions build routes from "/" and do not know the
+            # /spoolman prefix. /spool is a route they know and the fallback
+            # serves Spoolman's index for it, without injecting any script.
+            return _redirect("/spool")
+        return response
+    return await _proxy_spoolman_ui("GET", sm_path)
 
 
 async def _spoolman_write_gate(request: Request, method: str) -> Response | None:
-    """Every signed-in user may read Spoolman; changing it is filament management."""
+    """Reading Spoolman needs view; changing it is filament management."""
     if method == "GET":
-        return None
+        return await _require(request, "view")
     return await _require(request, FILAMENT_MANAGE)
 
 
@@ -697,6 +689,9 @@ async def proxy_ui_fallback(request: Request, raw_path: str) -> Response | None:
     bare = raw_path.split("?", 1)[0]
     if bare.startswith("/api/") or not proxy_spoolman_enabled():
         return None
+    # transport already checked login before calling this fallback.
+    if not await asyncio.to_thread(auth.has_permission, _AuthRequest(request), "view"):
+        return _json({"error": "forbidden", "need": "view"}, 403)
     accept = request.headers.get("Accept", "")
     if ("text/html" in accept and raw_path not in ("/", "")
             and not Path(bare).suffix):

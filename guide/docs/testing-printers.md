@@ -31,7 +31,7 @@ Go through the list and note, for each line, whether it works, doesn't, or works
 | Pause and resume | Printer card, during a print | The printer pauses, and carries on where it stopped |
 | Stop | Printer card, during a print | Spooler asks you to confirm, then the printer stops the print |
 | Delete | Folder button → delete | The file disappears from the printer's storage |
-| History | **Statistics and history** | The finished, stopped or failed print is listed with its file name and duration |
+| History | **Stats** | The finished, stopped or failed print is listed with its file name and duration |
 
 ## What isn't there yet
 

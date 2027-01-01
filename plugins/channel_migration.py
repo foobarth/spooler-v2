@@ -91,7 +91,9 @@ def _legacy_features() -> dict[str, Any]:
 
 
 def _legacy_users() -> dict[str, Any]:
-    data = _read_json(persistence.DATA_DIR / "notification_channels.json")
+    path = persistence.DATA_DIR / "notification_channels.json"
+    persistence.restrict_private_file(path)
+    data = _read_json(path)
     return data if isinstance(data, dict) else {}
 
 

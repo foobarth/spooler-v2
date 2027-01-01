@@ -25,20 +25,26 @@ export async function currentDeviceId(): Promise<string | null> {
 	}
 }
 
-export async function subscribePush(): Promise<PushSubscription | null> {
-	if (!('PushManager' in window)) return null;
+export type PushSubscribeResult = { subscription: PushSubscription | null; error: string };
+
+export async function subscribePush(): Promise<PushSubscribeResult> {
+	if (!('PushManager' in window)) return { subscription: null, error: 'This browser does not support push notifications.' };
 	try {
 		const reg = await registration();
-		if (!reg) return null;
+		if (!reg) return { subscription: null, error: 'Could not register the service worker.' };
 		await navigator.serviceWorker.ready;
 		const k = await fetch('/api/push-public-key');
-		if (!k.ok) return null;
+		if (!k.ok) return { subscription: null, error: 'Could not get the push public key.' };
 		const { publicKey } = await k.json();
 		const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
 		const r = await fetch('/api/push-subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sub.toJSON()) });
-		return r.ok ? sub : null;
-	} catch {
-		return null;
+		if (!r.ok) {
+			const d = await r.json().catch(() => ({}));
+			return { subscription: null, error: d?.error || 'Could not register push subscription.' };
+		}
+		return { subscription: sub, error: '' };
+	} catch (e) {
+		return { subscription: null, error: e instanceof Error ? e.message : 'Could not register push subscription.' };
 	}
 }
 

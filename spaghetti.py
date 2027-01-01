@@ -20,6 +20,7 @@ import urllib.parse
 import urllib.request
 
 import config
+from httpd import outbound
 import state
 from features import is_enabled
 
@@ -104,12 +105,14 @@ def ask_detector(jpeg: bytes, s: dict | None = None, timeout: float = 15.0) -> l
         req = urllib.request.Request(f"{s['url']}/p/?img={urllib.parse.quote(img, safe='')}")
         if s["token"]:
             req.add_header("Authorization", f"Bearer {s['token']}")
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = json.loads(r.read(1_000_000))
+        with outbound.urlopen(req, timeout=timeout) as r:
+            data = json.loads(outbound.read_bounded(r, 1_000_000, timeout=timeout))
         return data["detections"]
     except urllib.error.HTTPError as e:
         raise DetectError("The detector refused the access token." if e.code == 401
                           else f"The detector answered HTTP {e.code}.")
+    except outbound.RedirectRefused as e:
+        raise DetectError(str(e.reason)) from None
     except (KeyError, TypeError, ValueError):
         raise DetectError("The detector's answer was not understood.")
     except Exception as e:

@@ -325,6 +325,144 @@ def test_personal_destination_needs_explicit_shared_source_and_own_fields(bundle
     assert own.secrets["token"]
 
 
+def test_notification_url_policy_allows_local_by_default_and_blocks_metadata(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    # Private, LAN and loopback addresses work by default for ordinary users.
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "LAN",
+        "values": {"url": "http://10.0.0.5:8080", "topic": "t"}})
+    assert status == 200, data
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "webhook", "name": "Home Assistant",
+        "values": {"url": "http://127.0.0.1:8123/webhook/x"}})
+    assert status == 200, data
+    # Link-local and metadata addresses are never allowed, including secret URL fields.
+    for url in ("http://169.254.169.254/latest", "http://100.100.100.200/latest",
+                " http://169.254.169.254/latest"):
+        status, data = _call("POST", "/api/my-destinations", kid, {
+            "transport": "webhook", "name": "IMDS", "values": {"url": url}})
+        assert status == 400 and "link-local" in data["error"], (url, data)
+    status, data = _create(boss, "webhook", "Shared IMDS",
+                           values={"url": "http://169.254.169.254/latest"})
+    assert status == 400 and "link-local" in data["error"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "webhook", "name": "Bad port",
+        "values": {"url": "http://192.0.2.10:bad/hook"}})
+    assert status == 400 and "port" in data["error"].lower()
+
+
+def test_admin_can_switch_off_local_notification_urls_for_ordinary_users(
+        bundled_channel_host, login):
+    boss, kid = login["boss"], login["kid"]
+    config.set("notify.allow_local_urls", False)
+    for url in ("http://10.0.0.5:8080", "http://127.0.0.1:8123/hook",
+                "http://localhost:8123/hook"):
+        status, data = _call("POST", "/api/my-destinations", kid, {
+            "transport": "ntfy", "name": "Local",
+            "values": {"url": url, "topic": "t"}})
+        assert status == 400 and "private" in data["error"].lower(), (url, data)
+    # Password-typed URL fields (webhook, Discord, Mattermost) follow the policy.
+    for transport_key, field in (("webhook", "url"), ("discord", "webhook"),
+                                 ("mattermost", "webhook")):
+        status, data = _call("POST", "/api/my-destinations", kid, {
+            "transport": transport_key, "name": "Local",
+            "values": {field: "http://10.0.0.5/hook"}})
+        assert status == 400 and "private" in data["error"].lower(), (transport_key, data)
+    # The legacy personal channel endpoint applies the same policy.
+    status, data = _call("PATCH", "/api/my-channels", kid, {
+        "channel": "ntfy", "values": {"url": "http://10.0.0.5", "topic": "t"}})
+    assert status == 400 and "private" in data["error"].lower()
+    # Public addresses still work for ordinary users.
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Public",
+        "values": {"url": "https://192.0.2.10", "topic": "t"}})
+    assert status == 200, data
+    # Admins' own destinations and shared destinations may still be local.
+    status, data = _call("POST", "/api/my-destinations", boss, {
+        "transport": "ntfy", "name": "Boss LAN",
+        "values": {"url": "http://10.0.0.5", "topic": "b"}})
+    assert status == 200, data
+    status, data = _create(boss, "ntfy", "Shared LAN",
+                           values={"url": "http://10.0.0.5", "topic": "s"})
+    assert status == 200, data
+
+
+def test_url_policy_checks_every_resolved_address(bundled_channel_host, login, monkeypatch):
+    import ipaddress
+    from notify import url_policy
+    kid = login["kid"]
+    config.set("notify.allow_local_urls", False)
+    answers = {
+        "lan.example": [ipaddress.ip_address("10.0.0.5")],
+        "public.example": [ipaddress.ip_address("192.0.2.10")],
+        "mixed.example": [ipaddress.ip_address("192.0.2.10"),
+                          ipaddress.ip_address("127.0.0.1")],
+        "unresolved.example": [],
+    }
+    monkeypatch.setattr(url_policy, "_resolve",
+                        lambda host, port: answers.get(host, []))
+
+    def create(host):
+        return _call("POST", "/api/my-destinations", kid, {
+            "transport": "ntfy", "name": host,
+            "values": {"url": f"http://{host}", "topic": "t"}})
+
+    status, data = create("lan.example")
+    assert status == 400 and "private" in data["error"].lower()
+    status, data = create("public.example")
+    assert status == 200, data
+    status, data = create("mixed.example")
+    assert status == 400 and "private" in data["error"].lower()
+    status, data = create("unresolved.example")
+    assert status == 200, data
+
+
+def test_switching_off_local_urls_also_blocks_existing_personal_destinations(
+        bundled_channel_host, login, monkeypatch):
+    from notify import channel_settings
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "LAN",
+        "values": {"url": "http://10.0.0.5", "topic": "t"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    config.set("notify.allow_local_urls", False)
+    sent = []
+    monkeypatch.setattr(channel_settings, "send_destination",
+                        lambda dest, n, settings, host_obj=None: sent.append(dest.id))
+    status, data = _call("POST", f"/api/my-destinations/{dest_id}/test", kid)
+    assert status == 502 and data["ok"] is False
+    assert "private" in data["message"].lower()
+    assert sent == []
+    stored = destinations.get_destination(dest_id, "kid")
+    with pytest.raises(notifiers.NotifierError, match="private"):
+        notifiers.send_destination(stored, notify.test_notification())
+
+
+def test_borrowed_shared_local_url_stays_allowed_when_switch_is_off(
+        bundled_channel_host, login, monkeypatch):
+    from notify import channel_settings
+    boss, kid = login["boss"], login["kid"]
+    status, data = _create(boss, "ntfy", "Home ntfy", share_credentials=True,
+                           values={"url": "http://10.0.0.5", "topic": "shared",
+                                   "token": "tk_secret_token"})
+    assert status == 200, data
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Borrowed", "use_shared_credentials": True,
+        "values": {"topic": "mine"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    config.set("notify.allow_local_urls", False)
+    sent = []
+    monkeypatch.setattr(channel_settings, "send_destination",
+                        lambda dest, n, settings, host_obj=None: sent.append(
+                            (dest.id, settings["url"])))
+    status, data = _call("POST", f"/api/my-destinations/{dest_id}/test", kid)
+    assert status == 200 and data["ok"] is True
+    assert sent == [(dest_id, "http://10.0.0.5")]
+
+
 def test_transport_catalog_and_core_destination_scopes(bundled_channel_host, login, monkeypatch):
     boss = login["boss"]
     status, data = _call("GET", "/api/transports", boss)
@@ -970,3 +1108,111 @@ def test_shared_notifications_rejects_unknown_events_and_non_booleans(
     status, data = _call("POST", "/api/shared-notifications", boss,
                          {"events": {"layer": {"enabled": True, "layer": "1"}}})
     assert status == 400 and "layer" in data["error"]
+
+
+def test_duplicate_destination_ids_are_rejected_and_preserved_for_repair(bundled_channel_host, login):
+    boss = login["boss"]
+    status, data = _create(boss, "ntfy", "First", values={"topic": "one"})
+    assert status == 200, data
+    first = data["destination"]["id"]
+    path = destinations.destinations_path()
+    raw = json.loads(path.read_text())
+    duplicate = dict(raw["destinations"][-1])
+    duplicate["name"] = "Duplicate"
+    duplicate["values"] = {"topic": "two"}
+    raw["destinations"].append(duplicate)
+    path.write_text(json.dumps(raw))
+    loaded = destinations.shared_destinations()
+    assert [d.name for d in loaded if d.id == first] == ["First"]
+    invalid = destinations._load()["invalid_destinations"]
+    assert any(item.get("name") == "Duplicate" for item in invalid)
+    status, _ = _create(boss, "ntfy", "Third", values={"topic": "three"})
+    assert status == 200
+    raw = json.loads(path.read_text())
+    assert [d["id"] for d in raw["destinations"]].count(first) == 1
+
+
+def _mutate_destination(path, dest_id, mutate):
+    raw = json.loads(path.read_text())
+    record = next(d for d in raw["destinations"] if d["id"] == dest_id)
+    mutate(record)
+    path.write_text(json.dumps(raw))
+    return record
+
+
+def test_destination_secret_aad_binds_owner_and_transport(bundled_channel_host, login):
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Mine",
+        "values": {"topic": "t", "token": "secret-token"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    path = destinations.destinations_path()
+    token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+
+    def decrypt():
+        stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+        return destinations._decrypt(stored, token_field)
+
+    assert decrypt() == "secret-token"
+    _mutate_destination(path, dest_id, lambda r: r.update(owner="boss"))
+    assert decrypt() is None
+    _mutate_destination(path, dest_id, lambda r: r.update(owner="kid", transport="webhook"))
+    assert decrypt() is None
+
+
+def test_legacy_destination_secret_scope_is_migrated_on_load(bundled_channel_host, login):
+    from plugins import data as data_mod
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Legacy", "values": {"topic": "t"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    path = destinations.destinations_path()
+    def make_legacy(record):
+        record["secrets"]["token"] = data_mod.encrypt_secret(
+            destinations.SECRET_OWNER, f"destination:{dest_id}:token", "legacy-token")
+    record = _mutate_destination(path, dest_id, make_legacy)
+    raw = json.loads(path.read_text())
+    raw.pop("secret_aad_version", None)
+    path.write_text(json.dumps(raw))
+    old_envelope = record["secrets"]["token"]
+    token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    assert destinations._decrypt(stored, token_field) == "legacy-token"
+    raw = json.loads(path.read_text())
+    assert raw["secret_aad_version"] == destinations.SECRET_AAD_VERSION
+    new_envelope = next(d for d in raw["destinations"] if d["id"] == dest_id)["secrets"]["token"]
+    assert new_envelope != old_envelope
+    _mutate_destination(path, dest_id, lambda r: r.update(owner="boss"))
+    stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    assert destinations._decrypt(stored, token_field) is None
+
+
+def test_a_failed_migration_save_keeps_destinations_readable(bundled_channel_host, login, monkeypatch, caplog):
+    from plugins import data as data_mod
+    kid = login["kid"]
+    status, data = _call("POST", "/api/my-destinations", kid, {
+        "transport": "ntfy", "name": "Legacy", "values": {"topic": "t"}})
+    assert status == 200, data
+    dest_id = data["destination"]["id"]
+    path = destinations.destinations_path()
+
+    def make_legacy(record):
+        record["secrets"]["token"] = data_mod.encrypt_secret(
+            destinations.SECRET_OWNER, f"destination:{dest_id}:token", "legacy-token")
+    _mutate_destination(path, dest_id, make_legacy)
+    raw = json.loads(path.read_text())
+    raw.pop("secret_aad_version", None)
+    path.write_text(json.dumps(raw))
+    original = path.read_text()
+
+    def fail_write(*args, **kwargs):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(destinations.persistence, "_atomic_write", fail_write)
+    with caplog.at_level("WARNING"):
+        stored = next(d for d in destinations._load()["destinations"] if d.id == dest_id)
+    token_field = next(f for f in destinations._spec_for("ntfy").user_fields if f.key == "token")
+    assert destinations._decrypt(stored, token_field) == "legacy-token"
+    assert "could not save" in caplog.text.lower()
+    assert path.read_text() == original

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { QueueJob } from './models';
 import {
+	canArchiveJob,
 	canEditLabels,
 	addedText,
 	boardColumns,
@@ -229,6 +230,28 @@ describe('the list and the board', () => {
 	it('puts a printed job without a verdict in Check it, and the ready one first in Waiting', () => {
 		const b = boardColumns([job({ id: 'q2', status: 'queued' }), ...jobs]);
 		expect([ids(b.inbox), ids(b.waiting), ids(b.check), ids(b.finished)]).toEqual(['i', 'r,q2,q', 'd', 'ok,x']);
+	});
+
+	it('hides archived jobs from list sections and the board, keeping them in their own list section', () => {
+		const archived = [
+			...jobs,
+			job({ id: 'ad', status: 'done', archived_at: '2026-01-01T10:00:00' }),
+			job({ id: 'ax', status: 'cancelled', archived_at: '2026-01-01T10:05:00' })
+		];
+		const s = listSections(archived);
+		expect([ids(s.inbox), ids(s.printing), ids(s.active), ids(s.finished), ids(s.archived)]).toEqual(['i', 'p', 'r,q', 'd,ok,x', 'ad,ax']);
+		const b = boardColumns(archived);
+		expect([ids(b.inbox), ids(b.waiting), ids(b.check), ids(b.finished)]).toEqual(['i', 'r,q', 'd', 'ok,x']);
+	});
+
+	it('lets owners archive their own jobs, holders of cancel-any archive any, and login-off everybody', () => {
+		const own = job({ id: 'mine', owner: 'anna', status: 'done' });
+		const other = job({ id: 'theirs', owner: 'bob', status: 'done' });
+		expect(canArchiveJob(own, 'anna', ['job.cancel_own'])).toBe(true);
+		expect(canArchiveJob(other, 'anna', ['job.cancel_own'])).toBe(false);
+		expect(canArchiveJob(other, 'anna', ['job.cancel_any'])).toBe(true);
+		expect(canArchiveJob(other, 'anna', ['queue.manage'])).toBe(false);
+		expect(canArchiveJob(other, null, [])).toBe(true);
 	});
 
 	it('splits the projects into active ones and those that are all done', () => {

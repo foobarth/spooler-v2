@@ -35,6 +35,7 @@
 	});
 
 	const version = $derived(running || changelog[0]?.version || '');
+	const canSkip = $derived(live.perms.includes('settings.manage') || !live.user);
 	const unreleased = $derived(channel === 'beta' || channel === 'dev');
 	const releaseUrl = $derived(update?.url && /^https:\/\/github\.com\//.test(update.url) ? update.url : RELEASES_URL);
 	async function skip() {
@@ -65,7 +66,7 @@
 	{#if update}
 		<span class="flex items-center gap-2">
 			<a href={releaseUrl} target="_blank" rel="noopener" class="text-primary hover:underline" title={update.notes || 'Open the release page'}>New version {update.version} available</a>
-			<button class="hover:text-foreground underline-offset-2 hover:underline" title="Hide this version" onclick={skip}>Skip</button>
+			{#if canSkip}<button class="hover:text-foreground underline-offset-2 hover:underline" title="Hide this version" onclick={skip}>Skip</button>{/if}
 		</span>
 	{/if}
 	{#if live.enabled('report_problem')}

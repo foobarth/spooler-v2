@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 
 import control
+from httpd import outbound
 from power import vendors
 from persistence import DATA_DIR, _atomic_write
 
@@ -378,6 +379,66 @@ def _fire_vendor(button: dict, printer) -> dict:
     return {"ok": True, "status": res.get("status"), "state": state}
 
 
+def _set_vendor_power(button: dict, printer, on: bool, user: str = "") -> dict:
+    """Switch a built-in vendor plug explicitly on or off (never a blind toggle)."""
+    vendor = str(button.get("vendor") or "")
+    base_url = button.get("base_url")
+    target = str(button.get("target") or "")
+    creds = credentials_for(button)
+    try:
+        res = (vendors.turn_on if on else vendors.turn_off)(vendor, base_url, target, creds)
+    except vendors.VendorError as e:
+        result = {"ok": False, "error": str(e)}
+        _audit(user, printer, button, result)
+        return result
+    state = res.get("state") or ("on" if on else "off")
+    _set_state(button["id"], state)
+    result = {"ok": True, "status": res.get("status"), "state": state}
+    _audit(user, printer, button, result)
+    return result
+
+
+def set_power(button: dict, printer, on: bool, user: str = "") -> dict:
+    """Explicit power on/off for the printer card's power button.
+
+    Built-in vendors get a deterministic turn_on/turn_off; a custom webhook
+    keeps its configured request. Switching a busy printer's power off is
+    refused before touching the plug. Never raises."""
+    if button.get("kind") != "power":
+        return {"ok": False, "error": "Not a power button."}
+    if not on and printer is not None:
+        display = control.display_state(printer)
+        if display in control.BUSY_STATES:
+            res = {"ok": False,
+                   "error": f"The printer is busy ({display}) — stop the print "
+                            f"before switching the power off."}
+            _audit(user, printer, button, res)
+            return res
+    if (button.get("vendor") or "custom") == "custom":
+        return fire_button(button, printer, user=user)
+    return _set_vendor_power(button, printer, on, user)
+
+
+def set_auto_off(button_id: str, enabled: bool) -> dict | None:
+    """Turn a built-in power button's auto-off on/off without forgetting the
+    switch state or touching its credentials."""
+    with _lock:
+        existing = _load()
+        for i, b in enumerate(existing):
+            if b.get("id") != button_id:
+                continue
+            if b.get("kind") != "power" or (b.get("vendor") or "custom") == "custom":
+                raise ValueError("Auto power-off needs a power button on a built-in vendor "
+                                 "(Home Assistant or Shelly).")
+            b["auto_off"] = bool(enabled)
+            if not b.get("auto_off_delay_min"):
+                b["auto_off_delay_min"] = AUTO_OFF_DEFAULT_MIN
+            existing[i] = b
+            _save(existing)
+            return b
+    return None
+
+
 def _optimistic_state(button_id: str, printer) -> str:
     """No usable state in the response: flip the last known one. With none
     known, the printer's own connection is the best hint — a connected
@@ -451,14 +512,17 @@ def fire_button(button: dict, printer, user: str = "") -> dict:
         req = urllib.request.Request(
             button["url"], data=body.encode() if body is not None else None,
             headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=FIRE_TIMEOUT) as resp:
+        with outbound.urlopen(req, timeout=FIRE_TIMEOUT) as resp:
             status = resp.status
             # Only a power button's answer is read: it may carry the switch
             # state. Everything else keeps the old behaviour (status only).
-            payload = resp.read(MAX_RESPONSE_BYTES) if is_power else b""
+            payload = (outbound.read_bounded(resp, MAX_RESPONSE_BYTES, timeout=FIRE_TIMEOUT)
+                       if is_power else b"")
     except urllib.error.HTTPError as e:
         return done({"ok": False, "status": e.code,
                      "error": f"The target answered HTTP {e.code}"})
+    except outbound.RedirectRefused as e:
+        return done({"ok": False, "error": str(e.reason)})
     except Exception as e:
         # Never echo the exception text: a malformed-URL error quotes the URL
         # (tokens included) into the log and the pressing client's result.

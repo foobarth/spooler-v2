@@ -2,6 +2,7 @@
 // (the previous interface) used. One shared instance; components read it.
 
 import { toast } from 'svelte-sonner';
+import { loginUrl, sessionReasonFromClose } from './account';
 import { ask } from './confirm.svelte';
 import { controlAvailable as controlPanelAvailable } from './control';
 import { service } from './service.svelte';
@@ -63,12 +64,16 @@ class Live {
 	picker = $state<{ printerId: string; trayId: number | null } | null>(null);
 	buttonStates = $state<Record<string, string>>({});
 	autoOffStates = $state<Record<string, string>>({});
+	// Buttons whose auto-off is skipped for the running print.
+	autoOffSkipped = $state<Record<string, boolean>>({});
 	connected = $state(false);
 	// The server's clock minus the browser's (seconds), from server_time in every
 	// printer message: last_seen is server time. And a tick for "x ago" and staleness.
 	clockOffset = $state(0);
 	// Active forensics capture sessions (for the pill on the printer cards); only maintenance users see them.
 	forensicsActive = $state<{ id: string; printer_id: string | null }[]>([]);
+	// The shared "nozzle cooled down" threshold, sent with the button list.
+	nozzleCooledThreshold = $state(50);
 	now = $state(Date.now() / 1000);
 	// A light press shows the new state at once. The printer confirms a moment later.
 	lightPending = $state<Record<string, { on: boolean; until: number }>>({});
@@ -79,8 +84,65 @@ class Live {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#scanTimer: ReturnType<typeof setTimeout> | undefined;
 	#featuresTimer: ReturnType<typeof setTimeout> | undefined;
+	#redirecting = false;
+
+	// A session that ended answers 401: leave the page once, with the way back
+	// and the reason, so the sign-in page can explain itself. The sign-in page
+	// itself is not redirected (its /api/me check is allowed to fail).
+	sessionEnded(reason = '') {
+		if (typeof window === 'undefined' || /\/login\/?$/.test(window.location.pathname) || this.#redirecting) return;
+		this.#redirecting = true;
+		this.needsLogin = true;
+		window.location.replace(loginUrl(window.location.pathname + window.location.search, reason));
+	}
+
+	// A 401 response from an API call (fetch or XHR): leave the page only when it
+	// is Spooler's own session 401 (`error: "Unauthorized"`), never a proxied
+	// provider's 401 such as Spoolman's. Returns true when it was a session end.
+	sessionResponse(status: number, body?: unknown): boolean {
+		if (status !== 401) return false;
+		const data = body && typeof body === 'object' ? body as { error?: unknown; reason?: unknown } : null;
+		if (!data || data.error !== 'Unauthorized') return false;
+		const reason = typeof data.reason === 'string' ? data.reason : '';
+		this.sessionEnded(reason);
+		return true;
+	}
+
+	// Every API call in the app goes through window.fetch. Intercept 401 here
+	// instead of at each call site; wrong credentials on the sign-in form are
+	// not a session end and /api/login is left alone.
+	installFetchGuard() {
+		if (typeof window === 'undefined') return;
+		const marked = window as Window & { __spoolerFetchGuarded?: boolean };
+		if (marked.__spoolerFetchGuarded) return;
+		marked.__spoolerFetchGuarded = true;
+		const original = window.fetch.bind(window);
+		window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+			const response = await original(input, init);
+			if (response.status === 401) {
+				const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+				let path = raw;
+				try {
+					path = new URL(raw, window.location.origin).pathname;
+				} catch {
+					path = raw.split('?')[0];
+				}
+				if (path.startsWith('/api/') && !['/api/login', '/api/setup', '/api/auth-status'].includes(path)) {
+					let body: unknown = null;
+					try {
+						body = await response.clone().json();
+					} catch {
+						// no JSON body: redirect without a note
+					}
+					this.sessionResponse(response.status, body);
+				}
+			}
+			return response;
+		};
+	}
 
 	start() {
+		this.installFetchGuard();
 		this.connect();
 		this.loadUser();
 		this.loadPrinterTypes();
@@ -115,6 +177,11 @@ class Live {
 		ws.onclose = (ev) => {
 			this.connected = false;
 			if (ev.code === 1008) {
+				const reason = sessionReasonFromClose(ev.reason);
+				if (reason !== null) {
+					this.sessionEnded(reason);
+					return;
+				}
 				this.needsLogin = true;
 				return;
 			}
@@ -174,11 +241,20 @@ class Live {
 				break;
 			case 'buttons': {
 				this.buttons = (msg.buttons as SpoolerButton[]) ?? [];
+				if (typeof msg.nozzle_cooled_threshold === 'number') this.nozzleCooledThreshold = msg.nozzle_cooled_threshold;
+				const qh = msg.quiet_hours as Partial<QuietHoursSummary> | null | undefined;
+				if (qh && typeof qh === 'object' && typeof qh.enabled === 'boolean' && typeof qh.open === 'boolean'
+					&& typeof qh.queue === 'boolean' && typeof qh.start === 'string'
+					&& typeof qh.end === 'string' && typeof qh.timezone === 'string') {
+					this.quietHours = qh as QuietHoursSummary;
+				}
 				this.buttonStates = {};
 				this.autoOffStates = {};
+				this.autoOffSkipped = {};
 				for (const b of this.buttons) {
 					if (b.state) this.buttonStates[b.id] = b.state;
 					if (b.auto_off_state) this.autoOffStates[b.id] = b.auto_off_state;
+					if (b.auto_off_skipped) this.autoOffSkipped[b.id] = true;
 				}
 				break;
 			}
@@ -202,11 +278,16 @@ class Live {
 			case 'power_test':
 				for (const fn of this.powerListeners) fn(msg as unknown as PowerMessage);
 				break;
-			case 'button_result':
+			case 'button_result': {
 				if (msg.state) this.buttonStates[msg.button_id as string] = msg.state as string;
-				if (msg.ok) toast(`${msg.label}: sent (HTTP ${msg.status})`);
-				else toast.error(`${msg.label}: ${msg.error || 'failed'}`);
+				const label = String(msg.label || 'Button');
+				if (msg.ok) {
+					if (msg.state === 'on') toast(`${label}: turned on`);
+					else if (msg.state === 'off') toast(`${label}: turned off`);
+					else toast(`${label}: sent (HTTP ${msg.status})`);
+				} else toast.error(`${label}: ${msg.error || 'failed'}`);
 				break;
+			}
 			case 'button_state': {
 				// Another browser pressed it, or the auto-off announces a pending switch-off.
 				const id = msg.button_id as string;
@@ -215,6 +296,7 @@ class Live {
 					if (msg.auto_off_state) this.autoOffStates[id] = msg.auto_off_state as string;
 					else delete this.autoOffStates[id];
 				}
+				if (id && typeof msg.auto_off_skipped === 'boolean') this.autoOffSkipped[id] = msg.auto_off_skipped;
 				break;
 			}
 			case 'features_changed':
@@ -278,6 +360,19 @@ class Live {
 
 	setSpeed(printerId: string, speed: number) {
 		this.send({ action: 'set_speed', printer_id: printerId, speed });
+	}
+
+	setPower(id: string, printerId: string | null, on: boolean) {
+		this.send({ action: 'set_power', button_id: id, printer_id: printerId, on });
+	}
+
+	/** Skip auto-off after the running print, or take that back (skip = false). */
+	skipAutoOff(id: string, printerId: string | null, skip = true) {
+		this.send({ action: 'skip_auto_off', button_id: id, printer_id: printerId, skip });
+	}
+
+	setAutoOff(id: string, autoOff: boolean) {
+		this.send({ action: 'set_auto_off', button_id: id, auto_off: autoOff });
 	}
 
 	// A press on a pulsating power button cancels the pending switch-off. It does
@@ -476,3 +571,4 @@ class Live {
 }
 
 export const live = new Live();
+if (typeof window !== 'undefined') live.installFetchGuard();

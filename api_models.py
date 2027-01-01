@@ -32,6 +32,7 @@ class ErrorResponse(BaseModel):
     need: str | None = None
     feature: str | None = None
     fields: dict[str, str] | None = None
+    reason: str | None = None
 
 
 # ── UI REST: printers, control, camera and proxy (#184 slice 4 group 1) ─────
@@ -173,6 +174,12 @@ class PrinterLimit(BaseModel):
     idle_only: bool | None = None
 
 
+class PrinterSlotMap(BaseModel):
+    t: int
+    canvas_id: int = 0
+    tray_id: int
+
+
 class Printer(BaseModel):
     """Canonical printer state as the UI reads it (0/"" legacy defaults on
     the versionless /api/printers route)."""
@@ -234,6 +241,7 @@ class Printer(BaseModel):
     spool_estimates: dict[str, float] | None = None
     gcode_layers: int | None = None
     gcode_events: list[GcodeEvent] | None = None
+    slot_map: list[PrinterSlotMap] | None = None
     eta: EtaInfo | None = None
     warmup: WarmupInfo | None = None
     planned: PlannedPrint | None = None
@@ -261,6 +269,7 @@ class PrinterTypeInfo(BaseModel):
     model: str | None = None
     enabled: bool = True
     source: str | None = None
+    experimental: bool = False
 
 
 class ControlLogEntry(BaseModel):
@@ -356,6 +365,7 @@ class QueueJob(BaseModel):
     gcode_filament_type: str | None = None
     print_info: QueuePrintInfo | None = None
     finished_at: str | None = None
+    archived_at: str | None = None
 
 
 class QueueList(BaseModel):
@@ -366,6 +376,16 @@ class QueueList(BaseModel):
 class QueueJobResponse(BaseModel):
     ok: bool
     job: QueueJob
+
+
+class QueueArchiveRequest(BaseModel):
+    ids: list[str]
+    archived: bool = True
+
+
+class QueueArchiveResponse(BaseModel):
+    ok: bool
+    changed: int
 
 
 class PlannedResponse(BaseModel):
@@ -1792,6 +1812,12 @@ class ExternalTray(BaseModel):
     status: str
 
 
+class ExternalSlotMap(BaseModel):
+    t: int
+    canvas_id: int = 0
+    tray_id: int
+
+
 class ExternalPrinter(BaseModel):
     id: str
     name: str
@@ -1803,6 +1829,7 @@ class ExternalPrinter(BaseModel):
     gcode_pauses: list[ExternalGcodePause]
     gcode_layers: int | None = None
     gcode_events: list[ExternalGcodeEvent]
+    slot_map: list[ExternalSlotMap]
     trays: list[ExternalTray]
 
 

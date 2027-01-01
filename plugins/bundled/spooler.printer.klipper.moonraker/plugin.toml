@@ -13,3 +13,4 @@ access_code_label = "API key"
 access_code_required = false
 access_code_hint = "API key (optional)"
 model_hints = ["klipper", "voron", "ratrig"]
+experimental = true
