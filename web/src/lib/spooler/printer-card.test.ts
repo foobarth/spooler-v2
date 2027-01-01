@@ -43,6 +43,62 @@ describe('the printer card', () => {
 		before(s, 'fw 2.5.1 untested', 'Pause');
 	});
 
+	it('shows Obico as a standard icon status line with quiet healthy state', () => {
+		const body = (state: string, extra: Record<string, number> = {}) =>
+			render(PrinterCard, {
+				props: { p: printer({ spaghetti: { state, at: 1_700_000_000, ...extra } }), spools: [] }
+			}).body;
+		const ok = body('ok');
+		expect(ok).toMatch(/<li class="[^"]*text-muted-foreground[^"]*"[^>]*>.*?Obico check OK/s);
+		expect(ok).not.toContain('size-2 rounded-full');
+		expect(ok).not.toContain('bg-success');
+		const suspect = body('suspect', { bad: 2, frames: 3 });
+		expect(suspect).toMatch(/<li class="[^"]*text-warning[^"]*"[^>]*>.*?Obico check: looks off \(2 of 3 checks\)/s);
+		const alert = body('alert');
+		expect(alert).toMatch(/<li class="[^"]*text-danger[^"]*"[^>]*>.*?Obico check: failure detected/s);
+		expect(alert).not.toContain('size-2 rounded-full');
+		expect(body('unavailable')).toContain('Obico detector unreachable');
+	});
+
+	it('shows an Obico danger pill on the picture only for a detected failure during a print', () => {
+		const body = (state: string, over: Partial<Printer> = {}) =>
+			render(PrinterCard, {
+				props: { p: printer({ spaghetti: { state, at: 1_700_000_000 }, ...over }), spools: [] }
+			}).body;
+		const alert = body('alert');
+		const head = alert.slice(0, alert.indexOf('Pause'));
+		expect(head).toContain('bg-danger text-background');
+		expect(head).toContain('role="status"');
+		expect(head).toContain('title="Obico thinks this print may have failed. Check the camera."');
+		expect(head).toContain('Possible print failure');
+		for (const other of ['ok', 'suspect', 'unavailable']) {
+			expect(body(other)).not.toContain('Obico thinks this print may have failed');
+		}
+		expect(body('alert', { state: 'complete' })).not.toContain('Obico thinks this print may have failed');
+	});
+
+	it('links the Capturing pill to Forensics and keeps warning pills after the Obico danger pill', () => {
+		const previous = live.forensicsActive;
+		live.forensicsActive = [{ printer_id: 'p1', active: true }] as never;
+		try {
+			const body = render(PrinterCard, {
+				props: { p: printer({ spaghetti: { state: 'alert', at: 1_700_000_000 } }), spools: [] }
+			}).body;
+			const head = body.slice(body.indexOf('picture-head'), body.indexOf('Pause'));
+			const obico = head.indexOf('Obico thinks this print may have failed');
+			const capture = head.indexOf('A forensics capture is recording');
+			expect(obico).toBeGreaterThan(-1);
+			expect(capture).toBeGreaterThan(obico);
+			expect(head).toContain('href="/settings/forensics"');
+			const capturePill = head.slice(head.indexOf('href="/settings/forensics"'), head.indexOf('Capturing'));
+			expect(capturePill).toContain('bg-warning text-background');
+			expect(capturePill).not.toContain('bg-danger');
+			expect(capturePill).not.toContain('role="status"');
+		} finally {
+			live.forensicsActive = previous;
+		}
+	});
+
 	it('puts a compact header above the picture on narrow cards and groups alerts into one menu', () => {
 		const previousBook = service.book;
 		const previousCaptures = live.forensicsActive;

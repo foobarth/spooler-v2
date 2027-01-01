@@ -58,13 +58,14 @@ This starts only the `ml_api` service, not the whole Obico server. To require an
 
 ### 2. Set it up in Spooler
 
-1. Under **Settings → Camera & monitoring**, switch on **Spaghetti detection**.
+1. Under **Settings → Camera & monitoring**, switch on **Spaghetti detection**. Its setup appears below it; switching it off collapses the setup and keeps the saved values under **Review**.
 2. Under **Settings → Camera & monitoring → Failure detection**, fill in:
    - **Detector address**, for example `http://192.0.2.10:3333`.
    - **Detector access token**, only if you set `ML_API_TOKEN`.
    - **Spooler's address as the detector sees it**, for example `http://192.0.2.10:8080`. The detector fetches each picture from Spooler itself, so this must be an address its container can reach. Don't use `localhost` unless both run in the same network namespace.
-3. Press **Test connection**.
-4. Under **Settings → Shared destinations → Shared events**, switch on **Possible print failure**, and **Include photo** if you want the picture. Each person can then switch **Possible print failure** on under **Settings → Notifications** for their own destinations.
+3. Under **Show advanced** you can change the sensitivity, how many pictures in a row count and how often pictures are taken.
+4. Press **Test connection**.
+5. Under **Settings → Shared destinations → Shared events**, switch on **Possible print failure**, and **Include photo** if you want the picture. Each person can then switch **Possible print failure** on under **Settings → Notifications** for their own destinations.
 
 ### How it decides
 
@@ -76,7 +77,7 @@ Each picture is handed to the detector on a one-time address that works once, fo
 
 For building your own failure-detection data, Spooler can save a camera picture every 30 seconds while a print runs (adjustable from 10 to 600).
 
-1. Under **Settings → Camera & monitoring**, switch on **Picture collection**.
+1. Under **Settings → Camera & monitoring**, switch on **Picture collection** to reveal its setup.
 2. Under **Settings → Camera & monitoring → Picture collection**, choose a folder. Nothing is saved until you do.
 
 In Docker, mount that folder from the host, or the pictures are lost when the container is rebuilt. For example, add `- /home/you/print-dataset:/dataset` under `volumes` in `docker-compose.yml`, and enter `/dataset`.

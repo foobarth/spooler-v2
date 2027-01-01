@@ -6,7 +6,7 @@
 	import Controls from './Controls.svelte';
 	import PluginItem from './PluginItem.svelte';
 	import { pluginUi } from './plugin-ui.svelte';
-	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause } from '@lucide/svelte';
+	import { Layers, Spool as SpoolIcon, Gauge, VideoOff, TriangleAlert, Wrench, Lightbulb, CalendarClock, Clock, Bug, CirclePause, Palette, CircleCheck, EyeOff } from '@lucide/svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
 	import type { Printer, Spool } from './models';
@@ -83,11 +83,13 @@
 	const showsCamera = $derived(!!camShown && live.enabled('camera') && !camFailed);
 	// Only a printer that reports its light (CC2) gets the "Light off" cover on the camera.
 	const lightKnown = $derived(p.status?.LightStatus != null);
-	const SPAGHETTI: Record<string, [string, string]> = {
-		ok: ['bg-success', 'Obico: everything looks OK'],
-		suspect: ['bg-warning', 'Obico: something looks off'],
-		alert: ['bg-danger', 'Obico: possible print failure'],
-		unavailable: ['bg-muted-foreground', 'Obico: detector not reachable']
+	// A detected failure also gets a danger pill on the picture; a single suspect check stays in the status line.
+	const spaghettiAlert = $derived(isPrinting(p) && p.spaghetti?.state === 'alert');
+	const SPAGHETTI: Record<string, { icon: typeof CircleCheck; tone: string; label: string }> = {
+		ok: { icon: CircleCheck, tone: 'text-muted-foreground', label: 'Obico check OK' },
+		suspect: { icon: TriangleAlert, tone: 'text-warning', label: 'Obico check: looks off' },
+		alert: { icon: TriangleAlert, tone: 'text-danger', label: 'Obico check: failure detected' },
+		unavailable: { icon: EyeOff, tone: 'text-muted-foreground', label: 'Obico detector unreachable' }
 	};
 	// A print on the card: a running one, or one that just ended and still names its file.
 	const shown = $derived(active || (!!p.filename && ['complete', 'cancelled', 'error'].includes(p.state)));
@@ -249,11 +251,12 @@
 		{/if}
 		{#if p.filament_notice}<li class="text-warning"><TriangleAlert />{p.filament_notice}</li>{/if}
 		{#if isPrinting(p) && p.spaghetti}
-			{@const sp = SPAGHETTI[p.spaghetti.state] ?? ['bg-muted-foreground', 'Obico']}
-			<li title="Last check {new Date(p.spaghetti.at * 1000).toLocaleTimeString()}">
-				<span class="mx-1 size-2 rounded-full {sp[0]}" aria-hidden="true"></span>
-				<span class="min-w-0 flex-1">{sp[1]}{p.spaghetti.state === 'suspect' && p.spaghetti.frames ? ` (${p.spaghetti.bad} of ${p.spaghetti.frames} checks)` : ''}</span>
-				<span class="text-muted-foreground tabular-nums">{new Date(p.spaghetti.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
+			{@const sp = SPAGHETTI[p.spaghetti.state] ?? SPAGHETTI.unavailable}
+			{@const checked = new Date(p.spaghetti.at * 1000)}
+			<li class={sp.tone} title="Last check {checked.toLocaleTimeString()}">
+				<sp.icon aria-hidden="true" />
+				<span class="min-w-0 flex-1">{sp.label}{p.spaghetti.state === 'suspect' && p.spaghetti.frames ? ` (${p.spaghetti.bad} of ${p.spaghetti.frames} checks)` : ''}</span>
+				<span class="text-muted-foreground tabular-nums">{checked.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span>
 			</li>
 		{/if}
 		{#if isPrinting(p) && p.dataset}
@@ -353,8 +356,11 @@
 					</div>
 					<div class="mt-1 ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 text-xs">
 						<Badge variant="ghost" class={pill}>{badgeText(p)}</Badge>
+						{#if spaghettiAlert}
+							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="Obico thinks this print may have failed. Check the camera."><TriangleAlert />Possible print failure</Badge>
+						{/if}
 						{#if capturing}
-							<Badge variant="ghost" class={PILL_TONE.danger} role="status" title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
+							<Badge href={resolve('/settings/forensics')} variant="ghost" class={PILL_TONE.warning} title="A forensics capture is recording this printer. Stop it in Settings → Forensics &amp; diagnostics."><Bug />Capturing</Badge>
 						{/if}
 						{#if live.enabled('service_log') && service.duePrinters.has(p.id)}
 							<Badge href={serviceHref} variant="ghost" class={PILL_TONE.warning} title="A service reminder is due. Open this printer's service book."><Wrench />Service due</Badge>
