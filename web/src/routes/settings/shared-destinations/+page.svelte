@@ -32,7 +32,7 @@
 	let addOpen = $state(false);
 	let s = $state<Record<string, Setting>>({});
 	let pluginNotifications = $state<PluginNotify[]>([]);
-	let saving = $state(false);
+	let eventsBusy = $state(false);
 	let openGroups = $state<Record<string, boolean>>({ [GROUPS[0].key]: true });
 	const tab = $derived(asTab(page.url.searchParams.get('tab')));
 
@@ -91,8 +91,89 @@
 
 	const onCount = (g: (typeof GROUPS)[number]) => `${g.events.filter((e) => s[e.key]?.enabled).length} of ${g.events.length} on`;
 	const groupActive = (g: (typeof GROUPS)[number]) => g.events.some((e) => s[e.key]?.enabled);
+	function cloneSettings(v: Record<string, Setting>): Record<string, Setting> {
+		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { ...x }]));
+	}
+	function clonePlugins(v: PluginNotify[]): PluginNotify[] {
+		return v.map((p) => ({ ...p, templates: p.templates.map((t) => ({ ...t })) }));
+	}
+	function eventsBody(settings: Record<string, Setting>, plugins: PluginNotify[]) {
+		return Object.fromEntries([
+			...Object.entries(settings).map(([k, v]) => {
+				const setting: Record<string, unknown> = { enabled: !!v.enabled };
+				if (typeof v.image === 'boolean') setting.image = v.image;
+				for (const p of ['threshold', 'minutes', 'layer']) if (typeof v[p] === 'number') setting[p] = v[p];
+				return [k, setting];
+			}),
+			...plugins.flatMap((p) => p.templates.map((t) => [t.event, { enabled: !!t.enabled }]))
+		]);
+	}
+	async function persistEvents(settings: Record<string, Setting>, plugins: PluginNotify[]): Promise<string | null> {
+		const r = await fetch('/api/shared-notifications', {
+			method: 'POST', headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ events: eventsBody(settings, plugins) })
+		}).catch(() => null);
+		const d = await r?.json().catch(() => ({}));
+		return r?.ok ? null : d?.error || 'Could not save shared events';
+	}
+	async function saveChange(nextS: Record<string, Setting>, nextPlugins: PluginNotify[],
+		prevS: Record<string, Setting>, prevPlugins: PluginNotify[]) {
+		if (eventsBusy) return;
+		s = nextS;
+		pluginNotifications = nextPlugins;
+		eventsBusy = true;
+		try {
+			const error = await persistEvents(nextS, nextPlugins);
+			if (error) {
+				s = prevS;
+				pluginNotifications = prevPlugins;
+				toast.error(error);
+			}
+		} finally {
+			eventsBusy = false;
+		}
+	}
 	function usePreset(p: EventPreset) {
-		applyPreset(s, eventKeys, p, pluginTemplates);
+		if (eventsBusy) return;
+		const prevS = cloneSettings(s);
+		const prevPlugins = clonePlugins(pluginNotifications);
+		const nextS = cloneSettings(s);
+		const nextPlugins = clonePlugins(pluginNotifications);
+		applyPreset(nextS, eventKeys, p, nextPlugins.flatMap((x) => x.templates));
+		void saveChange(nextS, nextPlugins, prevS, prevPlugins);
+	}
+	function setEvent(e: { key: string }, enabled: boolean) {
+		if (eventsBusy) return;
+		const prevS = cloneSettings(s);
+		const prevPlugins = clonePlugins(pluginNotifications);
+		const nextS = cloneSettings(s);
+		nextS[e.key] = { ...(nextS[e.key] ?? { enabled: false }), enabled };
+		void saveChange(nextS, prevPlugins, prevS, prevPlugins);
+	}
+	function setImage(e: { key: string }, image: boolean) {
+		if (eventsBusy) return;
+		const prevS = cloneSettings(s);
+		const prevPlugins = clonePlugins(pluginNotifications);
+		const nextS = cloneSettings(s);
+		nextS[e.key] = { ...(nextS[e.key] ?? { enabled: false }), image };
+		void saveChange(nextS, prevPlugins, prevS, prevPlugins);
+	}
+	function setParam(e: { key: string }, name: string, value: number) {
+		if (eventsBusy) return;
+		const prevS = cloneSettings(s);
+		const prevPlugins = clonePlugins(pluginNotifications);
+		const nextS = cloneSettings(s);
+		nextS[e.key] = { ...(nextS[e.key] ?? { enabled: false }), [name]: value };
+		void saveChange(nextS, prevPlugins, prevS, prevPlugins);
+	}
+	function setTemplate(eventKey: string, enabled: boolean) {
+		if (eventsBusy) return;
+		const prevS = cloneSettings(s);
+		const prevPlugins = clonePlugins(pluginNotifications);
+		const nextPlugins = clonePlugins(pluginNotifications).map((p) => ({
+			...p, templates: p.templates.map((t) => (t.event === eventKey ? { ...t, enabled } : t))
+		}));
+		void saveChange(prevS, nextPlugins, prevS, prevPlugins);
 	}
 	function chooseEvents() {
 		openGroups = { ...Object.fromEntries(GROUPS.map((g) => [g.key, true])), ...(pluginTotal ? { plugins: true } : {}) };
@@ -110,28 +191,7 @@
 		}
 	}
 
-	async function saveEvents() {
-		saving = true;
-		try {
-			const events = Object.fromEntries([
-				...Object.entries(s).map(([k, v]) => {
-					const setting: Record<string, unknown> = { enabled: !!v.enabled };
-					if (typeof v.image === 'boolean') setting.image = v.image;
-					for (const p of ['threshold', 'minutes', 'layer']) if (typeof v[p] === 'number') setting[p] = v[p];
-					return [k, setting];
-				}),
-				...pluginNotifications.flatMap((p) => p.templates.map((t) => [t.event, { enabled: !!t.enabled }]))
-			]);
-			const r = await fetch('/api/shared-notifications', {
-				method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
-			}).catch(() => null);
-			const d = await r?.json().catch(() => ({}));
-			if (!r?.ok) return void toast.error(d?.error || 'Could not save shared events');
-			toast('Shared events saved');
-		} finally {
-			saving = false;
-		}
-	}
+
 
 </script>
 
@@ -180,7 +240,7 @@
 				<div class="flex flex-wrap items-center gap-x-2 gap-y-2">
 					<span class="text-xs font-medium">Start from</span>
 					{#each EVENT_PRESETS as p (p.key)}
-						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} onclick={() => usePreset(p.key)}>{p.label}</Button>
+						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} disabled={eventsBusy} onclick={() => usePreset(p.key)}>{p.label}</Button>
 					{/each}
 					<Button type="button" size="sm" variant={preset === 'custom' ? 'default' : 'secondary'} aria-pressed={preset === 'custom'} onclick={chooseEvents}>Choose events</Button>
 				</div>
@@ -208,13 +268,13 @@
 											<div class="flex flex-wrap items-center gap-x-3 gap-y-2">
 												{#if e.param}
 													<label class="text-muted-foreground flex items-center gap-2 text-xs">{e.param.label}
-														<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number}
-															oninput={(ev) => (s[e.key][e.param!.name] = parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
+														<Input type="number" class="h-8 w-24" min={e.param.min} max={e.param.max} value={s[e.key][e.param.name] as number} disabled={eventsBusy}
+															onchange={(ev) => setParam(e, e.param!.name, parseFloat(ev.currentTarget.value) || e.param!.def)} /></label>
 												{/if}
 												{#if e.image}
-													<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox bind:checked={s[e.key].image as boolean} /><Camera class="size-3.5" />Include photo</label>
+													<label class="text-muted-foreground flex items-center gap-2 text-xs"><Checkbox checked={!!s[e.key].image} disabled={eventsBusy} onCheckedChange={(v) => setImage(e, !!v)} /><Camera class="size-3.5" />Include photo</label>
 												{/if}
-												<Switch checked={s[e.key].enabled} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
+												<Switch checked={s[e.key].enabled} disabled={eventsBusy} aria-label={e.label} onCheckedChange={(v) => setEvent(e, v)} />
 											</div>
 										</div>
 									{/if}
@@ -243,7 +303,7 @@
 												<div class="text-sm font-medium">{p.name} · {t.label}</div>
 												{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
 											</div>
-											<Switch bind:checked={t.enabled} aria-label="{p.name} {t.label}" />
+											<Switch checked={t.enabled} disabled={eventsBusy} aria-label="{p.name} {t.label}" onCheckedChange={(v) => setTemplate(t.event, v)} />
 										</div>
 									{/each}
 								{/each}
@@ -251,7 +311,6 @@
 						{/if}
 					</div>
 				{/if}
-				<Button onclick={saveEvents} disabled={saving}>{saving ? 'Saving…' : 'Save shared events'}</Button>
 			{:else}
 				<Card.Root class="border-dashed">
 					<Card.Content class="space-y-2 py-4">

@@ -510,11 +510,11 @@ test('Notifications starts with a destination empty state and previews collapsed
 	await expect(page.getByText('Choose where your notifications go', { exact: true })).toBeVisible();
 	await expect(page.getByText('These events apply to all of your destinations.', { exact: false })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toHaveCount(0);
-	// Nothing to save while the events are hidden.
+	// Events save immediately; there is no page-level Save button.
 	await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Preview events', exact: true }).press('Enter');
 	await expect(page.getByRole('button', { name: 'Important only', exact: true })).toBeFocused();
-	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Print progress', exact: true })).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Important only', exact: true }).click();
@@ -526,6 +526,82 @@ test('Notifications starts with a destination empty state and previews collapsed
 	await page.getByRole('button', { name: 'Print progress', exact: true }).click();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toHaveCount(0);
 	await expect(page.locator('main details')).toHaveCount(0);
+});
+
+test.describe('notification and feature switch saving', () => {
+	test.use({ serviceWorkers: 'block' });
+
+	test('event switches save immediately, disable while saving, and revert on failure', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.goto('/settings/notifications');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('button', { name: 'Preview events', exact: true }).click();
+		const sw = page.getByRole('switch', { name: 'Print complete', exact: true });
+		const before = await sw.isChecked();
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => (release = resolve));
+		let fail = false;
+		await page.route('**/api/my-notifications', async (route) => {
+			if (route.request().method() !== 'POST') return route.continue();
+			await gate;
+			if (fail) return route.fulfill({ status: 500, json: { error: 'nope' } });
+			return route.continue();
+		});
+		await sw.click();
+		await expect(sw).toBeDisabled();
+		release();
+		await expect(sw).not.toBeDisabled();
+		await expect(sw).toBeChecked({ checked: !before });
+		await page.unroute('**/api/my-notifications');
+		await page.route('**/api/my-notifications', (route) =>
+			route.request().method() === 'POST' ? route.fulfill({ status: 500, json: { error: 'nope' } }) : route.continue()
+		);
+		await sw.click();
+		await expect(page.getByText('nope', { exact: true })).toBeVisible();
+		await expect(sw).toHaveCount(1);
+		await expect(sw).toBeChecked({ checked: !before });
+		await expect(sw).not.toBeDisabled();
+	});
+
+	test('a failed feature switch reverts and tells the user', async ({ page }) => {
+		await signIn(page, 'boss');
+		await page.route('**/api/features', (route) =>
+			route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { error: 'nope' } }) : route.continue()
+		);
+		await page.goto('/settings/features');
+		await page.waitForLoadState('networkidle');
+		const sw = page.getByRole('switch', { name: 'Statistics', exact: true });
+		const before = await sw.isChecked();
+		await sw.click();
+		await expect(page.getByText('nope', { exact: true })).toBeVisible();
+		await expect(sw).toBeChecked({ checked: before });
+		await expect(sw).not.toBeDisabled();
+	});
+
+	test('a failed destination enable switch reverts and tells the user', async ({ page }) => {
+		await signIn(page, 'boss');
+		const mine = await page.request.post('/api/my-destinations', {
+			data: { transport: 'ntfy', name: 'Toggle e2e', values: { url: 'https://ntfy.example', topic: 'toggle-e2e' } }
+		});
+		expect(mine.ok()).toBeTruthy();
+		const id = ((await mine.json()) as { destination: { id: string } }).destination.id;
+		try {
+			await page.route('**/api/my-destinations/*', (route) =>
+				route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { error: 'nope' } }) : route.continue()
+			);
+			await page.goto('/settings/notifications');
+			await page.waitForLoadState('networkidle');
+			const card = page.locator('[data-slot="card"]').filter({ hasText: 'Toggle e2e' }).first();
+			const sw = card.getByRole('switch', { name: 'Toggle e2e on' });
+			const before = await sw.isChecked();
+			await sw.click();
+			await expect(page.getByText('nope', { exact: true })).toBeVisible();
+			await expect(sw).toBeChecked({ checked: before });
+			await expect(sw).not.toBeDisabled();
+		} finally {
+			await page.request.delete(`/api/my-destinations/${id}`);
+		}
+	});
 });
 
 test('Notifications shows events directly when a destination exists', async ({ page }) => {
@@ -601,14 +677,13 @@ test('Shared destinations uses presets and collapsed groups', async ({ page }) =
 		await expect(page.getByText('3 of 4 on', { exact: true })).toBeVisible();
 		await page.getByRole('button', { name: 'Choose events', exact: true }).click();
 		await expect(page.getByRole('switch', { name: 'Print error', exact: true })).toBeVisible();
-		await page.getByRole('button', { name: 'Save shared events', exact: true }).click();
-		await expect(page.getByText('Shared events saved', { exact: true })).toBeVisible();
-		const saved = (await (await page.request.get('/api/shared-notifications')).json()) as {
-			events: Record<string, { enabled: boolean }>;
-		};
-		expect(saved.events.layer.enabled).toBe(false);
-		expect(saved.events.finished.enabled).toBe(true);
-		expect(saved.events.error.enabled).toBe(true);
+		await expect(page.getByRole('button', { name: 'Save shared events', exact: true })).toHaveCount(0);
+		await expect.poll(async () => {
+			const current = (await (await page.request.get('/api/shared-notifications')).json()) as {
+				events: Record<string, { enabled: boolean }>;
+			};
+			return [current.events.layer?.enabled, current.events.finished?.enabled, current.events.error?.enabled];
+		}).toEqual([false, true, true]);
 		await page.getByRole('button', { name: 'Print progress', exact: true }).click();
 		await expect(page.getByRole('switch', { name: 'Layer checkpoint', exact: true })).toHaveCount(0);
 		await expect(page.getByText('3 of 4 on', { exact: true })).toBeVisible();
@@ -796,7 +871,6 @@ test('Shared destinations lists and saves plugin event switches', async ({ page 
 	const sw = page.getByRole('switch', { name: 'Example Example alert' });
 	await expect(sw).toBeChecked();
 	await sw.click();
-	await page.getByRole('button', { name: 'Save shared events', exact: true }).click();
 	await expect.poll(() => saved).not.toBeNull();
 	expect((saved as { events: Record<string, { enabled: boolean }> }).events['plugin.example.t']).toEqual({ enabled: false });
 });
@@ -812,7 +886,7 @@ test('Notifications shows an error when its choices fail to load', async ({ page
 	await page.waitForLoadState('networkidle');
 	await expect(page.getByText('Could not load your notification choices. Reload the page to try again.')).toBeVisible();
 	await expect(page.getByRole('switch', { name: 'Print complete', exact: true })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 });
 
 test('Send push test calls /api/push-test for your own devices', async ({ page }) => {
@@ -857,7 +931,7 @@ test('Send push test calls /api/push-test for your own devices', async ({ page }
 	await expect.poll(() => tested).toBe(1);
 });
 
-test('with login off, Save on Notifications updates the shared choices', async ({ page }) => {
+test('with login off, event changes on Notifications save the shared choices', async ({ page }) => {
 	await signIn(page, 'boss');
 	let sharedSaved: Record<string, unknown> | null = null;
 	let myPosted = false;
@@ -882,7 +956,6 @@ test('with login off, Save on Notifications updates the shared choices', async (
 	await page.waitForLoadState('networkidle');
 	const sw = page.getByRole('switch', { name: 'Print complete', exact: true });
 	await sw.click();
-	await page.getByRole('button', { name: 'Save', exact: true }).last().click();
 	await expect.poll(() => sharedSaved).not.toBeNull();
 	expect(myPosted).toBe(false);
 	expect((sharedSaved as { events: Record<string, { enabled: boolean }> }).events.finished).toHaveProperty('enabled');
@@ -1005,9 +1078,9 @@ test('saving events keeps unsaved edits on a destination card', async ({ page })
 		await page.waitForLoadState('networkidle');
 		const card = page.locator('[data-slot="card"]').filter({ hasText: 'Events keep e2e' }).first();
 		await card.getByLabel('Your ntfy topic', { exact: true }).fill('draft-topic');
+		const posted = page.waitForRequest((req) => req.url().endsWith('/api/my-notifications') && req.method() === 'POST');
 		await page.getByRole('switch', { name: 'Print complete', exact: true }).click();
-		await page.getByRole('button', { name: 'Save', exact: true }).last().click();
-		await expect(page.getByText('Notification settings saved', { exact: true })).toBeVisible();
+		await posted;
 		await expect(page.getByText('Events keep e2e', { exact: true })).toBeVisible();
 		await expect(card.getByLabel('Your ntfy topic', { exact: true })).toHaveValue('draft-topic');
 	} finally {

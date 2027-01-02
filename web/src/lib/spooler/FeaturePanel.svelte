@@ -14,18 +14,25 @@
 	const canManage = $derived(live.perms.includes('settings.manage'));
 	// A rejected or cancelled change must put the switch back: remount it to reset bits-ui's local state.
 	let rev = $state<Record<string, number>>({});
+	let pending = $state<Record<string, boolean>>({});
 
 	async function toggle(f: F, enabled: boolean) {
+		if (pending[f.key]) return;
+		pending[f.key] = true;
 		let ok = false;
-		if (!(enabled && f.risky && !(await ask({ title: `${f.name} is marked risky. Enable it?`, action: 'Enable' })))) {
-			const r = await fetch('/api/features', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: f.key, enabled }) }).catch(() => null);
-			const d = await r?.json().catch(() => ({}));
-			if (r?.ok) {
-				live.applyFeatures(d.features);
-				ok = true;
-			} else {
-				toast.error(d?.error || 'Could not update feature');
+		try {
+			if (!(enabled && f.risky && !(await ask({ title: `${f.name} is marked risky. Enable it?`, action: 'Enable' })))) {
+				const r = await fetch('/api/features', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: f.key, enabled }) }).catch(() => null);
+				const d = await r?.json().catch(() => ({}));
+				if (r?.ok) {
+					live.applyFeatures(d.features);
+					ok = true;
+				} else {
+					toast.error(d?.error || 'Could not update feature');
+				}
 			}
+		} finally {
+			pending[f.key] = false;
 		}
 		if (!ok) rev[f.key] = (rev[f.key] ?? 0) + 1;
 	}
@@ -48,7 +55,7 @@
 							{:else if f.missing}<div class="mt-1 text-xs text-warning">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}
 						</div>
 						{#key rev[k] ?? 0}
-							<Switch checked={f.enabled} disabled={f.locked} aria-label={f.name} onCheckedChange={(v) => toggle(f, v)} />
+							<Switch checked={f.enabled} disabled={f.locked || !!pending[k]} aria-label={f.name} onCheckedChange={(v) => toggle(f, v)} />
 						{/key}
 					</div>
 				{/if}

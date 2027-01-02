@@ -20,7 +20,7 @@
 	import { ask } from '#lib/spooler/confirm.svelte.js';
 	import { consentedPluginCount, normalizePluginNotifications, userNotificationEvents, type PluginNotify } from '#lib/spooler/plugin-notify.js';
 	import { canConfigureOwnChannels, canManageSharedChannels } from '#lib/spooler/notification-channels.js';
-	import { notificationLimits, notificationLimitValues } from '#lib/spooler/notification-limits.js';
+	import { notificationLimits } from '#lib/spooler/notification-limits.js';
 	import { EVENT_GROUPS, EVENT_PRESETS, applyPreset, presetDescription, presetOf, type EventPreset, type NotifyEvent } from '#lib/spooler/notify-events.js';
 	import type { MeProfile, NotificationDestination, NotificationTransport } from '#lib/spooler/api-types.js';
 
@@ -35,13 +35,17 @@
 	const visibleGroups = $derived(GROUPS.map((g) => ({ ...g, events: g.events.filter(allowed) })).filter((g) => g.events.length));
 
 	let loading = $state(true);
-	let saving = $state(false);
+	let eventsBusy = $state(false);
+	let consentBusy = $state<Record<string, boolean>>({});
+	let allowBusy = $state(false);
+	let ceilingBusy = $state(false);
 	let notificationsFailed = $state(false);
 	let testingPush = $state(false);
 	let s = $state<Record<string, Setting>>({});
 	let pluginNotifications = $state<PluginNotify[]>([]);
 	const consentCount = $derived(consentedPluginCount(pluginNotifications));
 	let ceiling = $state<string | number>('');
+	let savedCeiling = $state<string | number>('');
 	let allowLocal = $state<boolean | null>(null);
 	let devices = $state<MeProfile['devices']>([]);
 	let thisDevice = $state<string | null>(null);
@@ -100,8 +104,8 @@
 			const ir = await fetch('/api/integrations').catch(() => null);
 			if (ir?.ok) {
 				const limits = notificationLimits(((await ir.json()).fields ?? []) as { key: string; value?: unknown }[]);
-				if (limits.ceiling !== '') ceiling = limits.ceiling;
-				if (limits.allowLocal !== null) allowLocal = limits.allowLocal;
+				if (limits.ceiling !== '' && !ceilingBusy) { ceiling = limits.ceiling; savedCeiling = limits.ceiling; }
+				if (limits.allowLocal !== null && !allowBusy) allowLocal = limits.allowLocal;
 			}
 		}
 		await currentDeviceId().then((id) => (thisDevice = id));
@@ -156,13 +160,19 @@
 	}
 
 	async function setConsent(p: PluginNotify, enabled: boolean) {
-		const r = await fetch(`/api/plugins/${encodeURIComponent(p.id)}/notify`, {
-			method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
-		}).catch(() => null);
-		const d = await r?.json().catch(() => ({}));
-		if (!r?.ok) return toast.error(d?.error || 'Could not update plugin notifications');
-		await refreshPlugins();
-		toast(enabled ? `${p.name} notifications enabled` : `${p.name} notifications disabled`);
+		if (consentBusy[p.id]) return;
+		consentBusy[p.id] = true;
+		try {
+			const r = await fetch(`/api/plugins/${encodeURIComponent(p.id)}/notify`, {
+				method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
+			}).catch(() => null);
+			const d = await r?.json().catch(() => ({}));
+			if (!r?.ok) return toast.error(d?.error || 'Could not update plugin notifications');
+			await refreshPlugins();
+			toast(enabled ? `${p.name} notifications enabled` : `${p.name} notifications disabled`);
+		} finally {
+			consentBusy[p.id] = false;
+		}
 	}
 
 	const onCount = (evs: NotifyEvent[]) => `${evs.filter((e) => s[e.key]?.enabled).length} of ${evs.length} on`;
@@ -173,8 +183,100 @@
 	const totalOn = $derived(allEvents.filter((e) => s[e.key]?.enabled).length);
 	const preset = $derived(presetOf(s, eventKeys, pluginEvents));
 
-	function usePreset(p: EventPreset) {
-		applyPreset(s, eventKeys, p, pluginEvents);
+	function cloneSettings(v: Record<string, Setting>): Record<string, Setting> {
+		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, { ...x }]));
+	}
+	function clonePlugins(v: PluginNotify[]): PluginNotify[] {
+		return v.map((p) => ({ ...p, templates: p.templates.map((t) => ({ ...t })) }));
+	}
+	function eventsBody(settings: Record<string, Setting>, plugins: PluginNotify[]) {
+		const core = Object.fromEntries(Object.entries(settings).map(([k, v]) => [k, !!v.enabled]));
+		if (meUser === '') {
+			return Object.fromEntries([
+				...Object.entries(core).map(([k, on]) => [k, { enabled: on }]),
+				...plugins.flatMap((p) => p.templates.map((t) => [t.event, { enabled: !!t.enabled }]))
+			]);
+		}
+		return userNotificationEvents(core, plugins);
+	}
+	async function syncPush(anyOn: boolean) {
+		if (!(live.enabled('notify_webpush') && 'Notification' in window)) return;
+		if (anyOn) {
+			if ((await Notification.requestPermission()) !== 'granted') toast('Browser notifications are blocked — other destinations still work');
+			else {
+				const pushResult = await subscribePush();
+				if (!pushResult.subscription) toast(pushResult.error || 'Push subscription failed — browser notifications may not arrive when the app is closed');
+			}
+		} else await unsubscribePush();
+	}
+	async function persistEvents(settings: Record<string, Setting>, plugins: PluginNotify[]): Promise<string | null> {
+		const url = meUser === '' ? '/api/shared-notifications' : '/api/my-notifications';
+		const body = meUser === ''
+			? { events: eventsBody(settings, plugins) }
+			: { events: eventsBody(settings, plugins) };
+		const r = await fetch(url, {
+			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+		}).catch(() => null);
+		const d = await r?.json().catch(() => ({}));
+		if (!r?.ok) return d?.error || 'Could not save notification settings';
+		if (meUser !== '') await syncPush(Object.values(settings).some((v) => v.enabled));
+		return null;
+	}
+	async function setEvent(e: NotifyEvent, enabled: boolean) {
+		if (eventsBusy || notificationsFailed) return;
+		const previous = cloneSettings(s);
+		const next = cloneSettings(s);
+		next[e.key] = { enabled };
+		s = next;
+		eventsBusy = true;
+		try {
+			const error = await persistEvents(next, pluginNotifications);
+			if (error) {
+				s = previous;
+				toast.error(error);
+			}
+		} finally {
+			eventsBusy = false;
+		}
+	}
+	async function setTemplate(eventKey: string, enabled: boolean) {
+		if (eventsBusy || notificationsFailed) return;
+		const previous = clonePlugins(pluginNotifications);
+		const next = clonePlugins(pluginNotifications).map((p) => ({
+			...p, templates: p.templates.map((t) => (t.event === eventKey ? { ...t, enabled } : t))
+		}));
+		pluginNotifications = next;
+		eventsBusy = true;
+		try {
+			const error = await persistEvents(s, next);
+			if (error) {
+				pluginNotifications = previous;
+				toast.error(error);
+			}
+		} finally {
+			eventsBusy = false;
+		}
+	}
+	async function usePreset(p: EventPreset) {
+		if (eventsBusy || notificationsFailed) return;
+		const previousS = cloneSettings(s);
+		const previousPlugins = clonePlugins(pluginNotifications);
+		const nextS = cloneSettings(s);
+		const nextPlugins = clonePlugins(pluginNotifications);
+		applyPreset(nextS, eventKeys, p, nextPlugins.flatMap((x) => x.templates));
+		s = nextS;
+		pluginNotifications = nextPlugins;
+		eventsBusy = true;
+		try {
+			const error = await persistEvents(nextS, nextPlugins);
+			if (error) {
+				s = previousS;
+				pluginNotifications = previousPlugins;
+				toast.error(error);
+			}
+		} finally {
+			eventsBusy = false;
+		}
 	}
 	// The button that was pressed goes away, so keyboard focus moves to the first preset.
 	async function showEvents() {
@@ -189,53 +291,43 @@
 		openGroups = { ...openGroups, [key]: !(openGroups[key] ?? false) };
 	}
 
-	async function save() {
-		if (notificationsFailed) return;
-		saving = true;
+	async function saveAllowLocal(next: boolean) {
+		if (allowBusy) return;
+		const previous = allowLocal;
+		allowLocal = next;
+		allowBusy = true;
 		try {
-			const anyOn = Object.values(s).some((v) => v.enabled);
-			if (live.enabled('notify_webpush') && 'Notification' in window) {
-				if (anyOn) {
-					if ((await Notification.requestPermission()) !== 'granted') toast('Browser notifications are blocked — other destinations still work');
-					else {
-						const pushResult = await subscribePush();
-						if (!pushResult.subscription) toast(pushResult.error || 'Push subscription failed — browser notifications may not arrive when the app is closed');
-					}
-				} else await unsubscribePush();
+			const r = await fetch('/api/integrations', {
+				method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ values: { 'notify.allow_local_urls': next } })
+			}).catch(() => null);
+			const d = await r?.json().catch(() => ({}));
+			if (!r?.ok) {
+				allowLocal = previous;
+				toast.error(d?.error || 'Could not save the notification limits');
 			}
-			const coreEvents = Object.fromEntries(Object.entries(s).map(([k, v]) => [k, !!v.enabled]));
-			let r: Response | null;
-			if (meUser === '') {
-				// Login is off: there is no signed-in user, so these are the shared choices.
-				const events = Object.fromEntries([
-					...Object.entries(coreEvents).map(([k, on]) => [k, { enabled: on }]),
-					...pluginNotifications.flatMap((p) => p.templates.map((t) => [t.event, { enabled: !!t.enabled }]))
-				]);
-				r = await fetch('/api/shared-notifications', {
-					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
-				}).catch(() => null);
-			} else {
-				const events = userNotificationEvents(coreEvents, pluginNotifications);
-				r = await fetch('/api/my-notifications', {
-					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ events })
-				}).catch(() => null);
-			}
-			if (!r?.ok) return void toast.error('Failed to save notification settings');
-			if (admin) {
-				const values = notificationLimitValues(ceiling, allowLocal);
-				if (Object.keys(values).length) {
-					const cr = await fetch('/api/integrations', {
-						method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-						body: JSON.stringify({ values })
-					}).catch(() => null);
-					const cd = await cr?.json().catch(() => ({}));
-					if (!cr?.ok) return void toast.error(cd?.error || 'Could not save the notification limits');
-				}
-			}
-			toast('Notification settings saved');
-			await load(false);
 		} finally {
-			saving = false;
+			allowBusy = false;
+		}
+	}
+	async function saveCeiling(value: string) {
+		if (ceilingBusy) return;
+		ceilingBusy = true;
+		try {
+			const r = await fetch('/api/integrations', {
+				method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ values: { 'notify.plugin_per_hour': Number(value) } })
+			}).catch(() => null);
+			const d = await r?.json().catch(() => ({}));
+			if (!r?.ok) {
+				ceiling = savedCeiling;
+				toast.error(d?.error || 'Could not save the notification limits');
+			} else {
+				ceiling = value;
+				savedCeiling = value;
+			}
+		} finally {
+			ceilingBusy = false;
 		}
 	}
 </script>
@@ -333,7 +425,7 @@
 				<div bind:this={presetRow} class="flex flex-wrap items-center gap-x-2 gap-y-2">
 					<span class="text-xs font-medium">Start from</span>
 					{#each EVENT_PRESETS as p (p.key)}
-						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} onclick={() => usePreset(p.key)}>{p.label}</Button>
+						<Button type="button" size="sm" variant={preset === p.key ? 'default' : 'secondary'} aria-pressed={preset === p.key} disabled={eventsBusy} onclick={() => usePreset(p.key)}>{p.label}</Button>
 					{/each}
 					<Button type="button" size="sm" variant={preset === 'custom' ? 'default' : 'secondary'} aria-pressed={preset === 'custom'} onclick={chooseEvents}>Choose events</Button>
 				</div>
@@ -357,7 +449,7 @@
 											<div class="text-sm font-medium">{e.label}</div>
 											<div class="text-muted-foreground text-xs">{e.desc}</div>
 										</div>
-										<Switch checked={s[e.key]?.enabled ?? false} aria-label={e.label} onCheckedChange={(v) => (s[e.key].enabled = v)} />
+										<Switch checked={s[e.key]?.enabled ?? false} disabled={eventsBusy} aria-label={e.label} onCheckedChange={(v) => setEvent(e, v)} />
 									</div>
 								{/each}
 							</Card.Root>
@@ -378,14 +470,14 @@
 							<Label for="plugin-ceiling" class="text-sm font-medium">Maximum per plugin per hour</Label>
 							<div class="text-muted-foreground text-xs">Caps notifications from any one plugin. Default 60.</div>
 						</div>
-						<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" value={ceiling} oninput={(e) => (ceiling = e.currentTarget.value)} />
+						<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" bind:value={ceiling} disabled={ceilingBusy} onchange={(e) => saveCeiling(e.currentTarget.value)} />
 					</div>
 					<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 						<div class="min-w-0 flex-1">
 							<Label for="allow-local-urls" class="text-sm font-medium">Allow private and LAN addresses for personal destinations</Label>
 							<div class="text-muted-foreground text-xs">When off, only shared destinations and admins' own destinations may send to private or local network addresses. Link-local and metadata addresses are always refused.</div>
 						</div>
-						<Switch id="allow-local-urls" checked={allowLocal ?? true} aria-label="Allow private and LAN addresses for personal destinations" onCheckedChange={(v) => (allowLocal = v)} />
+						<Switch id="allow-local-urls" checked={allowLocal ?? true} disabled={allowBusy} aria-label="Allow private and LAN addresses for personal destinations" onCheckedChange={saveAllowLocal} />
 					</div>
 				</Card.Root>
 			</section>
@@ -408,7 +500,7 @@
 									{#if p.over_ceiling}<div class="text-warning text-xs">Above the admin limit of {p.ceiling}/h — notifications are muted until the ceiling is raised.</div>{/if}
 								</div>
 								{#if admin}
-									<Switch checked={p.consent} aria-label="{p.name} notifications on" onCheckedChange={(v) => setConsent(p, v)} />
+									<Switch checked={p.consent} disabled={!!consentBusy[p.id]} aria-label="{p.name} notifications on" onCheckedChange={(v) => setConsent(p, v)} />
 								{:else if !p.consent}
 									<Badge variant="secondary">Not enabled by an admin</Badge>
 								{/if}
@@ -421,7 +513,7 @@
 												<div class="text-sm">{t.label}</div>
 												{#if t.description}<div class="text-muted-foreground text-xs">{t.description}</div>{/if}
 											</div>
-											<Switch bind:checked={t.enabled} aria-label={t.label} />
+											<Switch checked={t.enabled} disabled={eventsBusy} aria-label={t.label} onCheckedChange={(v) => setTemplate(t.event, v)} />
 										</div>
 									{/each}
 								</div>
@@ -432,10 +524,6 @@
 			</section>
 		{/if}
 
-		<!-- Plugin switches and the admin limits are saved here too. -->
-		{#if notificationsFailed || !hideEvents || pluginNotifications.length}
-			<Button onclick={save} disabled={saving || notificationsFailed}>{saving ? 'Saving…' : 'Save'}</Button>
-		{/if}
 	</div>
 {/if}
 
