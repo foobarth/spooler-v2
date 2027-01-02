@@ -4,7 +4,7 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
+	import { beforeNavigate, replaceState } from '$app/navigation';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -33,6 +33,8 @@
 	let s = $state<Record<string, Setting>>({});
 	let pluginNotifications = $state<PluginNotify[]>([]);
 	let eventsBusy = $state(false);
+	let baseline = $state<Record<string, Setting>>({});
+	let dirty = $state(false);
 	let openGroups = $state<Record<string, boolean>>({ [GROUPS[0].key]: true });
 	const tab = $derived(asTab(page.url.searchParams.get('tab')));
 
@@ -84,6 +86,8 @@
 		destinations = dd.destinations ?? [];
 		transports = td.transports ?? [];
 		fill(ed.events ?? {});
+		baseline = cloneSettings(s);
+		dirty = false;
 		pluginNotifications = normalizePluginNotifications(ed.plugin_notifications);
 		loading = false;
 	}
@@ -116,23 +120,69 @@
 		const d = await r?.json().catch(() => ({}));
 		return r?.ok ? null : d?.error || 'Could not save shared events';
 	}
+	function withSavedParams(settings: Record<string, Setting>): Record<string, Setting> {
+		const out = cloneSettings(settings);
+		for (const [key, base] of Object.entries(baseline)) {
+			if (!out[key]) continue;
+			if (typeof base.image === 'boolean') out[key].image = base.image;
+			for (const p of ['threshold', 'minutes', 'layer']) {
+				if (typeof base[p] === 'number') out[key][p] = base[p];
+			}
+		}
+		return out;
+	}
 	async function saveChange(nextS: Record<string, Setting>, nextPlugins: PluginNotify[],
 		prevS: Record<string, Setting>, prevPlugins: PluginNotify[]) {
 		if (eventsBusy) return;
+		const payloadS = withSavedParams(nextS);
 		s = nextS;
 		pluginNotifications = nextPlugins;
 		eventsBusy = true;
 		try {
-			const error = await persistEvents(nextS, nextPlugins);
+			const error = await persistEvents(payloadS, nextPlugins);
 			if (error) {
 				s = prevS;
 				pluginNotifications = prevPlugins;
 				toast.error(error);
+			} else {
+				baseline = cloneSettings(payloadS);
+				dirty = dirty && Object.entries(s).some(([k, v]) => {
+					const b = payloadS[k];
+					return !!b && (v.image !== b.image || ['threshold', 'minutes', 'layer'].some((p) => v[p] !== b[p]));
+				});
 			}
 		} finally {
 			eventsBusy = false;
 		}
 	}
+	async function saveDraft() {
+		if (eventsBusy || !dirty) return;
+		eventsBusy = true;
+		try {
+			const error = await persistEvents(s, pluginNotifications);
+			if (error) return void toast.error(error);
+			baseline = cloneSettings(s);
+			dirty = false;
+			toast('Shared events saved');
+		} finally {
+			eventsBusy = false;
+		}
+	}
+	function discardDraft() {
+		if (eventsBusy) return;
+		s = cloneSettings(baseline);
+		dirty = false;
+	}
+	beforeNavigate(({ cancel }) => {
+		if (dirty && !confirm('Discard unsaved shared event changes?')) cancel();
+	});
+	onMount(() => {
+		const warn = (e: BeforeUnloadEvent) => {
+			if (dirty) e.preventDefault();
+		};
+		window.addEventListener('beforeunload', warn);
+		return () => window.removeEventListener('beforeunload', warn);
+	});
 	function usePreset(p: EventPreset) {
 		if (eventsBusy) return;
 		const prevS = cloneSettings(s);
@@ -152,19 +202,17 @@
 	}
 	function setImage(e: { key: string }, image: boolean) {
 		if (eventsBusy) return;
-		const prevS = cloneSettings(s);
-		const prevPlugins = clonePlugins(pluginNotifications);
 		const nextS = cloneSettings(s);
 		nextS[e.key] = { ...(nextS[e.key] ?? { enabled: false }), image };
-		void saveChange(nextS, prevPlugins, prevS, prevPlugins);
+		s = nextS;
+		dirty = true;
 	}
 	function setParam(e: { key: string }, name: string, value: number) {
 		if (eventsBusy) return;
-		const prevS = cloneSettings(s);
-		const prevPlugins = clonePlugins(pluginNotifications);
 		const nextS = cloneSettings(s);
 		nextS[e.key] = { ...(nextS[e.key] ?? { enabled: false }), [name]: value };
-		void saveChange(nextS, prevPlugins, prevS, prevPlugins);
+		s = nextS;
+		dirty = true;
 	}
 	function setTemplate(eventKey: string, enabled: boolean) {
 		if (eventsBusy) return;
@@ -321,6 +369,15 @@
 			{/if}
 		</Tabs.Content>
 	</Tabs.Root>
+	{#if dirty}
+		<div class="bg-background/95 fixed inset-x-3 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex items-center justify-between gap-3 rounded-xl border px-4 py-2 shadow-lg md:inset-x-auto md:bottom-4 md:left-1/2 md:w-full md:max-w-xl md:-translate-x-1/2" role="region" aria-label="Unsaved changes">
+			<span class="text-xs font-medium">Unsaved changes</span>
+			<div class="flex items-center gap-2">
+				<Button size="sm" variant="secondary" onclick={discardDraft}>Discard</Button>
+				<Button size="sm" disabled={eventsBusy} onclick={saveDraft}>{eventsBusy ? 'Saving…' : 'Save'}</Button>
+			</div>
+		</div>
+	{/if}
 {/if}
 
 <DestinationAddDialog bind:open={addOpen} {transports} admin oncreated={loadDestinations} />

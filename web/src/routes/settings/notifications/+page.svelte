@@ -36,7 +36,7 @@
 
 	let loading = $state(true);
 	let eventsBusy = $state(false);
-	let consentBusy = $state<Record<string, boolean>>({});
+	let consentRev = $state<Record<string, number>>({});
 	let allowBusy = $state(false);
 	let ceilingBusy = $state(false);
 	let notificationsFailed = $state(false);
@@ -46,6 +46,7 @@
 	const consentCount = $derived(consentedPluginCount(pluginNotifications));
 	let ceiling = $state<string | number>('');
 	let savedCeiling = $state<string | number>('');
+	const ceilingDirty = $derived(String(ceiling) !== String(savedCeiling));
 	let allowLocal = $state<boolean | null>(null);
 	let devices = $state<MeProfile['devices']>([]);
 	let thisDevice = $state<string | null>(null);
@@ -160,18 +161,21 @@
 	}
 
 	async function setConsent(p: PluginNotify, enabled: boolean) {
-		if (consentBusy[p.id]) return;
-		consentBusy[p.id] = true;
+		if (eventsBusy) return;
+		eventsBusy = true;
 		try {
 			const r = await fetch(`/api/plugins/${encodeURIComponent(p.id)}/notify`, {
 				method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled })
 			}).catch(() => null);
 			const d = await r?.json().catch(() => ({}));
-			if (!r?.ok) return toast.error(d?.error || 'Could not update plugin notifications');
+			if (!r?.ok) {
+				consentRev[p.id] = (consentRev[p.id] ?? 0) + 1;
+				return toast.error(d?.error || 'Could not update plugin notifications');
+			}
 			await refreshPlugins();
 			toast(enabled ? `${p.name} notifications enabled` : `${p.name} notifications disabled`);
 		} finally {
-			consentBusy[p.id] = false;
+			eventsBusy = false;
 		}
 	}
 
@@ -211,11 +215,9 @@
 	}
 	async function persistEvents(settings: Record<string, Setting>, plugins: PluginNotify[]): Promise<string | null> {
 		const url = meUser === '' ? '/api/shared-notifications' : '/api/my-notifications';
-		const body = meUser === ''
-			? { events: eventsBody(settings, plugins) }
-			: { events: eventsBody(settings, plugins) };
 		const r = await fetch(url, {
-			method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+			method: 'POST', headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ events: eventsBody(settings, plugins) })
 		}).catch(() => null);
 		const d = await r?.json().catch(() => ({}));
 		if (!r?.ok) return d?.error || 'Could not save notification settings';
@@ -310,21 +312,24 @@
 			allowBusy = false;
 		}
 	}
-	async function saveCeiling(value: string) {
+	async function saveCeiling() {
 		if (ceilingBusy) return;
+		const text = String(ceiling).trim();
+		if (!text || !Number.isFinite(Number(text)) || Number(text) < 1) {
+			return void toast.error('Enter a number of at least 1');
+		}
 		ceilingBusy = true;
 		try {
 			const r = await fetch('/api/integrations', {
 				method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ values: { 'notify.plugin_per_hour': Number(value) } })
+				body: JSON.stringify({ values: { 'notify.plugin_per_hour': Number(text) } })
 			}).catch(() => null);
 			const d = await r?.json().catch(() => ({}));
 			if (!r?.ok) {
-				ceiling = savedCeiling;
 				toast.error(d?.error || 'Could not save the notification limits');
 			} else {
-				ceiling = value;
-				savedCeiling = value;
+				ceiling = text;
+				savedCeiling = text;
 			}
 		} finally {
 			ceilingBusy = false;
@@ -470,7 +475,10 @@
 							<Label for="plugin-ceiling" class="text-sm font-medium">Maximum per plugin per hour</Label>
 							<div class="text-muted-foreground text-xs">Caps notifications from any one plugin. Default 60.</div>
 						</div>
-						<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" bind:value={ceiling} disabled={ceilingBusy} onchange={(e) => saveCeiling(e.currentTarget.value)} />
+						<div class="flex items-center gap-2">
+							<Input id="plugin-ceiling" type="number" min={1} class="h-8 w-24" value={ceiling} disabled={ceilingBusy} oninput={(e) => (ceiling = e.currentTarget.value)} />
+							<Button size="sm" variant="secondary" disabled={!ceilingDirty || ceilingBusy} aria-label="Save plugin limit" onclick={saveCeiling}>{ceilingBusy ? 'Saving…' : 'Save'}</Button>
+						</div>
 					</div>
 					<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 						<div class="min-w-0 flex-1">
@@ -500,7 +508,7 @@
 									{#if p.over_ceiling}<div class="text-warning text-xs">Above the admin limit of {p.ceiling}/h — notifications are muted until the ceiling is raised.</div>{/if}
 								</div>
 								{#if admin}
-									<Switch checked={p.consent} disabled={!!consentBusy[p.id]} aria-label="{p.name} notifications on" onCheckedChange={(v) => setConsent(p, v)} />
+									{#key consentRev[p.id] ?? 0}<Switch checked={p.consent} disabled={eventsBusy} aria-label="{p.name} notifications on" onCheckedChange={(v) => setConsent(p, v)} />{/key}
 								{:else if !p.consent}
 									<Badge variant="secondary">Not enabled by an admin</Badge>
 								{/if}

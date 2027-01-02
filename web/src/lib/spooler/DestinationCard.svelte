@@ -31,6 +31,7 @@
 	let renaming = $state(false);
 	let nameDraft = $state('');
 	let lastId = '';
+	let rev = $state(0);
 
 	function markEdited(key: string) {
 		edited = { ...edited, [key]: true };
@@ -97,6 +98,7 @@
 				data = await res?.json().catch(() => ({}));
 			}
 			if (!res?.ok) {
+				rev += 1;
 				toast.error(data?.error || 'Could not save');
 				await onchanged();
 				return false;
@@ -222,7 +224,7 @@
 			{#if destination.reason}<p class="text-warning mt-0.5 text-xs">{destination.reason}</p>{/if}
 			{#if destination.borrowers}<p class="text-muted-foreground mt-0.5 text-xs">{destination.borrowers} personal destination{destination.borrowers === 1 ? '' : 's'} use these credentials.</p>{/if}
 		</div>
-		<Switch checked={destination.enabled} disabled={busy !== null} aria-label="{destination.name} on" onCheckedChange={(v) => patch({ enabled: v })} />
+		{#key rev}<Switch checked={destination.enabled} disabled={busy !== null} aria-label="{destination.name} on" onCheckedChange={(v) => patch({ enabled: v })} />{/key}
 	</div>
 
 	{#if destination.transport === 'mqtt'}

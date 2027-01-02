@@ -875,6 +875,63 @@ test('Shared destinations lists and saves plugin event switches', async ({ page 
 	expect((saved as { events: Record<string, { enabled: boolean }> }).events['plugin.example.t']).toEqual({ enabled: false });
 });
 
+test('shared event parameters show a sticky unsaved bar with Discard and Save', async ({ page }) => {
+	await signIn(page, 'boss');
+	const before = (await (await page.request.get('/api/shared-notifications')).json()) as {
+		events: Record<string, { enabled: boolean; layer?: number }>;
+	};
+	try {
+		await page.goto('/settings/shared-destinations');
+		await page.waitForLoadState('networkidle');
+		await page.getByRole('tab', { name: /^Shared events/ }).click();
+		const layer = page.getByLabel('Notify at layer');
+		await layer.fill('9');
+		await layer.press('Tab');
+		const bar = page.getByRole('region', { name: 'Unsaved changes' });
+		await expect(bar).toBeVisible();
+		await bar.getByRole('button', { name: 'Discard', exact: true }).click();
+		await expect(bar).toHaveCount(0);
+		await expect(layer).toHaveValue(String(before.events.layer?.layer ?? 1));
+		await layer.fill('7');
+		await layer.press('Tab');
+		await expect(bar).toBeVisible();
+		await bar.getByRole('button', { name: 'Save', exact: true }).click();
+		await expect(page.getByText('Shared events saved', { exact: true })).toBeVisible();
+		await expect(bar).toHaveCount(0);
+		const saved = (await (await page.request.get('/api/shared-notifications')).json()) as {
+			events: Record<string, { layer?: number }>;
+		};
+		expect(saved.events.layer.layer).toBe(7);
+	} finally {
+		await page.request.post('/api/shared-notifications', { data: { events: before.events } });
+	}
+});
+
+test('a failed plugin consent switch reverts and tells the user', async ({ page }) => {
+	await signIn(page, 'boss');
+	await page.route('**/api/my-notifications', async (route) => {
+		if (route.request().method() !== 'GET') return route.continue();
+		const response = await route.fetch();
+		const data = await response.json();
+		data.plugin_notifications = [{
+			id: 'example', name: 'Example', version: '1.0.0', state: 'started', consent: true,
+			burst: 5, per_hour: 60, ceiling: 60, over_ceiling: false, templates: []
+		}];
+		await route.fulfill({ response, json: data });
+	});
+	await page.route('**/api/plugins/*/notify', (route) =>
+		route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { error: 'nope' } }) : route.continue()
+	);
+	await page.goto('/settings/notifications');
+	await page.waitForLoadState('networkidle');
+	const sw = page.getByRole('switch', { name: 'Example notifications on' });
+	await expect(sw).toBeChecked();
+	await sw.click();
+	await expect(page.getByText('nope', { exact: true })).toBeVisible();
+	await expect(sw).toBeChecked();
+	await expect(sw).not.toBeDisabled();
+});
+
 test('Notifications shows an error when its choices fail to load', async ({ page }) => {
 	await signIn(page, 'boss');
 	await page.route('**/api/my-notifications', (route) =>
