@@ -146,7 +146,7 @@
 				<h2 class="text-muted-foreground text-xs font-medium tracking-wider uppercase">Transports</h2>
 				<span class="text-muted-foreground text-xs">{transports.length} transport{transports.length === 1 ? '' : 's'}</span>
 			</div>
-			<p class="text-muted-foreground px-1 text-xs">Every transport Spooler supports, built in and plugins alike. A transport only says where it can send; it has no destinations or events of its own.</p>
+			<p class="text-muted-foreground px-1 text-xs">Where notifications can go; destinations and events are configured on the Notifications page.</p>
 			<Card.Root class="gap-0 divide-y py-0">
 				{#each transports as t (t.key)}
 					<div class="space-y-2 px-4 py-3">

@@ -219,8 +219,8 @@
 					<span class="text-xs {destination.state === 'unconfigured' || destination.state === 'unavailable' ? 'text-warning' : 'text-muted-foreground'}">{stateLabel}</span>
 				</div>
 			{/if}
-			{#if destination.reason}<p class="text-warning mt-0.5 text-xs" role="status">{destination.reason}</p>{/if}
-			{#if destination.borrowers}<p class="text-muted-foreground mt-0.5 text-xs" role="status">{destination.borrowers} personal destination{destination.borrowers === 1 ? '' : 's'} use these credentials.</p>{/if}
+			{#if destination.reason}<p class="text-warning mt-0.5 text-xs">{destination.reason}</p>{/if}
+			{#if destination.borrowers}<p class="text-muted-foreground mt-0.5 text-xs">{destination.borrowers} personal destination{destination.borrowers === 1 ? '' : 's'} use these credentials.</p>{/if}
 		</div>
 		<Switch checked={destination.enabled} disabled={busy !== null} aria-label="{destination.name} on" onCheckedChange={(v) => patch({ enabled: v })} />
 	</div>
@@ -235,7 +235,7 @@
 		<div class="flex items-center gap-4 border-t px-4 py-3">
 			<div class="min-w-0 flex-1">
 				<Label for="share-{destination.id}" class="text-sm font-normal">Share credentials with personal destinations</Label>
-				<p class="text-muted-foreground line-clamp-2 text-xs">Personal destinations can borrow these credentials.</p>
+				<p class="text-muted-foreground text-xs">Personal destinations can borrow these credentials.</p>
 			</div>
 			<Switch id="share-{destination.id}" checked={destination.share_credentials} disabled={busy !== null} onCheckedChange={toggleShare} />
 		</div>
@@ -245,7 +245,7 @@
 		<div class="flex items-center gap-4 border-t px-4 py-3">
 			<div class="min-w-0 flex-1">
 				<Label for="use-shared-{destination.id}" class="text-sm font-normal">Use configured {destination.transport_label}</Label>
-				<p class="text-muted-foreground line-clamp-2 text-xs" role="status">
+				<p class="text-muted-foreground text-xs">
 					{#if destination.shared_credentials_available}Borrows shared credentials.
 					{:else if destination.use_shared_credentials}Shared credentials unavailable; turn this off to enter yours.
 					{:else}An admin must share {destination.transport_label} credentials first.{/if}
@@ -299,7 +299,7 @@
 								<Button size="sm" variant="secondary" onclick={() => { clears = [...clears, f.key]; form[f.key] = ''; markEdited(f.key); }}>Remove</Button>
 							{/if}
 						</div>
-						{#if f.secret && f.error}<p class="text-danger text-xs">{f.error}</p>{/if}
+						{#if f.secret && f.error}<p class="text-danger text-xs" role="alert">{f.error}</p>{/if}
 						{#if f.borrowed}<p class="text-muted-foreground text-xs">Using the shared setting.</p>
 						{:else if f.shareable && f.fallback_set && !admin && destination.use_shared_credentials}<p class="text-muted-foreground text-xs">Blank uses the shared setting.</p>{/if}
 						{#if f.help}<p class="text-muted-foreground text-xs">{f.help}</p>{/if}

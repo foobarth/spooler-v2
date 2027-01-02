@@ -177,10 +177,13 @@
 			{#if configOpen && visible.length}
 				{@const shownFields = splitAdvanced(visible, g)}
 				<Card.Root class="gap-0 py-0">
-					{#if g.help}
+					{#if g.help || g.note}
 						<Card.Header class="flex flex-col gap-2 px-4 pt-3 pb-0">
-							<Button size="sm" variant="ghost" class="text-muted-foreground hover:text-foreground h-7 self-start px-1.5 text-xs" aria-expanded={!!helpOpen[g.prefix]} aria-label={helpOpen[g.prefix] ? `Hide setup help for ${g.title}` : `Setup help for ${g.title}`} onclick={() => (helpOpen[g.prefix] = !helpOpen[g.prefix])}><Info class="size-3.5" aria-hidden="true" />{helpOpen[g.prefix] ? 'Hide setup help' : 'Setup help'}</Button>
-							{#if helpOpen[g.prefix]}<p class="text-muted-foreground text-xs leading-relaxed">{g.help}</p>{/if}
+							{#if g.note}<p class="text-xs">{g.note}</p>{/if}
+							{#if g.help}
+								<Button size="sm" variant="ghost" class="text-muted-foreground hover:text-foreground h-7 self-start px-1.5 text-xs" aria-expanded={!!helpOpen[g.prefix]} aria-label={helpOpen[g.prefix] ? `Hide setup help for ${g.title}` : `Setup help for ${g.title}`} onclick={() => (helpOpen[g.prefix] = !helpOpen[g.prefix])}><Info class="size-4" aria-hidden="true" />{helpOpen[g.prefix] ? 'Hide setup help' : 'Setup help'}</Button>
+								{#if helpOpen[g.prefix]}<p class="text-muted-foreground text-xs leading-relaxed">{g.help}</p>{/if}
+							{/if}
 						</Card.Header>
 					{/if}
 					<Card.Content class="grid grid-cols-1 gap-x-4 gap-y-3 px-4 py-4 sm:grid-cols-2">
@@ -203,7 +206,7 @@
 									<span class="text-sm font-medium">Spoolman filament catalogue</span>
 									<a class="text-muted-foreground hover:text-foreground text-xs underline underline-offset-2" href="https://spooler-v2.github.io/guide/spools/" target="_blank" rel="noopener">Guide</a>
 								</div>
-								<p class="text-muted-foreground line-clamp-2 text-xs">Adds a brand's filament types from SpoolmanDB to Spoolman (types only, not spools).</p>
+								<p class="text-muted-foreground text-xs">Adds a brand's filament types from SpoolmanDB to Spoolman (types only, not spools).</p>
 								<div class="flex flex-wrap items-center gap-2">
 									<select bind:value={brand} class="border-input bg-background h-8 rounded-md border px-2 text-sm" aria-label="Brand">
 										{#if brands === null}<option value="">Loading brands…</option>

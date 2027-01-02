@@ -170,7 +170,7 @@
 					<span class="text-sm font-medium">Allow API access</span>
 					{#if apiRisky}<Badge variant="secondary" class={WARNING_BADGE}>Risky</Badge>{/if}
 				</div>
-				<div class="text-muted-foreground text-xs">Lets another program read your print history, pictures and statistics, and change reference numbers. Address: <code class="text-foreground">{origin}/api/external/v1/</code> · see <a class="underline" href="https://spooler-v2.github.io/guide/api/" target="_blank" rel="noopener">the API guide</a></div>
+				<div class="text-muted-foreground text-xs">Lets other programs use the external API with a key. <code class="text-foreground">{origin}/api/external/v1/</code> · <a class="underline" href="https://spooler-v2.github.io/guide/api/" target="_blank" rel="noopener">API guide</a></div>
 			</div>
 			{#if canManageSettings}
 				<Switch checked={apiOn} aria-label="Allow API access" onCheckedChange={setApi} />

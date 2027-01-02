@@ -108,7 +108,7 @@ Without switching anything on, Spooler gives you:
 - [webhook buttons](integrations.md#webhook-buttons) and the [MQTT integration](integrations.md#mqtt-and-home-assistant);
 - [backup and restore](backup.md), and the **Report bug** button.
 
-Each of these can be switched off on its own page in Settings. Use **Search settings** in Settings to find a page by name or keyword (for example `spaghetti`, `quiet hours` or `backup`).
+Each of these can be switched off on its own page in Settings. Use **Search settings** in Settings to find a page by name or keyword (for example `spaghetti`, `quiet hours` or `backup`). Settings rows keep a short summary, with a guide link beside each feature; longer integration setup is under **Setup help** on its card, and rarely changed fields are under **Show advanced**.
 
 ## What you can switch on
 
@@ -145,6 +145,6 @@ docker compose pull && docker compose up -d
 
 Spooler makes a backup before it starts on a new version (see [Backup, restore and updating](backup.md)). To hear when a release is out, switch on **New version notice** under **Settings → Server**. Once a day it asks GitHub whether a newer release exists and shows a small notice in the footer. Nothing about you or your printers is sent, and nothing updates by itself.
 
-## Something doesn't work
+## Something doesn't work {#something-doesnt-work}
 
 Press **Report bug** in the footer, next to the version number. Spooler shows a diagnostics report: its version, the printer types and firmware, which features are on, and recent log lines. IP addresses, serial numbers, printer names, MAC addresses and access codes are removed. Read it, then copy or download it, or open a prefilled issue on GitHub. Nothing is sent unless you do.

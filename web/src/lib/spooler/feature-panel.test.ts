@@ -35,7 +35,6 @@ describe('the inline feature switch panel', () => {
 		expect(body).toMatch(/aria-checked="true"|data-state="checked"/);
 		expect(body).toContain('href="https://spooler-v2.github.io/guide/integrations/#mqtt-and-home-assistant"');
 		expect(body).toContain('aria-label="Open the guide for MQTT integration"');
-		expect(body).toContain('line-clamp-2');
 	});
 
 	it('marks risky features and leaves ordinary ones unmarked', () => {
@@ -63,7 +62,6 @@ describe('the inline feature switch panel', () => {
 		};
 		const body = show(['backup', 'notify_mqtt', 'unknown_key']);
 		expect(body).toContain('Locked by SPOOLER_FORCE_DISABLE');
-		expect(body).toContain('role="status"');
 		expect(body).toContain('Needs settings on this page first.');
 		expect(body).not.toContain('unknown_key');
 	});

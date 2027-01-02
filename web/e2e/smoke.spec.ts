@@ -488,12 +488,14 @@ test('feature setup is shown only while on, with Show advanced and Review when c
 		await expect(page.getByLabel('Start (HH:MM)', { exact: true })).toHaveCount(0);
 		await page.getByRole('switch', { name: 'Quiet hours window enabled', exact: true }).click();
 		await expect(page.getByLabel('Start (HH:MM)', { exact: true })).toBeVisible();
+		await expect(page.getByText('A print already running is never paused or stopped.', { exact: true })).toBeVisible();
 
 		await page.goto('/settings/camera');
 		await page.waitForLoadState('networkidle');
 		await expect(page.getByLabel('Folder for the pictures (full path, empty = off)', { exact: true })).toHaveCount(0);
 		await page.getByRole('switch', { name: 'Picture collection', exact: true }).click();
 		await expect(page.getByLabel('Folder for the pictures (full path, empty = off)', { exact: true })).toBeVisible();
+		await expect(page.getByText('Pictures stay on your machine; nothing is shared unless you choose.', { exact: true })).toBeVisible();
 
 		await page.goto('/settings/spoolman');
 		await page.waitForLoadState('networkidle');

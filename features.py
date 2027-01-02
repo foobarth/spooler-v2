@@ -60,7 +60,7 @@ FEATURES: dict = {
     ),
     "canvas_autolink": Feature(
         key="canvas_autolink", name="Canvas auto-link", default=False,
-        description="Link Canvas slots to matching Spoolman spools by material and colour.",
+        description="Link Canvas slots to matching Spoolman spools (CC2).",
         requires=("spoolman",),
     ),
     "file_upload": Feature(
@@ -70,7 +70,7 @@ FEATURES: dict = {
     "job_queue": Feature(
         key="job_queue", name="Print queue", default=False, requires=("file_upload",),
         requires_auth=True,
-        description="Queue files and start them when a matching printer is free.",
+        description="Queue files for a free printer; you confirm the plate is clear.",
     ),
     "print_requests": Feature(
         key="print_requests", name="Print requests", default=False, requires_auth=True,
@@ -87,7 +87,7 @@ FEATURES: dict = {
     "advanced_control": Feature(
         key="advanced_control", name="Advanced control", default=False,
         risky=True, requires_auth=True,
-        description="Control temperatures, fans and axes from each printer card.",
+        description="Control temperatures, fans and axes from each printer card; changes happen immediately.",
     ),
     "webhook_buttons": Feature(
         key="webhook_buttons", name="Webhook buttons", default=True,
@@ -110,7 +110,7 @@ FEATURES: dict = {
     ),
     "dataset_collection": Feature(
         key="dataset_collection", name="Picture collection", default=False,
-        description="Save print pictures to a folder for a failure-detection dataset.",
+        description="Save print pictures to a folder for a failure-detection dataset; nothing is shared automatically.",
         requires=("camera",),
     ),
     "update_check": Feature(
@@ -124,7 +124,7 @@ FEATURES: dict = {
     ),
     "external_api": Feature(
         key="external_api", name="External API", default=False,
-        description="Let other programs read history and pictures with an API key.",
+        description="Let other programs read history, change references and read pictures with an API key.",
         risky=True,
     ),
     "notifications": Feature(

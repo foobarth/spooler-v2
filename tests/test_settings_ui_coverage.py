@@ -126,3 +126,22 @@ def test_the_guide_and_the_app_name_settings_pages_as_the_menu_does():
             if not any(rest.startswith(name) for name in known):
                 wrong.append(f"{path.relative_to(root)}: Settings → {rest}")
     assert wrong == []
+
+
+def test_every_feature_has_a_working_guide_link():
+    source = (_LIB / "feature-guides.ts").read_text()
+    mapping = dict(re.findall(r"([a-z_0-9]+): '([^']+)'", source.split("FEATURE_GUIDES", 1)[1]))
+    assert set(mapping) == set(features.FEATURES)
+    root = Path(__file__).parent.parent
+    for key, target in mapping.items():
+        path, _, anchor = target.partition("#")
+        md = root / "guide" / "docs" / (path.rstrip("/") + ".md")
+        assert md.exists(), f"{key}: guide page {md} does not exist"
+        if anchor:
+            text = md.read_text()
+            ids = set(re.findall(r"\{#([a-z0-9-]+)\}", text))
+            for line in text.splitlines():
+                if line.startswith("#"):
+                    heading = line.lstrip("#").strip()
+                    ids.add(re.sub(r"[^a-z0-9]+", "-", heading.lower()).strip("-"))
+            assert anchor in ids, f"{key}: guide anchor #{anchor} not found in {md.name}"

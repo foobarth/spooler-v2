@@ -383,7 +383,7 @@
 					<div class="flex flex-wrap items-center gap-3 px-4 py-3">
 						<div class="min-w-0 flex-1">
 							<Label for="allow-local-urls" class="text-sm font-medium">Allow private and LAN addresses for personal destinations</Label>
-							<div class="text-muted-foreground text-xs">When off, only shared destinations and admins' own destinations may send to private or local network addresses. Link-local and metadata addresses are always refused.</div>
+							<div class="text-muted-foreground text-xs">Off: personal destinations cannot use private or LAN addresses. Link-local and metadata addresses are always refused.</div>
 						</div>
 						<Switch id="allow-local-urls" checked={allowLocal ?? true} aria-label="Allow private and LAN addresses for personal destinations" onCheckedChange={(v) => (allowLocal = v)} />
 					</div>
