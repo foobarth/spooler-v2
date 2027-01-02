@@ -9,7 +9,7 @@
 	import { Label } from '#lib/components/ui/label/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
 	import { toast } from 'svelte-sonner';
-	import { LoaderCircle } from '@lucide/svelte';
+	import { Info, LoaderCircle } from '@lucide/svelte';
 	import { live } from './live.svelte';
 	import { loadFilamentMeta } from './filament-meta.js';
 	import type { IntegrationGroup } from './integration-groups';
@@ -36,6 +36,7 @@
 	let saving = $state<string | null>(null);
 	let testing = $state<string | null>(null);
 	let reviewOpen = $state<Record<string, boolean>>({});
+	let helpOpen = $state<Record<string, boolean>>({});
 
 	// Turning a feature back on leaves review mode, so turning it off again starts collapsed.
 	$effect(() => {
@@ -177,8 +178,9 @@
 				{@const shownFields = splitAdvanced(visible, g)}
 				<Card.Root class="gap-0 py-0">
 					{#if g.help}
-						<Card.Header class="px-4 pt-3 pb-0">
-							<p class="text-muted-foreground text-xs leading-relaxed">{g.help}</p>
+						<Card.Header class="flex flex-col gap-2 px-4 pt-3 pb-0">
+							<Button size="sm" variant="ghost" class="text-muted-foreground hover:text-foreground h-7 self-start px-1.5 text-xs" aria-expanded={!!helpOpen[g.prefix]} aria-label={helpOpen[g.prefix] ? `Hide setup help for ${g.title}` : `Setup help for ${g.title}`} onclick={() => (helpOpen[g.prefix] = !helpOpen[g.prefix])}><Info class="size-3.5" aria-hidden="true" />{helpOpen[g.prefix] ? 'Hide setup help' : 'Setup help'}</Button>
+							{#if helpOpen[g.prefix]}<p class="text-muted-foreground text-xs leading-relaxed">{g.help}</p>{/if}
 						</Card.Header>
 					{/if}
 					<Card.Content class="grid grid-cols-1 gap-x-4 gap-y-3 px-4 py-4 sm:grid-cols-2">
@@ -197,8 +199,11 @@
 						{/if}
 						{#if g.prefix === 'spoolman.' && featureOn}
 							<div class="space-y-2 rounded-lg border p-3 sm:col-span-2">
-								<div class="text-sm font-medium">Spoolman filament catalogue</div>
-								<p class="text-muted-foreground text-xs">Adds a brand's filament types (material, colour, weight) from the open SpoolmanDB to Spoolman so you can pick them when adding a spool. It creates filament types only, not spools, and skips any that already exist. Needs Spoolman running and internet access.</p>
+								<div class="flex flex-wrap items-center gap-2">
+									<span class="text-sm font-medium">Spoolman filament catalogue</span>
+									<a class="text-muted-foreground hover:text-foreground text-xs underline underline-offset-2" href="https://spooler-v2.github.io/guide/spools/" target="_blank" rel="noopener">Guide</a>
+								</div>
+								<p class="text-muted-foreground line-clamp-2 text-xs">Adds a brand's filament types from SpoolmanDB to Spoolman (types only, not spools).</p>
 								<div class="flex flex-wrap items-center gap-2">
 									<select bind:value={brand} class="border-input bg-background h-8 rounded-md border px-2 text-sm" aria-label="Brand">
 										{#if brands === null}<option value="">Loading brands…</option>

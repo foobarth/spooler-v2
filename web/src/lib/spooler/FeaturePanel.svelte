@@ -6,6 +6,7 @@
 	import { toast } from 'svelte-sonner';
 	import { ask } from './confirm.svelte';
 	import { live } from './live.svelte';
+	import { BookOpen } from '@lucide/svelte';
 	import { WARNING_BADGE } from './badges';
 	import type { FeatureInfo as F } from './api-types.js';
 
@@ -14,6 +15,17 @@
 	const canManage = $derived(live.perms.includes('settings.manage'));
 	// A rejected or cancelled change must put the switch back: remount it to reset bits-ui's local state.
 	let rev = $state<Record<string, number>>({});
+	const GUIDE: Record<string, string> = {
+		camera: 'camera/', print_snapshot: 'camera/', spaghetti_detection: 'camera/',
+		dataset_collection: 'camera/', mqtt_integration: 'integrations/#mqtt-and-home-assistant',
+		spoolman: 'integrations/#spoolman-connection', canvas_autolink: 'spools/',
+		job_queue: 'printing/', print_requests: 'printing/', slicer_upload: 'slicers/',
+		advanced_control: 'printers/', webhook_buttons: 'integrations/', backup: 'backup/',
+		notifications: 'notifications/', notify_webpush: 'notifications/', notify_mqtt: 'notifications/',
+		statistics: 'history/', service_log: 'integrations/', external_api: 'api/',
+		update_check: 'server/', file_upload: 'printing/', report_problem: 'index/'
+	};
+	const guide = (key: string) => `https://spooler-v2.github.io/guide/${GUIDE[key] ?? ''}`;
 
 	async function toggle(f: F, enabled: boolean) {
 		let ok = false;
@@ -42,10 +54,11 @@
 							<div class="flex flex-wrap items-center gap-2">
 								<span class="text-sm font-medium">{f.name}</span>
 								{#if f.risky}<Badge variant="secondary" class={WARNING_BADGE}>Risky</Badge>{/if}
+								<a class="text-muted-foreground hover:text-foreground inline-flex size-5 items-center justify-center rounded-sm" href={guide(f.key)} target="_blank" rel="noopener" aria-label={`Open the guide for ${f.name}`} title="Open the guide"><BookOpen class="size-3.5" aria-hidden="true" /></a>
 							</div>
-							<div class="text-muted-foreground text-xs">{f.description}</div>
-							{#if f.locked}<div class="mt-1 text-xs text-warning">{f.lock_reason || 'Locked off by server configuration'}</div>
-							{:else if f.missing}<div class="mt-1 text-xs text-warning">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}
+							<div class="text-muted-foreground line-clamp-2 text-xs">{f.description}</div>
+							{#if f.locked}<div class="text-warning mt-1 text-xs" role="status">{f.lock_reason || 'Locked off by server configuration'}</div>
+							{:else if f.missing}<div class="text-warning mt-1 text-xs" role="status">{f.enabled ? 'Needs settings on this page first.' : 'Switch on to enter its settings on this page.'}</div>{/if}
 						</div>
 						{#key rev[k] ?? 0}
 							<Switch checked={f.enabled} disabled={f.locked} aria-label={f.name} onCheckedChange={(v) => toggle(f, v)} />

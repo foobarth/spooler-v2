@@ -437,6 +437,12 @@ test('feature setup is shown only while on, with Show advanced and Review when c
 		const spaghetti = page.getByRole('switch', { name: 'Spaghetti detection', exact: true });
 		await spaghetti.click();
 		await expect(page.getByLabel('Detector address (Obico ML API)', { exact: true })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Setup help for Spaghetti detection (Obico)' })).toBeVisible();
+		await expect(page.getByText(/Run Obico's ML API/)).toBeHidden();
+		await page.getByRole('button', { name: 'Setup help for Spaghetti detection (Obico)' }).click();
+		await expect(page.getByText(/Run Obico's ML API/)).toBeVisible();
+		await page.getByRole('button', { name: 'Hide setup help for Spaghetti detection (Obico)' }).click();
+		await expect(page.getByText(/Run Obico's ML API/)).toBeHidden();
 		await expect(page.getByLabel('Sensitivity: confidence % that counts (10-95)', { exact: true })).toBeHidden();
 		await page.getByText('Show advanced', { exact: true }).click();
 		await expect(page.getByLabel('Sensitivity: confidence % that counts (10-95)', { exact: true })).toBeVisible();

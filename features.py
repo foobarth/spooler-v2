@@ -52,88 +52,79 @@ FEATURES: dict = {
     ),
     "backup": Feature(
         key="backup", name="Backup & restore", default=True,
-        description="Manual backup/restore and automatic daily + pre-upgrade backups.",
+        description="Manual and automatic backups, with restore.",
     ),
     "spoolman": Feature(
         key="spoolman", name="Spoolman integration", default=True,
-        description="Filament spool inventory, tray linking, and automatic deduction after each print.",
+        description="Filament spool inventory and automatic deduction.",
     ),
     "canvas_autolink": Feature(
         key="canvas_autolink", name="Canvas auto-link", default=False,
-        description="When you scan a tag or set a Canvas slot on the printer, link the Spoolman "
-                    "spool with that material and a close color. When it can't tell which spool "
-                    "it is, the slot asks. CC2 only for now.",
+        description="Link Canvas slots to matching Spoolman spools by material and colour.",
         requires=("spoolman",),
     ),
     "file_upload": Feature(
         key="file_upload", name="File upload", default=True,
-        description="Upload G-code from the browser to a printer (CC1, Moonraker, PrusaLink).",
+        description="Upload G-code from the browser to a printer.",
     ),
     "job_queue": Feature(
         key="job_queue", name="Print queue", default=False, requires=("file_upload",),
         requires_auth=True,
-        description="Queue up g-code files with requirements (printer type/material); a free, matching printer "
-                    "picks up a job, but it is never uploaded or started without you confirming the plate is clear.",
+        description="Queue files and start them when a matching printer is free.",
     ),
     "print_requests": Feature(
         key="print_requests", name="Print requests", default=False, requires_auth=True,
-        description="Let people ask for prints with a link or a model file (give them the Family role). "
-                    "New requests land in the print queue's Inbox, where you approve or decline them and add their g-code; "
-                    "the person who asked can follow their request until it's printed.",
+        description="Let people ask for prints with a link or a model file.",
     ),
     "report_problem": Feature(
         key="report_problem", name="Report problem", default=True,
-        description="Footer button that builds a redacted diagnostics report and opens a prefilled GitHub issue.",
+        description="Build a redacted diagnostics report and prefill a GitHub issue.",
     ),
     "statistics": Feature(
         key="statistics", name="Statistics", default=True,
-        description="Stats & history page: statistics, every past print with its picture and details, reference numbers, and CSV export.",
+        description="Print statistics, history, pictures and CSV export.",
     ),
     "advanced_control": Feature(
         key="advanced_control", name="Advanced control", default=False,
         risky=True, requires_auth=True,
-        description="Set temperatures and fan speeds, move and home the axes from a panel on each printer card. "
-                    "You control the printer directly: changes happen immediately. Only for printers that support it.",
+        description="Control temperatures, fans and axes from each printer card.",
     ),
     "webhook_buttons": Feature(
         key="webhook_buttons", name="Webhook buttons", default=True,
         requires_auth=True,
-        description="Admin-defined buttons on printer cards and in the menu that send an HTTP request when "
-                    "pressed — for example a Home Assistant webhook that toggles the smart plug powering a printer.",
+        description="Send an HTTP request from a button on the printer card or menu.",
     ),
     "print_snapshot": Feature(
         key="print_snapshot", name="Print pictures", default=True,
-        description="Take a camera picture when a print ends and keep it with the print in the history.",
+        description="Save a camera picture with each finished print.",
         requires=("camera",),
     ),
     "service_log": Feature(
         key="service_log", name="Service logbook", default=True,
-        description="Keep a log of service done on each printer and get reminders after a set number of print hours.",
+        description="Keep a service logbook per printer with print-hour reminders.",
     ),
     "spaghetti_detection": Feature(
         key="spaghetti_detection", name="Spaghetti detection", default=False,
-        description="Watch running prints through the camera with an Obico detector you run yourself, and send a notification with a picture if a print looks like it is failing. Set up under Settings → Camera & monitoring.",
+        description="Watch prints with your own Obico detector and alert on failures.",
         requires=("camera",),
     ),
     "dataset_collection": Feature(
         key="dataset_collection", name="Picture collection", default=False,
-        description="Save a camera picture every 30 seconds during prints to a folder you choose under Settings → Camera & monitoring, with a note on how each print ended. Meant for building failure-detection data (a Centauri-specific detector is being considered); nothing is sent anywhere, and sharing pictures is always your choice.",
+        description="Save print pictures to a folder for a failure-detection dataset.",
         requires=("camera",),
     ),
     "update_check": Feature(
         key="update_check", name="New version notice", default=False,
-        description="Check GitHub once a day whether a newer Spooler release exists and show a small notice in the footer. No data about you or your printers is sent.",
+        description="Show a footer notice when a newer Spooler release exists.",
     ),
     "slicer_upload": Feature(
         key="slicer_upload", name="Upload from slicer", default=False, requires=("job_queue",),
         requires_auth=True, risky=True,
-        description="Send files from OrcaSlicer, Elegoo Slicer, PrusaSlicer and other slicers straight into the print queue: "
-                    "add Spooler there as an OctoPrint printer (Host Type Octo/Klipper, URL ending in /octoprint) with an "
-                    "upload key from Settings → API access. Sent files wait in the queue's Inbox until you sort them.",
+        description="Send files from a slicer straight into the print queue.",
     ),
     "external_api": Feature(
         key="external_api", name="External API", default=False,
-        description="Let other programs read the print history, pictures and statistics, and change reference numbers, using an API key (create keys under Settings → API access).",
+        description="Let other programs read history and pictures with an API key.",
         risky=True,
     ),
     "notifications": Feature(
@@ -147,16 +138,12 @@ FEATURES: dict = {
     ),
     "notify_mqtt": Feature(
         key="notify_mqtt", name="MQTT notifications", default=True,
-        description="Publish every notification as JSON to a topic on your MQTT broker "
-                    "(spooler/notification), so automations on your broker can act on it.",
+        description="Publish notifications as JSON to your MQTT broker.",
         requires=("notifications", "mqtt_integration"), requires_config=("mqtt.url",),
     ),
     "mqtt_integration": Feature(
         key="mqtt_integration", name="MQTT integration", default=True,
-        description="Publish printer status, camera and notifications to your own MQTT broker — "
-                    "one topic set per printer, readable by any MQTT consumer, with optional Home "
-                    "Assistant discovery. Spooler stays the only client on each printer's own "
-                    "connection. Broker address under Settings → MQTT.",
+        description="Publish printer status, camera and notifications to your MQTT broker.",
         requires_config=("mqtt.url",),
     ),
 }
